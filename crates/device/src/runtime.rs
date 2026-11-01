@@ -388,6 +388,7 @@ where
         .ok_or(DeviceError::Protocol("peer unknown"))?
         .to_owned();
 
+    tracing::debug!("pairing comparison ready; waiting for the person");
     let answer = prompt
         .confirm(PairingRequest {
             peer_name,
@@ -395,6 +396,13 @@ where
             emblem_seed,
         })
         .await;
+    let answered = match &answer {
+        PairingAnswer::Accept => "accept",
+        PairingAnswer::Reject => "reject",
+        PairingAnswer::ShowOnly => "show",
+        PairingAnswer::EnterCode(_) => "code",
+    };
+    tracing::debug!(answered, "pairing comparison answered");
     match answer {
         PairingAnswer::Reject => {
             let reject = session.reject();
@@ -404,7 +412,9 @@ where
         PairingAnswer::Accept => {
             let confirm = session.accept(identity)?;
             frame::write(stream, &confirm.encode()).await?;
+            tracing::debug!("pairing confirmation sent");
             let reply = Message::decode(&frame::read(stream).await?)?;
+            tracing::debug!("pairing confirmation reply received");
             session.handle(identity, reply)?;
         }
         PairingAnswer::EnterCode(code) => {

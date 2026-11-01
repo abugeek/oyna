@@ -65,8 +65,8 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | 03-M2 viewer crate | | `crates/viewer` (`oyna-viewer`) is the platform-neutral viewer: plain, device-TLS, pinned-code and one-off connects; the OYN1 hello with the codec fallback ladder; the session loop; video, audio, capabilities, clipboard and notice parsing through `crates/protocol`; OYN2 reassembly, NACK (sealed on the host's uplink when offered), receiver reports, reorder/keyframe recovery and audio jitter; ping, RTT and transit metrics; a typed `SessionSink` and `SessionHandle`. It goes past this milestone's part 1 and already covers 03-M3's transport work. Verified headless against the real `crates/host` engine on loopback with a clip-replaying display, recording input and a synthetic audio source: 19 unit tests + `tests/session.rs` (4: keyframe bytes and monotonic PTS over TCP and OYN2, Opus/PCM on control 21, codec fallback, input and control reaching the host, clipboard both ways), `tests/device_tls.rs` (2: two temporary identities over device TLS, and a pinned code), `tests/reconnect.rs` (1: a relay cut mid-session, then a fresh session). Also driven against the real `oyna-host --mock-stream` with `examples/probe`: TCP 85 frames/1 keyframe, OYN2 UDP 158/2, pinned TLS 56/1, and 152 Opus packets with audio on. **Not done:** Tauri still runs its own `stream_client.rs`, so the milestone's "Tauri uses it" half is the 03-M3 wiring; a headless host's one-off approval request is logged, not signed (pairing UI, M6). Automatic resume landed in plan 18 A (see its section): the handle now recovers from a blip by itself. |
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
-| [ ] | 03-M5..M7 WinUI shell | | |
-| [ ] | 03-M8 Velopack | | |
+| [~] | 03-M5..M7 WinUI shell | | `windows-app/Oyna.WinUI` (unpackaged WinUI 3, .NET 8) has the tray icon, single instance, discovery list, pairing window (digits + emblem + Windows Hello) and a session window. Video is the native `oyna-win-presenter` popup through the FFI; the popup also takes pointer/key input and forwards it to the bound session. Rig: paired with a Mac host (Windows Hello verified), then `1280x720 · 60 fps · H.264 · TLS + UDP · 5 ms · 0.0% loss · 61 fps presented` against `oyna-host --mock-stream`, with `MOCK MOUSE`/`MOCK KEY` lines on the host. `dotnet build` 0 warnings; Rust `oyna-win-ffi` 11 header-layout tests. **Owed:** audio playback, a reconnect overlay, multiple simultaneous sessions (the input binding is process-wide today), and the real Mac host app as opposed to the mock host |
+| [~] | 03-M8 Velopack | | `windows-app/scripts/release-windows.ps1` now builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`; the missing-project guard is gone. `vpk` is not installed on the PC, so the script is still unexecuted |
 
 ## Stage 6 — input, clipboard and file drop (06)
 
@@ -162,6 +162,47 @@ hardware or the owner · `[-]` dropped by owner decision.
   cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (the WinUI shell reaches a live Mac session)
+
+`windows-app/Oyna.WinUI` exists again, this time committed, and it is a working
+viewer rather than a skeleton. It is unpackaged WinUI 3 on .NET 8, single
+instance, with a Win32 tray icon and a device list fed by
+`oyna_discovery_start`; `dotnet build -c Release -p:Platform=x64` is green with
+0 warnings on the Windows PC.
+
+- **The C ABI grew the missing half.** The shell needs input and video, so
+  `oyna-win-ffi` now exports pointer/key/clipboard/notice, the pairing flow and
+  a native presenter (ABI 2). `include/oyna_win_ffi.h` is committed by hand and
+  `tests/header_layout.rs` pins every struct size and field offset (11 tests).
+  `crates/win-presenter` owns the D3D11/Media Foundation C++ that used to live
+  in `src-tauri`; the Tauri adapter and the WinUI DLL link the same object. Its
+  release build keeps the surface out of screen capture; a **debug** build can
+  opt back in with `OYNA_PRESENTER_CAPTURABLE=1` for the QA rig only.
+- **Pairing works against a real Mac host.** The window shows the six digits
+  and the four-slot emblem, the host logged `paired with peer#…`, and Windows
+  Hello approved the trust-store write (`UserConsentVerificationResult(0)`);
+  the device then reconnected with `auth=1` without asking again. The first
+  three-slot screenshot exposed a layout bug (bare `Ellipse`/`Rectangle`
+  measure to zero inside a `Viewbox`); every slot now has a 24×24 box and the
+  later screenshot shows four shapes.
+- **A live session, with pixels and input.** Against
+  `oyna-host --mock-stream` on 5903: `1280x720 · 60 fps · H.264 · TLS + UDP ·
+  5 ms · 0.0% loss · 61 fps presented`, the test pattern visible in the
+  session window (`docs/verification/data/phase-1/rig/winui-session.jpg`), and
+  the host's own `MOCK MOUSE x=640 y=73 buttons=1 action=1` /
+  `MOCK KEY down=true keysym=97` lines prove the overlay's input reached it.
+  Screenshot and logs: `docs/verification/data/phase-1/rig/winui-pair.jpg`,
+  `winui-session.jpg`, plus the scripts under `windows-app/scripts/`.
+- **Not done.** Audio is not wired into the WinUI shell yet (the viewer
+  negotiates it; nothing plays it). The session window has no reconnect
+  overlay (the viewer resumes underneath). One process-wide input binding
+  means several session windows would send input to the newest; plan 03 says
+  several windows, so this is a known gap. `vpk` is not installed on the PC,
+  so `release-windows.ps1` is updated but still unexecuted. The real Mac host
+  app (as opposed to the mock host) has not streamed to it yet: its one-off
+  request needs approval from a trusted device, and its pairing offer needs a
+  person to compare the code.
 
 ### 2026-11-02 (SEC1 rig, and a real display-switch bug found by it)
 

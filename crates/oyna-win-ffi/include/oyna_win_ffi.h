@@ -62,6 +62,14 @@ extern "C" {
 #define OYNA_MOUSE_SCROLL 3
 #define OYNA_MOUSE_RELATIVE 4
 
+/* Pairing results and answers. */
+#define OYNA_PAIRING_PAIRED 0
+#define OYNA_PAIRING_FAILED 1
+#define OYNA_PAIRING_DECLINED 2
+#define OYNA_PAIR_ACCEPT 0
+#define OYNA_PAIR_REJECT 1
+#define OYNA_PAIR_ENTER_CODE 2
+
 uint32_t oyna_win_ffi_abi_version(void);
 
 /* The last failure on this thread. Owned by the DLL, valid until the next
@@ -93,6 +101,26 @@ void oyna_discovery_stop(void *discovery);
 /* Open or create the identity under data_dir, sealed by DPAPI. */
 int32_t oyna_identity_open(const char *data_dir, const char *device_name, void **out_identity);
 void oyna_identity_free(void *identity);
+
+/* ---- Pairing ------------------------------------------------------------ */
+
+/* The comparison is ready. `digits` and `peer_name` are borrowed for the call;
+ * `shapes` and `colors` point to four bytes each (shape/colour index 0..8). */
+typedef void (*OynaPairingRequestCallback)(void *user_data, const char *peer_name,
+                                           const char *digits, const uint8_t *shapes,
+                                           const uint8_t *colors);
+
+/* Called once: status is OYNA_PAIRING_*; detail is borrowed and null for
+ * OYNA_PAIRING_PAIRED. */
+typedef void (*OynaPairingResultCallback)(void *user_data, int32_t status,
+                                          const char *detail);
+
+void *oyna_pairing_start(const void *identity, const char *host, uint16_t port,
+                         OynaPairingRequestCallback on_request,
+                         OynaPairingResultCallback on_result,
+                         void *user_data, int32_t *out_error);
+int32_t oyna_pairing_answer(void *pairing, int32_t choice, const char *code);
+void oyna_pairing_free(void *pairing);
 
 /* ---- Sessions ----------------------------------------------------------- */
 

@@ -146,9 +146,12 @@ async fn run_pairing(
         .handle(identity, response)?
         .ok_or(DeviceError::Protocol("no reveal produced"))?;
     frame::write(&mut tls, &reveal.encode()).await?;
+    tracing::debug!("pairing reveal sent");
 
     let peer = confirm_and_finish(&mut tls, &mut session, runtime, prompt).await?;
+    tracing::debug!(peer = %peer.name, "pairing confirmed; storing the device");
     runtime.add_peer(&peer, Platform::Unknown, DeviceKind::Personal)?;
+    tracing::debug!(peer = %peer.name, "paired device stored");
     Ok(peer)
 }
 

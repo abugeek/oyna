@@ -7,12 +7,19 @@ fn main() {
         // unit. Keeping it in its own crate lets both the Tauri adapter
         // (`src-tauri`) and the WinUI shell (through `oyna-win-ffi`) link the
         // same code and the same C ABI.
-        cc::Build::new()
+        let mut build = cc::Build::new();
+        build
             .file("native/OynaNativeVideoWindows.cpp")
             .flag("/std:c++17")
             .flag("/EHsc")
-            .flag("/utf-8")
-            .compile("oyna_native_video_windows");
+            .flag("/utf-8");
+        // A debug build only: lets the QA rig opt the overlay back into screen
+        // capture so a screenshot can show the decoded frame. Release builds
+        // always exclude the surface from capture.
+        if std::env::var("PROFILE").as_deref() == Ok("debug") {
+            build.define("OYNA_RIG_CAPTURABLE", None);
+        }
+        build.compile("oyna_native_video_windows");
         for library in [
             "mfplat", "mf", "mfuuid", "d3d11", "d3d10", "dxgi", "ole32", "user32", "gdi32",
         ] {

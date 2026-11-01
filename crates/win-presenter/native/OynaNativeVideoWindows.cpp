@@ -1,9 +1,11 @@
 // Windows native video presenter for Oyna.
 //
-// A child HWND is placed above the WebView2 child window and renders decoded
-// video through a DXGI flip-model swapchain. Mouse and keyboard input must keep
-// reaching the webview, so the child returns HTTRANSPARENT from WM_NCHITTEST
-// and is created with WS_EX_NOACTIVATE.
+// An owned popup HWND is placed over the shell's client area (the Tauri
+// WebView2 child, or the WinUI session window) and renders decoded video
+// through a DXGI flip-model swapchain. The overlay takes pointer and keyboard
+// input itself and reports it through the process-wide callbacks below; the
+// shell never maps a key. Release builds exclude the surface from screen
+// capture, which is why automation screenshots show it black.
 //
 // Decode uses the Media Foundation decoder MFT (H.264 ES or HEVC ES Annex B
 // with start codes, or AV1 OBUs) with a DXGI device manager. Output NV12
@@ -1174,7 +1176,17 @@ void *oyna_native_video_win_create(void *parent_window,
         return nullptr;
     }
     SetWindowLongPtrW(handle->child, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handle));
+#ifdef OYNA_RIG_CAPTURABLE
+    // Debug build only: the QA rig may want the decoded frame in a screenshot.
+    wchar_t capturable[4] = {};
+    const bool allow_capture =
+        GetEnvironmentVariableW(L"OYNA_PRESENTER_CAPTURABLE", capturable, 4) > 0;
+    if (!allow_capture) {
+        SetWindowDisplayAffinity(handle->child, 0x11);
+    }
+#else
     SetWindowDisplayAffinity(handle->child, 0x11);
+#endif
     SetWindowPos(handle->child, HWND_TOP, handle->offset_x + x, handle->offset_y + y,
                  std::max(2, width), std::max(2, height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
     Log("native windows surface %dx%d at %d,%d (codec=%d %dx%d@%d)", width, height, x, y,

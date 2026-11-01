@@ -45,6 +45,13 @@ internal static unsafe class Native
     internal const byte MouseScroll = 3;
     internal const byte MouseRelative = 4;
 
+    internal const int PairingPaired = 0;
+    internal const int PairingFailed = 1;
+    internal const int PairingDeclined = 2;
+    internal const int PairAccept = 0;
+    internal const int PairReject = 1;
+    internal const int PairEnterCode = 2;
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_win_ffi_abi_version();
 
@@ -68,6 +75,23 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_identity_free(IntPtr identity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_pairing_start(
+        IntPtr identity,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string host,
+        ushort port,
+        IntPtr onRequest,
+        IntPtr onResult,
+        void* userData,
+        out int error);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_pairing_answer(
+        IntPtr pairing, int choice, [MarshalAs(UnmanagedType.LPUTF8Str)] string? code);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_pairing_free(IntPtr pairing);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_session_connect(

@@ -20,7 +20,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "Oyna";
-        AppWindow.Resize(new SizeInt32(560, 760));
+        AppWindow.Resize(new SizeInt32(580, 900));
         HostsList.ItemsSource = _hosts;
 
         _self = GCHandle.Alloc(this);
@@ -63,11 +63,7 @@ public sealed partial class MainWindow : Window
             }
 
             _hosts.Clear();
-            var callback = (IntPtr)(delegate* unmanaged[Cdecl]<void*, HostRecord*, void>)&OnDiscovered;
-            var handle = Native.oyna_discovery_start(
-                callback,
-                (void*)GCHandle.ToIntPtr(_self),
-                out var error);
+            var handle = StartDiscovery(out var error);
             if (handle == IntPtr.Zero)
             {
                 StatusText.Text = $"Could not search the network: {Native.LastError()}";
@@ -92,8 +88,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private unsafe IntPtr StartDiscovery(out int error)
+    {
+        var callback = (IntPtr)(delegate* unmanaged[Cdecl]<void*, HostRecord*, void>)&OnDiscovered;
+        return Native.oyna_discovery_start(
+            callback,
+            (void*)GCHandle.ToIntPtr(_self),
+            out error);
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnDiscovered(void* userData, HostRecord* record)
+    private static unsafe void OnDiscovered(void* userData, HostRecord* record)
     {
         if (userData is null || record is null)
         {
@@ -168,12 +173,13 @@ public sealed partial class MainWindow : Window
 
     private void Connect_Click(object sender, RoutedEventArgs e)
     {
-        var host = HostBox.Text.Trim();
-        if (host.Length == 0)
+        var address = HostBox.Text.Trim();
+        if (address.Length == 0)
         {
             StatusText.Text = "Enter a computer's address or pick one from the list.";
             return;
         }
+        var (host, port) = ParseAddress(address, HostsList.SelectedItem is HostItem picked ? picked.Port : (ushort)5901);
 
         var selected = HostsList.SelectedItem as HostItem;
         if (selected is not null && selected.LooksInsecure)
@@ -195,20 +201,61 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var (codec, codecMask) = CodecBox.SelectedIndex switch
+        {
+            1 => (Native.CodecH264, (byte)0),
+            2 => (Native.CodecHevc, (byte)0),
+            3 => (Native.CodecAv1, (byte)0),
+            _ => ((byte)0, Native.CodecMaskAll),
+        };
         var options = new SessionOptions
         {
             Host = host,
-            Port = selected?.Port ?? 5901,
+            Port = port,
             Auth = auth,
             PairingCode = auth == Native.AuthPinned ? code : string.Empty,
             Width = 2560,
             Height = 1440,
             Fps = 60,
             BitrateKbps = 20_000,
+            Codec = codec,
+            CodecMask = codecMask,
         };
         var window = new SessionWindow(options);
         window.Activate();
         window.Start();
+    }
+
+    private void Pair_Click(object sender, RoutedEventArgs e)
+    {
+        var address = HostBox.Text.Trim();
+        if (address.Length == 0)
+        {
+            StatusText.Text = "Pick a computer or type its address first.";
+            return;
+        }
+        var (host, port) = ParseAddress(address, HostsList.SelectedItem is HostItem picked ? picked.Port : (ushort)5901);
+        var window = new PairingWindow(host, port, paired =>
+        {
+            StatusText.Text = $"Paired with {paired}. Choose it and connect.";
+            AuthBox.SelectedIndex = 0;
+            PairingCodeBox.Text = string.Empty;
+        });
+        window.Activate();
+        window.Start();
+    }
+
+    /// <summary>Accept <c>host:port</c> as well as a bare host.</summary>
+    private static (string Host, ushort Port) ParseAddress(string address, ushort fallback)
+    {
+        var trimmed = address.Trim();
+        var colon = trimmed.LastIndexOf(':');
+        if (colon > 0 && colon == trimmed.IndexOf(':') &&
+            ushort.TryParse(trimmed[(colon + 1)..], out var port) && port != 0)
+        {
+            return (trimmed[..colon].Trim(), port);
+        }
+        return (trimmed, fallback);
     }
 
     private void OnClosing(object sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)

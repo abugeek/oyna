@@ -44,6 +44,7 @@
 mod discovery;
 mod identity;
 mod logging;
+mod pairing;
 mod presenter;
 mod session;
 mod strings;
@@ -55,6 +56,10 @@ pub use discovery::{
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
+pub use pairing::{
+    OynaPairing, OynaPairingRequestCallback, OynaPairingResultCallback, oyna_pairing_answer,
+    oyna_pairing_free, oyna_pairing_start,
+};
 pub use presenter::{
     OynaPresenter, OynaPresenterStats, oyna_presenter_configure, oyna_presenter_create,
     oyna_presenter_destroy, oyna_presenter_push, oyna_presenter_reset, oyna_presenter_set_frame,
@@ -122,6 +127,20 @@ pub const OYNA_MOUSE_UP: u8 = 2;
 pub const OYNA_MOUSE_SCROLL: u8 = 3;
 /// Pointer-locked relative motion; `x`/`y` are signed deltas.
 pub const OYNA_MOUSE_RELATIVE: u8 = 4;
+
+/// The host added this device to its trust store.
+pub const OYNA_PAIRING_PAIRED: i32 = 0;
+/// Pairing failed; the result callback carries the reason.
+pub const OYNA_PAIRING_FAILED: i32 = 1;
+/// The comparison was rejected on one of the two screens.
+pub const OYNA_PAIRING_DECLINED: i32 = 2;
+
+/// The person confirmed the codes match.
+pub const OYNA_PAIR_ACCEPT: i32 = 0;
+/// The person rejected the comparison.
+pub const OYNA_PAIR_REJECT: i32 = 1;
+/// The other screen shows the code; this one typed it.
+pub const OYNA_PAIR_ENTER_CODE: i32 = 2;
 
 /// H.264 (Annex-B).
 pub const OYNA_CODEC_H264: u8 = 1;

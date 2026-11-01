@@ -16,7 +16,7 @@ use std::ffi::{c_char, c_void};
 #[cfg(windows)]
 use crate::session::install_presenter_callbacks;
 use crate::strings::fail_message;
-use crate::{OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK};
+use crate::{OYNA_ERROR_INVALID_ARGUMENT, OYNA_OK};
 
 /// One presenter's counters.
 #[repr(C)]
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn oyna_presenter_create(
             fps,
         );
         fail_message(
-            OYNA_ERROR_NOT_AVAILABLE,
+            crate::OYNA_ERROR_NOT_AVAILABLE,
             "the native presenter is only built for Windows",
         );
         std::ptr::null_mut()

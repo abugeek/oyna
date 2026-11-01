@@ -6,7 +6,7 @@
 //! immediately after a failure, on the thread that made the call.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
@@ -34,6 +34,11 @@ pub(crate) fn fail_message(code: i32, message: &str) -> i32 {
 /// A `CString` for a borrowed string, with embedded NULs removed.
 pub(crate) fn c_string(value: &str) -> CString {
     CString::new(value.replace('\0', " ")).unwrap_or_default()
+}
+
+/// Turn the integer form of a caller's `user_data` back into a pointer.
+pub(crate) fn user_data(value: usize) -> *mut c_void {
+    std::ptr::with_exposed_provenance_mut(value)
 }
 
 /// A pointer to the last failure message on this thread.

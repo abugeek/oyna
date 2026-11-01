@@ -54,7 +54,7 @@ static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 /// threads.
 static ACTIVE_SESSION: AtomicUsize = AtomicUsize::new(0);
 
-fn runtime() -> Result<&'static Runtime, &'static str> {
+pub(crate) fn runtime() -> Result<&'static Runtime, &'static str> {
     match RUNTIME.get_or_init(|| Runtime::new().map_err(|error| error.to_string())) {
         Ok(runtime) => Ok(runtime),
         Err(message) => Err(message.as_str()),

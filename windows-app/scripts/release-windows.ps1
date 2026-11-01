@@ -8,17 +8,15 @@
   publishes the WinUI project, signs with signtool, runs `vpk pack`, then checks
   that Setup.exe exists and is signed and writes SHA256SUMS next to it.
 
-  This script has NOT been executed: it was written on macOS (see
-  docs/packaging.md, "Windows release"), where neither dotnet publish for WinUI
-  nor vpk can run. Treat the first Windows run as the verification.
+  The shell itself is windows-app/Oyna.WinUI. It loads oyna_win_ffi.dll from
+  its own directory, so this script builds that Rust DLL first and copies it
+  beside the published executable. Treat the first run on a clean Windows VM
+  as the packaging verification (docs/packaging.md, "Windows release").
 
   A release refuses to build without a signature. Set
   WINDOWS_CERT_THUMBPRINT to the signing certificate's SHA-1 thumbprint (the
   certificate must be in CurrentUser\My, or LocalMachine\My when run elevated),
   or pass -Unsigned for a throwaway build that is clearly marked as such.
-
-  The WinUI project (windows-app/Oyna.WinUI/Oyna.WinUI.csproj) is not in this
-  checkout yet; until it is, the script stops with a message that says so.
 
 .EXAMPLE
   # On a Windows machine, from the repository root:
@@ -127,19 +125,24 @@ if ($Thumbprint) {
 
 # --- build ------------------------------------------------------------------
 $Project = Join-Path $AppRoot 'Oyna.WinUI\Oyna.WinUI.csproj'
-if (-not $SkipBuild -and -not (Test-Path -LiteralPath $Project)) {
-    throw @"
-missing WinUI project: $Project
-
-The WinUI shell is not in this checkout yet (docs/packaging.md records this).
-This script is config-only for now; run it once the project exists.
-"@
+if (-not (Test-Path -LiteralPath $Project)) {
+    throw "missing WinUI project: $Project"
 }
 
 $PackDir = Join-Path $RepoRoot $Config.packaging.packDir
 $OutputDir = Join-Path $RepoRoot $Config.packaging.outputDir
 
 if (-not $SkipBuild) {
+    Write-Step 'cargo build oyna-win-ffi'
+    & cargo build -p oyna-win-ffi --release
+    if ($LASTEXITCODE -ne 0) {
+        throw "cargo build failed with exit code $LASTEXITCODE"
+    }
+    $FfiDll = Join-Path $RepoRoot 'target\release\oyna_win_ffi.dll'
+    if (-not (Test-Path -LiteralPath $FfiDll)) {
+        throw "missing $FfiDll; run this on Windows with the MSVC toolchain"
+    }
+
     Write-Step 'dotnet publish'
     if (Test-Path -LiteralPath $PackDir) {
         Remove-Item -LiteralPath $PackDir -Recurse -Force
@@ -149,6 +152,7 @@ if (-not $SkipBuild) {
         -r win-x64 `
         --self-contained true `
         -p:PublishSingleFile=false `
+        -p:WindowsAppSDKSelfContained=true `
         -p:Version=$Version `
         -p:InformationalVersion=$Version `
         -p:ContinuousIntegrationBuild=true `
@@ -156,11 +160,15 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed with exit code $LASTEXITCODE"
     }
+    Copy-Item -LiteralPath $FfiDll -Destination (Join-Path $PackDir 'oyna_win_ffi.dll') -Force
 }
 
 $MainExe = Join-Path $PackDir $Config.packaging.mainExe
 if (-not (Test-Path -LiteralPath $MainExe)) {
     throw "publish output has no $($Config.packaging.mainExe): $PackDir"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $PackDir 'oyna_win_ffi.dll'))) {
+    throw "publish output has no oyna_win_ffi.dll: build it or rerun without -SkipBuild"
 }
 
 # --- sign the app executable before packing --------------------------------

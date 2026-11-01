@@ -18,4 +18,10 @@ internal sealed class SessionOptions
     public ushort Fps { get; init; } = 60;
 
     public uint BitrateKbps { get; init; } = 20_000;
+
+    /// <summary>Wire codec id when <see cref="CodecMask"/> is zero.</summary>
+    public byte Codec { get; init; }
+
+    /// <summary>Codecs to offer; zero asks for <see cref="Codec"/> alone.</summary>
+    public byte CodecMask { get; init; } = Native.CodecMaskAll;
 }

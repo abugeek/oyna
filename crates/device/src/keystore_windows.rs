@@ -320,9 +320,11 @@ impl KeyStore for DpapiKeyStore {
             );
             return Ok(());
         }
+        tracing::info!(reason, "asking for the Windows Hello device unlock");
         let result = UserConsentVerifier::RequestVerificationAsync(&HSTRING::from(reason))
             .and_then(|operation| operation.join())
             .map_err(|error| KeyStoreError::Unavailable(error.to_string()))?;
+        tracing::info!(?result, "Windows Hello answered the device unlock");
         match result {
             UserConsentVerificationResult::Verified => Ok(()),
             UserConsentVerificationResult::Canceled => Err(KeyStoreError::Denied),

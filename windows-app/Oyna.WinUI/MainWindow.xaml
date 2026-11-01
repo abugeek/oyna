@@ -30,11 +30,11 @@
             SelectionMode="Single"
             SelectionChanged="HostsList_SelectionChanged">
             <ListView.ItemTemplate>
-                <DataTemplate x:DataType="local:HostItem">
+                <DataTemplate>
                     <StackPanel Padding="0,8" Spacing="2">
-                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <TextBlock
-                            Text="{x:Bind Detail}"
+                            Text="{Binding Detail}"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
@@ -58,8 +58,15 @@
                 <ComboBoxItem Content="Pairing code" />
                 <ComboBoxItem Content="One-off guest (view only)" />
             </ComboBox>
+            <ComboBox x:Name="CodecBox" Header="Video codec" SelectedIndex="0">
+                <ComboBoxItem Content="Automatic" />
+                <ComboBoxItem Content="H.264" />
+                <ComboBoxItem Content="HEVC" />
+                <ComboBoxItem Content="AV1" />
+            </ComboBox>
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <Button x:Name="RefreshButton" Content="Refresh" Click="Refresh_Click" />
+                <Button x:Name="PairButton" Content="Pair…" Click="Pair_Click" />
                 <Button
                     x:Name="ConnectButton"
                     Content="Connect"

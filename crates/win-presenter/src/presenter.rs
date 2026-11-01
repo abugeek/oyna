@@ -11,7 +11,6 @@ unsafe extern "C" {
         function: Option<extern "C" fn(i32, i32, i32, i32, i32)>,
     );
     fn oyna_native_video_win_set_key_callback(function: Option<extern "C" fn(i32, u32)>);
-    fn oyna_native_video_win_set_relative_callback(function: Option<extern "C" fn()>);
     fn oyna_native_video_win_set_present_callback(function: Option<extern "C" fn(u64)>);
     fn oyna_native_video_win_set_relative(handle: *mut c_void, enabled: i32);
     fn oyna_native_video_win_create(

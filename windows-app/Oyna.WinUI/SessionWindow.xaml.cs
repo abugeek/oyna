@@ -69,8 +69,8 @@ public sealed partial class SessionWindow : Window
                 Auth = _options.Auth,
                 Quality = 0,
                 Transport = Native.TransportUdp,
-                Codec = 0,
-                CodecMask = Native.CodecMaskAll,
+                Codec = _options.Codec,
+                CodecMask = _options.CodecMask,
             };
             var callbacks = new SessionCallbacks
             {
@@ -352,7 +352,7 @@ public sealed partial class SessionWindow : Window
         Log.Write("session", "window closed");
     }
 
-    private void Push(AccessUnit unit)
+    private unsafe void Push(AccessUnit unit)
     {
         if (Volatile.Read(ref _stopped) != 0)
         {
@@ -397,7 +397,7 @@ public sealed partial class SessionWindow : Window
         MetricsText.Text = text;
     }
 
-    private static SessionWindow? WindowFor(void* userData)
+    private static unsafe SessionWindow? WindowFor(void* userData)
     {
         return userData is null
             ? null
@@ -405,7 +405,7 @@ public sealed partial class SessionWindow : Window
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnState(void* userData, int state, byte* detail)
+    private static unsafe void OnState(void* userData, int state, byte* detail)
     {
         var window = WindowFor(userData);
         if (window is null)
@@ -417,7 +417,7 @@ public sealed partial class SessionWindow : Window
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnInfo(void* userData, StreamInfo* info)
+    private static unsafe void OnInfo(void* userData, StreamInfo* info)
     {
         if (info is null)
         {
@@ -433,7 +433,7 @@ public sealed partial class SessionWindow : Window
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnVideo(void* userData, AccessUnit* unit)
+    private static unsafe void OnVideo(void* userData, AccessUnit* unit)
     {
         if (unit is null || unit->Data is null || unit->Len == 0)
         {
@@ -443,7 +443,7 @@ public sealed partial class SessionWindow : Window
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnClipboard(void* userData, byte* text)
+    private static unsafe void OnClipboard(void* userData, byte* text)
     {
         var window = WindowFor(userData);
         if (window is null)
@@ -455,7 +455,7 @@ public sealed partial class SessionWindow : Window
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnNotice(void* userData, byte* text)
+    private static unsafe void OnNotice(void* userData, byte* text)
     {
         var window = WindowFor(userData);
         if (window is null)
