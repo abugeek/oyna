@@ -1,0 +1,33 @@
+{
+  "$comment": [
+    "Declarative release settings for the WinUI app's Velopack packaging.",
+    "consumed by windows-app/scripts/release-windows.ps1, which translates them",
+    "into `vpk pack` arguments; vpk itself takes flags, not a config file.",
+    "The version is not stored here: packaging.packVersionFrom names the file in",
+    "the repository root that holds it (docs/packaging.md, 'Bumping the version')."
+  ],
+  "packaging": {
+    "packId": "Oyna",
+    "packVersionFrom": "VERSION",
+    "packTitle": "Oyna",
+    "packAuthors": "Oyna Contributors",
+    "mainExe": "Oyna.WinUI.exe",
+    "framework": "net8.0-x64-desktop",
+    "packDir": "windows-app/artifacts/publish",
+    "outputDir": "dist/windows",
+    "icon": "windows-app/packaging/Oyna.ico",
+    "shortcuts": "Desktop,StartMenu",
+    "delta": "BestSpeed",
+    "installerName": "Setup.exe",
+    "timestampUrl": "http://timestamp.digicert.com"
+  },
+  "channels": {
+    "default": "beta",
+    "list": ["stable", "beta"],
+    "$comment": "The rig runs beta; promoting to stable re-uploads the same signed package (docs/packaging.md)."
+  },
+  "feed": {
+    "baseUrl": "https://downloads.oyna.dev/windows",
+    "$comment": "Upload files, not a directory listing: {baseUrl}/{channel}/Setup.exe plus the nupkg files and the releases manifest."
+  }
+}
