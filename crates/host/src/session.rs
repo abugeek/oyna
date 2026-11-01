@@ -15,10 +15,11 @@ use oyna_device::{ApprovalHub, DeviceRuntime};
 use oyna_protocol::{
     self as protocol, ACK_STATUS_BAD_REQUEST, ACK_STATUS_UNSUPPORTED, AudioMode, CONTROL_AUDIO,
     CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_SELECT_DISPLAY, ControlEvent,
-    FeedbackEvent, GamepadEvent, HEADER_SIZE, Hello, KeyEvent, MouseEvent, MultiDisplayCapability,
-    NackEvent, PacketType, StreamClose, StreamOpen, TYPE_APPROVAL, TYPE_APPROVAL_REQUEST,
-    TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_DATA, TYPE_FILE_OFFER,
-    TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING, TYPE_TRUST,
+    FeedbackEvent, GamepadEvent, HEADER_SIZE, Hello, InputBatch, InputEvent, KeyEvent, MouseEvent,
+    MultiDisplayCapability, NackEvent, PacketType, StreamClose, StreamOpen, TYPE_APPROVAL,
+    TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL,
+    TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_KEY,
+    TYPE_MOUSE, TYPE_NACK, TYPE_PING, TYPE_TRUST, UdpInputCapability,
 };
 
 use oyna_transport::codec::{self, ClientRequest};
@@ -37,6 +38,7 @@ use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, refusal};
+use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams, Share, StreamContext, StreamSecrets};
 
@@ -484,6 +486,10 @@ where
             });
         }
     }
+    // Plan 10: sealed input over UDP is offered only when the session already
+    // has an authenticated OYN2 sender, because an unsealed input datagram is
+    // dropped (plan 13 rule 1). The viewer keeps TCP until it sees this.
+    let udp_offered = (sender.is_some() && media_token.is_some()).then(UdpInputCapability::current);
     // The ACK is now queued ahead of every timing/video packet. Arm the gate
     // before capture starts so no early encoded frame can precede the ACK.
     sink.arm();
@@ -551,7 +557,8 @@ where
     )
     .with_files(files.as_ref().map(SessionFiles::capability))
     .with_multi_display(multi_offered)
-    .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()));
+    .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
+    .with_udp_input(udp_offered);
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
     }
@@ -600,7 +607,13 @@ where
 
     let mut encoder_target =
         EncoderTarget::new(target_width, target_height, target_bitrate_bps, fps);
-    let mut input = backends.input.open(width, height);
+    // One injector and one input sequencer shared by the TCP loop and the UDP
+    // poll task: whichever path delivers a sequence first applies it, and the
+    // other copy is dropped (plan 10 M2).
+    let input: Arc<SharedInput> = Arc::new(Mutex::new((
+        backends.input.open(width, height),
+        InputPipeline::new(),
+    )));
     if access.view_only() {
         tracing::info!(%peer, "viewer is watch-only; input and clipboard are ignored");
     } else if access.control_after() > Instant::now() {
@@ -615,6 +628,41 @@ where
         tracing::info!(%peer, "input diagnostics enabled for this session");
     }
     let mut mouse_events = 0u64;
+    // The UDP path has no TCP wakeup, so it is polled on its own small tick.
+    // The sender's uplink thread has already authenticated and de-duplicated
+    // the datagram; this task only orders and applies what it hands over.
+    let udp_input_task = sender
+        .clone()
+        .filter(|_| udp_offered.is_some())
+        .map(|sender| {
+            let input = Arc::clone(&input);
+            tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(1));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let mut malformed = 0u64;
+                loop {
+                    ticker.tick().await;
+                    while let Some(payload) = sender.poll_input() {
+                        let now = Instant::now();
+                        if !access.control_allowed(now) {
+                            continue;
+                        }
+                        let Ok(batch) = InputBatch::decode(&payload) else {
+                            malformed = malformed.saturating_add(1);
+                            if malformed <= 5 {
+                                tracing::warn!(%peer, "malformed UDP input batch");
+                            }
+                            continue;
+                        };
+                        if let Some(ack) = feed_input_batch(&input, &batch.events, now)
+                            && sender.input_ack(ack).is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            })
+        });
     let stats_task = sender.clone().map(|sender| {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(10));
@@ -693,7 +741,7 @@ where
                         // as new pointer-lock input and drive the cursor into a
                         // feedback loop, so require a remote client.
                         if !local_client && control {
-                            input.relative_pointer(
+                            lock_input(&input).0.relative_pointer(
                                 rfb_buttons(event.buttons),
                                 event.x.cast_signed(),
                                 event.y.cast_signed(),
@@ -702,9 +750,14 @@ where
                             );
                         }
                     } else if control {
-                        input.pointer(rfb_buttons(event.buttons), event.x, event.y);
-                        if event.action == 3 {
-                            input.scroll(event.scroll_x, event.scroll_y);
+                        {
+                            let mut guard = lock_input(&input);
+                            guard
+                                .0
+                                .pointer(rfb_buttons(event.buttons), event.x, event.y);
+                            if event.action == 3 {
+                                guard.0.scroll(event.scroll_x, event.scroll_y);
+                            }
                         }
                     }
                 }
@@ -720,8 +773,20 @@ where
                         );
                     }
                     if control {
-                        input.key(event.down, event.keysym);
+                        lock_input(&input).0.key(event.down, event.keysym);
                     }
+                }
+            }
+            TYPE_INPUT_SEQ => {
+                // The viewer mirrors anything unacknowledged after 40 ms here,
+                // carrying the same sequence; the sequencer applies whichever
+                // copy arrived first and acknowledges the contiguous run.
+                if control
+                    && let Ok(batch) = InputBatch::decode(&payload)
+                    && let Some(ack) = feed_input_batch(&input, &batch.events, Instant::now())
+                    && let Some(sender) = sender.as_ref()
+                {
+                    let _ = sender.input_ack(ack);
                 }
             }
             TYPE_GAMEPAD if control => {
@@ -1091,7 +1156,10 @@ where
     if let Some(files) = files.as_mut() {
         files.abort();
     }
-    input.release_all();
+    if let Some(task) = udp_input_task {
+        task.abort();
+    }
+    lock_input(&input).0.release_all();
     writer.abort();
     result
 }
@@ -1257,4 +1325,37 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     let slice = bytes.get(offset..offset + 8)?;
     let value: [u8; 8] = slice.try_into().ok()?;
     Some(u64::from_be_bytes(value))
+}
+
+/// Locks the shared input sink and sequencer.
+///
+/// A poisoned lock means another input path panicked while holding it; the
+/// session is already lost at that point, so recovering the guard is right:
+/// the caller still gets to release held keys on the way out.
+fn lock_input(
+    input: &SharedInput,
+) -> std::sync::MutexGuard<'_, (Box<dyn crate::InputSink>, InputPipeline)> {
+    input
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Feeds one decoded batch through the sequencer, applying what is ready.
+///
+/// Returns the sequence to acknowledge when the 5 ms window allows it.
+fn feed_input_batch(
+    input: &SharedInput,
+    events: &[(u32, InputEvent)],
+    now: Instant,
+) -> Option<u32> {
+    let mut guard = lock_input(input);
+    let (sink, pipeline) = &mut *guard;
+    let applied = pipeline.accept(events, now);
+    if applied.released {
+        sink.release_all();
+    }
+    for event in applied.events {
+        pipeline.apply(&mut **sink, event);
+    }
+    pipeline.ack_due(now)
 }

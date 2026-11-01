@@ -6,7 +6,7 @@
 //! value the viewers parse.
 
 use oyna_protocol::{
-    CapabilityExtras, FilesCapability, MultiDisplayCapability, WakeInterface,
+    CapabilityExtras, FilesCapability, MultiDisplayCapability, UdpInputCapability, WakeInterface,
     capabilities_packet_with_extras,
 };
 
@@ -37,6 +37,9 @@ pub struct Capabilities {
     /// The `wake` object, only for a viewer this Mac trusts as a device. `None`
     /// means the viewer never learns this machine's hardware addresses.
     pub wake: Option<Vec<WakeInterface>>,
+    /// The `udpInput` object (plan 10). `None` keeps every input event on the
+    /// reliable path.
+    pub udp_input: Option<UdpInputCapability>,
 }
 
 impl Capabilities {
@@ -58,6 +61,7 @@ impl Capabilities {
             files: None,
             multi_display: None,
             wake: None,
+            udp_input: None,
         }
     }
 
@@ -91,6 +95,16 @@ impl Capabilities {
         self
     }
 
+    /// Adds (or removes) the `udpInput` object.
+    ///
+    /// The engine sets this only when the session has a sealed OYN2 sender:
+    /// unsealed input datagrams are dropped by rule 1 of plan 13.
+    #[must_use]
+    pub const fn with_udp_input(mut self, udp_input: Option<UdpInputCapability>) -> Self {
+        self.udp_input = udp_input;
+        self
+    }
+
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
     pub fn packet(&self) -> Vec<u8> {
@@ -104,6 +118,7 @@ impl Capabilities {
                 files: self.files,
                 multi_display: self.multi_display,
                 wake: self.wake.as_deref(),
+                udp_input: self.udp_input,
                 ..CapabilityExtras::default()
             },
         )

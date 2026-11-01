@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use oyna_protocol::{
     ACK_STATUS_BUSY, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE,
-    CONTROL_SET_FPS, ControlEvent, Hello, TYPE_ACK, TYPE_CAPABILITIES, TYPE_HELLO, TYPE_PONG,
-    control_packet, mouse_packet, packet, ping_packet,
+    CONTROL_SET_FPS, ControlEvent, Hello, InputBatch, InputEvent, TYPE_ACK, TYPE_CAPABILITIES,
+    TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_PONG, control_packet, mouse_packet, packet, ping_packet,
 };
 use oyna_transport::codec::{Codec, CodecSet};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -622,6 +622,27 @@ fn capabilities_advertise_multi_display_only_when_available() {
         .as_object_mut()
         .expect("object")
         .remove("multiDisplay");
+    assert_eq!(without, baseline);
+}
+
+/// Plan 10 M2: `udpInput` is additive and only appears for a sealed session.
+#[test]
+fn capabilities_offer_udp_input_only_when_a_sealed_sender_exists() {
+    use oyna_protocol::UdpInputCapability;
+
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let sealed = plain.with_udp_input(Some(UdpInputCapability::current()));
+    let json: serde_json::Value = serde_json::from_slice(&sealed.payload()).expect("JSON");
+    assert_eq!(json["udpInput"], serde_json::json!({"version": 1}));
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("udpInput");
     assert_eq!(without, baseline);
 }
 
@@ -2195,4 +2216,143 @@ async fn an_error_after_the_hello_still_releases_the_power_assertions() {
     assert_eq!(counter.takes(PowerScope::System), 1);
     assert_eq!(counter.releases(PowerScope::System), 1);
     assert_eq!(counter.releases(PowerScope::Display), 1);
+}
+
+/// Plan 10 M2: the sequenced path (OYN2 datagrams or their OYN1 type 28
+/// mirror) applies events strictly in order, once, and holds later events
+/// behind a gap until it fills.
+#[tokio::test]
+async fn session_applies_sequenced_input_once_and_in_order() {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    assert_eq!(next_packet(&mut client).await.0, TYPE_CAPABILITIES);
+
+    let batch = |events: &[(u32, InputEvent)]| {
+        InputBatch {
+            events: events.to_vec(),
+        }
+        .encode()
+        .expect("encode")
+    };
+    let sequenced = |payload: Vec<u8>| packet(TYPE_INPUT_SEQ, 0, &payload);
+
+    // In order: pointer then key.
+    client
+        .write_all(&sequenced(batch(&[
+            (
+                0,
+                InputEvent::Pointer {
+                    stream_id: 0,
+                    x: 10,
+                    y: 20,
+                    buttons: 1,
+                },
+            ),
+            (
+                1,
+                InputEvent::Key {
+                    keysym: 0x61,
+                    hid_usage: 4,
+                    down: true,
+                },
+            ),
+        ])))
+        .await
+        .expect("batch");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(
+        state.pointers.lock().expect("pointers").as_slice(),
+        &[(1, 10, 20)]
+    );
+    assert_eq!(state.keys.lock().expect("keys").as_slice(), &[(true, 0x61)]);
+
+    // The same batch again (the mirrored copy) applies nothing twice.
+    client
+        .write_all(&sequenced(batch(&[
+            (
+                0,
+                InputEvent::Pointer {
+                    stream_id: 0,
+                    x: 10,
+                    y: 20,
+                    buttons: 1,
+                },
+            ),
+            (
+                1,
+                InputEvent::Key {
+                    keysym: 0x61,
+                    hid_usage: 4,
+                    down: true,
+                },
+            ),
+        ])))
+        .await
+        .expect("duplicate");
+    client.write_all(&ping_packet(2)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(state.pointers.lock().expect("pointers").len(), 1);
+    assert_eq!(state.keys.lock().expect("keys").len(), 1);
+
+    // 3 arrives before 2: it waits, then both apply in sequence order.
+    client
+        .write_all(&sequenced(batch(&[(
+            3,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 50,
+                y: 60,
+                buttons: 0,
+            },
+        )])))
+        .await
+        .expect("ahead");
+    client.write_all(&ping_packet(3)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(state.pointers.lock().expect("pointers").len(), 1);
+
+    client
+        .write_all(&sequenced(batch(&[(
+            2,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 30,
+                y: 40,
+                buttons: 0,
+            },
+        )])))
+        .await
+        .expect("gap fill");
+    client.write_all(&ping_packet(4)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(
+        state.pointers.lock().expect("pointers").as_slice(),
+        &[(1, 10, 20), (0, 30, 40), (0, 50, 60)]
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 }

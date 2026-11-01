@@ -107,7 +107,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [x] | M1 protocol | OYN2 types 12/13/14 (`input`, `inputAck`, `cursor`); OYN1 types 27 `cursorShape` (≤ 256×256 premultiplied BGRA, hotspot inside, position-only variant) and 28 `inputSeq`; codecs for pointer/button/scroll/key events with the shared `seq u32`; `udpInput {"version":1}` and `cursor {"version":1,"maxSide":256}` through `CapabilityExtras`. 6 vector tests (one pins every byte of a four-event batch). |
-| [ ] | M2–M6 | not started: host applies UDP input with ordering/dedup and acks; viewer redundancy and TCP mirroring; local cursor on both hosts; Wi-Fi media mode/DSCP; ECN; Android lock. |
+| [~] | M2 host half | The host applies input from either path through one sequencer (`crates/host/src/input_udp.rs`): strictly in sequence order, once; a gap holds later events, and after one second it releases every held key/button and jumps to the oldest held event. `udpInput` is advertised only when the session has an authenticated OYN2 sender (an unsealed datagram is dropped by plan 13 rule 1); the UDP poll task drains `ThreadedSender::poll_input` every 1 ms and answers with a sealed OYN2 **InputAck (13)** at most every 5 ms (`Sender::input_ack`, new). OYN1 type 28 mirrors are decoded as one-event `InputBatch` payloads and feed the same sequencer, so whichever copy arrives first wins. Events for another display stream are counted and skipped until plan 16 MD3 routes them. 8 sequencer tests (order, duplicates on both paths, reordering, a held gap filled by TCP, the 1 s release, a viewer that starts at 5, button mask, foreign stream), a session test through the real loop, a transport test that the ack is sealed and carries the sequence, and a capability test. **Owed:** the viewer half (redundancy, 40 ms TCP mirroring, pointer coalescing) and the `clumsy` 3 % rig run. |
 
 ## Plan 16 — multiple displays
 
@@ -143,6 +143,39 @@ hardware or the owner · `[-]` dropped by owner decision.
   network is visible to anyone, which the plan calls out.
 
 ## Session log
+
+### 2026-11-02 (plan 10 M2 host half: input over UDP, applied once)
+
+The viewer's UDP input datagrams already reached the host's sender (M1's
+transport half); nothing applied them, so they piled up in the inbox. This
+change makes them count.
+
+- One sequencer for both paths (`crates/host/src/input_udp.rs`). Events apply
+  in `seq` order, once; a duplicate from the TCP mirror is stale; a gap holds
+  later events for up to a second, then releases every held key and button and
+  jumps to the oldest held event (a key down whose release was lost must never
+  stay pressed). The viewer's first event is sequence 0.
+- The UDP task polls the inbox every 1 ms and acknowledges the highest
+  contiguous sequence with a sealed OYN2 **InputAck (13)**, at most every 5 ms.
+  `ThreadedSender::input_ack` queues it on the media socket; the transport test
+  opens it with the session key and reads the sequence back.
+- OYN1 type 28 now has a constant and is handled: the payload is an
+  `InputBatch` (one event in practice), so the mirror copy and the datagram
+  share one decoder. Whichever arrives first is applied.
+- `udpInput` is advertised only when the session already has an authenticated
+  OYN2 sender: an unsealed input datagram must be dropped (plan 13 rule 1), and
+  a host that offered the capability without a sender would invite input it
+  cannot authenticate. A one-off visitor still needs control; the sequencer is
+  gated by the same `ViewerAccess::control_allowed` check as TCP input.
+- Events for display streams other than 0 are skipped and counted, because
+  applying another display's coordinates to the primary would click the wrong
+  place; per-stream routing is plan 16 MD3.
+
+Verified headless: 8 sequencer tests, a session test that sends the mirrored
+type 28 packets through the real loop (in order, duplicated, and held behind a
+gap), the transport ack test, the capabilities test. Not verified: the viewer
+half does not exist yet (no redundancy, no 40 ms mirroring, no pointer
+coalescing), so the `clumsy` 3 % typing rig check is owed.
 
 ### 2026-11-02 (branch `m16-md2`)
 

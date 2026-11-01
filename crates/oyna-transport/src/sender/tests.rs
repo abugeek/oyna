@@ -8,6 +8,7 @@
 )]
 use super::queue::PopTimeout;
 use super::*;
+use crate::crypto::MediaCipher;
 use crate::packet::{HEADER_SIZE, PacketHeader, PacketType};
 use std::net::UdpSocket;
 use std::sync::Arc;
@@ -511,4 +512,43 @@ fn authenticated_sender_surfaces_sealed_input_once() {
         stats.uplink_rejected, 1,
         "the replay is rejected, not applied"
     );
+}
+
+/// Plan 10 M2: the host answers input with a sealed OYN2 `InputAck` whose
+/// payload is the highest contiguous sequence applied.
+#[test]
+fn sends_a_sealed_input_ack() {
+    let token = [3u8; 32];
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let sender = ThreadedSender::new_authenticated(
+        SenderConfig {
+            session_id: 12,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 64,
+            heartbeat_interval: Duration::from_secs(60),
+        },
+        &token,
+    )
+    .unwrap();
+    sender.input_ack(41).unwrap();
+
+    let downlink = MediaCipher::from_token(&token).unwrap();
+    let mut buffer = [0u8; 2048];
+    let mut ack = None;
+    for _ in 0..8 {
+        let length = sink.recv(&mut buffer).unwrap();
+        let (_, plain) = downlink.open(12, &buffer[..length]).unwrap();
+        let (header, payload) = PacketHeader::parse(&plain).unwrap();
+        if header.packet_type == PacketType::InputAck {
+            ack = Some(payload.to_vec());
+            break;
+        }
+    }
+    assert_eq!(ack.as_deref(), Some(&41u32.to_be_bytes()[..]));
+    assert_eq!(sender.stats().input_acks_sent, 1);
 }

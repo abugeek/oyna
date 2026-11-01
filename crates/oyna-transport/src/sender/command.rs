@@ -77,4 +77,6 @@ pub(super) enum Command {
     SetBitrate(u32),
     SetParity(u8),
     SetAudioRedundancy(u8),
+    /// Highest contiguous input sequence the host has applied (plan 10 M2).
+    InputAck(u32),
 }

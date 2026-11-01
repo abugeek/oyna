@@ -196,6 +196,8 @@ pub const TYPE_GAMEPAD: u8 = PacketType::Gamepad.wire_id();
 pub const TYPE_TRUST: u8 = PacketType::Trust.wire_id();
 pub const TYPE_APPROVAL_REQUEST: u8 = PacketType::ApprovalRequest.wire_id();
 pub const TYPE_APPROVAL: u8 = PacketType::Approval.wire_id();
+/// One input event mirrored on TCP with its UDP sequence (plan 10, type 28).
+pub const TYPE_INPUT_SEQ: u8 = PacketType::InputSeq.wire_id();
 /// File transfer, viewer → host: the offer (plan 06, section C).
 pub const TYPE_FILE_OFFER: u8 = PacketType::FileOffer.wire_id();
 /// File transfer, host → viewer: the offer's answer and the first credit.

@@ -149,6 +149,8 @@ pub struct SenderStatsSnapshot {
     pub uplink_nacks: u64,
     /// Authenticated input datagrams accepted from the client (plan 10).
     pub uplink_inputs: u64,
+    /// Input acknowledgements sent to the client (plan 10).
+    pub input_acks_sent: u64,
     /// Datagrams on the sender socket that were rejected (unauthenticated,
     /// replayed, malformed, or over the rate limit). The client's one-byte
     /// UDP punch lands here too.
@@ -171,6 +173,7 @@ struct SenderStats {
     uplink_nacks: AtomicU64,
     uplink_inputs: AtomicU64,
     uplink_rejected: AtomicU64,
+    input_acks_sent: AtomicU64,
 }
 
 impl SenderStats {
@@ -189,6 +192,7 @@ impl SenderStats {
             dscp_marked: self.dscp_marked.load(Ordering::Relaxed),
             uplink_nacks: self.uplink_nacks.load(Ordering::Relaxed),
             uplink_inputs: self.uplink_inputs.load(Ordering::Relaxed),
+            input_acks_sent: self.input_acks_sent.load(Ordering::Relaxed),
             uplink_rejected: self.uplink_rejected.load(Ordering::Relaxed),
         }
     }
@@ -583,7 +587,19 @@ impl ThreadedSender {
         self.local_port
     }
 
-    /// Returns cumulative statistics.
+    /// Tells the client the highest input sequence fully applied (plan 10).
+    ///
+    /// Sent on the media socket as a sealed [`crate::packet::PacketType::InputAck`]
+    /// datagram; the host calls it at most every 5 ms while input flows.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SenderError::Closed`] after shutdown.
+    pub fn input_ack(&self, highest_contiguous_seq: u32) -> Result<(), SenderError> {
+        let queue = self.queue.as_ref().ok_or(SenderError::Closed)?;
+        queue.push_control(Command::InputAck(highest_contiguous_seq), &self.stats)
+    }
+
     /// Takes one authenticated input datagram from the viewer, if any arrived
     /// (plan 10). The host decodes and applies it; the transport deliberately
     /// does not know the input format.
@@ -592,6 +608,7 @@ impl ThreadedSender {
         self.input.pop()
     }
 
+    /// Returns cumulative statistics.
     #[must_use]
     pub fn stats(&self) -> SenderStatsSnapshot {
         self.stats.snapshot()

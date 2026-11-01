@@ -122,6 +122,39 @@ pub(super) fn sender_loop(
                 Command::SetAudioRedundancy(frames) => {
                     audio.set_redundancy(usize::from(frames));
                 }
+                Command::InputAck(highest) => {
+                    let payload = highest.to_be_bytes();
+                    let header = PacketHeader {
+                        packet_type: PacketType::InputAck,
+                        flags: 0,
+                        session_id,
+                        sequence: highest,
+                        frame_id: 0,
+                        pts_us: 0,
+                        frame_size: 0,
+                        fragment_index: 0,
+                        fragment_count: 0,
+                        fec_group_id: 0,
+                        fec_index: 0,
+                        fec_data_count: 0,
+                        fec_parity_count: 0,
+                        payload_len: 4,
+                        frame_checksum: frame_checksum(&payload),
+                    };
+                    if let Ok(packet) = header.encode(&payload) {
+                        stats.input_acks_sent.fetch_add(1, Ordering::Relaxed);
+                        send_once(
+                            socket,
+                            &packet,
+                            stats,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    } else {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
                 Command::Nack(request) if request.fec_group_id == AUDIO_NACK_GROUP => {
                     for packet in audio.retransmit(&request) {
                         // Count before sending so a reader that has seen the

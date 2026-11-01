@@ -74,10 +74,10 @@ pub use header::{
     Frame, HEADER_SIZE, MAGIC, MAX_OYN1_PAYLOAD, PacketHeader, PacketType, TYPE_ACK, TYPE_APPROVAL,
     TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD, TYPE_CONTROL,
     TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_DONE,
-    TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK,
-    TYPE_NOTICE, TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST, TYPE_VIDEO, decode_frame,
-    decode_frame_exact, decode_header, encode_frame, encode_frame_raw, encode_frame_with_header,
-    encode_into, packet,
+    TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_KEY,
+    TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST, TYPE_VIDEO,
+    decode_frame, decode_frame_exact, decode_header, encode_frame, encode_frame_raw,
+    encode_frame_with_header, encode_into, packet,
 };
 pub use hello::{
     ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_UNSUPPORTED, HELLO_ACK_UPLINK_OFFSET,

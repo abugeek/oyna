@@ -34,6 +34,7 @@ pub mod capabilities;
 pub mod control;
 pub mod engine;
 pub mod files;
+pub mod input_udp;
 pub mod observer;
 mod parameter_sets;
 pub mod power;
