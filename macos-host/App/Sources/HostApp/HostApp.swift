@@ -125,8 +125,17 @@ final class HostModel: ObservableObject {
         }
         engine.onViewers = { [weak self] viewers in
             guard let self else { return }
+            let arrived = viewers.count > self.viewers.count
+            let left = viewers.count < self.viewers.count
             self.viewers = viewers
             self.onViewersChanged?()
+            // Plan 15 AX2: someone watching is the one change a person at this
+            // Mac must hear about without looking at the menu bar.
+            if arrived, let newest = viewers.last {
+                Announce.say("\(newest.peer) is now watching this Mac", urgent: true)
+            } else if left, viewers.isEmpty {
+                Announce.say("No one is watching this Mac")
+            }
         }
     }
 
@@ -194,12 +203,14 @@ final class HostModel: ObservableObject {
         engine.setPaused(true)
         isPaused = true
         onViewersChanged?()
+        Announce.say("Sharing paused. Viewers keep the last picture.", urgent: true)
     }
 
     func resume() {
         engine.setPaused(false)
         isPaused = false
         onViewersChanged?()
+        Announce.say("Sharing resumed")
     }
 
     func togglePause() {

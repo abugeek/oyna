@@ -40,12 +40,16 @@ public final class AppPrompter: HostPrompter {
             self.willPrompt?()
             let alert = NSAlert()
             alert.messageText = "Pair with \(peer)?"
+            // Plan 15 AX4: the code and emblem have to be comparable by ear, so
+            // the body repeats them as spoken words underneath the visual ones.
             alert.informativeText = """
                 Compare these with the other device. If they are the same, \
                 it is safe to pair.
 
                 Code  \(confirmation.groupedDigits)
                 Emblem  \(confirmation.emblemGlyphs)
+
+                \(EmblemSpeech.sentence(for: confirmation))
                 """
             alert.addButton(withTitle: "Pair")
             alert.addButton(withTitle: "Don't Pair")

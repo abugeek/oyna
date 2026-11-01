@@ -68,8 +68,11 @@ struct OnboardingView: View {
                             granted: Bool,
                             action: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 12) {
+            // Decorative: the state is in the row's accessibility value, so
+            // VoiceOver does not read "green checkmark" beside every row.
             Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
                 .foregroundStyle(granted ? .green : .secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 Text(reason).font(.subheadline).foregroundStyle(.secondary)
@@ -77,7 +80,11 @@ struct OnboardingView: View {
             Spacer()
             if !granted {
                 Button("Open Settings") { action() }
+                    .accessibilityLabel("Open \(title) settings")
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title). \(reason)")
+        .accessibilityValue(granted ? "Granted" : "Not granted")
     }
 }

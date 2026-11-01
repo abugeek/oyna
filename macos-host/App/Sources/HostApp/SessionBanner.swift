@@ -34,6 +34,11 @@ struct SessionBannerContent: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(width: 420)
+        // One element for the whole banner: VoiceOver reads the state as a
+        // sentence and then the two buttons, instead of three loose fragments.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle)
     }
 
     private var title: String {

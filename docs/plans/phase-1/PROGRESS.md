@@ -212,6 +212,15 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
   instead of being hardcoded Windows wording, so a Mac viewer's picker says
   "This Mac's display" and a `--mock-stream` probe says "Mock replay".
 
+## Accessibility (plan 15)
+
+| Status | Milestone | Note |
+|---|---|---|
+| [~] | AX1 string resources | not started; the Mac app still has literals in code |
+| [~] | AX2 Mac names, announcements, keyboard | permission rows are one accessible element with a granted/not-granted value and a labelled Settings button; the session banner is one element with state plus buttons; viewer arrival, last viewer leaving, pause and resume are announced through VoiceOver; decorative icons are hidden from the reader. Still to do: the Xcode Accessibility Inspector audit and a VoiceOver-only run of pair/consent/revoke, which need an unlocked screen |
+| [x] | AX4 spoken emblem and digits | `EmblemSpeech` in the kit reads the six digits one at a time and names all four emblem slots from the design tables; the pairing prompt shows both the drawn emblem and the spoken sentence, so two people can pair by ear. 5 unit tests pin the design vector and the "short or unknown slot" behaviour |
+| [ ] | AX3 WinUI, AX5 text size / motion / contrast | not started; WinUI app does not exist yet |
+
 ## Verification matrix (macOS, 2026-11-01)
 
 | Check | Command | Result |

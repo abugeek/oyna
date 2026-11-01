@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		05E98507D9E74E9B7A4127D2 /* SessionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72A645918D076818CB699BB8 /* SessionBanner.swift */; };
 		06C514D6D03D23D1A28ED9AD /* TrustedDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */; };
+		330174332CFF065DA5E339CE /* Announce.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A5663FC5168526E2553297 /* Announce.swift */; };
 		559201AB849158B940DEB1E7 /* AppPrompter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746B7EABD32A636DBCB50FA1 /* AppPrompter.swift */; };
 		6DD7B42BAC07849AB2EE0639 /* TrustedDevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 142E4F8693141D8FDF6810BB /* TrustedDevicesView.swift */; };
 		7131B5A3519378CB8664719B /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E7F1824191C7B731C91E54A /* OnboardingView.swift */; };
@@ -39,6 +40,7 @@
 		8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OynaHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		92D0EC69AA4493728CDC1011 /* LogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFile.swift; sourceTree = "<group>"; };
 		985008D7340EAE30A8D53B5F /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
+		B7A5663FC5168526E2553297 /* Announce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Announce.swift; sourceTree = "<group>"; };
 		E47F849F9169BA445D623D7B /* WindowControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowControllers.swift; sourceTree = "<group>"; };
 		E7E6A2256FE1E1414830A25F /* macos-host */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "macos-host"; path = ..; sourceTree = SOURCE_ROOT; };
 		EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStoreLock.swift; sourceTree = "<group>"; };
@@ -68,6 +70,7 @@
 		12B8846A8CD21E479ED3AE6B /* HostApp */ = {
 			isa = PBXGroup;
 			children = (
+				B7A5663FC5168526E2553297 /* Announce.swift */,
 				746B7EABD32A636DBCB50FA1 /* AppPrompter.swift */,
 				EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */,
 				5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */,
@@ -180,6 +183,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				330174332CFF065DA5E339CE /* Announce.swift in Sources */,
 				559201AB849158B940DEB1E7 /* AppPrompter.swift in Sources */,
 				8A7C21CBDDE5E623FB20D648 /* DeviceStoreLock.swift in Sources */,
 				F8BF58339B524A7271FF9335 /* HostApp.swift in Sources */,
