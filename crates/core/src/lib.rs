@@ -5,6 +5,8 @@
 //! and the [`KeyStore`] the native apps implement; pairing, the trust store and
 //! sessions follow. See `docs/design/phase-0-core-and-trust.md`.
 
+pub mod advertising;
+
 mod error;
 mod identity;
 mod keystore;
@@ -15,6 +17,11 @@ mod upgrade;
 
 pub mod testing;
 
+pub use advertising::{
+    ADVERTISING_FILE, ADVERTISING_KEY_LEN, AdvertisingKey, LABEL_LEN, RID_LEN, Rid, label_for_rid,
+    neutral_label, resolve as resolve_rid, rid_for_key, rid_from_hex, rid_hex, rid_matches,
+    utc_day,
+};
 pub use error::Error;
 pub use identity::{DEVICE_ID_LEN, DeviceId, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 pub use keystore::{KeyStore, KeyStoreError};

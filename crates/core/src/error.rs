@@ -7,6 +7,8 @@ pub enum Error {
     KeyStore(#[from] KeyStoreError),
     #[error("identity file {0} exists but cannot be used; refusing to replace it")]
     IdentityUnusable(String),
+    #[error("advertising key file {0} exists but cannot be used; refusing to replace it")]
+    AdvertisingUnusable(String),
     #[error("certificate generation failed: {0}")]
     Certificate(#[from] rcgen::Error),
     #[error("key generation failed")]

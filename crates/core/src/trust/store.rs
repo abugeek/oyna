@@ -101,6 +101,12 @@ struct StoredDevice {
     /// That is why `FORMAT_VERSION` does not change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wake: Option<WakeDetails>,
+    /// Plan 14 PR2: the device's 32-byte advertising key, base64. Optional and
+    /// omitted when absent, so a store that never received one is byte-identical
+    /// to the version-1 format. An older build ignores the unknown key, so
+    /// `FORMAT_VERSION` stays 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adv_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,6 +129,20 @@ fn dec_key(text: &str) -> Result<Key, TrustError> {
 
 fn id_of(key: &Key) -> DeviceId {
     DeviceId::from_public_key(key)
+}
+
+fn encode_advertising_key(key: &[u8; crate::advertising::ADVERTISING_KEY_LEN]) -> String {
+    STANDARD.encode(key)
+}
+
+fn decode_advertising_key(
+    text: &str,
+) -> Result<[u8; crate::advertising::ADVERTISING_KEY_LEN], TrustError> {
+    let bytes = STANDARD
+        .decode(text)
+        .map_err(|_| TrustError::Format("bad advertising key encoding".into()))?;
+    <[u8; crate::advertising::ADVERTISING_KEY_LEN]>::try_from(bytes.as_slice())
+        .map_err(|_| TrustError::Format("bad advertising key length".into()))
 }
 
 impl TrustStore {
@@ -196,6 +216,11 @@ impl TrustStore {
             let permissions = Permissions::from_bits(d.permissions)
                 .ok_or_else(|| TrustError::Format("permissions".into()))?;
             let introduced_by = d.introduced_by.as_deref().map(dec_key).transpose()?;
+            let adv_key = d
+                .adv_key
+                .as_deref()
+                .map(decode_advertising_key)
+                .transpose()?;
             self.devices.insert(
                 key,
                 TrustedDevice {
@@ -211,6 +236,7 @@ impl TrustStore {
                     added_at: d.added_at,
                     introduced_by,
                     wake: d.wake.clone(),
+                    adv_key,
                 },
             );
         }
@@ -248,6 +274,7 @@ impl TrustStore {
                     added_at: d.added_at,
                     introduced_by: d.introduced_by.as_ref().map(|k| enc(k)),
                     wake: d.wake.clone(),
+                    adv_key: d.adv_key.as_ref().map(encode_advertising_key),
                 })
                 .collect(),
             revoked: self.revoked.iter().map(|k| enc(k)).collect(),
@@ -339,6 +366,53 @@ impl TrustStore {
         Ok(true)
     }
 
+    /// Stores the advertising key a trusted device sent after the handshake
+    /// (plan 14 PR2, OYN1 type 29).
+    ///
+    /// Returns `false` when the device is not in this store: only a trusted
+    /// device's key is kept, so a one-off or unauthenticated peer leaves
+    /// nothing behind. No unlock is needed, because receiving trusted metadata
+    /// is not a change to who is trusted.
+    ///
+    /// # Errors
+    ///
+    /// A storage failure from the sealed trust file.
+    pub fn set_advertising_key(
+        &mut self,
+        public_key: &Key,
+        key: [u8; crate::advertising::ADVERTISING_KEY_LEN],
+    ) -> Result<bool, TrustError> {
+        let Some(device) = self.devices.get_mut(public_key) else {
+            return Ok(false);
+        };
+        if device.adv_key == Some(key) {
+            return Ok(true);
+        }
+        device.adv_key = Some(key);
+        self.persist()?;
+        Ok(true)
+    }
+
+    /// The advertising key stored for a trusted device, if it has sent one.
+    #[must_use]
+    pub fn advertising_key_for(
+        &self,
+        public_key: &Key,
+    ) -> Option<[u8; crate::advertising::ADVERTISING_KEY_LEN]> {
+        self.devices.get(public_key).and_then(|d| d.adv_key)
+    }
+
+    /// The trusted device whose advertising key produced `rid`, checking
+    /// today's and yesterday's value (plan 14 PR2).
+    #[must_use]
+    pub fn device_for_rid(&self, rid: &[u8], now: std::time::SystemTime) -> Option<&TrustedDevice> {
+        self.devices.values().find(|device| {
+            device
+                .adv_key
+                .is_some_and(|key| crate::advertising::rid_matches(&key, rid, now))
+        })
+    }
+
     // ---- adding and changing ----
 
     /// Records a device the person just paired with and confirmed.
@@ -401,6 +475,7 @@ impl TrustStore {
                 added_at: now,
                 introduced_by: None,
                 wake: None,
+                adv_key: None,
             },
         );
         self.persist()?;
@@ -607,6 +682,7 @@ impl TrustStore {
                         added_at: now,
                         introduced_by: Some(record.signer),
                         wake: None,
+                        adv_key: None,
                     },
                 );
                 self.seen.insert(seen_key, record.counter);
@@ -838,6 +914,7 @@ impl TrustStore {
                 added_at: now,
                 introduced_by: Some(approval.approver),
                 wake: None,
+                adv_key: None,
             },
         );
         self.persist()?;

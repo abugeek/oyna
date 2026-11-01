@@ -11,6 +11,7 @@ use ring::digest::{SHA256, digest};
 use ring::rand::SystemRandom;
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 
+use crate::advertising::AdvertisingKey;
 use crate::error::Error;
 use crate::keystore::KeyStore;
 
@@ -81,11 +82,14 @@ impl RemoteKeyPair for IdentitySigner {
     }
 }
 
-/// This installation's identity: key pair, device id and TLS certificate.
+/// This installation's identity: key pair, device id, TLS certificate and the
+/// advertising key that lets its own devices recognise it on the network
+/// (plan 14 section A).
 pub struct Identity {
     key_pair: Arc<Ed25519KeyPair>,
     device_id: DeviceId,
     certificate_der: Vec<u8>,
+    advertising: AdvertisingKey,
 }
 
 impl fmt::Debug for Identity {
@@ -112,7 +116,10 @@ impl Identity {
             })?;
             let key_pair = Ed25519KeyPair::from_pkcs8(&pkcs8)
                 .map_err(|_| Error::IdentityUnusable(path.display().to_string()))?;
-            return Self::from_key_pair(key_pair);
+            // The advertising key lives beside the identity and follows the
+            // same rule: created once, never silently regenerated.
+            let advertising = AdvertisingKey::load_or_create(store, data_dir)?;
+            return Self::from_key_pair(key_pair, advertising);
         }
 
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
@@ -122,12 +129,13 @@ impl Identity {
         write_atomically(&path, &sealed)?;
         let key_pair =
             Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| Error::KeyGeneration)?;
-        let identity = Self::from_key_pair(key_pair)?;
+        let advertising = AdvertisingKey::load_or_create(store, data_dir)?;
+        let identity = Self::from_key_pair(key_pair, advertising)?;
         tracing::info!(device_id = %identity.device_id, "created device identity");
         Ok(identity)
     }
 
-    fn from_key_pair(key_pair: Ed25519KeyPair) -> Result<Self, Error> {
+    fn from_key_pair(key_pair: Ed25519KeyPair, advertising: AdvertisingKey) -> Result<Self, Error> {
         let key_pair = Arc::new(key_pair);
         let device_id = DeviceId::from_public_key(key_pair.public_key().as_ref());
         let signer = KeyPair::from_remote(Box::new(IdentitySigner(Arc::clone(&key_pair))))?;
@@ -137,6 +145,7 @@ impl Identity {
             key_pair,
             device_id,
             certificate_der,
+            advertising,
         })
     }
 
@@ -164,6 +173,15 @@ impl Identity {
     #[must_use]
     pub fn certificate_der(&self) -> &[u8] {
         &self.certificate_der
+    }
+
+    /// The random key behind this device's rotating mDNS advertisement.
+    ///
+    /// Secret: only a mutually authenticated session may carry it (type 29
+    /// `ADV_KEY`). The host advertises its daily rid, never this key.
+    #[must_use]
+    pub fn advertising_key(&self) -> &AdvertisingKey {
+        &self.advertising
     }
 }
 
@@ -202,6 +220,39 @@ mod tests {
         let second = Identity::load_or_create(&store, dir.path()).unwrap();
         assert_eq!(first.device_id(), second.device_id());
         assert_eq!(first.public_key(), second.public_key());
+    }
+
+    #[test]
+    fn the_advertising_key_is_created_with_the_identity_and_reloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryKeyStore::new();
+        let first = Identity::load_or_create(&store, dir.path()).unwrap();
+        let second = Identity::load_or_create(&store, dir.path()).unwrap();
+        assert_eq!(
+            first.advertising_key().as_bytes(),
+            second.advertising_key().as_bytes()
+        );
+        assert!(
+            dir.path()
+                .join(crate::advertising::ADVERTISING_FILE)
+                .exists()
+        );
+    }
+
+    #[test]
+    fn an_unusable_advertising_file_fails_the_identity_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryKeyStore::new();
+        Identity::load_or_create(&store, dir.path()).unwrap();
+        let path = dir.path().join(crate::advertising::ADVERTISING_FILE);
+        let mut sealed = fs::read(&path).unwrap();
+        let last = sealed.len() - 1;
+        sealed[last] ^= 1;
+        fs::write(&path, &sealed).unwrap();
+        assert!(matches!(
+            Identity::load_or_create(&store, dir.path()),
+            Err(Error::AdvertisingUnusable(_))
+        ));
     }
 
     #[test]

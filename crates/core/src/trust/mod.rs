@@ -221,6 +221,14 @@ pub struct TrustedDevice {
     /// reported wake details, and for every device on a host that is not
     /// itself woken by this viewer.
     pub wake: Option<WakeDetails>,
+    /// This device's advertising key, learned over a mutually authenticated
+    /// session (plan 14 PR2, OYN1 type 29) or, on a host, this device's own
+    /// key when the login-window helper shares it.
+    ///
+    /// The key is what turns a stranger's random `rid` into a real name: a
+    /// viewer computes today's and yesterday's rid for each trusted device and
+    /// matches the scan. `None` until the host has sent it.
+    pub adv_key: Option<[u8; crate::advertising::ADVERTISING_KEY_LEN]>,
 }
 
 impl TrustedDevice {
