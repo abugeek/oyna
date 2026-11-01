@@ -1,3 +1,7 @@
+param(
+    [string]$TargetAddress = '192.168.1.3:5903'
+)
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
@@ -66,7 +70,7 @@ try {
     $value = $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue('')
     Start-Sleep -Milliseconds 150
-    $value.SetValue('192.168.1.3:5903')
+    $value.SetValue($TargetAddress)
     Start-Sleep -Milliseconds 300
     Write-Log "address=$($value.Current.Value)"
 
