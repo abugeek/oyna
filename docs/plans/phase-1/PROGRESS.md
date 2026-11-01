@@ -93,7 +93,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [x] | Android pairing (comparison) | the Honor TFY-LX1 paired with the Rust host (`oyna-host --device-dir … --file-keystore --pair-device --accept-pairing`): the phone showed code 064 277 and four emblems, "They match" completed the exchange, and the host logged `device paired device=TFY-LX1`. The Rust host's device TLS works against a real Android client |
 | [~] | Android trusted-device reconnect | after pairing, the phone asks for its biometric unlock to read the stored identity; with nobody at the sensor the session stops at `unlock refused (5)`. Needs one unlocked run to confirm it reconnects and renders the Rust host's stream |
 | [x] | iOS app home + simulator build | `ios-client/build.sh` (was `docs/ios-client/`): Rust slices for `iphoneos`/`iphonesimulator`, the UniFFI bindings the shared package imports, then `xcodebuild`. The project is now `ios-client/Oyna.xcodeproj` (scheme `Oyna`) |
-| [~] | iOS viewer (`ios-client/`) | **Not one of the 20 Phase 1 plans** — a parallel mobile client, tracked here only because it is a viewer for the same host. Xcode project generated from `ios-client/project.yml`; builds with `xcodebuild -project ios-client/Oyna.xcodeproj -scheme Oyna -sdk iphonesimulator -configuration Debug build`. Screens: host/port entry (plus Bonjour discovery), a pairing screen that draws the six digits and the four emblem slots from the core verbatim, and the session view. Session: device TLS through `OynaStreamCore` (`AsyncCoreTls` over Network.framework, simulator `KeychainKeyStore` skips the unlock prompt), OYN1 read/write, H.264/HEVC/AV1 decoded by VideoToolbox into `AVSampleBufferDisplayLayer`, PCM and Opus audio on `AVAudioEngine`, touch/drag input mapped through the ACK's point size, an on-screen keyboard, clipboard. Verified: simulator build green; app installed and launched on the iPhone 18 Pro simulator; the app's Bonjour list found the host; a paired connect from an unpaired simulator is refused with "The secure connection was rejected"; with the host's offer open the app shows "Compare the codes" and, in one run, the app displayed `810 642` with ■ ★ ✚ ◆ while the host's window said "Code 810 642 … square, violet; star, green; plus, cyan; diamond, blue" — same digits, same four slots. **Not verified:** accepting the comparison, a decoded desktop frame, audio heard. Acceptance is blocked by a host crash, not by the app: the Mac host app dies with `EXC_BREAKPOINT / "Must only be used from the main thread"` about a second after it logs `pairing comparison from peer#…` (`~/Library/Logs/DiagnosticReports/Oyna Host-2026-11-02-004146.ips`, host built before this branch, `macos-host/` untouched), so nothing ever answers the app's accept. Also needs a second lookup: the simulator has no Simulator.app window on this machine, so the alert could not be tapped from the command line |
+| [~] | iOS viewer (`ios-client/`) | **Not one of the 20 Phase 1 plans** — a parallel mobile client, tracked here only because it is a viewer for the same host. Xcode project generated from `ios-client/project.yml`; builds with `xcodebuild -project ios-client/Oyna.xcodeproj -scheme Oyna -sdk iphonesimulator -configuration Debug build`. Screens: host/port entry (plus Bonjour discovery), a pairing screen that draws the six digits and the four emblem slots from the core verbatim, and the session view. Session: device TLS through `OynaStreamCore` (`AsyncCoreTls` over Network.framework, simulator `KeychainKeyStore` skips the unlock prompt), OYN1 read/write, H.264/HEVC/AV1 decoded by VideoToolbox into `AVSampleBufferDisplayLayer`, PCM and Opus audio on `AVAudioEngine`, touch/drag input mapped through the ACK's point size, an on-screen keyboard, clipboard. Verified: simulator build green; app installed and launched on the iPhone 18 Pro simulator; the app's Bonjour list found the host; a paired connect from an unpaired simulator is refused with "The secure connection was rejected"; with the host's offer open the app shows "Compare the codes" and, in one run, the app displayed `810 642` with ■ ★ ✚ ◆ while the host's window said "Code 810 642 … square, violet; star, green; plus, cyan; diamond, blue" — same digits, same four slots. **Not verified:** accepting the comparison, a decoded desktop frame, audio heard. Acceptance was blocked by a host crash, not by the app: the Mac host died with `EXC_BREAKPOINT / "Must only be used from the main thread"` (`~/Library/Logs/DiagnosticReports/Oyna Host-2026-11-02-004146.ips`) right after `AppPrompter.pairRequest` answered, because the app's `didAnswerPairing` closed an `NSWindow` on the session thread. Fixed on 2026-11-02 by hopping to the main queue; *re-running the acceptance* is still owed because tapping the simulator needs a person. Also needs a second lookup: the simulator has no Simulator.app window on this machine, so the alert could not be tapped from the command line |
 
 ## Plan 02 — login-window helper (S2 harness)
 
@@ -117,6 +117,14 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [ ] | MD2 host pipelines | not started: one capture/encode/send per display, shared ABR budget, focus control. |
 | [ ] | MD3 WinUI windows | not started; needs the WinUI session window (03-M7). |
 
+## Plan 19 — releases and updates
+
+| Status | Milestone | Note |
+|---|---|---|
+| [~] | Mac DMG + version source | `VERSION` (0.1.0) is the single source; `scripts/make-macos-installer.sh` stages the built app, stamps a disagreeing `Info.plist`, re-signs, builds a drag-to-Applications `.dmg` and `SHA256SUMS`, and notarizes only when `OYNA_NOTARY_PROFILE` is set. Verified on this Mac: the DMG builds, mounts, contains `Oyna Host.app` (with `oyna-host` and `oyna-privileged`), `shasum -c` passes and `codesign --verify --deep --strict` passes. Notarization is unverified (only an Apple Development identity here; no Developer ID, no notary profile). |
+| [~] | Windows pipeline (config only) | `windows-app/packaging/velopack.json` plus `windows-app/scripts/release-windows.ps1`: refuses an unsigned release unless `-Unsigned`, then `dotnet publish`, `signtool`, `vpk pack`, checks `Setup.exe` and writes `SHA256SUMS`. **Never executed** — no Windows toolchain here, and `windows-app/Oyna.WinUI/` does not exist yet. The exact commands a Windows machine runs are in `docs/packaging.md`. |
+| [ ] | Publish + update feed | no feed host yet; Velopack channel URLs are placeholders in the config. |
+
 ## Open blockers
 
 - TCC is granted for `dev.oyna.hostapp` (one switch in Device Control and Data
@@ -124,7 +132,10 @@ hardware or the owner · `[-]` dropped by owner decision.
   captures, advertises and listens on 5901 with no terminal.
 - The Mac's display locks when idle, so any rig run that needs live capture has
   to be done with someone signed in.
-- `windows-app/` does not exist yet; WinUI work starts from the plan.
+- `windows-app/` holds packaging config only (plan 19). The WinUI shell is
+  missing: the `m5-winui` worker's `windows-app/` was never committed and its
+  worktree was removed, so the shell has to be redone; `crates/oyna-win-ffi`
+  (the C ABI it would call) is merged.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
 - The Bonjour TXT record still carries the Mac's personal name and a
   permanent set of capability keys (`macos-host/Sources/OynaHostKit/Advertiser.swift`).
@@ -132,6 +143,22 @@ hardware or the owner · `[-]` dropped by owner decision.
   network is visible to anyone, which the plan calls out.
 
 ## Session log
+
+### 2026-11-02 (releases merged; the pairing crash was a thread bug)
+
+Merged the plan 19 branch: `VERSION` as the single source,
+`scripts/make-macos-installer.sh` and the Windows Velopack config. Re-ran the
+installer against the current build: `OynaHost-0.1.0.dmg` (9.3 MB, sha256
+`96ffdddc…25e510`) mounts, `shasum -c` passes, the app verifies, and the image
+now contains `oyna-host` and `oyna-privileged` as well as the app. Notarization
+and the Windows script remain unexecuted and are marked so.
+
+Found the cause of the host crash recorded under the iOS viewer: `AppPrompter`
+called `didAnswerPairing` on the session thread, and that closure closed the
+"Ready to pair" window — AppKit from a non-main thread, `EXC_BREAKPOINT` with
+"Must only be used from the main thread". The answer now hops to the main
+queue. The build is green; re-running the iOS comparison acceptance needs a
+person to tap the simulator, so it stays in the owed list.
 
 ### 2026-11-02 (plan 02 M2: the privileged daemon, and a wrong assumption found)
 

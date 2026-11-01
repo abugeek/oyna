@@ -68,8 +68,19 @@ public final class AppPrompter: HostPrompter {
             self.willPrompt?()
             return self.pairingAlert(confirmation, peer: peer)
         } == true
-        didAnswerPairing?(accepted)
+        // The answer arrives on the session thread. The app closes its "Ready
+        // to pair" window here, and AppKit windows may only be touched on the
+        // main thread — doing it inline crashed the host with EXC_BREAKPOINT
+        // ("Must only be used from the main thread") right after a comparison
+        // was accepted from the iOS viewer on 2026-11-02.
+        reportPairingAnswer(accepted)
         return accepted ? .accept : .reject
+    }
+
+    /// Hands the pairing answer to the app on the main thread.
+    internal func reportPairingAnswer(_ accepted: Bool) {
+        guard let didAnswerPairing else { return }
+        DispatchQueue.main.async { didAnswerPairing(accepted) }
     }
 
     public func viewerRequest(peer: String) -> ViewerDecision {
