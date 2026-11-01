@@ -199,6 +199,29 @@ pub struct HostFeatures {
     /// The host's file-transfer limits; `None` means this viewer may not send
     /// files (plan 06 section C advertises it only for a permitted device).
     pub files: Option<HostFiles>,
+    /// The host accepts input over OYN2 UDP (plan 10); `None` means input stays
+    /// on OYN1 types 4 and 5.
+    pub udp_input: Option<HostUdpInput>,
+}
+
+/// The host's `udpInput` object (plan 10).
+///
+/// Present only on a session that already has an authenticated OYN2 uplink, so
+/// a viewer that sees it can send sealed `InputBatch` datagrams on the media
+/// socket and mirror late ones on OYN1 type 28.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostUdpInput {
+    /// Protocol version; currently 1.
+    pub version: u8,
+}
+
+impl HostUdpInput {
+    /// Whether this build speaks the advertised version.
+    #[must_use]
+    pub const fn is_usable(&self) -> bool {
+        self.version == 1
+    }
 }
 
 /// The host's `files` object: the numbers it enforces on incoming transfers.

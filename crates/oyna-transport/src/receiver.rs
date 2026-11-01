@@ -288,6 +288,20 @@ impl Receiver {
         requests
     }
 
+    /// Seals one input payload (already encoded, plan 10) into a datagram for
+    /// the host's UDP sender port.
+    ///
+    /// The input and the NACKs share one uplink sealer, and therefore one
+    /// counter and one nonce space: the host's opener keeps a single replay
+    /// window for both, and two independent sealer counters would land outside
+    /// each other's 128-packet window and be rejected. Returns `None` when the
+    /// session has no sealed uplink (plain or legacy media) or the payload is
+    /// too large.
+    #[must_use]
+    pub fn seal_uplink_input(&mut self, payload: &[u8]) -> Option<Vec<u8>> {
+        self.uplink.as_mut()?.seal_input(payload).ok()
+    }
+
     /// Seals an encoded NACK (as returned for the TCP control path) into a
     /// datagram for the host's UDP sender port.
     ///

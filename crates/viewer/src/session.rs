@@ -32,7 +32,8 @@ use std::time::{Duration, Instant};
 use oyna_device::DeviceRuntime;
 use oyna_protocol::{
     CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
-    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, TYPE_CLIPBOARD, packet, ping_packet,
+    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, MouseAction, TYPE_CLIPBOARD, packet,
+    ping_packet,
 };
 use oyna_transport::Receiver;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -43,7 +44,8 @@ use tokio::time::MissedTickBehavior;
 use crate::audio::{AudioNegotiation, UdpAudio};
 use crate::error::ViewerError;
 use crate::files::{FileLink, FileSendOptions, FileTransfer, FileTransferListener, Outgoing};
-use crate::input::{PointerEvent, key_packet};
+use crate::input::{InputRequest, InputStats, PointerEvent, key_packet};
+use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
 use crate::sink::{CloseReason, HostFeatures, HostFiles, MediaTransport, SessionSink, StreamInfo};
 
@@ -74,6 +76,8 @@ pub(crate) struct UdpSession {
     pub(crate) receiver: Receiver,
     /// The host sender's address when it accepts sealed uplink NACKs.
     pub(crate) uplink_target: Option<SocketAddr>,
+    /// Authenticates the host's sealed `InputAck` datagrams (plan 10).
+    pub(crate) ack_opener: Option<crate::input_udp::AckOpener>,
 }
 
 /// A negotiated session that has not started its tasks yet.
@@ -110,6 +114,11 @@ pub(crate) struct SessionLink {
     /// Whether this link already reported its end to the session, so the reader
     /// and the OYN2 task cannot report the same drop twice.
     reported: AtomicBool,
+    /// The plan 10 input queue, when this link has a sealed OYN2 uplink.
+    input_tx: Option<mpsc::Sender<InputRequest>>,
+    /// Live counters for [`SessionHandle::input_stats`]; always present so a
+    /// TCP-only link reports a sensible zero snapshot.
+    input_counters: Arc<InputCounters>,
 }
 
 impl SessionLink {
@@ -127,6 +136,8 @@ impl SessionLink {
             failure: Mutex::new(None),
             last_rx: Mutex::new(Instant::now()),
             reported: AtomicBool::new(true),
+            input_tx: None,
+            input_counters: Arc::new(InputCounters::default()),
         }
     }
 
@@ -148,6 +159,67 @@ impl SessionLink {
         if let Err(error) = self.tx.try_send(packet) {
             tracing::debug!(?error, "outgoing packet dropped");
         }
+    }
+
+    /// Queue one prepared OYN1 frame, reporting whether it was accepted. The
+    /// plan 10 TCP mirror uses this: an event whose mirror cannot be queued
+    /// stays in the UDP window instead of being silently lost.
+    pub(crate) fn try_enqueue(&self, packet: Vec<u8>) -> bool {
+        match self.tx.try_send(packet) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::debug!(?error, "outgoing packet dropped");
+                false
+            }
+        }
+    }
+
+    /// The host advertised `udpInput` (and the capabilities arrived). Input
+    /// moves to the sequenced path until the session gives it up.
+    pub(crate) fn enable_udp_input(&self) -> bool {
+        if self.input_tx.is_none() || self.input_counters.fallback.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.input_counters.enabled.store(true, Ordering::Relaxed);
+        true
+    }
+
+    /// Input is TCP-only again: the host withdrew `udpInput`, or the UDP path
+    /// never answered.
+    pub(crate) fn disable_udp_input(&self) {
+        self.input_counters.enabled.store(false, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub(crate) fn udp_input_ready(&self) -> bool {
+        self.input_counters.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Queues one shell event for the sequenced path. `false` when the queue is
+    /// full (the caller falls back to the reliable OYN1 packet).
+    pub(crate) fn try_send_input(&self, request: InputRequest) -> bool {
+        let Some(tx) = self.input_tx.as_ref() else {
+            return false;
+        };
+        match tx.try_send(request) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::debug!(?error, "input queue full");
+                self.input_counters.dropped.fetch_add(1, Ordering::Relaxed);
+                false
+            }
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn input_stats(&self) -> InputStats {
+        self.input_counters.snapshot()
+    }
+
+    /// The counters the OYN2 task updates and the handle reads.
+    #[must_use]
+    pub(crate) fn input_counters(&self) -> &Arc<InputCounters> {
+        &self.input_counters
     }
 
     pub(crate) fn file_queue(&self) -> mpsc::Sender<Vec<u8>> {
@@ -388,17 +460,48 @@ impl SessionHandle {
     }
 
     /// Send a pointer event. Coordinates are in [`StreamInfo::input_size`].
+    ///
+    /// When the host offered `udpInput` this travels as a sequenced `InputBatch`
+    /// on the OYN2 socket, with a TCP mirror for anything the host does not
+    /// acknowledge; otherwise it is the legacy OYN1 type 4 packet. Relative
+    /// motion (pointer lock) always stays on the legacy path because the
+    /// sequenced codec has no relative kind.
     pub fn send_pointer(&self, event: PointerEvent) {
-        if !self.shared.is_closed() {
-            self.shared.enqueue(event.packet());
+        if self.shared.is_closed() {
+            return;
         }
+        let link = self.shared.link();
+        let sequenced = event.action != MouseAction::Relative && link.udp_input_ready();
+        if sequenced && link.try_send_input(InputRequest::Pointer(event)) {
+            return;
+        }
+        if sequenced && event.action == MouseAction::Move {
+            // The input queue is full; a superseded move is worthless, and the
+            // newest position is already on its way in the next datagram.
+            return;
+        }
+        link.enqueue(event.packet());
     }
 
     /// Send a key press or release with an X11 keysym.
+    ///
+    /// Sequenced on the UDP path when the host offered it; a full input queue
+    /// falls back to the reliable OYN1 packet rather than dropping a key.
     pub fn send_key(&self, down: bool, keysym: u32) {
-        if !self.shared.is_closed() {
-            self.shared.enqueue(key_packet(down, keysym));
+        if self.shared.is_closed() {
+            return;
         }
+        let link = self.shared.link();
+        if link.udp_input_ready() && link.try_send_input(InputRequest::Key { down, keysym }) {
+            return;
+        }
+        link.enqueue(key_packet(down, keysym));
+    }
+
+    /// Where this session's input is going, and how it is doing (plan 10).
+    #[must_use]
+    pub fn input_stats(&self) -> InputStats {
+        self.shared.link().input_stats()
     }
 
     /// Replace the host's clipboard.
@@ -594,6 +697,16 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
     let (tx, rx) = mpsc::channel(WRITE_QUEUE);
     let (file_tx, file_rx) = mpsc::channel(crate::files::FILE_QUEUE);
     let (close, close_rx) = watch::channel(false);
+    // Plan 10: an input queue only exists when the host's acknowledgement
+    // offered a sealed OYN2 uplink; without one every event stays on OYN1 4/5.
+    let input_capable = udp
+        .as_ref()
+        .is_some_and(|session| session.uplink_target.is_some());
+    let (input_tx, input_rx) = mpsc::channel(INPUT_QUEUE);
+    let input_counters = Arc::new(InputCounters::default());
+    input_counters
+        .udp_capable
+        .store(input_capable, Ordering::Relaxed);
     let link = Arc::new(SessionLink {
         tx,
         file_tx,
@@ -604,6 +717,8 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         failure: Mutex::new(None),
         last_rx: Mutex::new(Instant::now()),
         reported: AtomicBool::new(false),
+        input_tx: input_capable.then_some(input_tx),
+        input_counters: Arc::clone(&input_counters),
     });
     shared.install(Arc::clone(&link));
 
@@ -630,11 +745,13 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         read_half,
     ));
     if let Some(udp) = udp {
+        let input = input_capable.then_some(InputChannel { commands: input_rx });
         tokio::spawn(udp_task(
             Arc::clone(shared),
             Arc::clone(&link),
             close_rx,
             udp,
+            input,
         ));
     }
 
@@ -783,8 +900,10 @@ async fn udp_task(
     link: Arc<SessionLink>,
     close: watch::Receiver<bool>,
     udp: UdpSession,
+    input: Option<InputChannel>,
 ) {
-    let reason = crate::udp_reader::run(udp, Arc::clone(&shared), Arc::clone(&link), close).await;
+    let reason =
+        crate::udp_reader::run(udp, Arc::clone(&shared), Arc::clone(&link), close, input).await;
     tracing::info!(%reason, "OYN2 receiver stopped");
     if !matches!(reason, CloseReason::Closed) {
         end_link(&shared, &link, reason);

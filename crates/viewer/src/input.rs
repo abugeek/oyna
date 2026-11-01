@@ -6,6 +6,136 @@
 //! the shell's job, as it is for the Tauri webview today.
 
 use oyna_protocol::MouseAction;
+use oyna_protocol::input_udp::InputEvent;
+
+/// Coordinates of the session's hello display stream.
+///
+/// Per-stream input routing is plan 16 MD3; until then every event names
+/// stream 0, which is the display the session's video shows.
+pub(crate) const INPUT_STREAM: u8 = 0;
+
+/// One shell input event on its way to the host.
+///
+/// The session turns this into either the legacy OYN1 type 4/5 packets or the
+/// sequenced `InputEvent`s of plan 10, depending on whether the host offered
+/// `udpInput`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputRequest {
+    /// A pointer event, already in the host's input space.
+    Pointer(PointerEvent),
+    /// A key press or release by X11 keysym.
+    Key {
+        /// True for press.
+        down: bool,
+        /// X11 keysym.
+        keysym: u32,
+    },
+}
+
+impl InputRequest {
+    /// The sequenced wire events this request becomes, in order.
+    ///
+    /// The second value says whether the event is a bare pointer move, whose
+    /// coordinates the redundancy window may replace with the newest ones:
+    /// positions are idempotent, button and scroll events are not.
+    ///
+    /// A button press or release is one `pointer` event carrying the new button
+    /// mask and the position it happened at, which is what the host's injector
+    /// takes. A scroll is the pointer position (only when it moved) followed by
+    /// the deltas.
+    pub(crate) fn wire(self) -> Vec<(InputEvent, bool)> {
+        match self {
+            Self::Key { down, keysym } => vec![(
+                InputEvent::Key {
+                    keysym,
+                    // Layout sync (plan 06) is not built yet, so the keysym is
+                    // the only key vocabulary both ends share.
+                    hid_usage: 0,
+                    down,
+                },
+                false,
+            )],
+            Self::Pointer(event) => match event.action {
+                MouseAction::Move => vec![(pointer(event), true)],
+                MouseAction::Down | MouseAction::Up => vec![(pointer(event), false)],
+                MouseAction::Scroll => vec![
+                    (pointer(event), false),
+                    (
+                        InputEvent::Scroll {
+                            stream_id: INPUT_STREAM,
+                            dx: event.scroll_x,
+                            dy: event.scroll_y,
+                            // The viewer's API cannot tell a wheel notch from a
+                            // trackpad; the host ignores the flag today.
+                            precise: false,
+                        },
+                        false,
+                    ),
+                ],
+                // Relative motion (the pointer-locked gaming path) has no
+                // `InputEvent` kind in the plan; it stays on OYN1 type 4.
+                MouseAction::Relative => Vec::new(),
+            },
+        }
+    }
+
+    /// The legacy OYN1 packet for this request (type 4 or type 5).
+    pub(crate) fn legacy_packet(self) -> Vec<u8> {
+        match self {
+            Self::Pointer(event) => event.packet(),
+            Self::Key { down, keysym } => key_packet(down, keysym),
+        }
+    }
+}
+
+fn pointer(event: PointerEvent) -> InputEvent {
+    InputEvent::Pointer {
+        stream_id: INPUT_STREAM,
+        x: event.x,
+        y: event.y,
+        buttons: event.buttons,
+    }
+}
+
+/// Where a session's input travels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum InputMode {
+    /// OYN1 types 4 and 5 on the control connection: the only path before the
+    /// host offers `udpInput`, and the fallback when UDP input never answers.
+    #[default]
+    Tcp,
+    /// Sequenced `InputBatch` datagrams on the OYN2 media socket, mirrored on
+    /// OYN1 type 28 when the host does not acknowledge them in time.
+    Udp,
+    /// The host offered `udpInput` and the session has a sealed uplink, but no
+    /// datagram was acknowledged within ~300 ms, so input is TCP-only again.
+    UdpGivenUp,
+}
+
+/// Counters and the mode of the plan 10 input path.
+///
+/// A shell reads this through [`crate::SessionHandle::input_stats`] to show
+/// which path its input is on and to diagnose "typing feels stuck".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InputStats {
+    /// Where input is going now.
+    pub mode: InputMode,
+    /// Events that were given a sequence number (zero on the legacy path).
+    pub sequenced: u64,
+    /// Sealed OYN2 input datagrams sent.
+    pub datagrams: u64,
+    /// OYN1 type 28 mirror packets sent.
+    pub mirrors: u64,
+    /// Highest sequence the host acknowledged with no gap, if any.
+    pub acked: Option<u32>,
+    /// Input datagrams that were typed `InputAck` but failed to authenticate or
+    /// decode; dropped, never a session error.
+    pub malformed_acks: u64,
+    /// Events dropped because the input queue was full or sealing failed.
+    pub dropped: u64,
+    /// Events still waiting for an acknowledgement or a mirror.
+    pub pending: usize,
+}
 
 /// One pointer event.
 ///

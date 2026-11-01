@@ -413,10 +413,17 @@ impl ViewerRuntime {
                 if let Some(target) = uplink_target {
                     tracing::info!(%target, "OYN2 NACKs use the authenticated UDP uplink");
                 }
+                // Plan 10: the host seals InputAck with the same session key.
+                let ack_opener = crate::input_udp::AckOpener::new(
+                    session_id,
+                    connected.media_token.as_ref(),
+                    session_nonce.as_ref(),
+                );
                 Some(UdpSession {
                     socket,
                     receiver,
                     uplink_target,
+                    ack_opener,
                 })
             }
             _ => None,
