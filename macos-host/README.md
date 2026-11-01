@@ -90,21 +90,20 @@ OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh
 cp -R ".build/Build/Products/Release/Oyna Host.app" /Applications/
 ```
 
-- **One code signature.** Screen Recording is granted to the signature, not the
-  path, so rebuilds keep the grant only when the identity stays the same. An
+- **One signature, one grant.** Screen Recording follows the code signature, so
+  rebuilds keep the grant only when `OYNA_CODESIGN_IDENTITY` stays the same; an
   ad-hoc signature silently loses it and capture fails with `SCStreamErrorDomain
   -3801`.
-- **Two permissions.** macOS 27 shows both in Privacy & Security → **Device
-  Control and Data Access** (one switch per app). The onboarding window explains
-  why before the system asks, and polls so a grant is picked up immediately.
-- **Start at login** is `SMAppService.mainApp`, on after setup.
+- **Permissions.** On macOS 27 both live in Privacy & Security → **Device
+  Control and Data Access**, one switch per app. The onboarding window explains
+  why before macOS asks, then polls so the grant is picked up immediately.
+- **Start at login** is `SMAppService.mainApp`, turned on after setup.
+- **Pause** keeps every viewer connected, stops sending frames and posts one
+  `notice`, so the viewer keeps the last picture instead of freezing silently.
 - **One host per identity.** `device.lock` (`flock`) stops the app and the CLI
-  from serving the same identity at once; the second one exits with a message
-  instead of corrupting the trusted-device store.
+  from serving the same identity at once.
 - **Logs** go to `~/Library/Logs/Oyna Host/host.log` (one previous generation
   kept), because a host started by `launchd` has no terminal.
-- **Pause** keeps every viewer connected, stops sending frames and posts a
-  `notice`, so the viewer keeps the last picture instead of freezing silently.
 
 The app and the CLI share `~/Library/Application Support/dev.oyna.hostapp/device`,
 so a device paired through one is trusted by the other.
