@@ -1,0 +1,27 @@
+[package]
+name = "oyna-win-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI for the Oyna WinUI 3 shell: discovery, device identity and viewer sessions"
+
+[lib]
+name = "oyna_win_ffi"
+path = "src/lib.rs"
+# `cdylib` is the DLL the C# app loads; `rlib` lets the integration tests link
+# the same code and call the exported functions in-process.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oyna-bonjour-discovery = { path = "../bonjour-discovery" }
+oyna-device = { path = "../device" }
+oyna-pairing = { path = "../pairing" }
+oyna-protocol = { path = "../protocol" }
+oyna-transport = { path = "../oyna-transport" }
+oyna-viewer = { path = "../viewer" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

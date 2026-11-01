@@ -1,0 +1,125 @@
+//! The C ABI the WinUI 3 shell loads: discovery, this device's identity, and
+//! viewer sessions.
+//!
+//! `windows-app/Oyna.WinUI` is C# and never speaks OYN1. Everything that
+//! touches a socket, TLS, the trust store or mDNS lives here, in Rust, and is
+//! re-used from the crates the rest of Oyna already runs:
+//!
+//! - [`oyna_bonjour_discovery`] for `_oyna._tcp` discovery;
+//! - [`oyna_device`] for this device's identity and trust store;
+//! - [`oyna_viewer`] for the whole session (handshake, OYN2, audio, metrics).
+//!
+//! The header the C# side compiles against is committed by hand at
+//! `include/oyna_win_ffi.h`; `tests/header_layout.rs` pins the size and field
+//! offsets of every `#[repr(C)]` type so a reorder cannot silently change the
+//! ABI. There is no generated bindings step: the surface is small on purpose.
+//!
+//! # Threading
+//!
+//! - Discovery and session callbacks run on Rust threads. A caller that owns a
+//!   UI must marshal to its own thread; the WinUI app enqueues to its
+//!   `DispatcherQueue`.
+//! - Every exported function is callable from any thread except that
+//!   `oyna_discovery_stop` must not be called from inside the discovery
+//!   callback (it joins the scanning thread), and `oyna_session_free` must not
+//!   run while a callback for that session is still executing. The WinUI app
+//!   frees a session only after it reports `CLOSED` or `FAILED`.
+//!
+//! # Safety
+//!
+//! This crate allows `unsafe` only in the pieces that must cross the C
+//! boundary: pointer validation, the `extern "C"` callbacks, and the opaque
+//! handle allocations. No `unsafe` reaches the viewer, device or discovery
+//! crates.
+//!
+//! # Panics
+//!
+//! Exported functions validate before they touch memory and contain no
+//! `unwrap`, indexing or arithmetic that can panic on caller input. The
+//! workspace release profile is `panic = "abort"`, so an unexpected panic in
+//! a release DLL ends the process instead of unwinding into C#.
+
+#![allow(unsafe_code)] // The FFI boundary is the only unsafe code in this crate.
+
+mod discovery;
+mod identity;
+mod logging;
+mod session;
+mod strings;
+
+use std::ffi::c_char;
+
+pub use discovery::{
+    OynaDiscovery, OynaHostCallback, OynaHostRecord, oyna_discovery_start, oyna_discovery_stop,
+};
+pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
+pub use logging::oyna_win_ffi_init;
+pub use session::{
+    OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaConnectRequest, OynaInfoCallback,
+    OynaMetrics, OynaSession, OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo,
+    OynaVideoCallback, oyna_session_connect, oyna_session_disconnect, oyna_session_free,
+    oyna_session_metrics, oyna_session_state,
+};
+
+/// The header this DLL implements. The C# app refuses to use a DLL whose
+/// version differs, so a stale copy beside the executable is caught at launch
+/// instead of as a marshalling crash later.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 1;
+
+/// No error.
+pub const OYNA_OK: i32 = 0;
+/// A pointer, length, enum value or string was not acceptable.
+pub const OYNA_ERROR_INVALID_ARGUMENT: i32 = 1;
+/// The operation needs Windows (the device identity's DPAPI key store).
+pub const OYNA_ERROR_NOT_AVAILABLE: i32 = 2;
+/// The session has no open connection to read metrics from.
+pub const OYNA_ERROR_NOT_CONNECTED: i32 = 3;
+/// A thread or runtime could not be created.
+pub const OYNA_ERROR_INTERNAL: i32 = 4;
+
+/// `oyna_session_connect` was called and the socket is opening.
+pub const OYNA_STATE_CONNECTING: i32 = 1;
+/// The handshake completed; frames can arrive.
+pub const OYNA_STATE_STREAMING: i32 = 2;
+/// The session ended cleanly.
+pub const OYNA_STATE_CLOSED: i32 = 3;
+/// The session ended with an error; `detail` says why.
+pub const OYNA_STATE_FAILED: i32 = 4;
+
+/// How the viewer authenticates the host (`OynaConnectRequest.auth`).
+pub const OYNA_AUTH_PLAIN: i32 = 0;
+/// Trusted-device TLS, falling back to the plain protocol on first use.
+pub const OYNA_AUTH_DEVICE: i32 = 1;
+/// Mutual TLS outside the trust store; the host may only allow watching.
+pub const OYNA_AUTH_ONE_OFF: i32 = 2;
+/// The long pairing code; with an identity the host is upgraded to a device.
+pub const OYNA_AUTH_PINNED: i32 = 3;
+
+/// Video over the OYN1 control connection (`OynaConnectRequest.transport`).
+pub const OYNA_TRANSPORT_TCP: u8 = 0;
+/// Video over OYN2/UDP, with FEC, NACK and receiver reports.
+pub const OYNA_TRANSPORT_UDP: u8 = 1;
+
+/// H.264 (Annex-B).
+pub const OYNA_CODEC_H264: u8 = 1;
+/// HEVC (Annex-B).
+pub const OYNA_CODEC_HEVC: u8 = 2;
+/// AV1 (OBU).
+pub const OYNA_CODEC_AV1: u8 = 3;
+/// Offer every codec this build knows; the host picks the best.
+pub const OYNA_CODEC_MASK_ALL: u8 = 0b111;
+
+/// The header version this DLL implements.
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_win_ffi_abi_version() -> u32 {
+    OYNA_WIN_FFI_ABI_VERSION
+}
+
+/// The message for the last failure on this thread.
+///
+/// The pointer is owned by the DLL and stays valid until the next failing call
+/// on the same thread. It is never null; an empty string means "no message".
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_last_error_message() -> *const c_char {
+    strings::last_error_pointer()
+}
