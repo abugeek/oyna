@@ -9,13 +9,18 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
     private let port: UInt16
     private let paired: Bool
     private let explicitName: String?
+    /// `host` for the user-session host, `loginwindow` for the plan 02 helper.
+    /// A viewer groups the two into one Mac by the advertised name today; the
+    /// plan's rotating `rid` replaces that in plan 14.
+    private let role: String
     private var service: NetService?
     private var thread: Thread?
 
-    public init(port: UInt16, paired: Bool = false, name: String? = nil) {
+    public init(port: UInt16, paired: Bool = false, name: String? = nil, role: String = "host") {
         self.port = port
         self.paired = paired
         self.explicitName = name
+        self.role = role
     }
 
     public func start() {
@@ -36,6 +41,7 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
             txt["ver"] = Data("1".utf8)
             txt["path"] = Data("oynastream".utf8)
             txt["security"] = Data((self.paired ? "pinned-tls13" : "legacy").utf8)
+            txt["role"] = Data(self.role.utf8)
             txt["features"] = Data("audio,clipboard,displays".utf8)
             service.setTXTRecord(NetService.data(fromTXTRecord: txt))
 

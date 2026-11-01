@@ -84,6 +84,13 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | Android trusted-device reconnect | after pairing, the phone asks for its biometric unlock to read the stored identity; with nobody at the sensor the session stops at `unlock refused (5)`. Needs one unlocked run to confirm it reconnects and renders the Rust host's stream |
 | [x] | iOS simulator app builds | `docs/ios-client/build.sh`: module map and receiver symbols now match the Rust ABI |
 
+## Plan 02 — login-window helper (S2 harness)
+
+| Status | Milestone | Note |
+|---|---|---|
+| [~] | S2 go/no-go | Harness ready, spike **not run**: `--login-window` mode (port 5902, root identity dir, no local prompts, `role=loginwindow` in TXT), `--print-public-key`, and install/uninstall scripts that write the `LimitLoadToSessionType=LoginWindow` LaunchAgent and create the 0700 root identity. 5 option tests. The procedure and result table live in `docs/verification/phase-1-spike-login-window.md`; running it needs someone to sign out. |
+| [ ] | Privilege split, privileged daemon, trust bootstrap | not started; the spike runs one root process serving TLS, which the plan forbids for shipping. |
+
 ## Plan 16 — multiple displays
 
 | Status | Milestone | Note |
@@ -101,6 +108,10 @@ hardware or the owner · `[-]` dropped by owner decision.
   to be done with someone signed in.
 - `windows-app/` does not exist yet; WinUI work starts from the plan.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
+- The Bonjour TXT record still carries the Mac's personal name and a
+  permanent set of capability keys (`macos-host/Sources/OynaHostKit/Advertiser.swift`).
+  Plan 14 PR2 replaces it with `rid`/`role`/`state`; until then a name on the
+  network is visible to anyone, which the plan calls out.
 
 ## Session log
 

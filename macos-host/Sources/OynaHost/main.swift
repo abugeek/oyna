@@ -282,6 +282,34 @@ if options.listDevices || options.revokeDevice != nil {
     }
 }
 
+if options.printPublicKey {
+    guard options.deviceDir != nil else {
+        fputs("oyna-host: --print-public-key needs --device-dir\n", stderr)
+        exit(2)
+    }
+    do {
+        let device = try CoreDevice(dataDir: URL(fileURLWithPath: options.deviceDir!))
+        print(device.core.publicKey().map { String(format: "%02x", $0) }.joined())
+        exit(0)
+    } catch {
+        fputs("oyna-host: device store: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
+if options.loginWindow {
+    // Plan 02. Say what mode this is in the log first, because a login-window
+    // helper that cannot capture looks exactly like a user-session host from
+    // the outside, and the difference matters when reading the rig record.
+    log("login-window mode: port \(options.port), identity \(options.deviceDir ?? "?"), no local prompts")
+    if geteuid() != 0 {
+        log("warning: not root; the LaunchAgent runs this as root in the LoginWindow session")
+    }
+    if !CGPreflightScreenCaptureAccess() {
+        log("warning: Screen Recording not granted for the login-window helper; macOS will not prompt at the login window, so grant it during setup")
+    }
+}
+
 if options.selftest {
     do {
         try runSelfTest(options)
@@ -309,7 +337,12 @@ if options.mockStream == nil, !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
 
-let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil || options.deviceDir != nil, name: options.serviceName)
+let advertiser = HostAdvertiser(
+    port: options.port,
+    paired: options.pairingKeyFile != nil || options.deviceDir != nil,
+    name: options.serviceName,
+    role: options.loginWindow ? "loginwindow" : "host"
+)
 advertiser.start()
 
 let server = StreamServer(options: options)

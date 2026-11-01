@@ -1,5 +1,12 @@
 import Foundation
 
+/// Where the login-window helper keeps its identity (plan 02): root-owned, so
+/// the user session cannot read or replace it.
+public let loginWindowDeviceDirectory = "/Library/Application Support/Oyna/loginwindow"
+
+/// The helper's fixed port. The user-session host keeps 5901.
+public let loginWindowPort: UInt16 = 5902
+
 public struct HostOptions {
     /// Explicit because the implicit memberwise init is internal, and the app
     /// builds options field by field rather than through the flag parser.
@@ -47,6 +54,13 @@ public struct HostOptions {
     public var acceptPairing: Bool = false
     /// Accept one-off requests without asking; for the test rig only.
     public var acceptOneOff: Bool = false
+    /// Run as the login-window helper (plan 02): a root LaunchAgent in the
+    /// `LoginWindow` session, serving on its own port with its own identity
+    /// and no local prompts (a login window has nobody to click one).
+    public var loginWindow: Bool = false
+    /// Print this device's public key and exit. The privileged installer uses
+    /// it to learn the helper identity it just created.
+    public var printPublicKey: Bool = false
     /// Show the code and wait for the other device to type it.
     public var pairTyped: Bool = false
     /// Print the trusted-device group and exit.
@@ -97,6 +111,9 @@ public struct HostOptions {
       --pair-device       open a device-pairing offer at startup for two minutes
       --accept-pairing    accept the next comparison without asking (test rig only)
       --accept-one-off    serve one-off requests without approval (test rig only)
+      --login-window      run as the login-window helper: port 5902, identity in
+                          /Library/Application Support/Oyna/loginwindow, no local prompts
+      --print-public-key  print this device's public key for --device-dir and exit
       --pair-typed        show the code and wait for the other device to type it
       --list-devices      print the trusted-device group for --device-dir and exit
       --revoke-device NAME  revoke a trusted device by name and exit
@@ -243,6 +260,17 @@ public struct HostOptions {
                 options.acceptPairing = true
             case "--accept-one-off":
                 options.acceptOneOff = true
+            case "--login-window":
+                options.loginWindow = true
+                // Defaults the helper needs; an explicit flag still wins because
+                // the loop below is parsed in order and these are assigned here.
+                if !arguments.contains("--port") { options.port = loginWindowPort }
+                if options.deviceDir == nil {
+                    options.deviceDir = loginWindowDeviceDirectory
+                }
+                options.requireConsent = false
+            case "--print-public-key":
+                options.printPublicKey = true
             case "--pair-typed":
                 options.pairTyped = true
             case "--list-devices":

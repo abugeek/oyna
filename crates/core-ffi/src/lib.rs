@@ -580,6 +580,16 @@ impl Core {
 
     // -- queries --
 
+    /// This device's Ed25519 public key (32 bytes).
+    ///
+    /// The privileged installer (plan 02) prints it after creating the
+    /// login-window helper's identity, and the user-session app stores it as a
+    /// paired sibling; nothing else needs it.
+    #[must_use]
+    pub fn public_key(&self) -> Vec<u8> {
+        self.identity.public_key().to_vec()
+    }
+
     pub fn trusted_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
         Ok(lock(&self.trust)?
             .devices()
