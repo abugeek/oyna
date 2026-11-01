@@ -163,6 +163,43 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (the real Mac desktop reaches the WinUI viewer)
+
+The PC viewer now streams the real Mac desktop, not just the mock host, and
+the pairing failure that blocked it is understood and handled.
+
+- **Real session:** `2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.1%
+  loss · 32 fps presented · audio 48 kHz`; the presenter decoded and presented
+  every frame with `failures=0`, and a controlled pointer move from the
+  Windows window landed at the expected point on the Mac (`805,837` in the
+  window mapped to `737,865` on the Mac). The host's own counters rose past
+  10,000 encoded frames while the session ran. Idle ScreenCaptureKit content
+  settles near 30 fps; moving the pointer pushed the host to 56.9 fps in the
+  same second, so the capture rate is content-driven, not a viewer limit.
+- **Why pairing failed.** The Mac offer is two minutes and single-use. The
+  prior attempt had already consumed it; the host answered
+  `offer: the pairing offer was already used` and closed the connection, and
+  Rustls surfaced that as an unexpected EOF. A fresh offer paired immediately
+  (`Windows Hello result=UserConsentVerificationResult(0)`). The WinUI pairing
+  window now maps a closed connection to: *"The Mac closed the pairing
+  connection. On the Mac, choose Oyna → Pair a Device…, then try again within
+  two minutes; each offer works once."* (`crates/oyna-win-ffi/src/pairing.rs`).
+- **The next handshake bug.** Once paired, the first session failed with
+  `expected hello ack, got packet type 18`. Type 18 is a headless-host
+  approval request. The Mac proxy forwards a pending request as soon as TLS is
+  up, which can put it ahead of the backend's hello ack. The stale request
+  came from a one-off attempt hours earlier and was never cleared when it
+  expired. Three fixes: the viewer's handshake skips pre-ack trust/advertising/
+  approval packets (`crates/viewer/src/tcp_reader.rs`), the Mac relay drops
+  expired requests and forgets one after its wait times out
+  (`ApprovalRelay.swift`), and the proxy holds relay packets behind the first
+  complete backend OYN1 frame (`PacketGate`, with tests). The installed Mac
+  host app was rebuilt with the same Apple Development identity, so its Screen
+  Recording grant survived; it reconnected automatically and streamed again.
+- **Why the previous session log said no real desktop:** the trust-store write
+  was waiting on one Windows Hello approval. Completing that prompt, then
+  opening a fresh offer, is all that separated the mock rig from this result.
+
 ### 2026-11-02 (the WinUI shell reaches a live Mac session)
 
 `windows-app/Oyna.WinUI` exists again, this time committed, and it is a working

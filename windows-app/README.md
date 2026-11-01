@@ -36,6 +36,9 @@ Run `windows-app\Oyna.WinUI\bin\x64\Release\net8.0-windows10.0.19041.0\Oyna.WinU
 2. On Windows, pick the Mac, press **Pair…**, and compare the six digits and
    four-slot emblem. Answer **Codes match**, then approve the Windows Hello
    prompt (that is how the host is written to this PC's trust store).
+   An offer lasts **two minutes** and works **once**. If pairing reports that
+   the Mac closed the connection, the offer expired or was already used:
+   choose **Pair a Device…** on the Mac again and retry within two minutes.
 3. Choose the Mac and press **Connect**. The first session can use **Pairing
    code** for an old long code, or **One-off guest** for watch-only access.
 
