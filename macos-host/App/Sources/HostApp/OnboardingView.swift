@@ -14,6 +14,7 @@ struct OnboardingView: View {
                 .font(.title2.bold())
             Text("This Mac will be reachable from your other devices. Two permissions are needed.")
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             permission(
                 title: "Screen Recording",
@@ -27,6 +28,37 @@ struct OnboardingView: View {
                 granted: probe.state.accessibility,
                 action: probe.requestAccessibility
             )
+
+            // Plan 02 M5: the two things people are surprised by later. Plain
+            // text, so VoiceOver reads it in one pass.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Sleeping and the login window")
+                    .font(.headline)
+                Text("""
+                    After setup, open the Oyna Host menu and turn on \
+                    “Allow access at the login window” so this Mac can still be \
+                    reached after a restart or when nobody is signed in.
+                    """)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("""
+                    FileVault asks for the password at the Mac after a power \
+                    loss or restart before Oyna can start. That cannot be \
+                    done remotely. A planned restart can type it once with \
+                    “sudo fdesetup authrestart”.
+                    """)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("""
+                    To wake this Mac from another device, “Wake for network \
+                    access” must stay on; the menu shows whether it is.
+                    """)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Toggle("Start Oyna Host when I sign in", isOn: Binding(
                 get: { loginItem.enabled },
@@ -50,7 +82,7 @@ struct OnboardingView: View {
             }
         }
         .padding(24)
-        .frame(width: 480)
+        .frame(width: 520)
         .onAppear {
             probe.refresh()
             probe.startPolling()
