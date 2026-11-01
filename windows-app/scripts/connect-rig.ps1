@@ -1,3 +1,8 @@
+param(
+    [ValidateSet('device', 'oneoff')]
+    [string]$AuthMode = 'device'
+)
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
@@ -55,19 +60,20 @@ try {
     $value.SetValue('192.168.1.3:5903')
     Start-Sleep -Milliseconds 200
 
-    $auth = Find-ById $main 'AuthBox'
-    if ($null -ne $auth) {
-        $expand = $auth.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $authBox = Find-ById $main 'AuthBox'
+    if ($null -ne $authBox) {
+        $expand = $authBox.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $expand.Expand()
         Start-Sleep -Milliseconds 300
+        $authName = if ($AuthMode -eq 'oneoff') { 'One-off guest (view only)' } else { 'This device (already paired)' }
         $itemCondition = New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty, 'This device (already paired)')
-        $item = $auth.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
+            [System.Windows.Automation.AutomationElement]::NameProperty, $authName)
+        $item = $authBox.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
         if ($null -ne $item) {
             $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         }
         $expand.Collapse()
-        Write-Log 'device auth selected'
+        Write-Log "$AuthMode auth selected"
     }
 
     $codec = Find-ById $main 'CodecBox'

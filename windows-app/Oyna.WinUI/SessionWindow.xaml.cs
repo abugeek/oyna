@@ -19,6 +19,7 @@ public sealed partial class SessionWindow : Window
 
     private readonly SessionOptions _options;
     private readonly object _presenterGate = new();
+    private readonly AudioPlayer _audio = new();
     private readonly DispatcherTimer _metricsTimer;
     private GCHandle _self;
     private IntPtr _session;
@@ -77,6 +78,7 @@ public sealed partial class SessionWindow : Window
                 OnState = (delegate* unmanaged[Cdecl]<void*, int, byte*, void>)&OnState,
                 OnInfo = (delegate* unmanaged[Cdecl]<void*, StreamInfo*, void>)&OnInfo,
                 OnVideo = (delegate* unmanaged[Cdecl]<void*, AccessUnit*, void>)&OnVideo,
+                OnAudio = (delegate* unmanaged[Cdecl]<void*, AudioPacket*, void>)&OnAudio,
                 OnClipboard = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnClipboard,
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
@@ -93,6 +95,7 @@ public sealed partial class SessionWindow : Window
                 return;
             }
             Native.oyna_session_bind_presenter(_session);
+            _ = _audio.StartAsync();
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -171,6 +174,7 @@ public sealed partial class SessionWindow : Window
         MetricsText.Text =
             $"{display}{codec} · {transport} · {metrics.RttMs:0} ms" +
             $" · {metrics.PacketLossPct:0.0}% loss · {presentedFps:0} fps presented" +
+            (_audio.IsRunning ? " · audio 48 kHz" : string.Empty) +
             (stats.Failures > 0 ? $" · {stats.Failures} decode errors" : string.Empty);
     }
 
@@ -180,6 +184,8 @@ public sealed partial class SessionWindow : Window
         {
             case Native.StateStreaming:
                 HintText.Visibility = Visibility.Collapsed;
+                // Ask for PCM; the C# player is a 16-bit 48 kHz stereo sink.
+                _ = Native.oyna_session_set_audio(_session, 1, 0);
                 break;
             case Native.StateFailed:
                 Log.Write("session", $"failed: {detail}");
@@ -329,6 +335,7 @@ public sealed partial class SessionWindow : Window
                 _presenter = IntPtr.Zero;
             }
         }
+        _audio.Dispose();
         FreeHandle();
     }
 
@@ -350,6 +357,20 @@ public sealed partial class SessionWindow : Window
         }
         Cleanup();
         Log.Write("session", "window closed");
+    }
+
+    private unsafe void PushAudio(AudioPacket packet)
+    {
+        if (Volatile.Read(ref _stopped) != 0)
+        {
+            return;
+        }
+        _audio.Push(
+            packet.Data,
+            packet.Len,
+            (int)packet.SampleRate,
+            packet.Channels,
+            packet.Encoding);
     }
 
     private unsafe void Push(AccessUnit unit)
@@ -440,6 +461,16 @@ public sealed partial class SessionWindow : Window
             return;
         }
         WindowFor(userData)?.Push(*unit);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnAudio(void* userData, AudioPacket* packet)
+    {
+        if (packet is null || packet->Data is null || packet->Len == 0)
+        {
+            return;
+        }
+        WindowFor(userData)?.PushAudio(*packet);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
