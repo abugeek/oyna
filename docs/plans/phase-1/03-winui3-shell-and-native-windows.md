@@ -3,6 +3,15 @@
 Decision: D3 in the [design](../../design/phase-1-mac-mini-from-windows.md).
 Dependencies: S3 for M4+; 04 for the session window (M7). Unblocks 06, 05-M3, 07-M3.
 
+> **Implementation note (2026-11-02).** The shell is
+> `windows-app/Oyna.WinUI/Oyna.WinUI.csproj` (also in `Oyna.WinUI.sln`). It
+> uses the plan's hand-written C ABI fallback rather than UniFFI: the surface
+> is `crates/oyna-win-ffi` with a header committed by hand and pinned by
+> `tests/header_layout.rs`. The native presenter lives in
+> `crates/win-presenter` and the C++ is shared with the Tauri adapter. What is
+> verified and what is still owed is in
+> [PROGRESS.md](PROGRESS.md) under 03-M5..M8.
+
 ## Goal
 
 A Windows app that lives in the tray, opens each session in its own native
