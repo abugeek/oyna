@@ -36,9 +36,12 @@ public struct PrivilegedInstaller {
     /// Order matters: the identity exists before the plist, so the login window
     /// never starts a helper that has no key. A previous install is replaced,
     /// keeping the existing identity unless it cannot be opened.
-    public func install(hostPublicKey: Data) throws -> Installed {
+    public func install(hostPublicKey: Data, advertisingKey: Data) throws -> Installed {
         guard hostPublicKey.count == Self.keyLength else {
             throw PrivilegedError.badHostKey(hostPublicKey.count)
+        }
+        guard advertisingKey.count == Self.keyLength else {
+            throw PrivilegedError.badAdvertisingKey(advertisingKey.count)
         }
         try validateBinary()
         let installer = LoginWindowInstaller(root: root)
@@ -50,18 +53,33 @@ public struct PrivilegedInstaller {
         )
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: identity.path)
 
+        // The Mac's advertising key goes in first: the identity is created
+        // afterwards and reads it, so both advertisements resolve to one Mac.
+        // Importing after the identity existed would (rightly) refuse to
+        // replace the random key `load_or_create` had just made.
+        _ = try runner.run(
+            binary,
+            ["--device-dir", identity.path, "--import-advertising-key", Self.hex(advertisingKey)]
+        )
         // `--print-public-key` opens (and on a fresh directory creates) the
         // helper, seals its key with the file wrapping key (there is no user
         // Keychain at the login window), prints the key and exits.
-        let output = try runner.run(binary, ["--device-dir", identity.path, "--print-public-key"])
+        // `--file-keystore`: root creates this identity from a daemon with no
+        // user Keychain, and the helper must be able to unseal it later in the
+        // login-window session, where there is none either.
+        let output = try runner.run(
+            binary,
+            ["--device-dir", identity.path, "--print-public-key", "--file-keystore"]
+        )
         let helperKey = try Self.publicKey(fromHex: output)
         guard helperKey != hostPublicKey else {
             throw PrivilegedError.helperIsTheApp
         }
         let plist = try installer.install(binary: binary)
-        // Stand-in for the introduction bootstrap (plan 02 M2's
-        // `add_local_sibling`): the file records whose key is allowed to pair
-        // the helper, so the next Rust-side step can read it. It is owner-only.
+        // The helper reads this on every start and trusts the key with
+        // `add_local_sibling` (plan 02 M2). Owner-only: it is the only record
+        // of which user-session app may pair the helper without a comparison a
+        // person cannot perform at the login window.
         let request = identity.appendingPathComponent("sibling-host.key")
         try hostPublicKey.write(to: request, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: request.path)
@@ -87,6 +105,11 @@ public struct PrivilegedInstaller {
         else {
             throw PrivilegedError.noBinary(path)
         }
+    }
+
+    /// Hex for the wire and for the helper's command line.
+    public static func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
     }
 
     /// Parses the 64 hex characters `--print-public-key` prints.
@@ -118,6 +141,7 @@ extension LoginWindowInstaller {
 /// Why a privileged request was refused.
 public enum PrivilegedError: Error, CustomStringConvertible, Equatable {
     case badHostKey(Int)
+    case badAdvertisingKey(Int)
     case binaryOutsideBundle(String)
     case noBinary(String)
     case badHelperKeyOutput(String)
@@ -127,6 +151,8 @@ public enum PrivilegedError: Error, CustomStringConvertible, Equatable {
         switch self {
         case .badHostKey(let count):
             return "the host key must be 32 bytes, not \(count)"
+        case .badAdvertisingKey(let count):
+            return "the advertising key must be 32 bytes, not \(count)"
         case .binaryOutsideBundle(let path):
             return "refusing to run \(path): not an executable inside an app bundle"
         case .noBinary(let path):

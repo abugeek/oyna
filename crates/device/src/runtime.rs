@@ -187,6 +187,38 @@ impl DeviceRuntime {
         )?)
     }
 
+    /// Trusts a device this machine paired locally, without a network
+    /// handshake (plan 02: the user-session app and the login-window helper).
+    ///
+    /// Asks for the platform unlock like any pairing. A revoked key stays
+    /// revoked: the person has to clear that explicitly, so a stolen helper
+    /// identity cannot re-add itself by reinstalling.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Trust`] when the unlock fails, the key is revoked, the
+    /// key is this device's own, or the store refuses the change.
+    pub fn add_local_sibling(
+        &self,
+        public_key: [u8; 32],
+        name: &str,
+        platform: Platform,
+    ) -> Result<DeviceEvent, DeviceError> {
+        self.lock_trust()?
+            .authenticate("Trust a device on this Mac")?;
+        let mut trust = self.lock_trust()?;
+        if trust.is_revoked(&public_key) {
+            return Err(oyna_core::TrustError::Revoked.into());
+        }
+        let peer = PairedPeer {
+            public_key,
+            device_id: DeviceId::from_public_key(&public_key),
+            name: name.to_owned(),
+            platform,
+        };
+        Ok(trust.add_paired_without_prompt(&peer, platform, DeviceKind::Personal, now_secs())?)
+    }
+
     #[cfg(test)]
     pub(crate) fn public_key(&self) -> [u8; 32] {
         let mut key = [0u8; 32];

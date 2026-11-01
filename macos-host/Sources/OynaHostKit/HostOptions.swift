@@ -61,6 +61,13 @@ public struct HostOptions {
     /// Print this device's public key and exit. The privileged installer uses
     /// it to learn the helper identity it just created.
     public var printPublicKey: Bool = false
+    /// Import this hex advertising key before opening the identity (plan 02;
+    /// the privileged installer runs it in the helper's directory).
+    public var importAdvertisingKey: String?
+    /// Seal the identity with the file wrapping key instead of the Keychain.
+    /// The login-window helper has no user Keychain at the login screen, so its
+    /// identity must be openable by root alone.
+    public var fileKeystore: Bool = false
     /// Show the code and wait for the other device to type it.
     public var pairTyped: Bool = false
     /// Print the trusted-device group and exit.
@@ -114,6 +121,10 @@ public struct HostOptions {
       --login-window      run as the login-window helper: port 5902, identity in
                           /Library/Application Support/Oyna/loginwindow, no local prompts
       --print-public-key  print this device's public key for --device-dir and exit
+      --file-keystore     seal the identity with a 0600 file key, not the Keychain
+                          (the login-window helper always uses it)
+      --import-advertising-key HEX  store the Mac's advertising key in
+                          --device-dir before creating the identity (plan 02)
       --pair-typed        show the code and wait for the other device to type it
       --list-devices      print the trusted-device group for --device-dir and exit
       --revoke-device NAME  revoke a trusted device by name and exit
@@ -271,6 +282,10 @@ public struct HostOptions {
                 options.requireConsent = false
             case "--print-public-key":
                 options.printPublicKey = true
+            case "--file-keystore":
+                options.fileKeystore = true
+            case "--import-advertising-key":
+                options.importAdvertisingKey = try nextValue(argument)
             case "--pair-typed":
                 options.pairTyped = true
             case "--list-devices":

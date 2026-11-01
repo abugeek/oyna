@@ -144,6 +144,30 @@ impl oc::KeyStore for KeyStoreAdapter {
     }
 }
 
+/// Plan 02: writes the app's advertising key into a fresh helper identity.
+///
+/// The helper is created by the privileged installer with the file key store,
+/// so the same store must be passed here. Idempotent for the same key; a
+/// different key is refused rather than silently replacing the Mac's identity
+/// on the network.
+///
+/// # Errors
+///
+/// [`CoreError::InvalidArgument`] for a key that is not 32 bytes,
+/// [`CoreError::KeyStore`] when the file cannot be sealed or written.
+#[uniffi::export]
+pub fn import_advertising_key(
+    key_store: Arc<dyn PlatformKeyStore>,
+    data_dir: String,
+    key: Vec<u8>,
+) -> Result<(), CoreError> {
+    let key = key32(&key)?;
+    let adapter = KeyStoreAdapter(key_store);
+    oc::AdvertisingKey::import(&adapter, std::path::Path::new(&data_dir), key)
+        .map(|_| ())
+        .map_err(|error| CoreError::KeyStore(error.to_string()))
+}
+
 // ---- plain values ----
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -911,6 +935,38 @@ impl Core {
         Ok(self.announce(event))
     }
 
+    /// Trusts a device this machine paired locally, without a network
+    /// handshake (plan 02: the app and its login-window helper).
+    ///
+    /// Asks for the platform unlock like any pairing; a revoked key stays
+    /// revoked.
+    pub fn add_local_sibling(
+        &self,
+        peer_key: Vec<u8>,
+        name: String,
+        platform: Platform,
+    ) -> Result<DeviceEvent, CoreError> {
+        let key = key32(&peer_key)?;
+        lock(&self.trust)?
+            .authenticate("Trust a device on this Mac")
+            .map_err(trust_error)?;
+        let mut trust = lock(&self.trust)?;
+        if trust.is_revoked(&key) {
+            return Err(CoreError::Trust("the device was revoked".into()));
+        }
+        let peer = oc::PairedPeer {
+            public_key: key,
+            device_id: oc::DeviceId::from_public_key(&key),
+            name,
+            platform: platform.into(),
+        };
+        let event = trust
+            .add_paired_without_prompt(&peer, platform.into(), oc::DeviceKind::Personal, now_secs())
+            .map_err(trust_error)?;
+        drop(trust);
+        Ok(self.announce(event))
+    }
+
     /// Headless host: accepts an approval signed by a device it trusts.
     pub fn apply_approval(&self, approval: Vec<u8>) -> Result<DeviceEvent, CoreError> {
         let approval = oc::Approval::decode(&approval).map_err(trust_error)?;
@@ -1223,6 +1279,38 @@ mod tests {
             }
         }
         assert!(!client.is_handshaking() && !server.is_handshaking());
+    }
+
+    /// Plan 02 M2: the app trusts the helper's key locally, and a revoked
+    /// helper cannot come back.
+    #[test]
+    fn add_local_sibling_trusts_once_and_refuses_revoked() {
+        let (app, _app_dir) = device("Mac mini");
+        let (helper, _helper_dir) = device("Login window");
+        let key = helper.public_key();
+
+        let event = app
+            .add_local_sibling(key.clone(), "Oyna at login window".into(), Platform::MacOs)
+            .expect("trusted locally");
+        assert!(matches!(event, DeviceEvent::Paired { .. }));
+        let trusted = |key: &[u8]| {
+            app.trusted_devices()
+                .expect("devices")
+                .iter()
+                .any(|device| device.public_key == key)
+        };
+        assert!(trusted(&key));
+
+        // Re-installing is idempotent.
+        app.add_local_sibling(key.clone(), "Oyna at login window".into(), Platform::MacOs)
+            .expect("re-install");
+
+        app.revoke(key.clone()).expect("revoked");
+        assert!(!trusted(&key));
+        let error = app
+            .add_local_sibling(key, "Oyna at login window".into(), Platform::MacOs)
+            .expect_err("revoked key stays out");
+        assert!(matches!(error, CoreError::Trust(_)));
     }
 
     /// One TLS session between two cores, from the first ClientHello.

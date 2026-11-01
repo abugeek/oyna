@@ -5,12 +5,17 @@ import XCTest
 /// The daemon itself only adds the XPC listener and the caller check; what it
 /// can do is all here, and all of it is testable without root.
 final class PrivilegedInstallerTests: XCTestCase {
-    private struct Runner: CommandRunning {
+    private final class Runner: CommandRunning {
         let output: String
-        var calls: [String] = []
+        var calls: [[String]] = []
+
+        init(_ output: String) {
+            self.output = output
+        }
 
         func run(_ binary: URL, _ arguments: [String]) throws -> String {
-            output
+            calls.append(arguments)
+            return output
         }
     }
 
@@ -37,7 +42,8 @@ final class PrivilegedInstallerTests: XCTestCase {
 
     func testRequestAndReplyRoundTrip() throws {
         let request = PrivilegedRequest.installLoginWindow(
-            hostPublicKey: Data(repeating: 3, count: 32)
+            hostPublicKey: Data(repeating: 3, count: 32),
+            advertisingKey: Data(repeating: 4, count: 32)
         )
         XCTAssertEqual(try PrivilegedRequest.decoded(from: request.encoded()), request)
 
@@ -60,8 +66,19 @@ final class PrivilegedInstallerTests: XCTestCase {
     func testInstallCreatesTheIdentityThenTheAgent() throws {
         let root = try temporaryRoot()
         let binary = try fakeBinary(in: root)
-        let installer = PrivilegedInstaller(root: root, binary: binary, runner: Runner(output: helperHex))
-        let installed = try installer.install(hostPublicKey: Data(repeating: 3, count: 32))
+        let runner = Runner(helperHex)
+        let installer = PrivilegedInstaller(root: root, binary: binary, runner: runner)
+        let installed = try installer.install(
+            hostPublicKey: Data(repeating: 3, count: 32),
+            advertisingKey: Data(repeating: 4, count: 32)
+        )
+        XCTAssertEqual(runner.calls.count, 2)
+        XCTAssertTrue(
+            runner.calls[0].contains("--import-advertising-key"),
+            "the shared key goes in before the identity is created"
+        )
+        XCTAssertEqual(runner.calls[0].last, String(repeating: "04", count: 32))
+        XCTAssertTrue(runner.calls[1].contains("--print-public-key"))
 
         XCTAssertEqual(installed.helperPublicKey, Data(repeating: 0xab, count: 32))
         XCTAssertEqual(
@@ -87,10 +104,22 @@ final class PrivilegedInstallerTests: XCTestCase {
         let binary = try fakeBinary(in: root)
 
         XCTAssertThrowsError(
-            try PrivilegedInstaller(root: root, binary: binary, runner: Runner(output: helperHex))
-                .install(hostPublicKey: Data(repeating: 1, count: 31))
+            try PrivilegedInstaller(root: root, binary: binary, runner: Runner(helperHex))
+                .install(
+                    hostPublicKey: Data(repeating: 1, count: 31),
+                    advertisingKey: Data(repeating: 2, count: 32)
+                )
         ) { error in
             XCTAssertEqual(error as? PrivilegedError, .badHostKey(31))
+        }
+        XCTAssertThrowsError(
+            try PrivilegedInstaller(root: root, binary: binary, runner: Runner(helperHex))
+                .install(
+                    hostPublicKey: Data(repeating: 1, count: 32),
+                    advertisingKey: Data(repeating: 2, count: 16)
+                )
+        ) { error in
+            XCTAssertEqual(error as? PrivilegedError, .badAdvertisingKey(16))
         }
 
         let outside = root.appendingPathComponent("Applications/elsewhere/evil")
@@ -98,8 +127,11 @@ final class PrivilegedInstallerTests: XCTestCase {
         FileManager.default.createFile(atPath: outside.path, contents: Data())
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: outside.path)
         XCTAssertThrowsError(
-            try PrivilegedInstaller(root: root, binary: outside, runner: Runner(output: helperHex))
-                .install(hostPublicKey: Data(repeating: 1, count: 32))
+            try PrivilegedInstaller(root: root, binary: outside, runner: Runner(helperHex))
+                .install(
+                    hostPublicKey: Data(repeating: 1, count: 32),
+                    advertisingKey: Data(repeating: 2, count: 32)
+                )
         ) { error in
             guard case .binaryOutsideBundle = error as? PrivilegedError else {
                 return XCTFail("expected binaryOutsideBundle, got \(error)")
@@ -108,8 +140,11 @@ final class PrivilegedInstallerTests: XCTestCase {
 
         // A helper that echoes the app's own key must not be paired with it.
         XCTAssertThrowsError(
-            try PrivilegedInstaller(root: root, binary: binary, runner: Runner(output: String(repeating: "01", count: 32)))
-                .install(hostPublicKey: Data(repeating: 1, count: 32))
+            try PrivilegedInstaller(root: root, binary: binary, runner: Runner(String(repeating: "01", count: 32)))
+                .install(
+                    hostPublicKey: Data(repeating: 1, count: 32),
+                    advertisingKey: Data(repeating: 2, count: 32)
+                )
         ) { error in
             XCTAssertEqual(error as? PrivilegedError, .helperIsTheApp)
         }
@@ -118,8 +153,11 @@ final class PrivilegedInstallerTests: XCTestCase {
     func testRemoveKeepsTheIdentityUnlessAsked() throws {
         let root = try temporaryRoot()
         let binary = try fakeBinary(in: root)
-        let installer = PrivilegedInstaller(root: root, binary: binary, runner: Runner(output: helperHex))
-        _ = try installer.install(hostPublicKey: Data(repeating: 3, count: 32))
+        let installer = PrivilegedInstaller(root: root, binary: binary, runner: Runner(helperHex))
+        _ = try installer.install(
+            hostPublicKey: Data(repeating: 3, count: 32),
+            advertisingKey: Data(repeating: 4, count: 32)
+        )
         let identity = root.appendingPathComponent("Library/Application Support/Oyna/loginwindow")
         XCTAssertTrue(FileManager.default.fileExists(atPath: identity.path))
 

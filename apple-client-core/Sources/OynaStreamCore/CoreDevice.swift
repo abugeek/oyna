@@ -193,14 +193,15 @@ public final class CoreDevice: @unchecked Sendable {
     private let trustSyncLock = NSLock()
     private var trustSyncStarted: Set<Data> = []
 
-    public init(dataDir: URL? = nil, deviceName: String? = nil) throws {
+    public init(dataDir: URL? = nil, deviceName: String? = nil, forceFileKeyStore: Bool = false) throws {
         let directory = dataDir ?? CoreDevice.defaultDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = deviceName ?? ProcessInfo.processInfo.hostName
         let keyStore: PlatformKeyStore
         let keychain = KeychainKeyStore()
-        let keychainWorks = (try? keychain.seal(plaintext: Data([1, 2, 3])))
-            .flatMap { (try? keychain.unseal(sealed: $0)) != nil } ?? false
+        let keychainWorks = !forceFileKeyStore
+            && ((try? keychain.seal(plaintext: Data([1, 2, 3])))
+                .flatMap { (try? keychain.unseal(sealed: $0)) != nil } ?? false)
         if keychainWorks {
             keyStore = keychain
         } else {
@@ -232,6 +233,22 @@ public final class CoreDevice: @unchecked Sendable {
                 opened = try open(fallback)
             } catch let second as KeyStoreFailure {
                 throw CoreDeviceError.keyStore("\(second)")
+            } catch {
+                throw CoreDeviceError.core("\(error)")
+            }
+        } catch CoreError.KeyStore {
+            // The store opened but could not unseal this file: the identity
+            // was sealed with the other store (the login-window helper's
+            // root-owned identity is file-sealed by design). Try the file
+            // fallback before reporting it unusable.
+            guard keychainWorks else {
+                throw CoreDeviceError.keyStore("the identity cannot be unsealed by the file key store")
+            }
+            let fallback = FileKeyStore(directory: directory)
+            FileHandle.standardError.write(
+                Data("[device] Keychain store cannot unseal the identity; using the file key\n".utf8))
+            do {
+                opened = try open(fallback)
             } catch {
                 throw CoreDeviceError.core("\(error)")
             }
@@ -300,6 +317,21 @@ public final class CoreDevice: @unchecked Sendable {
         (try? core.trustedDevices())?.first { $0.publicKey == key }
     }
 
+    /// Writes an advertising key into a fresh identity directory (plan 02).
+    ///
+    /// Used by the privileged installer so the login-window helper shares the
+    /// Mac's key and both advertisements resolve to the same Mac. Calls the FFI
+    /// directly: opening a `CoreDevice` first would create a random key and the
+    /// import would then (correctly) refuse to replace it.
+    public static func installAdvertisingKey(_ key: Data, dataDir: URL) throws {
+        let store = FileKeyStore(directory: dataDir)
+        try OynaStreamCore.importAdvertisingKey(
+            keyStore: store,
+            dataDir: dataDir.path,
+            key: key
+        )
+    }
+
     /// This device's 32-byte advertising key (plan 14 A).
     ///
     /// Secret: a host sends it only inside an authenticated session (type 29
@@ -328,6 +360,15 @@ public final class CoreDevice: @unchecked Sendable {
     @discardableResult
     public func storeAdvertisingKey(forKey key: Data, advertisingKey: Data) -> Bool {
         (try? core.storeAdvertisingKey(publicKey: key, key: advertisingKey)) ?? false
+    }
+
+    /// Trusts a device this Mac paired locally, without a network handshake
+    /// (plan 02: the user-session app and its login-window helper).
+    ///
+    /// Asks for the platform unlock like any pairing and refuses a revoked key.
+    @discardableResult
+    public func addLocalSibling(peerKey: Data, name: String) throws -> DeviceEvent {
+        try core.addLocalSibling(peerKey: peerKey, name: name, platform: .macOs)
     }
 
     public func allows(_ key: Data, view: Bool, control: Bool) -> Bool {

@@ -104,6 +104,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 }
 
+/// Why a login-window change was refused by the daemon's reply.
+enum LoginWindowChangeError: Error, CustomStringConvertible {
+    case unexpectedReply
+
+    var description: String {
+        "the privileged daemon answered with an unexpected reply"
+    }
+}
+
 /// Menu-bar state and the two permission probes the menu reports. The probes
 /// are preflight calls only: they never trigger a prompt, so opening the menu
 /// cannot surprise the person with a system dialog.
@@ -114,6 +123,12 @@ final class HostModel: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var screenRecordingGranted = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
+    /// Plan 02: whether the login-window agent is installed.
+    @Published private(set) var loginWindowInstalled = LoginWindowInstaller().isInstalled
+    /// A login-window change is in flight (the daemon may start on demand).
+    @Published private(set) var loginWindowBusy = false
+    /// What the last login-window change said, shown in the menu.
+    @Published private(set) var loginWindowStatus: String?
     @Published var port: String = "5901" {
         didSet { port = port.filter(\.isNumber) }
     }
@@ -249,6 +264,97 @@ final class HostModel: ObservableObject {
         }
     }
 
+    /// Turns login-window access on or off (plan 02 M2).
+    ///
+    /// Enabling registers the privileged daemon, asks it to install the agent
+    /// (which creates the helper identity), and trusts the helper's key on this
+    /// Mac's live `CoreDevice`. Both halves need the person's unlock, so this
+    /// runs off the main thread and reports what happened in the menu.
+    func setLoginWindowAccess(_ enabled: Bool) {
+        guard !loginWindowBusy else { return }
+        guard isRunning else {
+            loginWindowStatus = "Start sharing first"
+            loginWindowInstalled = LoginWindowInstaller().isInstalled
+            return
+        }
+        guard let hostKey = engine.publicKey,
+              let advertisingKey = engine.advertisingKey else {
+            loginWindowStatus = "The host identity is not open yet"
+            return
+        }
+        loginWindowBusy = true
+        loginWindowStatus = enabled ? "Installing…" : "Removing…"
+        // The trust step asks for Touch ID; the prompt belongs to this app, so
+        // bring it forward rather than leaving the dialog behind other windows.
+        NSApp.activate(ignoringOtherApps: true)
+        let engine = engine
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome: Result<Bool, Error>
+            do {
+                if enabled {
+                    try LoginWindowService.register()
+                    let reply = try PrivilegedClient().installLoginWindow(
+                        hostPublicKey: hostKey,
+                        advertisingKey: advertisingKey
+                    )
+                    guard case .installed(let helperKey, _) = reply else {
+                        throw LoginWindowChangeError.unexpectedReply
+                    }
+                    try engine.addLocalSibling(peerKey: helperKey, name: "Oyna at login window")
+                    outcome = .success(true)
+                } else {
+                    let reply = try PrivilegedClient().removeLoginWindow(forgetIdentity: false)
+                    guard case .removed = reply else {
+                        throw LoginWindowChangeError.unexpectedReply
+                    }
+                    outcome = .success(false)
+                }
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loginWindowBusy = false
+                self.loginWindowInstalled = LoginWindowInstaller().isInstalled
+                switch outcome {
+                case .success(let installed):
+                    self.loginWindowStatus = installed
+                        ? "The Mac can be reached at the login window"
+                        : "Login-window access is off"
+                    Announce.say(installed
+                        ? "This Mac can now be reached at the login window"
+                        : "Login window access is off")
+                case .failure(let error):
+                    self.loginWindowStatus = "\(error)"
+                    self.reportLoginWindowFailure(error)
+                }
+            }
+        }
+    }
+
+    private func reportLoginWindowFailure(_ error: Error) {
+        log("app: login-window change failed: \(error)")
+        let alert = NSAlert()
+        alert.messageText = "Could not change login-window access"
+        if LoginWindowService.status == .requiresApproval {
+            alert.informativeText = """
+                Approve “Oyna Host” in System Settings > General > Login Items, \
+                then turn the switch on again.
+
+                \(error)
+                """
+            alert.addButton(withTitle: "Open Login Items")
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn {
+                LoginWindowService.openApprovalSettings()
+            }
+        } else {
+            alert.informativeText = "\(error)"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
+    }
     func showTrustedDevices() {
         TrustedDevicesWindowController.shared.show(directory: configuration.deviceDirectory)
     }

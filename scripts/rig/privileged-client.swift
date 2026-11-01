@@ -14,15 +14,16 @@ enum Kind: String, Codable { case installLoginWindow, removeLoginWindow, ping }
 struct Request: Codable {
     var kind: Kind
     var hostPublicKey: Data?
+    var advertisingKey: Data?
     var forgetIdentity: Bool?
 
-    static func install(_ key: Data) -> Request {
-        Request(kind: .installLoginWindow, hostPublicKey: key, forgetIdentity: nil)
+    static func install(_ key: Data, advertising: Data) -> Request {
+        Request(kind: .installLoginWindow, hostPublicKey: key, advertisingKey: advertising, forgetIdentity: nil)
     }
     static func remove(_ forget: Bool) -> Request {
-        Request(kind: .removeLoginWindow, hostPublicKey: nil, forgetIdentity: forget)
+        Request(kind: .removeLoginWindow, hostPublicKey: nil, advertisingKey: nil, forgetIdentity: forget)
     }
-    static let ping = Request(kind: .ping, hostPublicKey: nil, forgetIdentity: nil)
+    static let ping = Request(kind: .ping, hostPublicKey: nil, advertisingKey: nil, forgetIdentity: nil)
 }
 
 enum Reply: Codable {
@@ -116,14 +117,14 @@ func call(_ request: Request, _ name: String) {
 let mode = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "cycle"
 switch mode {
 case "install":
-    call(.install(Data(repeating: 0x11, count: 32)), "install")
+    call(.install(Data(repeating: 0x11, count: 32), advertising: Data(repeating: 0x33, count: 32)), "install")
 case "remove":
     call(.remove(true), "remove")
 default:
     call(.ping, "ping")
-    call(.install(Data(repeating: 0x11, count: 32)), "install")
+    call(.install(Data(repeating: 0x11, count: 32), advertising: Data(repeating: 0x33, count: 32)), "install")
     call(.remove(true), "remove")
-    call(.install(Data(repeating: 0x12, count: 32)), "install2")
+    call(.install(Data(repeating: 0x12, count: 32), advertising: Data(repeating: 0x33, count: 32)), "install2")
     call(.remove(false), "remove2")
     call(.ping, "ping2")
 }

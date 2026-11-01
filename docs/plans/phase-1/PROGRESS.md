@@ -107,7 +107,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [~] | S2 go/no-go | Kit-level installer done: `LoginWindowInstaller` writes the `LimitLoadToSessionType=LoginWindow` plist, creates the root-owned 0700 identity directory, refuses a missing/non-executable binary, and keeps the identity on removal unless asked (4 tests). Harness ready, spike **not run**: `--login-window` mode (port 5902, root identity dir, no local prompts, `role=loginwindow` in TXT), `--print-public-key`, and install/uninstall scripts that write the `LimitLoadToSessionType=LoginWindow` LaunchAgent and create the 0700 root identity. 5 option tests. The procedure and result table live in `docs/verification/phase-1-spike-login-window.md`; running it needs someone to sign out. |
-| [~] | Privilege split, privileged daemon, trust bootstrap | **M2's daemon is built and rig-proven.** `oyna-privileged` (new tool target, embedded at `Contents/MacOS/oyna-privileged` with `Contents/Library/LaunchDaemons/dev.oyna.hostapp.privileged.plist`) accepts one encoded request over XPC (`installLoginWindow`, `removeLoginWindow`, `ping`), refuses a peer that is not a signed `dev.oyna.hostapp` (`NSXPCConnection.setCodeSigningRequirement` on every message, plus a pid check and a log line), creates the helper identity by running `oyna-host --print-public-key` as root, installs the `LimitLoadToSessionType=LoginWindow` agent, and removes it keeping or forgetting the identity. Rig run (manual launchd job, root): ping → `pong 0.1.0`; install → plist present, root-owned 0700 identity + `identity.sealed`/`trust.sealed`, helper key returned; remove → plist gone, identity kept; install/remove a second time; `launchctl print` shows the daemon. 6 kit tests (wire round-trip, install order, refusals, keep/forget, key parsing, caller requirement). **Fixed a real error in the plan's assumption:** the helper cannot be the menu-bar app binary (it is the SwiftUI app and ignores `--login-window`/`--print-public-key`); the CLI `oyna-host` is now embedded in the bundle and the plist points at it. **Owed:** `add_local_sibling` trust bootstrap (blocked on the plan 14 PR2 branch touching `crates/core/src/trust`), the menu toggle + `SMAppService` approval path, and the S2 sign-out run (does the agent load and capture at the login window). |
+| [~] | Privilege split, privileged daemon, trust bootstrap | **M2's daemon is built and rig-proven.** `oyna-privileged` (new tool target, embedded at `Contents/MacOS/oyna-privileged` with `Contents/Library/LaunchDaemons/dev.oyna.hostapp.privileged.plist`) accepts one encoded request over XPC (`installLoginWindow`, `removeLoginWindow`, `ping`), refuses a peer that is not a signed `dev.oyna.hostapp` (`NSXPCConnection.setCodeSigningRequirement` on every message, plus a pid check and a log line), creates the helper identity by running `oyna-host --print-public-key` as root, installs the `LimitLoadToSessionType=LoginWindow` agent, and removes it keeping or forgetting the identity. Rig run (manual launchd job, root): ping → `pong 0.1.0`; install → plist present, root-owned 0700 identity + `identity.sealed`/`trust.sealed`, helper key returned; remove → plist gone, identity kept; install/remove a second time; `launchctl print` shows the daemon. 6 kit tests (wire round-trip, install order, refusals, keep/forget, key parsing, caller requirement). **Fixed a real error in the plan's assumption:** the helper cannot be the menu-bar app binary (it is the SwiftUI app and ignores `--login-window`/`--print-public-key`); the CLI `oyna-host` is now embedded in the bundle and the plist points at it. **Trust bootstrap and the menu toggle are in.** `DeviceRuntime::add_local_sibling` and the FFI `add_local_sibling` trust a key without a network handshake, require the platform unlock, and refuse a revoked key (tested in `oyna-device` and `oyna-core-ffi`); the helper reads `sibling-host.key` on every start and trusts the app as a paired Mac. The menu has "Allow access at the login window": it registers the daemon with `SMAppService`, installs (or removes) the agent, and trusts the helper's key on the server's own `CoreDevice` (one writer of `trust.sealed`). The request also carries the Mac's 32-byte **advertising key**; the installer writes it into the helper directory *before* the identity is created (`AdvertisingKey::import`, idempotent, refuses a different key), so both advertisements resolve to the same Mac — verified with a synthetic key: the helper advertised the label derived from it and trusted the recorded app key. **Found and fixed:** the daemon's `--print-public-key` had created the helper identity with the *Keychain* store, which does not exist at the login window — the helper could not open its own identity. It now passes `--file-keystore`, and `CoreDevice` also falls back to the file store when the Keychain store cannot unseal an existing identity. **Owed:** one person's Touch ID to finish the toggle in the menu (the trust call blocks on the prompt; the app now activates itself first), and the S2 sign-out run. |
 
 ## Plan 10 — input over UDP and local cursor
 
@@ -154,6 +154,41 @@ hardware or the owner · `[-]` dropped by owner decision.
   cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (plan 02 M2 finished on the mechanism: trust, shared advertising, file keystore)
+
+The daemon could install the agent; nothing trusted anybody. Now both halves
+do, and a real bug surfaced on the way.
+
+- **Local trust.** `DeviceRuntime::add_local_sibling` (and the FFI method of the
+  same name) adds a key as a paired personal device after the platform unlock,
+  and refuses a revoked key — a stolen helper identity cannot re-add itself by
+  reinstalling. The helper reads `sibling-host.key` (written 0600 by the
+  installer) on every start and trusts the user-session app; adding twice is
+  idempotent. The app trusts the helper's key from the install reply on the
+  server's own `CoreDevice`, so `trust.sealed` keeps one writer.
+- **One Mac, one advertisement.** The install request now carries the Mac's
+  32-byte advertising key. `AdvertisingKey::import` writes it before the helper
+  identity exists (idempotent for the same key, refuses a different one), so
+  HMAC(day) — and the `"Mac · XXXX"` label — is the same for the app and the
+  helper. Rig proof with a synthetic key: the helper advertised the label the
+  key implies and still trusted the recorded app key.
+- **The bug:** the daemon created the helper identity with the *Keychain*
+  store. There is no user Keychain in the login-window session, so the helper
+  could not unseal its own identity — it would have failed exactly where nobody
+  can fix it. `--print-public-key` now passes `--file-keystore`, and
+  `CoreDevice` also falls back to the file store when a Keychain store opens but
+  cannot unseal the existing file.
+- **The menu toggle** ("Allow access at the login window") registers the daemon
+  with `SMAppService`, installs/removes the agent, trusts the helper, and shows
+  what happened; an unapproved daemon opens the Login Items page. The trust step
+  asks for Touch ID, which is the one thing this session could not press: the
+  toggle sat at "Installing…" waiting for a finger, so the app now activates
+  itself before the prompt. The Rust/FFI side, the daemon side and the helper
+  side are all verified; finishing the toggle needs one touch.
+
+Green after these changes: workspace suite, clippy and fmt, 49 Swift kit tests,
+the app builds and is installed.
 
 ### 2026-11-02 (plan 10 M2 host half: input over UDP, applied once)
 

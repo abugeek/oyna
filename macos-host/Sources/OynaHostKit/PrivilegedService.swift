@@ -26,10 +26,12 @@ public let privilegedServiceName = "dev.oyna.hostapp.privileged"
 public enum PrivilegedRequest: Codable, Equatable {
     /// Install the login-window agent and create the helper identity.
     ///
-    /// `hostPublicKey` is 32 bytes of the user-session app's Ed25519 key. The
-    /// daemon chooses the helper binary itself (its sibling `oyna-host`), so a
-    /// request can never become an arbitrary launchd job.
-    case installLoginWindow(hostPublicKey: Data)
+    /// `hostPublicKey` is 32 bytes of the user-session app's Ed25519 key;
+    /// `advertisingKey` is the Mac's 32-byte advertising key, copied so both
+    /// advertisements resolve to the same Mac (plan 02/14). The daemon chooses
+    /// the helper binary itself (its sibling `oyna-host`), so a request can
+    /// never become an arbitrary launchd job.
+    case installLoginWindow(hostPublicKey: Data, advertisingKey: Data)
     /// Remove the agent. `forgetIdentity` also deletes the helper's key, which
     /// forces a new pairing.
     case removeLoginWindow(forgetIdentity: Bool)
@@ -39,6 +41,7 @@ public enum PrivilegedRequest: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case kind
         case hostPublicKey
+        case advertisingKey
         case forgetIdentity
     }
 
@@ -53,7 +56,8 @@ public enum PrivilegedRequest: Codable, Equatable {
         switch try container.decode(Kind.self, forKey: .kind) {
         case .installLoginWindow:
             self = .installLoginWindow(
-                hostPublicKey: try container.decode(Data.self, forKey: .hostPublicKey)
+                hostPublicKey: try container.decode(Data.self, forKey: .hostPublicKey),
+                advertisingKey: try container.decode(Data.self, forKey: .advertisingKey)
             )
         case .removeLoginWindow:
             self = .removeLoginWindow(
@@ -67,9 +71,10 @@ public enum PrivilegedRequest: Codable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .installLoginWindow(let key):
+        case .installLoginWindow(let key, let advertising):
             try container.encode(Kind.installLoginWindow, forKey: .kind)
             try container.encode(key, forKey: .hostPublicKey)
+            try container.encode(advertising, forKey: .advertisingKey)
         case .removeLoginWindow(let forget):
             try container.encode(Kind.removeLoginWindow, forKey: .kind)
             try container.encode(forget, forKey: .forgetIdentity)

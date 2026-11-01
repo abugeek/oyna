@@ -17,8 +17,10 @@ public struct PrivilegedClient {
     }
 
     /// Installs the login-window agent; returns the helper's public key.
-    public func installLoginWindow(hostPublicKey: Data) throws -> PrivilegedReply {
-        let installed = try perform(.installLoginWindow(hostPublicKey: hostPublicKey))
+    public func installLoginWindow(hostPublicKey: Data, advertisingKey: Data) throws -> PrivilegedReply {
+        let installed = try perform(
+            .installLoginWindow(hostPublicKey: hostPublicKey, advertisingKey: advertisingKey)
+        )
         switch installed {
         case .installed, .failed:
             return installed

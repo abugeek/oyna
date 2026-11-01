@@ -261,7 +261,7 @@ if options.listDisplays {
 if options.listDevices || options.revokeDevice != nil {
     do {
         let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
-        let device = try CoreDevice(dataDir: directory)
+        let device = try CoreDevice(dataDir: directory, forceFileKeyStore: options.fileKeystore)
         if let name = options.revokeDevice {
             guard let target = try device.core.trustedDevices().first(where: { $0.name == name }) else {
                 fputs("oyna-host: no trusted device named \(name)\n", stderr)
@@ -282,13 +282,51 @@ if options.listDevices || options.revokeDevice != nil {
     }
 }
 
+/// Parses 64 hex characters into the 32-byte advertising key.
+func advertisingKeyFromHex(_ text: String) -> Data? {
+    let digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard digits.count == 64 else { return nil }
+    var bytes = [UInt8]()
+    bytes.reserveCapacity(32)
+    var index = digits.startIndex
+    while index < digits.endIndex {
+        let next = digits.index(index, offsetBy: 2)
+        guard let byte = UInt8(digits[index..<next], radix: 16) else { return nil }
+        bytes.append(byte)
+        index = next
+    }
+    return Data(bytes)
+}
+
+if let hex = options.importAdvertisingKey {
+    guard let directory = options.deviceDir else {
+        fputs("oyna-host: --import-advertising-key needs --device-dir\n", stderr)
+        exit(2)
+    }
+    guard let key = advertisingKeyFromHex(hex) else {
+        fputs("oyna-host: --import-advertising-key needs 64 hex characters\n", stderr)
+        exit(2)
+    }
+    do {
+        try CoreDevice.installAdvertisingKey(key, dataDir: URL(fileURLWithPath: directory))
+        log("imported the advertising key into \(directory)")
+        exit(0)
+    } catch {
+        fputs("oyna-host: import advertising key: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
 if options.printPublicKey {
     guard options.deviceDir != nil else {
         fputs("oyna-host: --print-public-key needs --device-dir\n", stderr)
         exit(2)
     }
     do {
-        let device = try CoreDevice(dataDir: URL(fileURLWithPath: options.deviceDir!))
+        let device = try CoreDevice(
+            dataDir: URL(fileURLWithPath: options.deviceDir!),
+            forceFileKeyStore: options.fileKeystore
+        )
         print(device.core.publicKey().map { String(format: "%02x", $0) }.joined())
         exit(0)
     } catch {
@@ -307,6 +345,35 @@ if options.loginWindow {
     }
     if !CGPreflightScreenCaptureAccess() {
         log("warning: Screen Recording not granted for the login-window helper; macOS will not prompt at the login window, so grant it during setup")
+    }
+    // Plan 02 M2: the privileged installer left this Mac's public key beside
+    // the helper identity. Trusting it here means the app (and, through its
+    // introductions, the whole group) accepts the helper without a comparison
+    // a person cannot perform at the login window.
+    trustLocalSiblingIfPresent(options)
+}
+
+/// Trusts the user-session app recorded by the privileged installer.
+///
+/// Safe to run on every start: adding the same key twice is idempotent, and a
+/// revoked key stays revoked (the store refuses it), so a stolen helper
+/// identity cannot re-add itself.
+func trustLocalSiblingIfPresent(_ options: HostOptions) {
+    guard let directory = options.deviceDir else { return }
+    let file = URL(fileURLWithPath: directory).appendingPathComponent("sibling-host.key")
+    guard let key = try? Data(contentsOf: file), key.count == 32 else {
+        log("login-window helper: no sibling key to trust (install from the app)")
+        return
+    }
+    do {
+        let device = try CoreDevice(
+            dataDir: URL(fileURLWithPath: directory),
+            forceFileKeyStore: true
+        )
+        let event = try device.addLocalSibling(peerKey: key, name: "Oyna Host (this Mac)")
+        log("login-window helper: trusted the user-session app (\(event))")
+    } catch {
+        log("login-window helper: could not trust the user-session app: \(error)")
     }
 }
 

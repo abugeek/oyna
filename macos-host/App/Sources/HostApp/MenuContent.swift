@@ -25,6 +25,16 @@ struct MenuContent: View {
             Button(model.isPaused ? "Resume Sharing" : "Pause Sharing") { model.togglePause() }
             Button("Pair a Device…") { model.pairDevice() }
             Button("Trusted Devices…") { model.showTrustedDevices() }
+            Toggle("Allow access at the login window", isOn: Binding(
+                get: { model.loginWindowInstalled },
+                set: { model.setLoginWindowAccess($0) }
+            ))
+            .disabled(!model.isRunning || model.loginWindowBusy)
+            if model.loginWindowBusy {
+                Text(model.loginWindowStatus ?? "Working…")
+            } else if let status = model.loginWindowStatus {
+                Text(status)
+            }
             Divider()
             Button("Stop Sharing") { model.stop() }
             Text("Port \(model.port)")
@@ -38,6 +48,11 @@ struct MenuContent: View {
             Button("Pair a Device…") { model.pairDevice() }
                 .disabled(!model.isRunning)
             Button("Trusted Devices…") { model.showTrustedDevices() }
+            Toggle("Allow access at the login window", isOn: Binding(
+                get: { model.loginWindowInstalled },
+                set: { model.setLoginWindowAccess($0) }
+            ))
+            .disabled(!model.isRunning || model.loginWindowBusy)
         }
 
         Divider()

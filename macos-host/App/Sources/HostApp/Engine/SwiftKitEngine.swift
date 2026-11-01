@@ -79,6 +79,29 @@ public final class SwiftKitEngine: HostEngine, HostEvents {
         thread.start()
     }
 
+    /// This Mac's public key while the host runs (plan 02).
+    public var publicKey: Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return server?.publicKey
+    }
+
+    /// This Mac's advertising key while the host runs (plan 02).
+    public var advertisingKey: Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return server?.advertisingKey
+    }
+
+    /// Trusts a locally installed sibling (the login-window helper).
+    public func addLocalSibling(peerKey: Data, name: String) throws {
+        lock.lock()
+        let running = server
+        lock.unlock()
+        guard let running else { throw EngineError.notRunning }
+        try running.addLocalSibling(peerKey: peerKey, name: name)
+    }
+
     public func stop() {
         lock.lock()
         defer { lock.unlock() }

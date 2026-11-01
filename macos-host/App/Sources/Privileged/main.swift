@@ -62,8 +62,9 @@ private final class Service: NSObject, OynaPrivilegedService {
             switch request {
             case .ping:
                 answer(.pong(version: hostVersion))
-            case .installLoginWindow(let key):
-                let installed = try PrivilegedInstaller(binary: helperBinary).install(hostPublicKey: key)
+            case .installLoginWindow(let key, let advertisingKey):
+                let installed = try PrivilegedInstaller(binary: helperBinary)
+                    .install(hostPublicKey: key, advertisingKey: advertisingKey)
                 log.info("installed login-window agent at \(installed.plistPath, privacy: .public)")
                 answer(.installed(helperPublicKey: installed.helperPublicKey, plistPath: installed.plistPath))
             case .removeLoginWindow(let forget):
@@ -118,13 +119,17 @@ private func selftest() -> Int32 {
     check("caller requirement compiles", CallerCheck.requirement(CallerCheck.requirement) != nil)
     check("helper binary exists", FileManager.default.isExecutableFile(atPath: helperBinary.path))
     let request = PrivilegedRequest.installLoginWindow(
-        hostPublicKey: Data(repeating: 7, count: 32)
+        hostPublicKey: Data(repeating: 7, count: 32),
+        advertisingKey: Data(repeating: 8, count: 32)
     )
     check("request round-trips", (try? PrivilegedRequest.decoded(from: request.encoded())) == request)
     check("reply round-trips", (try? PrivilegedReply.decoded(from: PrivilegedReply.removed.encoded())) == .removed)
     check("short key is refused", {
         let installer = PrivilegedInstaller(binary: helperBinary)
-        return (try? installer.install(hostPublicKey: Data(repeating: 1, count: 4))) == nil
+        return (try? installer.install(
+            hostPublicKey: Data(repeating: 1, count: 4),
+            advertisingKey: Data(repeating: 2, count: 32)
+        )) == nil
     }())
     return failures == 0 ? 0 : 1
 }

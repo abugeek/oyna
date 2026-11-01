@@ -100,6 +100,42 @@ impl AdvertisingKey {
         Ok(Self(key))
     }
 
+    /// Stores `key` as this device's advertising key (plan 02).
+    ///
+    /// The privileged installer copies the Mac's key into a fresh helper
+    /// identity so both advertisements resolve to the same Mac. Idempotent for
+    /// the same key; refuses to replace a different one, because that would
+    /// silently make the Mac look like two devices to every viewer that trusted
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::AdvertisingUnusable`] when a different key is already stored or
+    /// the file cannot be sealed or written.
+    pub fn import(
+        store: &dyn KeyStore,
+        data_dir: &Path,
+        key: [u8; ADVERTISING_KEY_LEN],
+    ) -> Result<Self, Error> {
+        let path = data_dir.join(ADVERTISING_FILE);
+        if path.exists() {
+            let existing = Self::load_or_create(store, data_dir)?;
+            if existing.0 != key {
+                tracing::error!(
+                    path = %path.display(),
+                    "refusing to replace a different advertising key"
+                );
+                return Err(Error::AdvertisingUnusable(path.display().to_string()));
+            }
+            return Ok(existing);
+        }
+        let sealed = store.seal(&key)?;
+        fs::create_dir_all(data_dir)?;
+        write_atomically(&path, &sealed)?;
+        tracing::info!("imported the advertising key");
+        Ok(Self(key))
+    }
+
     /// The raw 32 bytes. Secret: only the trusted-device channel may carry it.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; ADVERTISING_KEY_LEN] {
@@ -327,6 +363,32 @@ mod tests {
         AdvertisingKey::load_or_create(&MemoryKeyStore::new(), dir.path()).unwrap();
         let error = AdvertisingKey::load_or_create(&MemoryKeyStore::new(), dir.path()).unwrap_err();
         assert!(matches!(error, Error::AdvertisingUnusable(_)));
+    }
+
+    /// Plan 02: the privileged installer copies the Mac's key into the helper.
+    #[test]
+    fn import_is_idempotent_and_refuses_a_different_key() {
+        let source = tempfile::tempdir().unwrap();
+        let store = MemoryKeyStore::new();
+        let original = AdvertisingKey::load_or_create(&store, source.path()).unwrap();
+
+        let helper = tempfile::tempdir().unwrap();
+        AdvertisingKey::import(&store, helper.path(), *original.as_bytes()).unwrap();
+        let loaded = AdvertisingKey::load_or_create(&store, helper.path()).unwrap();
+        assert_eq!(loaded.as_bytes(), original.as_bytes());
+
+        // The same key again is fine; a different one must not replace it.
+        AdvertisingKey::import(&store, helper.path(), *original.as_bytes()).unwrap();
+        let mut different = *original.as_bytes();
+        different[0] ^= 0xff;
+        assert!(AdvertisingKey::import(&store, helper.path(), different).is_err());
+        assert_eq!(
+            AdvertisingKey::load_or_create(&store, helper.path())
+                .unwrap()
+                .as_bytes(),
+            original.as_bytes(),
+            "the stored key is untouched"
+        );
     }
 
     #[test]

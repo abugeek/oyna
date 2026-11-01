@@ -283,6 +283,41 @@ public final class StreamServer {
         log(paused ? "host paused; viewers keep their last frame" : "host resumed")
     }
 
+    /// This Mac's 32-byte Ed25519 public key, once the identity is open.
+    ///
+    /// Plan 02 uses it as the key the login-window helper should trust.
+    public var publicKey: Data? {
+        deviceLock.lock()
+        let open = device
+        deviceLock.unlock()
+        return open.map { Data($0.core.publicKey()) }
+    }
+
+    /// This Mac's 32-byte advertising key while the identity is open.
+    ///
+    /// Secret: it goes only into a trusted-device session and into the
+    /// login-window helper (plan 02), never into a log or a TXT record.
+    public var advertisingKey: Data? {
+        deviceLock.lock()
+        let open = device
+        deviceLock.unlock()
+        return open.map { $0.core.advertisingKey() }
+    }
+
+    /// Trusts a device this Mac paired locally, without a network handshake.
+    ///
+    /// Plan 02: the privileged installer returns the helper's key and the app
+    /// records it here, on the same `CoreDevice` the sessions use, so the
+    /// trust file has one writer. Asks for the platform unlock.
+    public func addLocalSibling(peerKey: Data, name: String) throws {
+        deviceLock.lock()
+        let open = device
+        deviceLock.unlock()
+        guard let open else { throw HostError.network("device identity is not open yet") }
+        let event = try open.addLocalSibling(peerKey: peerKey, name: name)
+        log("trusted \(name) as a local sibling (\(event))")
+    }
+
     /// Opens a two-minute pairing offer so another device can compare a code
     /// now, rather than only at startup via `--pair-device`.
     @discardableResult
@@ -321,7 +356,10 @@ public final class StreamServer {
             }
             guard result == 0 else { throw HostError.network("cannot locate private listener") }
             let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
-            let device = try CoreDevice(dataDir: directory)
+            let device = try CoreDevice(
+                dataDir: directory,
+                forceFileKeyStore: options.loginWindow || options.fileKeystore
+            )
             deviceLock.lock()
             self.device = device
             deviceLock.unlock()

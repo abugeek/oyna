@@ -597,3 +597,48 @@ async fn a_host_without_a_long_code_refuses_old_viewers() {
         DeviceError::UnknownName
     ));
 }
+
+/// Plan 02 M2: the app trusts its login-window helper without a network
+/// handshake; a revoked key cannot come back by reinstalling.
+#[test]
+fn a_local_sibling_is_trusted_without_a_handshake_and_a_revoked_one_stays_out() {
+    let app = dev("Mac mini");
+    let helper = dev("Login window");
+    let mut key = [0u8; 32];
+    key.copy_from_slice(helper.runtime.identity().public_key());
+
+    let added = app
+        .runtime
+        .add_local_sibling(key, "Oyna at login window", Platform::MacOs)
+        .expect("trusted without a handshake");
+    assert!(matches!(added, oyna_core::DeviceEvent::Paired { .. }));
+    assert!(trusts(&app, &helper));
+    // The unlock ran: MemoryKeyStore counts it.
+    assert_eq!(app.runtime.trust().lock().unwrap().devices().len(), 1);
+
+    // A second install is idempotent, not an error.
+    app.runtime
+        .add_local_sibling(key, "Oyna at login window", Platform::MacOs)
+        .expect("re-installing does not fail");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
+    app.runtime
+        .trust()
+        .lock()
+        .unwrap()
+        .revoke(&key, app.runtime.identity(), now)
+        .expect("revoked");
+    assert!(!trusts(&app, &helper));
+
+    let error = app
+        .runtime
+        .add_local_sibling(key, "Oyna at login window", Platform::MacOs)
+        .expect_err("a revoked sibling cannot re-add itself");
+    assert!(matches!(
+        error,
+        DeviceError::Trust(oyna_core::TrustError::Revoked)
+    ));
+}
