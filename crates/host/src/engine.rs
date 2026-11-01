@@ -141,9 +141,12 @@ pub async fn run_with_shutdown(
             fingerprint = %hex_fingerprint(identity.fingerprint()),
             "pinned TLS 1.3 pairing enabled"
         );
-        if let Ok(code) = std::fs::read_to_string(path) {
-            tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
-        }
+        // Never log the code itself (plan 13 rule 8): it is a secret that lets
+        // a client in, and the file is readable by the person who needs it.
+        tracing::info!(
+            pairing_code_file = path,
+            "pairing code ready; read it from the file above"
+        );
         Some(Arc::new(identity))
     } else {
         None

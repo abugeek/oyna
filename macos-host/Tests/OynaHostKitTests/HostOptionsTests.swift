@@ -43,4 +43,30 @@ final class HostOptionsTests: XCTestCase {
         XCTAssertTrue(HostOptions.usage.contains("--print-public-key"))
         XCTAssertTrue(HostOptions.usage.contains("5902"))
     }
+
+    func testVirtualDisplayFlags() throws {
+        let options = try HostOptions.parse([
+            "oyna-host",
+            "--virtual-display", "2560x1440",
+            "--virtual-display-scale", "1",
+            "--virtual-display-selftest",
+        ])
+        XCTAssertEqual(options.virtualDisplay, VirtualDisplaySize(width: 2560, height: 1440))
+        XCTAssertEqual(options.virtualDisplayScale, 1)
+        XCTAssertTrue(options.virtualDisplaySelfTest)
+        XCTAssertTrue(HostOptions.usage.contains("--virtual-display"))
+    }
+
+    func testVirtualDisplayDefaultsToRetinaAndIsOff() throws {
+        let options = try HostOptions.parse(["oyna-host"])
+        XCTAssertNil(options.virtualDisplay)
+        XCTAssertEqual(options.virtualDisplayScale, 2)
+        XCTAssertFalse(options.virtualDisplaySelfTest)
+    }
+
+    func testVirtualDisplayRejectsBadValues() {
+        XCTAssertThrowsError(try HostOptions.parse(["oyna-host", "--virtual-display", "wide"]))
+        XCTAssertThrowsError(try HostOptions.parse(["oyna-host", "--virtual-display", "2560"]))
+        XCTAssertThrowsError(try HostOptions.parse(["oyna-host", "--virtual-display-scale", "3"]))
+    }
 }

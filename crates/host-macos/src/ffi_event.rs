@@ -27,12 +27,12 @@ pub fn post_unicode(keysym: u32, down: bool, flags: CGEventFlags) {
     }
     let Some(character) = char::from_u32(value).filter(|character| !character.is_ascii_control())
     else {
-        tracing::debug!(keysym, "keysym has no unicode character; dropped");
+        tracing::debug!("a keysym has no unicode character; dropped");
         return;
     };
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
     let Some(event) = CGEvent::new_keyboard_event(source.as_deref(), 0, down) else {
-        tracing::warn!(keysym, "could not create a unicode key event");
+        tracing::warn!("could not create a unicode key event");
         return;
     };
     let units: Vec<u16> = character.encode_utf16(&mut [0u16; 2]).to_vec();

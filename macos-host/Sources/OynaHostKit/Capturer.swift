@@ -99,6 +99,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         try await stream.updateConfiguration(configuration)
     }
 
+    /// Follows a display that changed size (plan 05 resize path). Scaling stays
+    /// on, so the buffer is exactly the requested size even while
+    /// WindowServer finishes re-flowing the desktop.
+    public func updateSize(width: Int, height: Int) async throws {
+        guard let stream, let configuration else {
+            throw HostError.capture("capture is not running")
+        }
+        configuration.width = width
+        configuration.height = height
+        try await stream.updateConfiguration(configuration)
+    }
+
     private func captureInterval(fps: Int) -> CMTime {
         let interval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         return CMTimeMultiplyByFloat64(interval, multiplier: fps <= 30 ? 1.0 : 0.9)
