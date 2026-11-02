@@ -1126,6 +1126,8 @@ void LearnGain(Handle *handle, const std::vector<uint8_t> &base,
             second = sad;
         }
     }
+    Log("gain match: %d units, expected %d, best %d at %d, second %d", units,
+        expected, best, best_shift, second);
     if (best == INT_MAX || best > 18) {
         return;
     }
@@ -1474,7 +1476,9 @@ void RenderLoop(Handle *handle) {
                 // Capture the frame the person is looking at before the
                 // prediction replaces it; a failed readback only skips
                 // learning, not prediction.
-                if (CaptureSignature(handle, &handle->base_signature)) {
+                const bool captured = CaptureSignature(handle, &handle->base_signature);
+                Log("signature base capture %s", captured ? "ok" : "failed");
+                if (captured) {
                     handle->signature_pending = true;
                     handle->signature_units = 0;
                 }
