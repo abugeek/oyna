@@ -1572,14 +1572,11 @@ final class ClientSession {
         seq &+= 1
         let packet = encodePacket(type: type, flags: flags, seq: seq, payload: payload)
         if !writeAll(fd, packet) {
-            // Continuing after this leaves a zombie: video keeps flowing over
-            // UDP while pings, keyframe requests and feedback are silently
-            // dropped, so the client shows a picture with no telemetry and
-            // cannot recover from a lost reference frame. End the session and
-            // let the client reconnect instead.
-            log("write failed for \(type) (errno \(errno)); ending the session")
+            // Video keeps flowing over UDP when this fails, so say it once: a
+            // silent failure looks like a healthy session that cannot recover
+            // from a lost reference frame.
+            log("write failed for \(type) (errno \(errno)); control link closed")
             closed = true
-            shutdown(fd, SHUT_RDWR)
         }
     }
 

@@ -163,6 +163,27 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (open: a reconnected session can come up with a dead control link)
+
+**Not fixed.** Reproduced while testing DSCP marking: a session can be created
+and immediately log `control link is closed; dropping capabilities packets` —
+the first `writeAll` on the backend socket fails with `EPIPE`, so pings, timing,
+keyframe requests and feedback all stop while UDP video keeps flowing. It
+happens after a reconnect, roughly ten seconds in, and every session in that
+state recovers only by reconnecting again.
+
+- Ruled out: DSCP marking on the control socket (both sides — reverted, no
+  change), the input queue, and the encoder.
+- The client logs `reason=the host closed the session`, and the host logs a
+  failed write on a socket the proxy had just handed over, so the suspicion is
+  the trusted-device bridge handing the backend a connection the client has
+  already abandoned (the client also logs `no device session; trying the plain
+  protocol` around the same time).
+- Temporary mitigation in place: the failure is logged instead of silently
+  closed, and the session is left running so video is not interrupted. The
+  proper fix is to make the bridge and the resume path agree on which connection
+  owns the session; that is the next task.
+
 ### 2026-11-02 (zombie sessions, and input injection off the read loop)
 
 Two more faults fell out of watching the new per-second metrics line.
