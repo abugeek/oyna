@@ -65,8 +65,8 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | 03-M2 viewer crate | | `crates/viewer` (`oyna-viewer`) is the platform-neutral viewer: plain, device-TLS, pinned-code and one-off connects; the OYN1 hello with the codec fallback ladder; the session loop; video, audio, capabilities, clipboard and notice parsing through `crates/protocol`; OYN2 reassembly, NACK (sealed on the host's uplink when offered), receiver reports, reorder/keyframe recovery and audio jitter; ping, RTT and transit metrics; a typed `SessionSink` and `SessionHandle`. It goes past this milestone's part 1 and already covers 03-M3's transport work. Verified headless against the real `crates/host` engine on loopback with a clip-replaying display, recording input and a synthetic audio source: 19 unit tests + `tests/session.rs` (4: keyframe bytes and monotonic PTS over TCP and OYN2, Opus/PCM on control 21, codec fallback, input and control reaching the host, clipboard both ways), `tests/device_tls.rs` (2: two temporary identities over device TLS, and a pinned code), `tests/reconnect.rs` (1: a relay cut mid-session, then a fresh session). Also driven against the real `oyna-host --mock-stream` with `examples/probe`: TCP 85 frames/1 keyframe, OYN2 UDP 158/2, pinned TLS 56/1, and 152 Opus packets with audio on. **Not done:** Tauri still runs its own `stream_client.rs`, so the milestone's "Tauri uses it" half is the 03-M3 wiring; a headless host's one-off approval request is logged, not signed (pairing UI, M6). Automatic resume landed in plan 18 A (see its section): the handle now recovers from a blip by itself. |
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
-| [~] | 03-M5..M7 WinUI shell | | `windows-app/Oyna.WinUI` (unpackaged WinUI 3, .NET 8) has the tray icon, single instance, discovery list, pairing window (digits + emblem + Windows Hello) and a session window. Video is the native `oyna-win-presenter` popup through the FFI; the popup also takes pointer/key input and forwards it to the bound session. Rig: paired with a Mac host (Windows Hello verified), then `1280x720 · 60 fps · H.264 · TLS + UDP · 5 ms · 0.0% loss · 61 fps presented` against `oyna-host --mock-stream`, with `MOCK MOUSE`/`MOCK KEY` lines on the host. `dotnet build` 0 warnings; Rust `oyna-win-ffi` 11 header-layout tests. PCM audio plays through `AudioGraph` (`frames=500 peak=2000 dropped=0` for the mock tone; the host logged `client audio: pcm`). Two session windows also work: the presenter→session map routed a click and a key in one window only to its host. **Real Mac desktop verified:** `2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.1% loss · 32 fps presented · audio 48 kHz`, with a controlled pointer move landing at the expected Mac point; the viewer also resumes after a host restart. The pairing failure was a two-minute, single-use offer that had already been used; the window now explains that instead of showing the Rustls EOF, and the viewer handshake tolerates a host's pre-ack approval packet. **Owed:** Opus decode (the C# sink takes PCM only; the eventual plan 04 player is native) and a reconnect overlay |
-| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Installed on the PC** with `Setup.exe --silent`: Start Menu and Desktop shortcuts exist, and the installed `%LOCALAPPDATA%\Oyna\current\Oyna.WinUI.exe` launches and discovers the Mac. The first install failed in `InitializeComponent` because `dotnet publish -o` dropped the compiled XAML; `release-windows.ps1` now copies `*.xbf` and `Oyna.WinUI.pri` and fails the release if they are missing. **Owed:** install/update on a clean VM, a signed build, and the feed upload |
+| [~] | 03-M5..M7 WinUI shell | | `windows-app/Oyna.WinUI` (unpackaged WinUI 3, .NET 8) has the tray icon, single instance, discovery list, pairing window (digits + emblem + Windows Hello) and a session window. Video is the native `oyna-win-presenter`: a composition swap chain inside a WinUI `SwapChainPanel`, with the popup as a fallback; the shell sends pointer/key input itself, and the popup path keeps the old bound-session callbacks. Rig: paired with a Mac host (Windows Hello verified), then `1280x720 · 60 fps · H.264 · TLS + UDP · 5 ms · 0.0% loss · 61 fps presented` against `oyna-host --mock-stream`, with `MOCK MOUSE`/`MOCK KEY` lines on the host. `dotnet build` 0 warnings; Rust `oyna-win-ffi` 11 header-layout tests. PCM audio plays through `AudioGraph` (`frames=500 peak=2000 dropped=0` for the mock tone; the host logged `client audio: pcm`). Two session windows also work: the presenter→session map routed a click and a key in one window only to its host. **Real Mac desktop verified:** `2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.1% loss · 32 fps presented · audio 48 kHz`, with a controlled pointer move landing at the expected Mac point; the viewer also resumes after a host restart. The pairing failure was a two-minute, single-use offer that had already been used; the window now explains that instead of showing the Rustls EOF, and the viewer handshake tolerates a host's pre-ack approval packet. **Owed:** Opus decode (the C# sink takes PCM only; the eventual plan 04 player is native) and a reconnect overlay |
+| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Installed on the PC** with `Setup.exe --silent`: Start Menu and Desktop shortcuts exist, and the installed `%LOCALAPPDATA%\Oyna\current\Oyna.WinUI.exe` launches and discovers the Mac. The first install failed in `InitializeComponent` because `dotnet publish -o` dropped the compiled XAML; `release-windows.ps1` now copies `*.xbf` and `Oyna.WinUI.pri` and fails the release if they are missing. Installing 0.1.1 exposed a data-loss bug: the device identity was under the Velopack install root and the update wiped it. 0.1.2 moves it to `%LOCALAPPDATA%\OynaData\device` with a legacy migration. **Owed:** the one-time re-pair on the PC, an update-over-install check that the identity survives, install on a clean VM, a signed build, and the feed upload |
 
 ## Stage 6 — input, clipboard and file drop (06)
 
@@ -162,6 +162,43 @@ hardware or the owner · `[-]` dropped by owner decision.
   cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (WinUI composition surface, and a data-loss bug in updates)
+
+The WinUI session window no longer floats a popup HWND over itself. Video is a
+real `SwapChainPanel` child of the window, and input belongs to the shell.
+
+- **Composition presenter.** `crates/win-presenter` gained
+  `oyna_native_video_win_create_composition`, `…_swap_chain`, `…_resize` and
+  `…_keysym_for_vk`. It creates a `FLIP_SEQUENTIAL` BGRA composition swap chain
+  with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, presents at most
+  one frame ahead, and recreates the video processor when the panel changes
+  size. `oyna-win-ffi` exports the same through `oyna_presenter_*`, and the
+  WinUI window gets `ISwapChainPanelNative` with WinUI 3's IID
+  `63AAD0B8-7C24-40FF-85A8-640D944CC325` (not the UWP `F92F19D2…`).
+- **Input.** A transparent `Grid` over the panel sends pointer moves, buttons,
+  wheel and keys through `oyna_session_send_pointer`/`send_key`; a 1×1 hidden
+  button takes focus for keyboard. Win32 virtual keys are translated by the
+  presenter's existing table (`F1` → keysym 65470). The old popup remains as a
+  fallback when the panel interop is unavailable.
+- **Verified.** With a debug DLL (capturable) the real Mac desktop rendered in
+  the composition path: a screenshot shows the full desktop and the metrics
+  `2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.4% loss · audio 48 kHz`.
+  A rig click at panel fraction `0.55,0.55` landed on the Mac at `1409,782`,
+  exactly the stream-pixel mapping, and the presenter reported
+  `presented` rising with `failures=0`.
+- **A real update bug, found by installing it.** WinUI stored its device
+  identity in `%LOCALAPPDATA%\Oyna\device`, which is inside the Velopack
+  install root. Installing 0.1.1 wiped the identity and trust store, so the
+  client rejected the Mac with `ApplicationVerificationFailure` and appeared
+  unpaired. The data now lives in `%LOCALAPPDATA%\OynaData\device`, outside the
+  install root, with a one-time migration from the old path. The PC needs one
+  fresh pairing because the lost key cannot be recovered; the 0.1.2 package
+  carries the fix.
+- **Owed:** the one-time Windows Hello re-pair on the PC, a real hover-move
+  rig (the click proved the mapping; `mouse_event(MOVE,0,0)` does not produce a
+  WinUI `PointerMoved`), and the popup removal after the composition fallback
+  has run on a clean VM.
 
 ### 2026-11-02 (the real Mac desktop reaches the WinUI viewer)
 

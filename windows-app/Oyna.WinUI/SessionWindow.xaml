@@ -36,6 +36,26 @@
         </Border>
 
         <Grid Grid.Row="1">
+            <SwapChainPanel
+                x:Name="VideoPanel"
+                SizeChanged="VideoPanel_SizeChanged" />
+            <Grid
+                x:Name="InputLayer"
+                Background="Transparent"
+                PointerMoved="InputLayer_PointerMoved"
+                PointerPressed="InputLayer_PointerPressed"
+                PointerReleased="InputLayer_PointerReleased"
+                PointerWheelChanged="InputLayer_PointerWheelChanged">
+                <Button
+                    x:Name="KeySink"
+                    Width="1"
+                    Height="1"
+                    Padding="0"
+                    Opacity="0"
+                    IsHitTestVisible="False"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top" />
+            </Grid>
             <TextBlock
                 x:Name="HintText"
                 HorizontalAlignment="Center"
@@ -43,6 +63,7 @@
                 TextAlignment="Center"
                 Foreground="#B8B8B8"
                 FontSize="14"
+                IsHitTestVisible="False"
                 Text="Waiting for the first frame…" />
         </Grid>
     </Grid>

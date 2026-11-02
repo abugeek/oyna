@@ -125,7 +125,8 @@ audio through WASAPI. Input goes from C# to Rust through UniFFI, with a C ABI
 fast path only if measurement needs it. No C++/WinRT. Installer and updater:
 **Velopack** (approved); MSIX later for the Store. The Windows host sidecar
 (`oyna-win-host.exe`) ships beside the app unchanged. WinUI has **its
-own device identity** (owner decision) in `%LOCALAPPDATA%\Oyna\device`,
+own device identity** (owner decision) in `%LOCALAPPDATA%\OynaData\device`
+(outside the Velopack install root; legacy `%LOCALAPPDATA%\Oyna\device` is migrated),
 separate from Tauri's, so both apps can run at once; WinUI is paired again
 with the Mac and phones. Tauri keeps working and is retired only after the parity checklist
 in plan 08.

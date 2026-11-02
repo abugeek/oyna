@@ -109,8 +109,11 @@ docking; command palette; store packaging; retiring Tauri.
   `emblem_slots(seed)`) and typed fallback; the Windows Hello unlock already
   happens in `crates/device` (`UserConsentVerifier`) on the Rust side.
 - **Own device identity (owner decision):** WinUI opens
-  `DeviceRuntime::open_windows(%LOCALAPPDATA%\Oyna\device, name)`,
-  separate from Tauri's `%APPDATA%\dev.oyna.app\device`. WinUI and
+  `DeviceRuntime::open_windows(%LOCALAPPDATA%\OynaData\device, name)`,
+  separate from Tauri's `%APPDATA%\dev.oyna.app\device`. The directory sits
+  outside the Velopack install root (`%LOCALAPPDATA%\Oyna`), which an update
+  replaces; the app migrates a legacy `%LOCALAPPDATA%\Oyna\device` on first
+  start. WinUI and
   Tauri are two devices on the same PC and can run at the same time; WinUI is
   paired with the Mac and phones on first use. The device name gets no suffix by
   default; the pairing UI shows the platform so the two are told apart. The

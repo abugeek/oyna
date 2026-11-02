@@ -141,6 +141,21 @@ internal static unsafe class Native
         int streamWidth, int streamHeight, int fps);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_presenter_create_composition(
+        IntPtr captureWindow, int width, int height, int codec,
+        int streamWidth, int streamHeight, int fps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_presenter_swap_chain(IntPtr presenter);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_resize(
+        IntPtr presenter, int width, int height);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint oyna_presenter_keysym(int vk, int scanCode);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_presenter_destroy(IntPtr presenter);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

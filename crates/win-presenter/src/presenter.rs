@@ -27,6 +27,18 @@ unsafe extern "C" {
         stream_height: i32,
         fps: i32,
     ) -> *mut c_void;
+    fn oyna_native_video_win_create_composition(
+        capture_window: *mut c_void,
+        width: i32,
+        height: i32,
+        codec: i32,
+        stream_width: i32,
+        stream_height: i32,
+        fps: i32,
+    ) -> *mut c_void;
+    fn oyna_native_video_win_swap_chain(handle: *mut c_void) -> *mut c_void;
+    fn oyna_native_video_win_resize(handle: *mut c_void, width: i32, height: i32);
+    fn oyna_native_video_win_keysym_for_vk(vk: i32, scan: i32) -> u32;
     fn oyna_native_video_win_destroy(handle: *mut c_void);
     fn oyna_native_video_win_set_frame(
         handle: *mut c_void,
@@ -124,6 +136,55 @@ impl Presenter {
             )
         };
         NonNull::new(handle).map(|handle| Self { handle })
+    }
+
+    /// Create a composition surface for a WinUI `SwapChainPanel`.
+    ///
+    /// `capture_window` is the session window to exclude from screen capture
+    /// in a release build. The swap chain exists before this returns; hand
+    /// [`Presenter::swap_chain`] to `ISwapChainPanelNative::SetSwapChain`.
+    ///
+    /// # Safety
+    ///
+    /// `capture_window` must be a live top-level window handle or null.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)] // The C ABI's shape; a builder buys nothing here.
+    pub unsafe fn create_composition(
+        capture_window: *mut c_void,
+        width: i32,
+        height: i32,
+        codec: i32,
+        stream_width: i32,
+        stream_height: i32,
+        fps: i32,
+    ) -> Option<Self> {
+        // SAFETY: the window is the caller's live handle or null; the C++ side
+        // validates the remaining arguments and returns null on failure.
+        let handle = unsafe {
+            oyna_native_video_win_create_composition(
+                capture_window,
+                width,
+                height,
+                codec,
+                stream_width,
+                stream_height,
+                fps,
+            )
+        };
+        NonNull::new(handle).map(|handle| Self { handle })
+    }
+
+    /// The composition swap chain, borrowed for `SetSwapChain`.
+    #[must_use]
+    pub fn swap_chain(&self) -> *mut c_void {
+        // SAFETY: `self.handle` came from create and is alive until drop.
+        unsafe { oyna_native_video_win_swap_chain(self.handle.as_ptr()) }
+    }
+
+    /// Resize the composition surface, in physical pixels.
+    pub fn resize(&self, width: i32, height: i32) {
+        // SAFETY: `self.handle` came from create and is alive until drop.
+        unsafe { oyna_native_video_win_resize(self.handle.as_ptr(), width.max(2), height.max(2)) };
     }
 
     /// Move and resize the overlay, in pixels relative to the parent client area.
@@ -247,6 +308,16 @@ pub fn set_input_callbacks(
 pub fn set_present_callback(callback: Option<extern "C" fn(u64)>) {
     // SAFETY: the C++ side only stores the function pointer.
     unsafe { oyna_native_video_win_set_present_callback(callback) };
+}
+
+/// Translate a Win32 virtual key and scan code to the host's X11 keysym.
+///
+/// Returns `0` when the key has no keysym.
+#[must_use]
+pub fn keysym_for_vk(vk: i32, scan: i32) -> u32 {
+    // SAFETY: the C++ side reads only its arguments and the process keyboard
+    // state; no pointer crosses the boundary.
+    unsafe { oyna_native_video_win_keysym_for_vk(vk, scan) }
 }
 
 /// Enable or release pointer lock on one presenter.

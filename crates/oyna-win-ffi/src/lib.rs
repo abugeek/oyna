@@ -62,9 +62,11 @@ pub use pairing::{
 };
 pub use presenter::{
     OynaPresenter, OynaPresenterStats, oyna_presenter_bind_session, oyna_presenter_configure,
-    oyna_presenter_create, oyna_presenter_destroy, oyna_presenter_push, oyna_presenter_reset,
+    oyna_presenter_create, oyna_presenter_create_composition, oyna_presenter_destroy,
+    oyna_presenter_keysym, oyna_presenter_push, oyna_presenter_reset, oyna_presenter_resize,
     oyna_presenter_set_frame, oyna_presenter_set_log_callback, oyna_presenter_set_relative,
     oyna_presenter_set_visible, oyna_presenter_stats, oyna_presenter_supported,
+    oyna_presenter_swap_chain,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,

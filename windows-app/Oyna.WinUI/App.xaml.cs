@@ -28,10 +28,16 @@ public partial class App : Application
             }
 
             Log.Init();
-            var dataDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Oyna",
-                "device");
+            // Keep the identity outside the Velopack install root: an update
+            // replaces everything under %LOCALAPPDATA%\Oyna, and losing the
+            // device key would force a new pairing after every release.
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var dataDirectory = Path.Combine(local, "OynaData", "device");
+            var legacyDirectory = Path.Combine(local, "Oyna", "device");
+            if (!File.Exists(Path.Combine(dataDirectory, "identity.sealed")))
+            {
+                MigrateDeviceData(legacyDirectory, dataDirectory);
+            }
             Directory.CreateDirectory(dataDirectory);
             var result = Native.oyna_identity_open(dataDirectory, Environment.MachineName, out var identity);
             if (result != Native.Ok)
@@ -57,6 +63,27 @@ public partial class App : Application
         {
             Fatal.Show($"Oyna could not start.\n\n{error}");
             Exit();
+        }
+    }
+
+    private static void MigrateDeviceData(string source, string destination)
+    {
+        if (!File.Exists(Path.Combine(source, "identity.sealed")))
+        {
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(destination);
+            foreach (var file in Directory.GetFiles(source))
+            {
+                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: false);
+            }
+            Log.Write("app", $"migrated device data from {source} to {destination}");
+        }
+        catch (Exception error)
+        {
+            Log.Write("app", $"could not migrate device data: {error.Message}");
         }
     }
 

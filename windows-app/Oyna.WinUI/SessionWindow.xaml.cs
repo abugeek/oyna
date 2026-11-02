@@ -2,8 +2,12 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.System;
+using WinRT;
 
 namespace Oyna.WinUI;
 
@@ -30,11 +34,35 @@ public sealed partial class SessionWindow : Window
     private bool _closeWhenClosed;
     private int _stopped;
     private ulong _lastPresented;
+    private bool _composition;
+    private ISwapChainPanelNative? _panelNative;
+
+
+    // WinUI 3's SwapChainPanel uses the Microsoft.UI.Xaml.Media IID, not the
+    // UWP Windows.UI.Xaml.Media one (F92F19D2…).
+    [ComImport]
+    [Guid("63AAD0B8-7C24-40FF-85A8-640D944CC325")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISwapChainPanelNative
+    {
+        [PreserveSig]
+        int SetSwapChain(IntPtr swapChain);
+    }
 
     internal SessionWindow(SessionOptions options)
     {
         _options = options;
-        InitializeComponent();
+        try
+        {
+            InitializeComponent();
+        }
+        catch (Exception error)
+        {
+            Log.Write("session", $"XAML init failed: {error}");
+            throw;
+        }
+        KeySink.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(InputLayer_KeyDown), true);
+        KeySink.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(InputLayer_KeyUp), true);
         Title = $"Oyna — {options.Host}:{options.Port}";
         AppWindow.Resize(new SizeInt32(1280, 800));
         AppWindow.Changed += OnAppWindowChanged;
@@ -248,13 +276,6 @@ public sealed partial class SessionWindow : Window
             return;
         }
 
-        if (!Win32.GetClientRect(WinRT.Interop.WindowNative.GetWindowHandle(this), out var rect))
-        {
-            return;
-        }
-        var width = Math.Max(2, rect.Width);
-        var height = Math.Max(2, rect.Height - TopBarHeight);
-
         lock (_presenterGate)
         {
             if (_presenter != IntPtr.Zero)
@@ -265,32 +286,162 @@ public sealed partial class SessionWindow : Window
                     _info.Width,
                     _info.Height,
                     _info.Fps);
-                _ = Native.oyna_presenter_set_frame(_presenter, 0, TopBarHeight, width, height);
+                if (_composition)
+                {
+                    UpdateCompositionSize();
+                }
+                else if (Win32.GetClientRect(
+                    WinRT.Interop.WindowNative.GetWindowHandle(this), out var rect))
+                {
+                    _ = Native.oyna_presenter_set_frame(
+                        _presenter, 0, TopBarHeight,
+                        Math.Max(2, rect.Width), Math.Max(2, rect.Height - TopBarHeight));
+                }
                 return;
             }
 
-            var presenter = Native.oyna_presenter_create(
-                WinRT.Interop.WindowNative.GetWindowHandle(this),
-                0,
-                TopBarHeight,
-                width,
-                height,
-                _info.Codec,
-                _info.Width,
-                _info.Height,
-                _info.Fps);
-            if (presenter == IntPtr.Zero)
+            if (TryCreateCompositionPresenter())
             {
-                var message = Native.LastError();
-                MetricsText.Text = $"Video could not start: {message}";
-                HintText.Text = MetricsText.Text;
-                HintText.Visibility = Visibility.Visible;
-                Log.Write("presenter", $"create failed: {message}");
+                HintText.Visibility = Visibility.Collapsed;
                 return;
             }
-            _presenter = presenter;
-            Native.oyna_presenter_bind_session(presenter, _session);
-            HintText.Visibility = Visibility.Collapsed;
+            EnsurePopupPresenter();
+        }
+    }
+
+    /// <summary>
+    /// Creates the video swap chain for the WinUI panel. Returns false when the
+    /// panel interop is unavailable, so the popup path can still run.
+    /// </summary>
+    private bool TryCreateCompositionPresenter()
+    {
+        var (width, height) = CompositionSize();
+        var presenter = Native.oyna_presenter_create_composition(
+            WinRT.Interop.WindowNative.GetWindowHandle(this),
+            width,
+            height,
+            _info.Codec,
+            _info.Width,
+            _info.Height,
+            _info.Fps);
+        if (presenter == IntPtr.Zero)
+        {
+            Log.Write("presenter", $"composition create failed: {Native.LastError()}");
+            return false;
+        }
+
+        var swapChain = Native.oyna_presenter_swap_chain(presenter);
+        if (swapChain == IntPtr.Zero)
+        {
+            Native.oyna_presenter_destroy(presenter);
+            Log.Write("presenter", "composition has no swap chain");
+            return false;
+        }
+
+        ISwapChainPanelNative? panelNative;
+        try
+        {
+            var unknown = ((IWinRTObject)VideoPanel).NativeObject.ThisPtr;
+            var iid = typeof(ISwapChainPanelNative).GUID;
+            var hr = Marshal.QueryInterface(unknown, ref iid, out var panelPointer);
+            if (hr != 0 || panelPointer == IntPtr.Zero)
+            {
+                Native.oyna_presenter_destroy(presenter);
+                Log.Write("presenter", $"SwapChainPanel QueryInterface failed: 0x{hr:X8}");
+                return false;
+            }
+            try
+            {
+                panelNative = (ISwapChainPanelNative)Marshal.GetObjectForIUnknown(panelPointer);
+            }
+            finally
+            {
+                _ = Marshal.Release(panelPointer);
+            }
+        }
+        catch (Exception error)
+        {
+            Native.oyna_presenter_destroy(presenter);
+            Log.Write("presenter", $"SwapChainPanel interop failed: {error.Message}");
+            return false;
+        }
+
+        if (panelNative is null || panelNative.SetSwapChain(swapChain) != 0)
+        {
+            Native.oyna_presenter_destroy(presenter);
+            Log.Write("presenter", "SwapChainPanel rejected the swap chain");
+            return false;
+        }
+
+        _panelNative = panelNative;
+        _presenter = presenter;
+        _composition = true;
+        Log.Write("presenter", $"composition ready {width}x{height}");
+        return true;
+    }
+
+    private void EnsurePopupPresenter()
+    {
+        if (!Win32.GetClientRect(WinRT.Interop.WindowNative.GetWindowHandle(this), out var rect))
+        {
+            return;
+        }
+        var width = Math.Max(2, rect.Width);
+        var height = Math.Max(2, rect.Height - TopBarHeight);
+
+        var presenter = Native.oyna_presenter_create(
+            WinRT.Interop.WindowNative.GetWindowHandle(this),
+            0,
+            TopBarHeight,
+            width,
+            height,
+            _info.Codec,
+            _info.Width,
+            _info.Height,
+            _info.Fps);
+        if (presenter == IntPtr.Zero)
+        {
+            var message = Native.LastError();
+            MetricsText.Text = $"Video could not start: {message}";
+            HintText.Text = MetricsText.Text;
+            HintText.Visibility = Visibility.Visible;
+            Log.Write("presenter", $"create failed: {message}");
+            return;
+        }
+        _presenter = presenter;
+        Native.oyna_presenter_bind_session(presenter, _session);
+        Log.Write("presenter", "popup overlay created");
+    }
+
+    private (int Width, int Height) CompositionSize()
+    {
+        var scaleX = VideoPanel.CompositionScaleX;
+        var scaleY = VideoPanel.CompositionScaleY;
+        var width = (int)Math.Round(VideoPanel.ActualWidth * scaleX);
+        var height = (int)Math.Round(VideoPanel.ActualHeight * scaleY);
+        if (width < 2 || height < 2)
+        {
+            width = Math.Max(2, (int)_info.Width);
+            height = Math.Max(2, (int)_info.Height);
+        }
+        return (width, height);
+    }
+
+    private void UpdateCompositionSize()
+    {
+        if (!_composition || _presenter == IntPtr.Zero)
+        {
+            return;
+        }
+        var (width, height) = CompositionSize();
+        _ = Native.oyna_presenter_resize(_presenter, width, height);
+    }
+
+    private void VideoPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        lock (_presenterGate)
+        {
+            UpdateCompositionSize();
         }
     }
 
@@ -300,22 +451,135 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        if (!Win32.GetClientRect(WinRT.Interop.WindowNative.GetWindowHandle(this), out var rect))
+        lock (_presenterGate)
+        {
+            if (_presenter == IntPtr.Zero)
+            {
+                return;
+            }
+            if (_composition)
+            {
+                UpdateCompositionSize();
+                return;
+            }
+            if (!Win32.GetClientRect(
+                WinRT.Interop.WindowNative.GetWindowHandle(this), out var rect))
+            {
+                return;
+            }
+            _ = Native.oyna_presenter_set_frame(
+                _presenter,
+                0,
+                TopBarHeight,
+                Math.Max(2, rect.Width),
+                Math.Max(2, rect.Height - TopBarHeight));
+        }
+    }
+
+    private void InputLayer_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        SendPointer(e, 0);
+    }
+
+    private void InputLayer_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _ = KeySink.Focus(FocusState.Pointer);
+        SendPointer(e, 1);
+        e.Handled = true;
+    }
+
+    private void InputLayer_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        SendPointer(e, 2);
+        e.Handled = true;
+    }
+
+    private void InputLayer_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        SendPointer(e, 3);
+        e.Handled = true;
+    }
+
+    private void SendPointer(PointerRoutedEventArgs e, int action)
+    {
+        if (_session == IntPtr.Zero || !_hasInfo)
         {
             return;
         }
-        lock (_presenterGate)
+        var point = e.GetCurrentPoint(VideoPanel);
+        var width = Math.Max(1.0, VideoPanel.ActualWidth);
+        var height = Math.Max(1.0, VideoPanel.ActualHeight);
+        var x = (int)Math.Round(point.Position.X / width * _info.Width);
+        var y = (int)Math.Round(point.Position.Y / height * _info.Height);
+        x = Math.Clamp(x, 0, Math.Max(0, _info.Width - 1));
+        y = Math.Clamp(y, 0, Math.Max(0, _info.Height - 1));
+
+        byte buttons = 0;
+        if (point.Properties.IsLeftButtonPressed)
         {
-            if (_presenter != IntPtr.Zero)
+            buttons |= 1;
+        }
+        if (point.Properties.IsRightButtonPressed)
+        {
+            buttons |= 2;
+        }
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            buttons |= 4;
+        }
+
+        short scrollX = 0;
+        short scrollY = 0;
+        if (action == Native.MouseScroll)
+        {
+            var delta = (short)Math.Clamp(point.Properties.MouseWheelDelta, short.MinValue, short.MaxValue);
+            if (point.Properties.IsHorizontalMouseWheel)
             {
-                _ = Native.oyna_presenter_set_frame(
-                    _presenter,
-                    0,
-                    TopBarHeight,
-                    Math.Max(2, rect.Width),
-                    Math.Max(2, rect.Height - TopBarHeight));
+                scrollX = delta;
+            }
+            else
+            {
+                scrollY = delta;
             }
         }
+
+        var result = Native.oyna_session_send_pointer(
+            _session,
+            (ushort)x,
+            (ushort)y,
+            buttons,
+            (byte)action,
+            scrollX,
+            scrollY);
+        if (result != Native.Ok)
+        {
+            Log.Write("input", $"pointer send failed: {result} {Native.LastError()}");
+        }
+    }
+
+    private void InputLayer_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        SendKey(e, true);
+    }
+
+    private void InputLayer_KeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        SendKey(e, false);
+    }
+
+    private void SendKey(KeyRoutedEventArgs e, bool down)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        var keysym = Native.oyna_presenter_keysym((int)e.Key, (int)e.KeyStatus.ScanCode);
+        if (keysym == 0)
+        {
+            return;
+        }
+        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
+        e.Handled = true;
     }
 
     private void Cleanup()
@@ -331,9 +595,15 @@ public sealed partial class SessionWindow : Window
         {
             if (_presenter != IntPtr.Zero)
             {
+                if (_composition && _panelNative is not null)
+                {
+                    _ = _panelNative.SetSwapChain(IntPtr.Zero);
+                    _panelNative = null;
+                }
                 Native.oyna_presenter_destroy(_presenter);
                 _presenter = IntPtr.Zero;
             }
+            _composition = false;
         }
         _audio.Dispose();
         FreeHandle();

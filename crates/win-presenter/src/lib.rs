@@ -1,11 +1,12 @@
 //! Native Windows video presenter: D3D11 decode/present and audio timing for
 //! the Oyna viewers.
 //!
-//! The C++ layer in `native/OynaNativeVideoWindows.cpp` owns a popup HWND with
-//! a DXGI flip-model swap chain, a Media Foundation decoder MFT and an
-//! `ID3D11VideoProcessor` NV12 -> BGRA conversion. It is the presenter the
-//! Tauri app has always used; moving it here (plan 04, M1) lets the WinUI shell
-//! link it too, through [`oyna_win_ffi`](../oyna_win_ffi/index.html).
+//! The C++ layer in `native/OynaNativeVideoWindows.cpp` owns either a popup
+//! HWND or a composition swap chain for a WinUI `SwapChainPanel`, plus a Media
+//! Foundation decoder MFT and an `ID3D11VideoProcessor` NV12 -> BGRA
+//! conversion. It is the presenter the Tauri app has always used; moving it
+//! here (plan 04, M1) lets the WinUI shell link it too, through
+//! [`oyna_win_ffi`](../oyna_win_ffi/index.html).
 //!
 //! The module is empty off Windows: the desktop crates build on macOS and in
 //! CI, and only a Windows build compiles the translation unit. Callers that
@@ -45,7 +46,8 @@ mod presenter;
 
 #[cfg(windows)]
 pub use presenter::{
-    Presenter, set_input_callbacks, set_log_callback, set_present_callback, set_relative,
+    Presenter, keysym_for_vk, set_input_callbacks, set_log_callback, set_present_callback,
+    set_relative,
 };
 
 /// Codec ids the presenter understands, matching the host's wire ids.

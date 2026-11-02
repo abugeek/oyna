@@ -239,6 +239,21 @@ int32_t oyna_presenter_supported(void);
 void *oyna_presenter_create(void *parent_hwnd, int32_t x, int32_t y,
                             int32_t width, int32_t height, int32_t codec,
                             int32_t stream_width, int32_t stream_height, int32_t fps);
+
+/* Create a composition surface for a WinUI SwapChainPanel. `capture_window`
+ * is kept out of screen capture in a release build (null is allowed). Read the
+ * swap chain with oyna_presenter_swap_chain and hand it to
+ * ISwapChainPanelNative::SetSwapChain; input comes from the shell. */
+void *oyna_presenter_create_composition(void *capture_window,
+                                        int32_t width, int32_t height, int32_t codec,
+                                        int32_t stream_width, int32_t stream_height,
+                                        int32_t fps);
+/* Borrowed IDXGISwapChain1*; the presenter owns it. */
+void *oyna_presenter_swap_chain(void *presenter);
+/* Composition surface size, in physical pixels. */
+int32_t oyna_presenter_resize(void *presenter, int32_t width, int32_t height);
+/* Win32 virtual key + scan code -> X11 keysym; 0 when unmapped. */
+uint32_t oyna_presenter_keysym(int32_t vk, int32_t scan_code);
 void oyna_presenter_destroy(void *presenter);
 int32_t oyna_presenter_set_frame(void *presenter, int32_t x, int32_t y,
                                  int32_t width, int32_t height);

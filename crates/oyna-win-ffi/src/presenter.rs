@@ -152,6 +152,147 @@ pub unsafe extern "C" fn oyna_presenter_create(
     }
 }
 
+/// Create a composition surface for a WinUI `SwapChainPanel`.
+///
+/// `capture_window` is the session window to exclude from screen capture in a
+/// release build. Call [`oyna_presenter_swap_chain`] with this handle and pass
+/// the result to `ISwapChainPanelNative::SetSwapChain`; resize it with
+/// [`oyna_presenter_resize`]. Input comes from C#, not the presenter.
+///
+/// # Safety
+///
+/// `capture_window` must be a live top-level window handle or null.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn oyna_presenter_create_composition(
+    capture_window: *mut c_void,
+    width: i32,
+    height: i32,
+    codec: i32,
+    stream_width: i32,
+    stream_height: i32,
+    fps: i32,
+) -> *mut OynaPresenter {
+    if !(1..=3).contains(&codec) {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_presenter_create_composition: codec must be 1 (H.264), 2 (HEVC) or 3 (AV1)",
+        );
+        return std::ptr::null_mut();
+    }
+    if width < 2 || height < 2 || stream_width < 2 || stream_height < 2 || fps == 0 {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_presenter_create_composition: the surface and stream must be at least 2x2 with fps > 0",
+        );
+        return std::ptr::null_mut();
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: `capture_window` is the caller's live window or null, per
+        // this function's contract.
+        if let Some(inner) = unsafe {
+            oyna_win_presenter::Presenter::create_composition(
+                capture_window,
+                width,
+                height,
+                codec,
+                stream_width,
+                stream_height,
+                fps,
+            )
+        } {
+            Box::into_raw(Box::new(OynaPresenter { inner }))
+        } else {
+            fail_message(
+                crate::OYNA_ERROR_INTERNAL,
+                "the composition presenter could not create its swap chain",
+            );
+            std::ptr::null_mut()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            capture_window,
+            width,
+            height,
+            codec,
+            stream_width,
+            stream_height,
+            fps,
+        );
+        fail_message(
+            crate::OYNA_ERROR_NOT_AVAILABLE,
+            "the native presenter is only built for Windows",
+        );
+        std::ptr::null_mut()
+    }
+}
+
+/// Borrowed `IDXGISwapChain1*` for `ISwapChainPanelNative::SetSwapChain`.
+///
+/// # Safety
+///
+/// `presenter` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_swap_chain(presenter: *mut OynaPresenter) -> *mut c_void {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(presenter) = (unsafe { presenter.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    #[cfg(windows)]
+    {
+        presenter.inner.swap_chain()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = presenter;
+        std::ptr::null_mut()
+    }
+}
+
+/// Resize a composition surface, in physical pixels.
+///
+/// # Safety
+///
+/// `presenter` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_resize(
+    presenter: *mut OynaPresenter,
+    width: i32,
+    height: i32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(presenter) = (unsafe { presenter.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_presenter_resize: presenter is required",
+        );
+    };
+    #[cfg(windows)]
+    presenter.inner.resize(width, height);
+    #[cfg(not(windows))]
+    let _ = (presenter, width, height);
+    OYNA_OK
+}
+
+/// Translate a Win32 virtual key and scan code to the host's X11 keysym.
+///
+/// Returns `0` when the key has no keysym.
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_presenter_keysym(vk: i32, scan: i32) -> u32 {
+    #[cfg(windows)]
+    {
+        oyna_win_presenter::keysym_for_vk(vk, scan)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (vk, scan);
+        0
+    }
+}
+
 /// Destroy the overlay and join its render thread. Safe to call with null.
 ///
 /// # Safety

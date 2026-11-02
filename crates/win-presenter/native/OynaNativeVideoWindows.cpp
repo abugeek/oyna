@@ -19,6 +19,7 @@
 #include <d3d11.h>
 #include <d3d10.h>
 #include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -109,9 +110,23 @@ struct Frame {
     bool keyframe = false;
 };
 
+enum class SurfaceMode { Popup, Composition };
+
 struct Handle {
     HWND parent = nullptr;
     HWND child = nullptr;
+    /// Popup owns an HWND and receives input; Composition hands its swap chain
+    /// to a WinUI SwapChainPanel and takes input from C# instead.
+    SurfaceMode mode = SurfaceMode::Popup;
+    /// Parent window excluded from screen capture in release builds.
+    HWND capture_window = nullptr;
+    /// Requested swap-chain size for Composition, in physical pixels.
+    std::atomic<int> requested_width{0};
+    std::atomic<int> requested_height{0};
+    /// Signaled when the composition swap chain can take another frame.
+    HANDLE frame_waitable = nullptr;
+    /// Set when create_composition made the device before starting the thread.
+    bool device_ready = false;
     int codec = 2;
     int stream_width = 0;
     int stream_height = 0;
@@ -145,6 +160,8 @@ struct Handle {
     UINT reset_token = 0;
     int swap_width = 0;
     int swap_height = 0;
+    int processor_width = 0;
+    int processor_height = 0;
     int offset_x = 0;
     int offset_y = 0;
     HWND webview = nullptr;
@@ -515,21 +532,32 @@ bool CreateDevice(Handle *handle) {
 }
 
 bool CreateSwapchain(Handle *handle) {
-    RECT client = {};
-    GetClientRect(handle->child, &client);
-    const int width = std::max(2L, client.right - client.left);
-    const int height = std::max(2L, client.bottom - client.top);
+    int width = 0;
+    int height = 0;
+    if (handle->mode == SurfaceMode::Composition) {
+        width = std::max(2, handle->requested_width.load());
+        height = std::max(2, handle->requested_height.load());
+    } else {
+        RECT client = {};
+        GetClientRect(handle->child, &client);
+        width = static_cast<int>(std::max(2L, client.right - client.left));
+        height = static_cast<int>(std::max(2L, client.bottom - client.top));
+    }
 
     if (handle->swapchain) {
         if (width == handle->swap_width && height == handle->swap_height) {
             return true;
         }
         handle->context->OMSetRenderTargets(0, nullptr, nullptr);
+        const UINT flags = handle->mode == SurfaceMode::Composition
+                               ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+                               : 0;
         HRESULT hr = handle->swapchain->ResizeBuffers(0, static_cast<UINT>(width),
                                                       static_cast<UINT>(height),
-                                                      DXGI_FORMAT_UNKNOWN, 0);
+                                                      DXGI_FORMAT_UNKNOWN, flags);
         if (FAILED(hr)) {
-            Log("ResizeBuffers failed: 0x%08lx", static_cast<unsigned long>(hr));
+            Log("ResizeBuffers %dx%d failed: 0x%08lx", width, height,
+                static_cast<unsigned long>(hr));
             return false;
         }
         handle->swap_width = width;
@@ -551,25 +579,50 @@ bool CreateSwapchain(Handle *handle) {
     description.SampleDesc.Count = 1;
     description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     description.BufferCount = 2;
-    description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    description.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    description.SwapEffect = handle->mode == SurfaceMode::Composition
+                                ? DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
+                                : DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    description.AlphaMode = handle->mode == SurfaceMode::Composition
+                                ? DXGI_ALPHA_MODE_PREMULTIPLIED
+                                : DXGI_ALPHA_MODE_IGNORE;
     description.Scaling = DXGI_SCALING_STRETCH;
-    HRESULT hr = factory->CreateSwapChainForHwnd(handle->device.Get(), handle->child,
-                                                 &description, nullptr, nullptr,
-                                                 &handle->swapchain);
+    if (handle->mode == SurfaceMode::Composition) {
+        description.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    }
+    HRESULT hr = E_FAIL;
+    if (handle->mode == SurfaceMode::Composition) {
+        hr = factory->CreateSwapChainForComposition(handle->device.Get(), &description,
+                                                    nullptr, &handle->swapchain);
+        if (SUCCEEDED(hr)) {
+            ComPtr<IDXGISwapChain2> swapchain2;
+            if (SUCCEEDED(handle->swapchain.As(&swapchain2))) {
+                swapchain2->SetMaximumFrameLatency(1);
+                handle->frame_waitable = swapchain2->GetFrameLatencyWaitableObject();
+            }
+        }
+    } else {
+        hr = factory->CreateSwapChainForHwnd(handle->device.Get(), handle->child,
+                                             &description, nullptr, nullptr,
+                                             &handle->swapchain);
+        if (SUCCEEDED(hr)) {
+            factory->MakeWindowAssociation(handle->child, DXGI_MWA_NO_ALT_ENTER);
+        }
+    }
     if (FAILED(hr)) {
-        Log("CreateSwapChainForHwnd failed: 0x%08lx", static_cast<unsigned long>(hr));
+        Log("swapchain creation failed: 0x%08lx", static_cast<unsigned long>(hr));
         return false;
     }
-    factory->MakeWindowAssociation(handle->child, DXGI_MWA_NO_ALT_ENTER);
     handle->swap_width = width;
     handle->swap_height = height;
-    Log("swapchain ready %dx%d", width, height);
+    Log("swapchain ready %dx%d (%s)", width, height,
+        handle->mode == SurfaceMode::Composition ? "composition" : "popup");
     return true;
 }
 
 bool CreateVideoProcessor(Handle *handle) {
-    if (handle->processor && handle->stream_width > 0 && handle->stream_height > 0) {
+    if (handle->processor && handle->stream_width > 0 && handle->stream_height > 0 &&
+        handle->processor_width == handle->swap_width &&
+        handle->processor_height == handle->swap_height) {
         return true;
     }
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {};
@@ -607,6 +660,8 @@ bool CreateVideoProcessor(Handle *handle) {
     output_space.Nominal_Range = 0;
     handle->video_context->VideoProcessorSetOutputColorSpace(handle->processor.Get(),
                                                              &output_space);
+    handle->processor_width = handle->swap_width;
+    handle->processor_height = handle->swap_height;
     Log("video processor ready %dx%d -> %dx%d", content.InputWidth, content.InputHeight,
         content.OutputWidth, content.OutputHeight);
     return true;
@@ -888,12 +943,22 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
         return false;
     }
     SaveBackbuffer(handle, backbuffer.Get());
-    // Present without waiting for vsync. A fullscreen/exclusive game or a
-    // minimized overlay can block Present(1, 0) indefinitely; in that case the
-    // decode thread would stop advancing. DO_NOT_WAIT returns immediately; an
-    // occluded swapchain is reported and the frame is skipped, but decoding
-    // continues so playback resumes as soon as the overlay is visible.
-    hr = handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    // Composition: the waitable object is the pacing gate. If the panel has
+    // not consumed the previous frame yet, drop this one instead of blocking
+    // the decoder. Popup: present without waiting for vsync; a fullscreen or
+    // minimized overlay could otherwise block Present(1, 0) indefinitely.
+    if (handle->mode == SurfaceMode::Composition && handle->frame_waitable != nullptr) {
+        const DWORD ready = WaitForSingleObject(handle->frame_waitable, 16);
+        // The first frame may arrive before the compositor has signaled the
+        // object; after that, a timeout means the panel is not ready.
+        if (ready != WAIT_OBJECT_0 && handle->presented.load() > 0) {
+            handle->skipped.fetch_add(1);
+            return true;
+        }
+    }
+    hr = handle->mode == SurfaceMode::Composition
+             ? handle->swapchain->Present(0, 0)
+             : handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
     if (hr == DXGI_STATUS_OCCLUDED || hr == DXGI_ERROR_WAS_STILL_DRAWING) {
         // No room in the present queue (or the window is occluded). Drop this
         // presentation but keep the decoder moving.
@@ -1009,7 +1074,7 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
 
 void RenderLoop(Handle *handle) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (!CreateDevice(handle)) {
+    if (!handle->device_ready && !CreateDevice(handle)) {
         handle->status.store(2);
         return;
     }
@@ -1123,6 +1188,94 @@ void oyna_native_video_win_set_relative(void *pointer, int enabled) {
     PostMessageW(handle->child, kRelativeMessage, enabled != 0 ? 1 : 0, 0);
 }
 
+/// Create a composition surface for a WinUI `SwapChainPanel`.
+///
+/// `capture_window` is the session window to keep out of screen capture in a
+/// release build. The swap chain is created here so the caller can hand its
+/// pointer to `ISwapChainPanelNative::SetSwapChain` before the first frame.
+void *oyna_native_video_win_create_composition(void *capture_window,
+                                                int width,
+                                                int height,
+                                                int codec,
+                                                int stream_width,
+                                                int stream_height,
+                                                int fps) {
+    auto *handle = new Handle();
+    handle->mode = SurfaceMode::Composition;
+    handle->capture_window = static_cast<HWND>(capture_window);
+    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
+    handle->stream_width = stream_width > 0 ? stream_width : 1920;
+    handle->stream_height = stream_height > 0 ? stream_height : 1080;
+    handle->fps = fps > 0 ? fps : 120;
+    handle->requested_width.store(std::max(2, width));
+    handle->requested_height.store(std::max(2, height));
+
+    HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool com_initialized = SUCCEEDED(com);
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    handle->media_foundation_started = SUCCEEDED(hr);
+    if (FAILED(hr)) {
+        Log("MFStartup failed: 0x%08lx", static_cast<unsigned long>(hr));
+    }
+    if (!CreateDevice(handle) || !CreateSwapchain(handle)) {
+        Log("composition surface creation failed");
+        if (handle->media_foundation_started) {
+            MFShutdown();
+        }
+        if (com_initialized) {
+            CoUninitialize();
+        }
+        delete handle;
+        return nullptr;
+    }
+    handle->device_ready = true;
+    if (com_initialized) {
+        CoUninitialize();
+    }
+
+#ifdef OYNA_RIG_CAPTURABLE
+    wchar_t capturable[4] = {};
+    const bool allow_capture =
+        GetEnvironmentVariableW(L"OYNA_PRESENTER_CAPTURABLE", capturable, 4) > 0;
+    if (!allow_capture && handle->capture_window != nullptr) {
+        SetWindowDisplayAffinity(handle->capture_window, 0x11);
+    }
+#else
+    if (handle->capture_window != nullptr) {
+        SetWindowDisplayAffinity(handle->capture_window, 0x11);
+    }
+#endif
+
+    handle->thread = std::thread(RenderLoop, handle);
+    Log("composition surface %dx%d (codec=%d %dx%d@%d)", width, height, handle->codec,
+        handle->stream_width, handle->stream_height, handle->fps);
+    return handle;
+}
+
+/// Borrowed `IDXGISwapChain1*` for `ISwapChainPanelNative::SetSwapChain`.
+void *oyna_native_video_win_swap_chain(void *pointer) {
+    auto *handle = static_cast<Handle *>(pointer);
+    if (handle == nullptr || handle->mode != SurfaceMode::Composition) {
+        return nullptr;
+    }
+    return handle->swapchain.Get();
+}
+
+/// Resize the composition swap chain; the render thread applies it.
+void oyna_native_video_win_resize(void *pointer, int width, int height) {
+    auto *handle = static_cast<Handle *>(pointer);
+    if (handle == nullptr || handle->mode != SurfaceMode::Composition) {
+        return;
+    }
+    handle->requested_width.store(std::max(2, width));
+    handle->requested_height.store(std::max(2, height));
+}
+
+/// Win32 virtual key + scan code to the X11 keysym the host expects.
+unsigned int oyna_native_video_win_keysym_for_vk(int vk, int scan) {
+    return KeysymForEvent(static_cast<UINT>(vk), static_cast<UINT>(scan));
+}
+
 void *oyna_native_video_win_create(void *parent_window,
                                       int x,
                                       int y,
@@ -1224,7 +1377,17 @@ void oyna_native_video_win_destroy(void *pointer) {
 
 void oyna_native_video_win_set_frame(void *pointer, int x, int y, int width, int height) {
     auto *handle = static_cast<Handle *>(pointer);
-    if (handle == nullptr || handle->child == nullptr) {
+    if (handle == nullptr) {
+        return;
+    }
+    if (handle->mode == SurfaceMode::Composition) {
+        (void)x;
+        (void)y;
+        handle->requested_width.store(std::max(2, width));
+        handle->requested_height.store(std::max(2, height));
+        return;
+    }
+    if (handle->child == nullptr) {
         return;
     }
     POINT origin = {0, 0};
@@ -1241,7 +1404,15 @@ void oyna_native_video_win_set_frame(void *pointer, int x, int y, int width, int
 
 void oyna_native_video_win_set_visible(void *pointer, int visible) {
     auto *handle = static_cast<Handle *>(pointer);
-    if (handle == nullptr || handle->child == nullptr) {
+    if (handle == nullptr) {
+        return;
+    }
+    if (handle->mode == SurfaceMode::Composition) {
+        // The SwapChainPanel owns visibility.
+        (void)visible;
+        return;
+    }
+    if (handle->child == nullptr) {
         return;
     }
     if (!visible) {
