@@ -32,6 +32,8 @@ const STOP_POLL: Duration = Duration::from_millis(50);
 pub struct CaptureStats {
     /// Complete frames handed to the encoder.
     pub captured: AtomicU64,
+    /// Frames whose content differed from the previous one (plan 07 M2).
+    pub motion_frames: AtomicU64,
     /// Stream errors reported by ScreenCaptureKit.
     pub stream_errors: AtomicU64,
 }
@@ -238,6 +240,7 @@ impl DisplaySource for MacDisplaySource {
             Ok(Ok(())) => Ok(Box::new(MacCaptureHandle {
                 commands: command_tx,
                 force_keyframe: Arc::clone(&shared.force_keyframe),
+                stats: Arc::clone(&shared.stats),
                 stop,
                 thread: Some(handle),
             })),
@@ -405,17 +408,23 @@ impl sys::CaptureDelegate for FrameDelegate {
         };
         let force = self.shared.force_keyframe.load(Ordering::Relaxed);
         let signature = sys::pixel_buffer_signature(&buffer, SIGNATURE_WIDTH, SIGNATURE_HEIGHT);
-        if !force && let Some(current) = &signature {
-            let unchanged = self.shared.last_signature.lock().is_ok_and(|previous| {
+        let unchanged = signature.as_ref().is_some_and(|current| {
+            self.shared.last_signature.lock().is_ok_and(|previous| {
                 previous
                     .as_ref()
                     .is_some_and(|previous| signature_diff(previous, current) <= UNCHANGED_DIFF)
-            });
-            if unchanged {
-                // Keep the cached frame (a later keyframe re-encodes it) but
-                // do not spend a frame on identical pixels.
-                return;
-            }
+            })
+        });
+        if !unchanged {
+            self.shared
+                .stats
+                .motion_frames
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        if !force && unchanged {
+            // Keep the cached frame (a later keyframe re-encodes it) but do not
+            // spend a frame on identical pixels.
+            return;
         }
         if let Some(signature) = signature
             && let Ok(mut previous) = self.shared.last_signature.lock()
@@ -649,6 +658,7 @@ fn even(value: u32) -> u32 {
 struct MacCaptureHandle {
     commands: mpsc::Sender<Command>,
     force_keyframe: Arc<AtomicBool>,
+    stats: Arc<CaptureStats>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -676,6 +686,10 @@ impl CaptureHandle for MacCaptureHandle {
 
     fn request_keyframe(&mut self) {
         self.force_keyframe.store(true, Ordering::Relaxed);
+    }
+
+    fn motion_frames(&self) -> u64 {
+        self.stats.motion_frames.load(Ordering::Relaxed)
     }
 
     fn stop(&mut self) {

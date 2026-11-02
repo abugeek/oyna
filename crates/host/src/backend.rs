@@ -137,6 +137,16 @@ pub trait CaptureHandle: Send {
     /// Requests an IDR on the next frame without changing the target.
     fn request_keyframe(&mut self);
 
+    /// Frames whose content actually changed, when the backend can tell.
+    ///
+    /// The still-screen refinement pass uses this: frames the capture emits
+    /// for an unchanged picture (a keyframe request, an encoder reconfigure)
+    /// must not arm another refinement. Backends that cannot compare frames
+    /// keep the default and refine on the quiet timer alone.
+    fn motion_frames(&self) -> u64 {
+        0
+    }
+
     /// Stops capture and waits for the encoder to release the surface.
     fn stop(&mut self);
 }

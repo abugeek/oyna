@@ -735,9 +735,11 @@ where
             Ok(packet) => packet,
             Err(error) => break Err(format!("read packet: {error}")),
         };
+        let motion_frames = capture.as_ref().map_or(0, |handle| handle.motion_frames());
         match refiner.observe(
             backends.clock.now_us(),
             last_encoded_us.load(Ordering::Relaxed),
+            motion_frames,
         ) {
             Some(RefineStep::Start) => {
                 if let Some(capture) = capture.as_mut() {
