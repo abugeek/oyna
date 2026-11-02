@@ -74,6 +74,12 @@ impl AudioNegotiation {
         self.client_opus = client_opus;
         self.pending()
     }
+
+    /// Forget what was sent, because a resumed host session has not been told
+    /// yet. The shell re-calls `set_audio` on the resumed streaming state.
+    pub(crate) fn reset(&mut self) {
+        self.sent = None;
+    }
 }
 
 /// OYN2 audio datagrams in, sequence-ordered Opus frames out.
@@ -141,6 +147,16 @@ mod tests {
         assert_eq!(audio.note_host_opus(true), Some(AUDIO_OPUS));
         assert_eq!(audio.set(false, true), Some(AUDIO_OFF));
         assert_eq!(audio.set(true, false), Some(AUDIO_PCM));
+    }
+
+    #[test]
+    fn a_resume_resends_the_audio_choice() {
+        let mut audio = AudioNegotiation::default();
+        audio.note_host_opus(true);
+        assert_eq!(audio.set(true, true), Some(AUDIO_OPUS));
+        assert_eq!(audio.set(true, true), None, "unchanged is not resent");
+        audio.reset();
+        assert_eq!(audio.set(true, true), Some(AUDIO_OPUS));
     }
 
     #[test]

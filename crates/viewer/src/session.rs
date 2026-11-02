@@ -325,7 +325,7 @@ impl SessionShared {
         self.metrics.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn audio(&self) -> MutexGuard<'_, AudioNegotiation> {
+    pub(crate) fn audio(&self) -> MutexGuard<'_, AudioNegotiation> {
         self.audio.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

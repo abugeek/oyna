@@ -210,6 +210,9 @@ async fn run(
                         return;
                     }
                     crate::session::attach(&shared, opened, true);
+                    // The new host session knows nothing about audio yet; the
+                    // resumed streaming state re-sends the choice.
+                    shared.audio().reset();
                     let downtime_ms =
                         u64::try_from(dropped_at.elapsed().as_millis()).unwrap_or(u64::MAX);
                     tracing::info!(attempt, downtime_ms, "the session resumed");
