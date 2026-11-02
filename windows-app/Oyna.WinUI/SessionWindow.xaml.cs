@@ -292,7 +292,7 @@ public sealed partial class SessionWindow : Window
                 HintText.Visibility = Visibility.Collapsed;
                 // Ask for Opus; the C# player decodes it to the same 48 kHz
                 // stereo 16-bit frames and still accepts PCM from an older host.
-                _ = Native.oyna_session_set_audio(_session, 2, 0);
+                _ = Native.oyna_session_set_audio(_session, 1, 1);
                 break;
             case Native.StateResuming:
                 // Plan 18 A: keep the last frame and say what is happening.
