@@ -66,7 +66,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
 | [~] | 03-M5..M7 WinUI shell | | `windows-app/Oyna.WinUI` (unpackaged WinUI 3, .NET 8) has the tray icon, single instance, discovery list, pairing window (digits + emblem + Windows Hello) and a session window. Video is the native `oyna-win-presenter`: a composition swap chain inside a WinUI `SwapChainPanel`, with the popup as a fallback; the shell sends pointer/key input itself, and the popup path keeps the old bound-session callbacks. Rig: paired with a Mac host (Windows Hello verified), then `1280x720 · 60 fps · H.264 · TLS + UDP · 5 ms · 0.0% loss · 61 fps presented` against `oyna-host --mock-stream`, with `MOCK MOUSE`/`MOCK KEY` lines on the host. `dotnet build` 0 warnings; Rust `oyna-win-ffi` 11 header-layout tests. PCM audio plays through `AudioGraph` (`frames=500 peak=2000 dropped=0` for the mock tone; the host logged `client audio: pcm`). Two session windows also work: the presenter→session map routed a click and a key in one window only to its host. **Real Mac desktop verified:** `2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.1% loss · 32 fps presented · audio 48 kHz`, with a controlled pointer move landing at the expected Mac point; the viewer also resumes after a host restart. The pairing failure was a two-minute, single-use offer that had already been used; the window now explains that instead of showing the Rustls EOF, and the viewer handshake tolerates a host's pre-ack approval packet. **Owed:** Opus decode (the C# sink takes PCM only; the eventual plan 04 player is native) and a reconnect overlay |
-| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Installed on the PC** with `Setup.exe --silent`: Start Menu and Desktop shortcuts exist, and the installed `%LOCALAPPDATA%\Oyna\current\Oyna.WinUI.exe` launches and discovers the Mac. The first install failed in `InitializeComponent` because `dotnet publish -o` dropped the compiled XAML; `release-windows.ps1` now copies `*.xbf` and `Oyna.WinUI.pri` and fails the release if they are missing. Installing 0.1.1 exposed a data-loss bug: the device identity was under the Velopack install root and the update wiped it. 0.1.2 moves it to `%LOCALAPPDATA%\OynaData\device` with a legacy migration. **Owed:** the one-time re-pair on the PC, an update-over-install check that the identity survives, install on a clean VM, a signed build, and the feed upload |
+| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Installed on the PC** with `Setup.exe --silent`: Start Menu and Desktop shortcuts exist, and the installed `%LOCALAPPDATA%\Oyna\current\Oyna.WinUI.exe` launches and discovers the Mac. The first install failed in `InitializeComponent` because `dotnet publish -o` dropped the compiled XAML; `release-windows.ps1` now copies `*.xbf` and `Oyna.WinUI.pri` and fails the release if they are missing. Installing 0.1.1 exposed a data-loss bug: the device identity was under the Velopack install root and the update wiped it. 0.1.2 moves it to `%LOCALAPPDATA%\OynaData\device` with a legacy migration. **Owed:** an update-over-install check that the identity survives, install on a clean VM, a signed build, and the feed upload |
 
 ## Stage 6 — input, clipboard and file drop (06)
 
@@ -193,13 +193,19 @@ real `SwapChainPanel` child of the window, and input belongs to the shell.
   install root. Installing 0.1.1 wiped the identity and trust store, so the
   client rejected the Mac with `ApplicationVerificationFailure` and appeared
   unpaired. The data now lives in `%LOCALAPPDATA%\OynaData\device`, outside the
-  install root, with a one-time migration from the old path. The PC needs one
-  fresh pairing because the lost key cannot be recovered; the 0.1.2 package
-  carries the fix.
-- **Owed:** the one-time Windows Hello re-pair on the PC, a real hover-move
-  rig (the click proved the mapping; `mouse_event(MOVE,0,0)` does not produce a
-  WinUI `PointerMoved`), and the popup removal after the composition fallback
-  has run on a clean VM.
+  install root, with a one-time migration from the old path.
+- **The PC is paired again on 0.1.2.** A fresh two-minute offer, the comparison
+  `032 174`, and one Windows Hello approval (`UserConsentVerificationResult(0)`)
+  completed the pairing. The installed app then reported
+  `composition ready 1264x725` and the same live metrics
+  (`2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.1% loss · 31 fps presented ·
+  audio 48 kHz`) with `failures=0`. The Mac sees the new device as
+  `dev#2de371`; the old `dev#3bd918` row remains in its trusted list with no
+  private key behind it and is safe to revoke.
+- **Owed:** an update-over-install check that the identity survives, a real
+  hover-move rig (the click proved the mapping; `mouse_event(MOVE,0,0)` does not
+  produce a WinUI `PointerMoved`), and the popup removal after the composition
+  fallback has run on a clean VM.
 
 ### 2026-11-02 (the real Mac desktop reaches the WinUI viewer)
 
