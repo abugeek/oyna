@@ -61,6 +61,8 @@ targets:
     dependencies:
       - package: OynaHost
         product: OynaHostKit
+      - package: OynaHost
+        product: OynaHostFfi
       - target: OynaPrivileged
     sources:
       - path: Sources/HostApp

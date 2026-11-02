@@ -33,6 +33,19 @@ cargo run -q --manifest-path ../Cargo.toml -p oyna-core-ffi --features bindgen -
 cp "$GEN/oyna_core_ffi.swift" ../apple-client-core/Sources/OynaStreamCore/Generated/
 cp "$GEN/oyna_core_ffiFFI.h" ../apple-client-core/Sources/CCoreFfi/include/
 
+# Plan 09-M6: the menu-bar app's Rust-engine control surface. Generated (not
+# committed) like the core bindings; Package.swift expects these paths.
+cargo build -p oyna-host-ffi --release --manifest-path ../Cargo.toml
+HOSTFFI=../target/uniffi-swift/host-ffi
+rm -rf "$HOSTFFI"
+mkdir -p "$HOSTFFI" Sources/OynaHostFfi Sources/CHostFfi/include
+cargo run -q --manifest-path ../Cargo.toml -p oyna-host-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library ../target/release/liboyna_host_ffi.dylib \
+  --language swift --out-dir "$HOSTFFI" --no-format
+cp "$HOSTFFI/oyna_host_ffi.swift" Sources/OynaHostFfi/
+cp "$HOSTFFI/oyna_host_ffiFFI.h" Sources/CHostFfi/include/
+cp "$HOSTFFI/oyna_host_ffiFFI.modulemap" Sources/CHostFfi/include/module.modulemap
+
 swift build -c release
 
 BIN="$(pwd)/.build/release/oyna-host"

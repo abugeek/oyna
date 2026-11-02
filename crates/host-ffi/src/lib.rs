@@ -75,9 +75,17 @@ pub trait HostPrompts: Send + Sync {
     fn ask_remember(&self, peer: String) -> bool;
     /// A new device shows the same six digits and emblem; do they match?
     ///
-    /// `emblem_seed` is the seed for the app's existing emblem drawing. Typed
-    /// pairing is not exposed yet: the app compares, as it does today.
-    fn pair_request(&self, peer: String, digits: String, emblem_seed: Vec<u8>) -> PairAnswer;
+    /// The emblem arrives ready to draw (`shapes`/`colors`), so the app does
+    /// not need a second emblem implementation. Typed pairing is not exposed
+    /// yet: the app compares, as it does today.
+    fn pair_request(
+        &self,
+        peer: String,
+        digits: String,
+        emblem_seed: Vec<u8>,
+        emblem_shapes: Vec<u8>,
+        emblem_colors: Vec<u8>,
+    ) -> PairAnswer;
 }
 
 /// Session lifecycle for the menu bar and the banner.
@@ -183,10 +191,13 @@ impl PairingPrompt for PromptBridge {
         let foreign = Arc::clone(&self.foreign);
         Box::pin(async move {
             let answer = tokio::task::spawn_blocking(move || {
+                let emblem = oyna_core::Emblem::from_seed(&request.emblem_seed);
                 foreign.pair_request(
                     request.peer_name,
                     request.digits,
                     request.emblem_seed.to_vec(),
+                    emblem.shapes.to_vec(),
+                    emblem.colors.to_vec(),
                 )
             })
             .await

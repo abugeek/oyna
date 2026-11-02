@@ -19,6 +19,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+oyna-core = { path = "../core" }
 oyna-host-engine = { path = "../host" }
 oyna-host-macos = { path = "../host-macos" }
 oyna-device = { path = "../device" }

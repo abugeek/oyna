@@ -24,6 +24,7 @@ struct MenuContent: View {
 
         if model.isRunning {
             Button(model.isPaused ? "Resume Sharing" : "Pause Sharing") { model.togglePause() }
+                .disabled(!model.canPause)
             Button("Pair a Device…") { model.pairDevice() }
             Button("Trusted Devices…") { model.showTrustedDevices() }
             Toggle("Allow access at the login window", isOn: Binding(
@@ -68,6 +69,12 @@ struct MenuContent: View {
         }
 
         Divider()
+
+        // Plan 09-M6: the engine swap is opt-in until a week of daily use.
+        Toggle("Use Rust engine (experimental)", isOn: Binding(
+            get: { model.useRustEngine },
+            set: { model.useRustEngine = $0 }
+        ))
 
         Toggle("Start when I sign in", isOn: Binding(
             get: { delegate.loginItem.enabled },

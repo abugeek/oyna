@@ -1,0 +1,254 @@
+import Foundation
+import OynaHostFfi
+import OynaHostKit
+import OynaStreamCore
+
+/// Part B engine (plan 09-M6): the Rust host behind the same `HostEngine`
+/// protocol as `SwiftKitEngine`.
+///
+/// Prompts go to the app's existing windows through `AppPrompter`, so the
+/// person sees the same comparison, consent and emblem as with the Swift host.
+/// Advertising stays in the app for now: the Rust engine still has no
+/// DNSServiceRegister (09-M4), and a second responder would fight the system.
+public final class RustEngine: HostEngine {
+    public var onChange: ((EngineStatus) -> Void)?
+    public var onViewers: (([ViewerSession]) -> Void)?
+
+    public private(set) var status: EngineStatus = .stopped
+    public private(set) var viewers: [ViewerSession] = []
+
+    /// The Rust engine has no pause yet. The menu hides the item while this
+    /// engine runs rather than promising a frozen frame it cannot hold.
+    public var isPaused: Bool { false }
+
+    private let control = OynaHostFfi.HostEngine()
+    private let prompts = RustPrompts()
+    private lazy var events = RustEvents(owner: self)
+    private var configuration: EngineConfiguration?
+    private var running = false
+    private var generation = 0
+    private var advertiser: HostAdvertiser?
+    private var pollTimer: DispatchSourceTimer?
+
+    /// This Mac's public key while the host runs (plan 02, Swift-only feature).
+    public var publicKey: Data? { nil }
+    public var advertisingKey: Data? { nil }
+
+    public init() {}
+
+    public func start(_ configuration: EngineConfiguration) throws {
+        guard !running else { return }
+        self.configuration = configuration
+        do {
+            try FileManager.default.createDirectory(at: configuration.deviceDirectory,
+                                                    withIntermediateDirectories: true)
+        } catch {
+            status = .failed("device directory: \(error.localizedDescription)")
+            throw error
+        }
+
+        let config = HostConfig(
+            port: configuration.port,
+            deviceDir: configuration.deviceDirectory.path,
+            instanceName: configuration.serviceName,
+            fps: 144,
+            bitrateKbps: 20_000,
+            monitor: 0,
+            maxViewers: UInt32(configuration.maxViewers),
+            requireConsent: configuration.requireConsent,
+            viewOnly: false,
+            opus: true,
+            audioBitrateKbps: 192,
+            audioRedundancy: 0,
+            encodeQuality: false,
+            logInput: false
+        )
+
+        // Opening the identity can touch the Keychain, which may show a prompt.
+        // The main thread must stay free to run that prompt (and the menu bar),
+        // so the FFI start runs off-main, like the Swift engine's server thread.
+        running = true
+        generation += 1
+        let generation = generation
+        setStatus(.running(port: configuration.port))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                try self.control.start(config: config, prompts: self.prompts, events: self.events)
+            } catch {
+                DispatchQueue.main.async {
+                    guard generation == self.generation else { return }
+                    self.running = false
+                    self.setStatus(.failed("\(error)"))
+                    log("rust engine: start failed: \(error)")
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                guard generation == self.generation else {
+                    self.control.stop()
+                    return
+                }
+                // The app owns the advertisement, as it does for the Swift engine.
+                let advertiser = HostAdvertiser(port: configuration.port,
+                                                deviceDirectory: configuration.deviceDirectory)
+                advertiser.start()
+                self.advertiser = advertiser
+                self.startPolling()
+                self.setStatus(.running(port: configuration.port))
+                log("rust engine: started on port \(configuration.port)")
+            }
+        }
+    }
+
+    public func stop() {
+        guard running || advertiser != nil else { return }
+        running = false
+        generation += 1
+        pollTimer?.cancel()
+        pollTimer = nil
+        control.stop()
+        advertiser?.stop()
+        advertiser = nil
+        setViewers([])
+        setStatus(.stopped)
+        log("rust engine: stopped")
+    }
+
+    public func setPaused(_ paused: Bool) {
+        // Not supported yet; the menu disables the item for this engine.
+        log("rust engine: pause is not supported yet")
+    }
+
+    public func openPairingOffer() throws -> Date {
+        guard running else { throw EngineError.notRunning }
+        try control.openPairingOffer()
+        return Date().addingTimeInterval(120)
+    }
+
+    public enum EngineError: Error, CustomStringConvertible {
+        case notRunning
+
+        public var description: String {
+            switch self {
+            case .notRunning: return "the host is not running"
+            }
+        }
+    }
+
+    // MARK: - Engine callbacks
+
+    fileprivate func sessionStarted(peer: String) {
+        var next = viewers.filter { $0.peer != peer }
+        // The Rust observer does not carry the admission decision yet; a
+        // view-only session shows as control until the trait carries it.
+        next.append(ViewerSession(peer: peer, canControl: true))
+        setViewers(next)
+    }
+
+    fileprivate func sessionEnded(peer: String) {
+        setViewers(viewers.filter { $0.peer != peer })
+    }
+
+    private func startPolling() {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let status = self.control.status()
+            DispatchQueue.main.async {
+                guard self.running else { return }
+                if let error = status.error {
+                    self.running = false
+                    self.advertiser?.stop()
+                    self.advertiser = nil
+                    self.setStatus(.failed(error))
+                } else if status.running {
+                    self.setStatus(.running(port: status.port))
+                }
+            }
+        }
+        timer.resume()
+        pollTimer = timer
+    }
+
+    private func setStatus(_ next: EngineStatus) {
+        guard status != next else { return }
+        status = next
+        DispatchQueue.main.async { [weak self] in
+            self?.onChange?(next)
+        }
+    }
+
+    private func setViewers(_ next: [ViewerSession]) {
+        guard viewers != next else { return }
+        viewers = next
+        DispatchQueue.main.async { [weak self] in
+            self?.onViewers?(next)
+        }
+    }
+}
+
+/// Bridges the Rust prompts to the app's existing windows.
+private final class RustPrompts: HostPrompts, @unchecked Sendable {
+    func confirmViewer(peer: String) -> PromptDecision {
+        switch AppPrompter.shared.viewerRequest(peer: peer) {
+        case .control: return .control
+        case .watchOnly: return .viewOnly
+        case .refuse: return .deny
+        }
+    }
+
+    func askOneOff(peer: String) -> PromptDecision {
+        // The one-off question is the same consent dialog today.
+        confirmViewer(peer: peer)
+    }
+
+    func askRemember(peer: String) -> Bool {
+        // The Swift app does not offer remember-after-one-off yet.
+        false
+    }
+
+    func pairRequest(peer: String,
+                     digits: String,
+                     emblemSeed: Data,
+                     emblemShapes: Data,
+                     emblemColors: Data) -> PairAnswer {
+        let confirmation = CoreConfirmation(digits: digits,
+                                            shapes: Array(emblemShapes),
+                                            colors: Array(emblemColors))
+        switch AppPrompter.shared.pairRequest(confirmation, peer: peer) {
+        case .accept: return .accept
+        default: return .reject
+        }
+    }
+}
+
+/// Forwards session events to the engine object on the main thread.
+private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
+    private weak var owner: RustEngine?
+
+    init(owner: RustEngine) {
+        self.owner = owner
+    }
+
+    func sessionStarted(peer: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.owner?.sessionStarted(peer: peer)
+        }
+    }
+
+    func sessionEnded(peer: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.owner?.sessionEnded(peer: peer)
+        }
+    }
+
+    func filesReceived(peer: String, saved: UInt16, names: [String]) {
+        log("rust engine: received \(saved) file(s) from \(peer)")
+    }
+
+    func permissionProblem(message: String) {
+        log("rust engine: permission problem: \(message)")
+    }
+}

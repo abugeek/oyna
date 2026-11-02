@@ -3352,6 +3352,7 @@ dependencies = [
 name = "oyna-host-ffi"
 version = "1.0.0"
 dependencies = [
+ "oyna-core",
  "oyna-device",
  "oyna-host-engine",
  "oyna-host-macos",

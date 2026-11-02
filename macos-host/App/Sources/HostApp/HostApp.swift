@@ -160,12 +160,38 @@ final class HostModel: ObservableObject {
     /// banner; kept out of `Published` because the banner is AppKit.
     var onViewersChanged: (() -> Void)?
 
-    private let engine: SwiftKitEngine = SwiftKitEngine()
+    /// The engine behind the menu bar. Part A is the Swift host; Part B (plan
+    /// 09-M6) is the Rust engine, opt-in until daily use proves it.
+    private var engine: HostEngine
     private var configuration = EngineConfiguration(deviceDirectory: HostIdentity.defaultDeviceDirectory())
     private let storeLock: DeviceStoreLock
 
+    private static let rustEngineKey = "oyna.engine.rust"
+
+    /// Whether the experimental Rust engine is selected. The toggle persists,
+    /// and switching restarts sharing with the other engine.
+    @Published var useRustEngine: Bool {
+        didSet {
+            guard oldValue != useRustEngine else { return }
+            UserDefaults.standard.set(useRustEngine, forKey: Self.rustEngineKey)
+            switchEngine()
+        }
+    }
+
+    /// Pause is a Swift-host feature for now; the Rust engine has none.
+    var canPause: Bool {
+        engine is SwiftKitEngine
+    }
+
     init() {
+        let rust = UserDefaults.standard.bool(forKey: Self.rustEngineKey)
+        useRustEngine = rust
+        engine = rust ? RustEngine() : SwiftKitEngine()
         storeLock = DeviceStoreLock(deviceDirectory: HostIdentity.defaultDeviceDirectory())
+        configureEngine()
+    }
+
+    private func configureEngine() {
         engine.onChange = { [weak self] status in
             guard let self else { return }
             self.status = status
@@ -184,6 +210,24 @@ final class HostModel: ObservableObject {
             } else if left, viewers.isEmpty {
                 Announce.say("No one is watching this Mac")
             }
+        }
+    }
+
+    /// Stops the current engine, selects the other one, and restores sharing
+    /// if it was on, so the toggle is a restart rather than a silent swap.
+    private func switchEngine() {
+        let wasRunning = isRunning
+        if wasRunning {
+            stop()
+        }
+        engine = useRustEngine ? RustEngine() : SwiftKitEngine()
+        configureEngine()
+        status = .stopped
+        isPaused = false
+        viewers = []
+        onViewersChanged?()
+        if wasRunning {
+            start()
         }
     }
 
@@ -346,8 +390,12 @@ final class HostModel: ObservableObject {
             loginWindowInstalled = LoginWindowInstaller().isInstalled
             return
         }
-        guard let hostKey = engine.publicKey,
-              let advertisingKey = engine.advertisingKey else {
+        guard let swiftEngine = engine as? SwiftKitEngine else {
+            loginWindowStatus = "Login-window access needs the Swift engine for now"
+            return
+        }
+        guard let hostKey = swiftEngine.publicKey,
+              let advertisingKey = swiftEngine.advertisingKey else {
             loginWindowStatus = "The host identity is not open yet"
             return
         }
@@ -356,7 +404,7 @@ final class HostModel: ObservableObject {
         // The trust step asks for Touch ID; the prompt belongs to this app, so
         // bring it forward rather than leaving the dialog behind other windows.
         NSApp.activate(ignoringOtherApps: true)
-        let engine = engine
+        let engine = swiftEngine
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let outcome: Result<Bool, Error>
             do {

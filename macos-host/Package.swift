@@ -37,6 +37,20 @@ let loginWindowLinkerSettings: [LinkerSetting] = [
     ])
 ]
 
+/// The Rust engine's control surface (plan 09-M6). `build.sh` generates the
+/// UniFFI sources into `Sources/OynaHostFfi` and `Sources/CHostFfi/include`
+/// before SwiftPM loads the package.
+let hostFfiLinkerSettings: [LinkerSetting] = [
+    .unsafeFlags([rustLibraryDirectory + "/liboyna_host_ffi.a"]),
+    .linkedFramework("ScreenCaptureKit"),
+    .linkedFramework("VideoToolbox"),
+    .linkedFramework("CoreMedia"),
+    .linkedFramework("CoreVideo"),
+    .linkedFramework("CoreGraphics"),
+    .linkedFramework("ApplicationServices"),
+    .linkedFramework("AppKit")
+]
+
 let package = Package(
     name: "OynaHost",
     platforms: [
@@ -44,7 +58,8 @@ let package = Package(
     ],
     products: [
         .executable(name: "oyna-host", targets: ["OynaHost"]),
-        .library(name: "OynaHostKit", targets: ["OynaHostKit"])
+        .library(name: "OynaHostKit", targets: ["OynaHostKit"]),
+        .library(name: "OynaHostFfi", targets: ["OynaHostFfi"])
     ],
     dependencies: [.package(path: "../apple-client-core")],
     targets: [
@@ -52,6 +67,17 @@ let package = Package(
             name: "COYN2",
             path: "Sources/COYN2",
             publicHeadersPath: "include"
+        ),
+        .target(
+            name: "CHostFfi",
+            path: "Sources/CHostFfi",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "OynaHostFfi",
+            dependencies: ["CHostFfi"],
+            path: "Sources/OynaHostFfi",
+            linkerSettings: hostFfiLinkerSettings
         ),
         .target(
             name: "OynaHostKit",
