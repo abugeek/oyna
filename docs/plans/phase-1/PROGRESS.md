@@ -195,6 +195,32 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-02 (02/S2 PASS: login-window capture and input from Windows)
+
+- **S2 passes.** With the helper running at the login window, the WinUI viewer
+  connected, rendered the login screen, and drove the pointer and keyboard
+  remotely. The helper exits when the person signs in and the user-session app
+  starts on 5901.
+- Input needed one undocumented macOS requirement: a `LoginWindow` LaunchAgent
+  cannot deliver synthetic events through CoreGraphics unless the binary
+  declares itself a pre-login app. `macos-host/Package.swift` now links the
+  helper with
+  `-sectcreate __CGPreLoginApp __cgpreloginapp /dev/null` (the marker Apple's
+  IOHIDFamily sample and OSXvnc use). Before it, every event arrived over TLS
+  (`input: mouse arrived` / `input: key arrived`) but the first `CGEvent.post`
+  never returned, so nothing was injected. After it, arrivals and posts pair up
+  (`input: posted key down=… secure=true`) and the login screen accepts them.
+- Diagnosis stays available behind `--log-input`, which logs arrival and
+  posting only — never the key, because the login window is typing a password.
+  The spike plist enables it; the shipping helper should not.
+- The handoff after sign-in is **manual** for now: the viewer's resume retries
+  the remembered endpoint (5902) for its 30 s budget, while the user-session
+  host is on 5901. Reconnecting to the discovered 5901 entry works. Making that
+  automatic is a separate shell-level change (see the plan 02 follow-up).
+- The in-app `SMAppService.daemon` path is still blocked by EPERM on this
+  macOS with an Apple Development identity; the password-based spike installer
+  remains the working install path until a paid Developer ID exists.
+
 ### 2026-11-02 (02/S2 first sign-out: the helper starts, the trust link was missing)
 
 - The in-app install cannot work on this machine yet: `SMAppService.daemon
