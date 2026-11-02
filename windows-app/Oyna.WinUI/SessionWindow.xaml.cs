@@ -290,8 +290,9 @@ public sealed partial class SessionWindow : Window
             case Native.StateStreaming:
                 Log.Write("session", $"streaming: {detail}");
                 HintText.Visibility = Visibility.Collapsed;
-                // Ask for PCM; the C# player is a 16-bit 48 kHz stereo sink.
-                _ = Native.oyna_session_set_audio(_session, 1, 0);
+                // Ask for Opus; the C# player decodes it to the same 48 kHz
+                // stereo 16-bit frames and still accepts PCM from an older host.
+                _ = Native.oyna_session_set_audio(_session, 2, 0);
                 break;
             case Native.StateResuming:
                 // Plan 18 A: keep the last frame and say what is happening.
@@ -1020,7 +1021,9 @@ public sealed partial class SessionWindow : Window
         _audio.Push(
             packet.Data,
             packet.Len,
-            (int)packet.SampleRate,
+            packet.SampleRate,
+            packet.LostBefore,
+            packet.SamplesPerFrame,
             packet.Channels,
             packet.Encoding);
     }

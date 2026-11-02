@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Concentus;
 using WinRT;
 using Windows.Media;
 using Windows.Media.Audio;
@@ -10,9 +11,10 @@ namespace Oyna.WinUI;
 /// <summary>
 /// Plays the host's PCM audio through the Windows audio engine.
 ///
-/// The final design (plan 04) decodes and renders audio in Rust; this is the
-/// shell half that proves the negotiated PCM stream reaches the speakers'
-/// device. Opus packets are skipped here until the native player lands.
+/// The host sends Opus when the viewer asks for it; Concentus decodes it to
+/// the same 48 kHz stereo 16-bit frames the AudioGraph already takes. PCM is
+/// still accepted for an older host or a host with Opus disabled. The final
+/// design (plan 04 M4) moves the player into Rust; this is the shell half.
 /// </summary>
 internal sealed class AudioPlayer : IDisposable
 {
@@ -22,6 +24,9 @@ internal sealed class AudioPlayer : IDisposable
     private long _frames;
     private long _dropped;
     private int _peak;
+    private IOpusDecoder? _opus;
+    private short[] _pcm = Array.Empty<short>();
+    private bool _opusFailed;
 
     internal bool IsRunning
     {
@@ -87,31 +92,103 @@ internal sealed class AudioPlayer : IDisposable
         }
     }
 
-    /// <summary>Queue one interleaved 16-bit PCM packet. Safe from any thread.</summary>
-    internal unsafe void Push(byte* data, nuint length, int sampleRate, int channels, byte encoding)
+    /// <summary>Queue one audio packet. Safe from any thread.</summary>
+    internal unsafe void Push(
+        byte* data,
+        nuint length,
+        uint sampleRate,
+        uint lostBefore,
+        ushort samplesPerFrame,
+        byte channels,
+        byte encoding)
     {
-        if (encoding != 1)
+        if (encoding == 1)
         {
-            if (Interlocked.Increment(ref _dropped) == 1)
+            if (data is not null && length != 0 && length <= 1_000_000 &&
+                sampleRate == 48_000 && channels == 2 && (length & 1) == 0)
             {
-                Log.Write("audio", $"ignoring non-PCM audio (encoding {encoding})");
+                PushPcm(data, (int)length);
+            }
+            else if (Interlocked.Increment(ref _dropped) == 1)
+            {
+                Log.Write("audio", $"ignoring {sampleRate} Hz, {channels} channel PCM");
             }
             return;
         }
-        if (data is null || length == 0 || length > 1_000_000)
+        if (encoding == 2)
         {
+            PushOpus(data, (int)length, lostBefore, samplesPerFrame, channels);
             return;
         }
-        if (sampleRate != 48_000 || channels != 2 || (length & 1) != 0)
+        if (Interlocked.Increment(ref _dropped) == 1)
         {
-            if (Interlocked.Increment(ref _dropped) == 1)
-            {
-                Log.Write("audio", $"ignoring {sampleRate} Hz, {channels} channel audio");
-            }
-            return;
+            Log.Write("audio", $"ignoring unsupported audio encoding {encoding}");
         }
+    }
 
-        var peak = Peak(data, length);
+    /// <summary>Decodes Opus packets and conceals the gaps the host reported.</summary>
+    private unsafe void PushOpus(
+        byte* data,
+        int length,
+        uint lostBefore,
+        ushort samplesPerFrame,
+        byte channels)
+    {
+        if (_opusFailed || data is null || length <= 0 || length > 1_000_000 || channels != 2)
+        {
+            return;
+        }
+        try
+        {
+            if (_opus is null)
+            {
+                _opus = OpusCodecFactory.CreateDecoder(48_000, 2);
+                Log.Write("audio", "Opus decoder started at 48000 Hz, 2 channels");
+            }
+            var frameSize = samplesPerFrame > 0 ? samplesPerFrame : 960;
+            var needed = frameSize * channels;
+            if (_pcm.Length < needed)
+            {
+                _pcm = new short[needed];
+            }
+            var pcm = _pcm.AsSpan(0, needed);
+
+            // The host tells us how many packets were lost; decode concealment
+            // frames so the graph keeps its 20 ms cadence.
+            var conceal = (int)Math.Min(lostBefore, 5);
+            for (var i = 0; i < conceal; i++)
+            {
+                var filled = _opus.Decode(ReadOnlySpan<byte>.Empty, pcm, frameSize, false);
+                if (filled > 0)
+                {
+                    fixed (short* samples = _pcm)
+                    {
+                        PushPcm((byte*)samples, filled * channels * 2);
+                    }
+                }
+            }
+
+            var decoded = _opus.Decode(
+                new ReadOnlySpan<byte>(data, length), pcm, frameSize, false);
+            if (decoded > 0)
+            {
+                fixed (short* samples = _pcm)
+                {
+                    PushPcm((byte*)samples, decoded * channels * 2);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            _opusFailed = true;
+            Log.Write("audio", $"Opus decode failed; keeping the last audio state: {error.Message}");
+        }
+    }
+
+    /// <summary>Queues already-decoded 48 kHz stereo 16-bit PCM.</summary>
+    private unsafe void PushPcm(byte* data, int length)
+    {
+        var peak = Peak(data, (nuint)length);
         InterlockedMax(ref _peak, peak);
 
         AudioFrameInputNode? node;
@@ -141,7 +218,8 @@ internal sealed class AudioPlayer : IDisposable
                 }
                 Buffer.MemoryCopy(data, destination, capacity, length);
             }
-            frame.Duration = TimeSpan.FromSeconds((double)(length / 4) / sampleRate);
+            // Both paths deliver 48 kHz stereo 16-bit samples: 4 bytes a frame.
+            frame.Duration = TimeSpan.FromSeconds((double)(length / 4) / 48_000);
             node.AddFrame(frame);
             frame.Dispose();
             Interlocked.Increment(ref _frames);
