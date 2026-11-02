@@ -163,6 +163,29 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (latency under abuse, measured instead of felt)
+
+No freezes remain after the loopback fix. The person now sees only micro lags
+with the status bar briefly reading `60+ ms` and `111+ ms`, so the next step was
+to stop guessing which stage is slow.
+
+- **The shell logs the whole latency breakdown once a second**:
+  `rtt`, `encode`, `transit`, `capture_age`, loss and p95 for each. The status
+  bar still shows RTT alone; `winui.log` now has the rest, so a stress run can be
+  read back instead of described.
+- **Measured under an injected abusive drag** (Finder window, 12 px every 2 ms,
+  4000 events, window verifiably moving): `encode 10.2 ms` flat, `transit 2.4 ms`,
+  `capture_age 12.6 ms`, `rtt 3–16 ms` with `p95 23 ms`, `presented 58–64 fps`,
+  host `60–63 fps` at `5 Mbps`, `dropped=0`, no `capture gap`. The 10 ms encoder
+  is the floor; the spikes are network queueing on the Wi-Fi hop, not capture or
+  decode.
+- **Also confirmed:** `VTCompressionSessionEncodeFrame` is synchronous here
+  (`slowest` 10–12 ms on every call), which is why `EncodeGate` matters.
+- **Next lever if the spikes are still felt:** the encoder's peak is `1.5×` the
+  negotiated bitrate, so one large frame can occupy the airlink for tens of
+  milliseconds. Lowering the ceiling to 14–16 Mbit/s, or tightening the ABR's
+  RTT trigger, trades some motion quality for a shorter queue.
+
 ### 2026-11-02 (video went into loopback, and a frozen client looked healthy)
 
 The hard one. Chasing "the picture is frozen but the host is fine" ended in two

@@ -226,6 +226,18 @@ public sealed partial class SessionWindow : Window
             presentedFps = stats.Presented - _lastPresented;
         }
         _lastPresented = stats.Presented;
+        // The text shows RTT alone, but a latency spike can come from the
+        // encoder, the network or the playout queue. Log the whole breakdown so
+        // a stress run can be read back instead of guessed at.
+        Log.Write(
+            "metrics",
+            $"rtt={metrics.RttMs:0.0}/{metrics.RttP95Ms:0.0} " +
+            $"encode={metrics.EncodeMs:0.0}/{metrics.EncodeP95Ms:0.0} " +
+            $"transit={metrics.TransitMs:0.0}/{metrics.TransitP95Ms:0.0} " +
+            $"age={metrics.CaptureAgeMs:0.0}/{metrics.CaptureAgeP95Ms:0.0} " +
+            $"loss={metrics.PacketLossPct:0.0}/{metrics.PacketLossP95Pct:0.0} " +
+            $"pongs={metrics.Pongs} presented={presentedFps:0} decoded={stats.Decoded} failures={stats.Failures}");
+
         var display = _hasInfo ? $"{_info.Width}×{_info.Height} · {_info.Fps} fps · " : string.Empty;
         MetricsText.Text =
             $"{display}{codec} · {transport} · {metrics.RttMs:0} ms" +

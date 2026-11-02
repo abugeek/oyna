@@ -533,6 +533,7 @@ final class ClientSession {
     private var inputFrameSize = CGSize.zero
     private var restartingMedia = false
     private var lastUplinkLog = Date.distantPast
+    private var pingCount = 0
     /// Keyframe requests are logged at most every two seconds, with a count:
     /// the presenter asks up to ten times a second while it is stuck.
     private var keyframeRequests = 0
@@ -962,6 +963,10 @@ final class ClientSession {
                     handleControl(event)
                 }
             case .ping:
+                pingCount += 1
+                if pingCount % 600 == 1 {
+                    log("ping #\(pingCount) received, replying")
+                }
                 var reader = ByteReader(payload)
                 let clientSend = reader.u64() ?? 0
                 var writer = ByteWriter()

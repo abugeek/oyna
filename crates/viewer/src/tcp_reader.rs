@@ -163,8 +163,13 @@ fn dispatch(
         return;
     };
     match kind {
-        PacketType::Pong => {
-            if let Ok(pong) = oyna_protocol::Pong::decode(payload) {
+        PacketType::Pong => match oyna_protocol::Pong::decode(payload) {
+            Ok(pong) => {
+                tracing::debug!(
+                    len = payload.len(),
+                    client_send = pong.client_send_us,
+                    "pong"
+                );
                 shared.metrics().record_pong(
                     pong.client_send_us,
                     pong.host_recv_us,
@@ -172,7 +177,8 @@ fn dispatch(
                     shared.clock.now_us(),
                 );
             }
-        }
+            Err(error) => tracing::debug!(?error, len = payload.len(), "pong decode failed"),
+        },
         PacketType::Timing => {
             if let Ok(sample) = TimingSample::decode(payload) {
                 shared.metrics().record_timing(sample);
