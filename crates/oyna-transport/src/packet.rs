@@ -55,6 +55,8 @@ pub enum PacketType {
     InputAck = 13,
     /// Host cursor shape id, position and visibility (plan 10). Latest wins.
     Cursor = 14,
+    /// How the picture moved for the next frame (plan 12 R1). Latest wins.
+    MotionHint = 15,
 }
 
 impl TryFrom<u8> for PacketType {
@@ -75,6 +77,7 @@ impl TryFrom<u8> for PacketType {
             12 => Ok(Self::Input),
             13 => Ok(Self::InputAck),
             14 => Ok(Self::Cursor),
+            15 => Ok(Self::MotionHint),
             other => Err(PacketError::UnknownType(other)),
         }
     }

@@ -22,6 +22,7 @@ pub mod fec;
 pub mod ffi;
 pub mod fragment;
 pub mod latency;
+pub mod motion;
 pub mod nack;
 pub mod oyn1;
 pub use oyn1 as opv1;
@@ -55,6 +56,10 @@ pub use crypto::{
 };
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
+pub use motion::{
+    MAX_MOTION_REGIONS, MOTION_HINT_PREFIX, MOTION_HINT_VERSION, MotionError, MotionHint,
+    MotionRegion,
+};
 pub use nack::{NackPolicy, NackPolicyError, NackRequest, WHOLE_FRAME_GROUP, WHOLE_FRAME_INDEX};
 pub use pacer::{Pacer, PacerConfig, PacerError};
 pub use packet::{
