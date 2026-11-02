@@ -34,6 +34,8 @@ pub struct CaptureStats {
     pub captured: AtomicU64,
     /// Frames whose content differed from the previous one (plan 07 M2).
     pub motion_frames: AtomicU64,
+    /// Frames dropped because their content hash matched the last one.
+    pub unchanged: AtomicU64,
     /// Stream errors reported by ScreenCaptureKit.
     pub stream_errors: AtomicU64,
 }
@@ -404,6 +406,7 @@ impl sys::CaptureDelegate for FrameDelegate {
         if !force && unchanged {
             // Keep the cached frame (a later keyframe re-encodes it) but do not
             // spend a frame on identical pixels.
+            self.shared.stats.unchanged.fetch_add(1, Ordering::Relaxed);
             return;
         }
         if let Some(signature) = signature
@@ -440,6 +443,9 @@ fn run_capture(
 ) {
     // Every extra scheduling delay here is latency the viewer sees.
     sys::set_user_interactive_qos();
+    let mut last_stats = std::time::Instant::now();
+    let mut last_encoded = 0u64;
+    let mut last_unchanged = 0u64;
     shared.force_keyframe.store(false, Ordering::Relaxed);
     // The engine stamps the epoch before opening capture; a direct caller may
     // not have, and audio and video must share one timeline.
@@ -465,6 +471,18 @@ fn run_capture(
     loop {
         if config.stop.load(Ordering::Relaxed) {
             break;
+        }
+        if last_stats.elapsed() >= std::time::Duration::from_secs(30) {
+            let encoded = shared.stats.captured.load(Ordering::Relaxed);
+            let unchanged = shared.stats.unchanged.load(Ordering::Relaxed);
+            tracing::info!(
+                encoded = encoded.saturating_sub(last_encoded),
+                unchanged = unchanged.saturating_sub(last_unchanged),
+                "capture 30 s: encoded vs unchanged"
+            );
+            last_encoded = encoded;
+            last_unchanged = unchanged;
+            last_stats = std::time::Instant::now();
         }
         match commands.recv_timeout(STOP_POLL) {
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
