@@ -158,7 +158,11 @@ capability- and flag-gated, so video alone stays a complete path.
 | [x] | SEC2 remove plaintext in the hosts | **Hosts are TLS-only by default.** The Rust Mac host's `AuthMode::Plain` is gone: with no identity flags it opens the menu-bar app's identity (`~/Library/Application Support/dev.oyna.hostapp/device`) and serves device TLS, and `--list-devices`/`--pair-device` now apply to that default identity. The Windows host creates `%LOCALAPPDATA%\Oyna\host-identity` (DPAPI-sealed) when `--device-dir` is absent. The Swift host refuses to start without `--device-dir`/`--pairing-key-file` instead of binding the old public plaintext port. One test-only escape hatch remains for the wire probes: `--allow-plaintext-loopback`, which requires `--mock-stream` on the Mac (and any content on Windows), forces a loopback bind, and is refused when combined with an identity or a non-loopback `--bind`. **Proven:** `a_plaintext_hello_is_refused` (real engine + device identity, 2 s) and on the PC: default flags created the identity and a plain client was closed with no OYN1 bytes; `--allow-plaintext-loopback` without `--bind 127.0.0.1` exited with the refusal message; loopback plaintext served on `127.0.0.1:5999` and created no identity. `swift test` 69 pass (1 skipped); `cargo clippy -p oyna-host-macos --all-targets -D warnings` clean. |
 | [x] | SEC5 privilege-separated login-window helper | **Done and rig-proven.** `oyna-privileged` + the `LimitLoadToSessionType=LoginWindow` agent, caller requirement, root-owned 0700 identity, install/remove; see the Plan 02 M2 row. |
 | [x] | SEC8 log audit + dependency review | **Done.** `scripts/check-log-secrets.py` refuses a logging call that carries a known secret field name; it runs in the nightly job. |
-| [ ] | SEC3/4/6/7/9 permission table, fuzz, visitor prompt, signing, phase review | SEC3 central permission table, SEC4 fuzz targets, SEC6 visitor file prompt with risky-type warning, SEC7 Windows signing, SEC9 threat-model review. |
+| [x] | SEC3 central permission table | **Done 2026-11-02.** `crates/host/src/permissions.rs` owns one truth table: 18 `HostAction`s × 6 access profiles, and every applied message goes through `ViewerAccess::allows`. Table-driven test writes the expectation independently, plus the exact 9.999/10.000/10.001 s boundary. **Security fixes found by centralising:** `CONTROL_REQUEST_KEYFRAME`, `CONTROL_SET_BITRATE`, `CONTROL_SET_FPS`, `CONTROL_AUDIO` and `TYPE_STREAM_CLOSE` were previously unguarded for a view-only or waiting one-off viewer; all now require control. One-off/view-only rig pass still owed. |
+| [x] | SEC4 fuzz targets + CPU validation | **Done 2026-11-02.** New targets: `motion_hint`, `cursor_shape`, `audio_datagram`, `input_batch`, `capabilities` (the real `HostFeatures::parse`). Cursor, audio, input and tile decoders already enforced the plan's limits; `MotionHint::decode` accepted origin+extent overflows that `encode` refused — now one shared predicate with a regression test. `cargo check` + 10 s smoke runs of the five libFuzzer binaries (13–16 M execs, no crashes). **Coverage-guided `cargo +nightly fuzz` runs are a nightly-rig item** (nightly is not installed here). |
+| [x] | SEC6 visitor file prompt | **Done and rig-proven 2026-11-02.** `crates/protocol/src/files/risk.rs` classifies executables, scripts, installers, archives, macro documents and shortcuts with the plan's "This file can run code" wording. A one-off visitor now sees the `files` capability; the first offer of each transfer calls `HostPrompter::confirm_files`, and the Mac alert lists every name/size with risky types in the warning colour. Rig: `/tmp/visitor/setup.exe` → prompt "setup.exe — 10 KB / This file can run code (program)" → Receive → `~/Downloads/Oyna/setup.exe`, SHA-256 matches, `com.apple.quarantine` set, engine logged `visitor file transfer … allowed=true`. Trusted devices are never prompted; refusal is covered by a session test. |
+| [ ] | SEC7 Windows code signing | **Blocked on an EV/OV certificate** (external). The release pipeline refuses an unsigned release unless `-Unsigned`, and the updater's signature refusal is unverified until a certificate exists. |
+| [x] | SEC9 threat-model review + audit scope | **Done 2026-11-02.** `docs/security/threat-model.md` (assets, trust boundaries, attacker table with evidence, residual risks R1–R7) and `docs/security/audit-scope.md` (components, build/run, known issues, deliverables). **Main finding R1:** the login-window helper is one root-context binary, not the plan's media/net split; documented for Phase 2/the external audit. |
 
 ## Unrowed Phase 1 scope (added 2026-11-02)
 
@@ -243,6 +247,27 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-02 (Batch A/B: security and accessibility close-out)
+
+- **SEC3** centralised the permission decision in `crates/host/src/permissions.rs`
+  (18 actions × 6 profiles). Found five unguarded control messages
+  (keyframe, bitrate, fps, audio, stream close) reachable by a view-only or
+  waiting one-off viewer; all now require control.
+- **SEC4** added fuzz targets for motion hints, cursor shapes, audio datagrams,
+  input batches and the capabilities document. The motion-hint decoder accepted
+  origin+extent overflow that the encoder refused; both now share one predicate.
+- **SEC6** shipped the visitor file prompt: a risk classifier, a host prompt
+  API through FFI, the Mac alert with every name/size and risky types in the
+  warning colour, and per-transfer gating. Rig-proven with a one-off visitor
+  (`setup.exe` warned, received, SHA-256 matched, quarantined).
+- **SEC9** wrote the phase-close threat model and the external-audit scope.
+  R1 (login-window helper is not privilege-split) is the main open pre-auth
+  risk; R2 (unsigned artifacts) blocks publication.
+- **AX3/AX5** gave every WinUI window automation names, live regions, heading
+  levels, text scaling and higher contrast; the discovery row's spoken name was
+  verified with a UI Automation dump.
+
 
 ### 2026-11-02 (rig batch: Opus, still refinement, resume, prompt fix)
 
@@ -2271,7 +2296,7 @@ a short handshake instead of reattaching the old one.
 | [~] | AX1 string resources | not started; the Mac app still has literals in code |
 | [~] | AX2 Mac names, announcements, keyboard | **Menu walk passed on the rig (2026-11-01):** VoiceOver read every menu item with its full text (`Pause Sharing`, `Pair a Device…`, `Trusted Devices…`, `Setup…`, `Quit Oyna Host`) and the owner reported no missing or wrong labels. Still owed: the Xcode Accessibility Inspector audit (zero warnings) and a VoiceOver-only run of pair / consent / revoke. | permission rows are one accessible element with a granted/not-granted value and a labelled Settings button; the session banner is one element with state plus buttons; viewer arrival, last viewer leaving, pause and resume are announced through VoiceOver; decorative icons are hidden from the reader. Still to do: the Xcode Accessibility Inspector audit and a VoiceOver-only run of pair/consent/revoke, which need an unlocked screen |
 | [x] | AX4 spoken emblem and digits | `EmblemSpeech` in the kit reads the six digits one at a time and names all four emblem slots from the design tables; the pairing prompt shows both the drawn emblem and the spoken sentence, so two people can pair by ear. 5 unit tests pin the design vector and the "short or unknown slot" behaviour |
-| [ ] | AX3 WinUI, AX5 text size / motion / contrast | not started; the WinUI app now exists (03-M7) |
+| [x] | AX3 WinUI, AX5 text size / motion / contrast | **Done 2026-11-02.** Every window has automation names/IDs, heading levels and live regions; the discovery row announces "name, address · state" (verified by a UI Automation dump: `ListItem :: Computer · 1Q0R, 192.168.1.3:5901 · ready · security unknown`); pairing digits announce the code; session status announces Reconnecting; text scaling is enabled and the session bar grows instead of clipping; dark-surface text is `#E6E6E6`; there are no animations to reduce. A Narrator-only pass is still worth doing with the owner (AX2 day). |
 
 ## Rig evidence (2026-11-01, unlocked Mac)
 
