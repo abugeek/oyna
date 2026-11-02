@@ -10,11 +10,19 @@
 //! handle. That keeps the timing testable with a fake clock and no encoder.
 
 /// How long the screen must be unchanged before a refinement frame.
-pub const STILL_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+pub const STILL_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// How long to wait for the refinement frame before giving up until the next
 /// change. A capture that never delivers the frame must not refine forever.
 pub const REFINE_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Minimum time between two refinements.
+///
+/// A desktop is rarely truly still: a clock, a cursor blink or an animated UI
+/// changes a few pixels every second. Without a cooldown those pauses each
+/// produced a full keyframe (measured every 1.7 s on 2026-11-03), which is a
+/// stream of IDR bursts, not a refinement.
+pub const REFINE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// What the session should do with the capture handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +38,9 @@ pub enum RefineStep {
 pub struct StillRefiner {
     still_after_us: u64,
     window_us: u64,
+    /// Earliest time the next refinement may start.
+    cooldown_us: u64,
+    next_allowed_us: u64,
     last_encoded_seen: u64,
     /// The capture's count of frames whose content actually changed.
     last_motion_seen: u64,
@@ -50,6 +61,8 @@ impl StillRefiner {
         Self {
             still_after_us: u64::try_from(still_after.as_micros()).unwrap_or(u64::MAX),
             window_us: u64::try_from(window.as_micros()).unwrap_or(u64::MAX),
+            cooldown_us: u64::try_from(REFINE_COOLDOWN.as_micros()).unwrap_or(u64::MAX),
+            next_allowed_us: 0,
             last_encoded_seen: 0,
             last_motion_seen: 0,
             refining_since_us: None,
@@ -84,6 +97,7 @@ impl StillRefiner {
             // The refinement frame reached the encoder. Treat the still period
             // as served; new content will re-arm it.
             self.refined = true;
+            self.next_allowed_us = now_us.saturating_add(self.cooldown_us);
             return Some(RefineStep::Finish);
         }
 
@@ -91,12 +105,14 @@ impl StillRefiner {
             if now_us.saturating_sub(since) >= self.window_us {
                 self.refining_since_us = None;
                 self.refined = true;
+                self.next_allowed_us = now_us.saturating_add(self.cooldown_us);
                 return Some(RefineStep::Finish);
             }
             return None;
         }
 
         if !self.refined
+            && now_us >= self.next_allowed_us
             && last_encoded_us != 0
             && now_us.saturating_sub(last_encoded_us) >= self.still_after_us
         {
@@ -150,13 +166,14 @@ mod tests {
             refiner.observe(last + 900 * MS, last + 290 * MS, motion),
             None
         );
-        // New content re-arms, then stops: a new refinement is due.
+        // New content after the cooldown re-arms, then stops: a new
+        // refinement is due.
         assert_eq!(
-            refiner.observe(last + 1_000 * MS, last + 990 * MS, motion + 1),
+            refiner.observe(last + 4_000 * MS, last + 3_990 * MS, motion + 1),
             None
         );
         assert_eq!(
-            refiner.observe(last + 1_241 * MS, last + 990 * MS, motion + 1),
+            refiner.observe(last + 4_391 * MS, last + 3_990 * MS, motion + 1),
             Some(RefineStep::Start)
         );
     }
@@ -225,21 +242,48 @@ mod tests {
             refiner.observe(last + 300 * MS, last + 290 * MS, motion),
             Some(RefineStep::Finish)
         );
-        // Someone scrolls again.
+        // Someone scrolls again, after the cooldown.
         motion += 1;
         assert_eq!(
-            refiner.observe(last + 400 * MS, last + 390 * MS, motion),
+            refiner.observe(last + 4_000 * MS, last + 3_990 * MS, motion),
             None
         );
         motion += 1;
         assert_eq!(
-            refiner.observe(last + 500 * MS, last + 490 * MS, motion),
+            refiner.observe(last + 4_100 * MS, last + 4_090 * MS, motion),
             None
         );
         // Then stops: a new refinement is due.
-        let quiet = last + 490 * MS;
+        let quiet = last + 4_090 * MS;
         assert_eq!(
-            refiner.observe(quiet + 251 * MS, quiet, motion),
+            refiner.observe(quiet + 401 * MS, quiet, motion),
+            Some(RefineStep::Start)
+        );
+    }
+
+    #[test]
+    fn a_second_refinement_waits_for_the_cooldown() {
+        let mut refiner = refiner();
+        let last = 1_000 * MS;
+        let motion = 3;
+        assert_eq!(
+            refiner.observe(last + 251 * MS, last, motion),
+            Some(RefineStep::Start)
+        );
+        assert_eq!(
+            refiner.observe(last + 300 * MS, last + 290 * MS, motion),
+            Some(RefineStep::Finish)
+        );
+        // New content immediately after the refinement arms the still timer,
+        // but the cooldown holds the next pass.
+        assert_eq!(
+            refiner.observe(last + 400 * MS, last + 390 * MS, motion + 1),
+            None
+        );
+        let quiet = last + 390 * MS;
+        assert_eq!(refiner.observe(quiet + 300 * MS, quiet, motion + 1), None);
+        assert_eq!(
+            refiner.observe(quiet + 3_500 * MS, quiet, motion + 1),
             Some(RefineStep::Start)
         );
     }

@@ -754,7 +754,14 @@ where
                 // ABR's 16.2 Mbit/s back to 20 for ~100 ms, forced two
                 // reconfigure frames and an IDR burst, then dropped again —
                 // measured 2026-11-03 as a visible quality/latency regression.
-                if let Some(capture) = capture.as_mut() {
+                // Only a link that ABR scaled down has anything to sharpen.
+                // At the target the last frame is already at the session's
+                // best rate, and a keyframe would only be idle traffic (the
+                // 2026-11-03 regression: a refinement every 1.7 s on an
+                // animated screen).
+                if encoder_target.bitrate_bps() < target_bitrate_bps
+                    && let Some(capture) = capture.as_mut()
+                {
                     capture.request_keyframe();
                     tracing::info!(
                         %peer,
