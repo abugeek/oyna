@@ -13,6 +13,9 @@ oyna-transport = { path = "../crates/oyna-transport" }
 tokio = { version = "1.40", features = ["full"] }
 oyna-stream = { path = "../crates/oyna-stream" }
 oyna-pairing = { path = "../crates/pairing" }
+oyna-protocol = { path = "../crates/protocol" }
+# `HostFeatures::parse` (the capabilities document) lives in the viewer engine.
+oyna-viewer = { path = "../crates/viewer" }
 
 [[bin]]
 name = "packet"
@@ -52,6 +55,41 @@ bench = false
 [[bin]]
 name = "oyn1_parse"
 path = "fuzz_targets/oyn1_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "motion_hint"
+path = "fuzz_targets/motion_hint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cursor_shape"
+path = "fuzz_targets/cursor_shape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_datagram"
+path = "fuzz_targets/audio_datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "input_batch"
+path = "fuzz_targets/input_batch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "capabilities"
+path = "fuzz_targets/capabilities.rs"
 test = false
 doc = false
 bench = false

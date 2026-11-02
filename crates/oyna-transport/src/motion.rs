@@ -61,6 +61,18 @@ pub struct MotionHint {
 /// is far more than a desktop scroll needs.
 pub const MAX_MOTION_REGIONS: usize = 64;
 
+/// Extent rules shared by [`MotionHint::encode`] and [`MotionHint::decode`].
+///
+/// The origin-plus-extent must fit in `u16` (the wire field width) and neither
+/// side may be zero. Checking the same predicate in both directions keeps a
+/// payload the decoder accepts from being refused by the encoder.
+fn extent_is_valid(region: &MotionRegion) -> bool {
+    region.width != 0
+        && region.height != 0
+        && region.x.checked_add(region.width).is_some()
+        && region.y.checked_add(region.height).is_some()
+}
+
 /// A malformed or unrepresentable motion hint.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MotionError {
@@ -112,11 +124,7 @@ impl MotionHint {
         );
         out.extend_from_slice(&self.input_seq.to_be_bytes());
         for region in &self.regions {
-            if region.width == 0
-                || region.height == 0
-                || u32::from(region.x) + u32::from(region.width) > u32::from(u16::MAX)
-                || u32::from(region.y) + u32::from(region.height) > u32::from(u16::MAX)
-            {
+            if !extent_is_valid(region) {
                 return Err(MotionError::BadRegion);
             }
             out.extend_from_slice(&region.x.to_be_bytes());
@@ -169,7 +177,7 @@ impl MotionHint {
                 dx: i16::from_be_bytes([entry[8], entry[9]]),
                 dy: i16::from_be_bytes([entry[10], entry[11]]),
             };
-            if region.width == 0 || region.height == 0 {
+            if !extent_is_valid(&region) {
                 return Err(MotionError::BadRegion);
             }
             regions.push(region);
@@ -239,6 +247,47 @@ mod tests {
             regions: vec![region(u16::MAX, 0, 2, 10, 0, 0)],
         };
         assert_eq!(overflow.encode(), Err(MotionError::BadRegion));
+    }
+
+    /// One-region payload built by hand, so a test can put bytes on the wire
+    /// that [`MotionHint::encode`] would refuse.
+    fn payload_with_region(x: u16, y: u16, width: u16, height: u16) -> Vec<u8> {
+        let mut payload = vec![MOTION_HINT_VERSION, 0];
+        payload.extend_from_slice(&1u16.to_be_bytes());
+        payload.extend_from_slice(&0u32.to_be_bytes());
+        for value in [x, y, width, height] {
+            payload.extend_from_slice(&value.to_be_bytes());
+        }
+        payload.extend_from_slice(&0i16.to_be_bytes());
+        payload.extend_from_slice(&0i16.to_be_bytes());
+        payload
+    }
+
+    #[test]
+    fn decode_refuses_the_same_invalid_extents_as_encode() {
+        // Zero extents are invalid in both directions.
+        assert_eq!(
+            MotionHint::decode(&payload_with_region(0, 0, 0, 10)),
+            Err(MotionError::BadRegion)
+        );
+        assert_eq!(
+            MotionHint::decode(&payload_with_region(0, 0, 10, 0)),
+            Err(MotionError::BadRegion)
+        );
+        // An origin plus extent that does not fit the u16 wire field is refused
+        // by the encoder, so a decoder that accepted it would be the only way
+        // such a region could ever reach a renderer.
+        assert_eq!(
+            MotionHint::decode(&payload_with_region(u16::MAX, 0, 2, 10)),
+            Err(MotionError::BadRegion)
+        );
+        assert_eq!(
+            MotionHint::decode(&payload_with_region(0, u16::MAX, 10, 2)),
+            Err(MotionError::BadRegion)
+        );
+        // The last representable region still decodes (end == u16::MAX).
+        let accepted = payload_with_region(u16::MAX - 1, u16::MAX - 1, 1, 1);
+        assert!(MotionHint::decode(&accepted).is_ok());
     }
 
     #[test]
