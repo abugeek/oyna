@@ -195,6 +195,29 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-02 (09-M5: H.264 from the Rust host decodes, HEVC does not)
+
+The clean first-frame re-run surfaced a real interoperability gap instead of a
+number:
+
+- **H.264 from the Rust host decodes in the WinUI viewer**: `frames=1245
+  decoded=1214 presented=1179`, `delay=0 ms`.
+- **HEVC from the Rust host does not**: three clean sessions, `encode` and
+  `transit` populated but `decoded=0` for 10+ s, with `failures=0`. The Swift
+  host's HEVC decodes normally on the same viewer, so this is the Rust
+  encoder's bitstream (profile/parameter sets), not the viewer or the network.
+  Not root-caused yet.
+- The Rust engine now asks the capture backend for an IDR as the session
+  opens, so the first encoded frame is decodable; the Swift host does the same
+  after the hello ack.
+
+The Rust CLI's release binary also triggered a Keychain approval prompt on the
+Mac (the debug binary had been approved earlier). That prompt blocked the
+re-run; `SecurityAgent` was dismissed and the app restored. Use `--file-keystore`
+with a separate identity, or choose Always Allow once, before the next Rust
+rig run.
+
+
 ### 2026-11-02 (09-M5 rig: Swift vs Rust on the same Mac, same identity)
 
 Ran the two hosts back to back on this Mac mini (2560x1440, 60 fps, HEVC, the

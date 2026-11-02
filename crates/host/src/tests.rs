@@ -951,7 +951,8 @@ async fn session_answers_hello_and_applies_control() {
         .expect("control");
     client.write_all(&ping_packet(1)).await.expect("ping");
     sync(&mut client).await;
-    assert_eq!(state.keyframes.load(Ordering::Relaxed), 1);
+    // One IDR when the session opened, one for the viewer's request.
+    assert_eq!(state.keyframes.load(Ordering::Relaxed), 2);
 
     client
         .write_all(&control(CONTROL_SET_FPS, 30))

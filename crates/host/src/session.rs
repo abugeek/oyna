@@ -614,7 +614,14 @@ where
         },
         sink,
     ) {
-        Ok(handle) => Some(handle),
+        Ok(mut handle) => {
+            // A viewer that attaches to a still desktop must get a decodable
+            // first frame. The Swift host requests one after the hello ack;
+            // the engine asks the backend directly, before any frame can be
+            // sent, so the very first encoded frame is an IDR.
+            handle.request_keyframe();
+            Some(handle)
+        }
         Err(error) => {
             tracing::error!(%error, "capture failed to start");
             None
