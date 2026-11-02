@@ -385,12 +385,8 @@ final class HostModel: ObservableObject {
             loginWindowInstalled = LoginWindowInstaller().isInstalled
             return
         }
-        guard let swiftEngine = engine as? SwiftKitEngine else {
-            loginWindowStatus = "Login-window access needs the Swift engine for now"
-            return
-        }
-        guard let hostKey = swiftEngine.publicKey,
-              let advertisingKey = swiftEngine.advertisingKey else {
+        guard let hostKey = engine.publicKey,
+              let advertisingKey = engine.advertisingKey else {
             loginWindowStatus = "The host identity is not open yet"
             return
         }
@@ -399,7 +395,7 @@ final class HostModel: ObservableObject {
         // The trust step asks for Touch ID; the prompt belongs to this app, so
         // bring it forward rather than leaving the dialog behind other windows.
         NSApp.activate(ignoringOtherApps: true)
-        let engine = swiftEngine
+        let engine = engine
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let outcome: Result<Bool, Error>
             do {

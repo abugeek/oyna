@@ -30,9 +30,16 @@ public final class RustEngine: HostEngine {
     private var advertiser: HostAdvertiser?
     private var pollTimer: DispatchSourceTimer?
 
-    /// This Mac's public key while the host runs (plan 02, Swift-only feature).
-    public var publicKey: Data? { nil }
-    public var advertisingKey: Data? { nil }
+    /// This Mac's public key while the host runs (plan 02).
+    public var publicKey: Data? { control.publicKey() }
+
+    /// This Mac's advertising key while the host runs (plan 02; secret).
+    public var advertisingKey: Data? { control.advertisingKey() }
+
+    /// Trusts the login-window helper this Mac installed.
+    public func addLocalSibling(peerKey: Data, name: String) throws {
+        try control.addLocalSibling(peerKey: peerKey, name: name)
+    }
 
     public init() {}
 
@@ -97,7 +104,11 @@ public final class RustEngine: HostEngine {
                 self.advertiser = advertiser
                 self.startPolling()
                 self.setStatus(.running(port: configuration.port))
-                log("rust engine: started on port \(configuration.port)")
+                // Lengths only: the advertising key is a secret.
+                let publicBytes = self.control.publicKey()?.count ?? 0
+                let advertisingBytes = self.control.advertisingKey()?.count ?? 0
+                log("rust engine: started on port \(configuration.port) "
+                    + "(identity \(publicBytes)B, advertising \(advertisingBytes)B)")
             }
         }
     }

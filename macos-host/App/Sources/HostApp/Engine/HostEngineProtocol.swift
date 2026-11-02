@@ -29,6 +29,13 @@ public protocol HostEngine: AnyObject {
     var viewers: [ViewerSession] { get }
     var isPaused: Bool { get }
 
+    /// This Mac's public key while the host runs (plan 02 login-window trust).
+    var publicKey: Data? { get }
+    /// This Mac's advertising key while the host runs (plan 02; secret).
+    var advertisingKey: Data? { get }
+    /// Trusts the login-window helper this Mac installed, without a handshake.
+    func addLocalSibling(peerKey: Data, name: String) throws
+
     func start(_ configuration: EngineConfiguration) throws
     func stop()
     func setPaused(_ paused: Bool)

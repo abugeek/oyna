@@ -18,9 +18,9 @@
 #![allow(clippy::needless_pass_by_value, clippy::struct_excessive_bools)]
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
@@ -32,6 +32,35 @@ use oyna_host_macos::keystore::{self, KeyStoreChoice};
 use oyna_host_macos::prompter::PromptSwitches;
 
 uniffi::setup_scaffolding!();
+
+/// Keeps the non-blocking log writer alive for the process.
+static LOG_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
+
+/// Sends the engine's `tracing` output to
+/// `~/Library/Logs/Oyna Host/engine.log`, beside the app's own log.
+///
+/// The app is a GUI process with no terminal, so without this the Rust
+/// engine's session, capture and trust lines are invisible. A separate file
+/// keeps the Swift `log()` writer's ordering intact; the two are read
+/// together when diagnosing a session.
+fn init_logging() {
+    LOG_GUARD.get_or_init(|| {
+        let directory = std::env::var("HOME")
+            .map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from)
+            .join("Library/Logs/Oyna Host");
+        let _ = std::fs::create_dir_all(&directory);
+        let appender = tracing_appender::rolling::never(&directory, "engine.log");
+        let (writer, guard) = tracing_appender::non_blocking(appender);
+        let _ = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_target(true)
+            .with_level(true)
+            .with_writer(writer)
+            .with_max_level(tracing::Level::INFO)
+            .try_init();
+        guard
+    });
+}
 
 /// Why a control call failed.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -281,6 +310,7 @@ impl HostEngine {
         prompts: Arc<dyn HostPrompts>,
         events: Arc<dyn HostEvents>,
     ) -> Result<(), HostError> {
+        init_logging();
         let mut inner = lock(&self.inner);
         if inner.is_some() {
             return Err(HostError::AlreadyRunning);
@@ -441,6 +471,40 @@ impl HostEngine {
                 permissions: format!("{:?}", device.permissions),
             })
             .collect())
+    }
+
+    /// This Mac's Ed25519 public key while the engine runs (plan 02).
+    #[must_use]
+    pub fn public_key(&self) -> Option<Vec<u8>> {
+        lock(&self.inner)
+            .as_ref()
+            .map(|running| running.runtime.identity().public_key().to_vec())
+    }
+
+    /// This Mac's advertising key while the engine runs (plan 02).
+    ///
+    /// Secret: it goes only into a trusted-device session and the login-window
+    /// helper, never into a log.
+    #[must_use]
+    pub fn advertising_key(&self) -> Option<Vec<u8>> {
+        lock(&self.inner)
+            .as_ref()
+            .map(|running| running.runtime.advertising_key().as_bytes().to_vec())
+    }
+
+    /// Trusts a device this Mac paired locally (the login-window helper),
+    /// without a network handshake. Asks for the platform unlock.
+    pub fn add_local_sibling(&self, peer_key: Vec<u8>, name: String) -> Result<(), HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let key: [u8; 32] = peer_key
+            .try_into()
+            .map_err(|_| HostError::Device("a device key is 32 bytes".to_owned()))?;
+        running
+            .runtime
+            .add_local_sibling(key, &name, oyna_core::Platform::MacOs)
+            .map_err(|error| HostError::Device(error.to_string()))?;
+        Ok(())
     }
 
     /// Revokes a trusted device by name.
