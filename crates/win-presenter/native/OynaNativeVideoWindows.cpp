@@ -219,6 +219,9 @@ struct Handle {
     bool signature_pending = false;
     int signature_units = 0;
     uint64_t last_learn_tick = 0;
+    /// Frames keep arriving while the host applies the scroll, so learning
+    /// waits briefly for the input round trip before comparing.
+    uint64_t learn_deadline = 0;
 };
 
 std::once_flag g_class_once;
@@ -1033,8 +1036,8 @@ void SaveLastFrame(Handle *handle, ID3D11Texture2D *backbuffer) {
     handle->context->CopyResource(handle->last_frame.Get(), backbuffer);
 }
 
-constexpr int kSignatureWidth = 320;
-constexpr int kSignatureHeight = 180;
+constexpr int kSignatureWidth = 640;
+constexpr int kSignatureHeight = 360;
 
 /// Downscaled luma of `last_frame`, for motion matching.
 ///
@@ -1075,19 +1078,30 @@ int SignatureSad(const std::vector<uint8_t> &base, const std::vector<uint8_t> &c
                  int shift) {
     int sum = 0;
     int count = 0;
-    for (int y = 24; y < kSignatureHeight - 24; y++) {
+    for (int y = 48; y < kSignatureHeight - 48; y++) {
         const int base_y = y - shift;
-        if (base_y < 0 || base_y >= kSignatureHeight) {
+        if (base_y < 1 || base_y >= kSignatureHeight - 1) {
             continue;
         }
         const uint8_t *base_row = &base[static_cast<size_t>(base_y) * kSignatureWidth];
+        const uint8_t *base_above = &base[static_cast<size_t>(base_y - 1) * kSignatureWidth];
+        const uint8_t *base_below = &base[static_cast<size_t>(base_y + 1) * kSignatureWidth];
         const uint8_t *current_row = &current[static_cast<size_t>(y) * kSignatureWidth];
-        for (int x = 64; x < kSignatureWidth - 64; x += 2) {
+        for (int x = 128; x < kSignatureWidth - 128; x += 2) {
+            // Only edges: a flat desktop or wallpaper matches every shift
+            // equally and would teach an arbitrary gain.
+            const int gx = std::abs(static_cast<int>(base_row[x + 1]) -
+                                    static_cast<int>(base_row[x - 1]));
+            const int gy = std::abs(static_cast<int>(base_below[x]) -
+                                    static_cast<int>(base_above[x]));
+            if (gx + gy < 12) {
+                continue;
+            }
             sum += std::abs(static_cast<int>(base_row[x]) - static_cast<int>(current_row[x]));
             count++;
         }
     }
-    return count > 200 ? sum / count : INT_MAX;
+    return count > 1000 ? sum / count : INT_MAX;
 }
 
 /// Learns the scroll gain from the real frame that followed a scroll burst.
@@ -1097,7 +1111,6 @@ int SignatureSad(const std::vector<uint8_t> &base, const std::vector<uint8_t> &c
 /// smoothed so one odd frame cannot skew it.
 void LearnGain(Handle *handle, const std::vector<uint8_t> &base,
                const std::vector<uint8_t> &current, int units) {
-    Log("LearnGain: units=%d stream=%d", units, handle->stream_height);
     if (units == 0 || handle->stream_height <= 0) {
         return;
     }
@@ -1302,11 +1315,10 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
     }
     handle->presented.fetch_add(1);
     handle->last_present_tick.store(GetTickCount64());
-    if (handle->reproject_enabled && handle->signature_pending) {
+    if (handle->reproject_enabled && handle->signature_pending &&
+        GetTickCount64() >= handle->learn_deadline) {
         std::vector<uint8_t> current;
         const bool captured = CaptureSignature(handle, &current);
-        Log("learn block: units=%d captured=%s", handle->signature_units,
-            captured ? "ok" : "failed");
         if (captured) {
             LearnGain(handle, handle->base_signature, current, handle->signature_units);
         }
@@ -1489,6 +1501,10 @@ void RenderLoop(Handle *handle) {
                 if (captured) {
                     handle->signature_pending = true;
                     handle->signature_units = 0;
+                    // The host needs the input round trip before its frames
+                    // show the scroll; measuring the very next frame would
+                    // compare against a picture encoded before the input.
+                    handle->learn_deadline = now + 180;
                 }
             }
             if (handle->signature_pending) {
