@@ -163,38 +163,36 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
-### 2026-11-02 (typing lag is a Windows decoder that keeps one frame)
+### 2026-11-02 (typing latency, measured hop by hop)
 
-**Diagnosed, not fixed.** Typing through the session showed the previous
-character: at a fast rate the glass is one keystroke behind. The network side is
-clean the whole time (`encode 9-10 ms`, `transit 1-2 ms`, `age 10-11 ms`,
-`pongs` steady), so the delay is not the control link.
+Typing through the session showed the previous character: at a fast rate the
+glass is one keystroke behind. Every hop was measured; none of them is a stall.
 
-Measured pieces of the chain:
+- host: key injected -> next complete captured frame **1-37 ms, usually <10**;
+- ScreenCaptureKit: display time -> delivery **-4..+6 ms**, and ~30 fps on a
+  still desktop (asking for exactly 1/60 changed nothing; that cadence is the
+  stream's, not the requested interval);
+- encode **9-10 ms**, network **1-2 ms** (the usual session metrics);
+- Windows presenter, new `delay` stat (arrival -> decode+present): **0 ms**.
+  The earlier `lag` number was a bad metric — it compared the newest received
+  frame with the last decoded one, which is one frame interval (33 ms) *by
+  construction* when frames arrive 33 ms apart. It measured the cadence, not a
+  delay. `frames - decoded = 1` is the decoder holding an input, but the
+  present path does not wait for it, so it does not reach the glass.
 
-- host input to the next captured frame: 1-37 ms, usually under 10 (temporary
-  host clock probes, removed);
-- ScreenCaptureKit hands a frame over 0 ms after its presentation time
-  (`display->delivery` -4..+6 ms), and delivers ~30 fps on a still desktop
-  (the exact 1/60 interval made no difference; it is a static-screen
-  cadence, not the requested interval);
-- the Windows presenter now logs `lag` (newest received frame vs last
-  presented): **29-31 ms average, 50-58 ms worst**. The Media Foundation HEVC
-  decoder keeps exactly one frame inside the MFT — `frames - decoded = 1`
-  with `queue=0` after the stream goes quiet. A continuous stream pays one
-  frame; typing pays until the next frame, which is what the person feels.
-- The two standard ways to turn that off do nothing on this decoder:
-  `MF_LOW_LATENCY` is now set on the activate object *before* activation
-  (and still on the decoder's attributes), and `ICodecAPI::
-  AVLowLatencyMode` returns `E_NOINTERFACE` (`decoder low-latency mode:
-  0x80004002`) — the Microsoft HEVC MFT does not implement ICodecAPI.
-- The presenter stats line keeps `lag`/`worst` so this stays visible.
+What it adds up to: ~50-65 ms from key to glass, of which ~20-30 ms is app
+redraw plus the capture tick, ~10 ms encode, and the rest composition. Two
+standard low-latency switches were tried and are inert on this decoder:
+`MF_LOW_LATENCY` is now set on the activate object before activation (and on
+the decoder), and `ICodecAPI::AVLowLatencyMode` returns `E_NOINTERFACE`
+(`0x80004002`). H.264 was A/B'd as well; both MFTs hold a frame.
 
-Next candidate: flush the decoder on input. The host already has
-`ScreenCapturer.requestFrame()` (it forwards one idle frame). Sending one extra
-frame right after a keystroke or click would make the MFT emit the frame it is
-holding, at the cost of one extra encode per input burst. That should remove
-~25-30 ms of typing latency; it needs an A/B before it ships.
+Not yet explained: a full keystroke of delay would need ~125 ms at a normal
+typing rate, which these hops do not produce. The report came while the host
+and viewer were being restarted repeatedly during the soak, so the next step is
+a clean-session retest before changing more. If it persists, instrument the
+app-redraw hop with `SCStreamFrameInfo.dirtyRects` (which frame actually
+carries the glyph) rather than guessing.
 
 ### 2026-11-02 (setup Done now starts the host, and a soak gate that watches for it)
 

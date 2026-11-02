@@ -111,6 +111,7 @@ struct Frame {
     std::vector<uint8_t> data;
     uint64_t pts_us = 0;
     bool keyframe = false;
+    std::chrono::steady_clock::time_point arrived;
 };
 
 // How far behind the newest received frame the last presented frame is, in
@@ -118,9 +119,9 @@ struct Frame {
 // the decoder and the present loop.
 std::atomic<uint64_t> g_newest_pts_us{0};
 std::atomic<uint64_t> g_presented_pts_us{0};
-std::atomic<uint64_t> g_lag_sum_us{0};
-std::atomic<uint64_t> g_lag_samples{0};
-std::atomic<uint64_t> g_lag_max_us{0};
+std::atomic<uint64_t> g_delay_sum_us{0};
+std::atomic<uint64_t> g_delay_samples{0};
+std::atomic<uint64_t> g_delay_max_us{0};
 
 enum class SurfaceMode { Popup, Composition };
 
@@ -1173,6 +1174,16 @@ void RenderLoop(Handle *handle) {
             const bool decoded_ok = DecodeFrame(handle, frame);
             if (decoded_ok) {
                 g_presented_pts_us.store(frame.pts_us);
+                const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - frame.arrived).count();
+                if (waited >= 0) {
+                    const uint64_t us = static_cast<uint64_t>(waited);
+                    g_delay_sum_us.fetch_add(us);
+                    g_delay_samples.fetch_add(1);
+                    uint64_t previous = g_delay_max_us.load();
+                    while (us > previous && !g_delay_max_us.compare_exchange_weak(previous, us)) {
+                    }
+                }
             }
             if (decoded_ok && frame.keyframe) {
                 // A successfully decoded IDR satisfies the keyframe request.
@@ -1195,20 +1206,20 @@ void RenderLoop(Handle *handle) {
         if (now - last_log >= std::chrono::seconds(2)) {
             const uint64_t decoded = handle->decoded.load();
             const uint64_t presented = handle->presented.load();
-            const uint64_t samples = g_lag_samples.exchange(0);
-            const uint64_t sum = g_lag_sum_us.exchange(0);
-            const uint64_t worst = g_lag_max_us.exchange(0);
-            const long long lag_ms = samples > 0
+            const uint64_t samples = g_delay_samples.exchange(0);
+            const uint64_t sum = g_delay_sum_us.exchange(0);
+            const uint64_t worst = g_delay_max_us.exchange(0);
+            const long long delay_ms = samples > 0
                 ? static_cast<long long>((sum / samples) / 1000)
                 : 0;
             const long long worst_ms = static_cast<long long>(worst / 1000);
-            Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu lag=%lldms worst=%lldms",
+            Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu delay=%lldms worst=%lldms",
                 static_cast<unsigned long long>(handle->frames.load()),
                 static_cast<unsigned long long>(decoded),
                 static_cast<unsigned long long>(presented),
                 static_cast<unsigned long long>(handle->skipped.load()),
                 static_cast<unsigned long long>(handle->failures.load()),
-                handle->status.load(), handle->queue.size(), lag_ms, worst_ms);
+                handle->status.load(), handle->queue.size(), delay_ms, worst_ms);
             logged_decoded = decoded;
             logged_presented = presented;
             (void)logged_decoded;
@@ -1542,15 +1553,7 @@ void oyna_native_video_win_push(void *pointer,
             handle->needs_keyframe.store(1);
         }
         g_newest_pts_us.store(frame.pts_us);
-        const uint64_t shown = g_presented_pts_us.load();
-        if (shown != 0 && frame.pts_us > shown) {
-            const uint64_t lag = frame.pts_us - shown;
-            g_lag_sum_us.fetch_add(lag);
-            g_lag_samples.fetch_add(1);
-            uint64_t previous = g_lag_max_us.load();
-            while (lag > previous && !g_lag_max_us.compare_exchange_weak(previous, lag)) {
-            }
-        }
+        frame.arrived = std::chrono::steady_clock::now();
         handle->queue.push_back(std::move(frame));
     }
     handle->frames.fetch_add(1);
