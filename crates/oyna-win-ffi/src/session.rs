@@ -9,7 +9,8 @@
 
 #[cfg(windows)]
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
+use std::path::PathBuf;
 use std::ptr;
 #[cfg(windows)]
 use std::sync::LazyLock;
@@ -21,9 +22,10 @@ use oyna_pairing::PairingKey;
 use oyna_protocol::MouseAction;
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
-    AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, InputSpace,
-    MediaTransport, PointerEvent, SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot,
-    ViewerRuntime,
+    AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, FileTransfer,
+    FileTransferError, FileTransferListener, InputSpace, MediaTransport, PointerEvent,
+    SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot, TransferOutcome, TransferState,
+    ViewerError, ViewerRuntime,
 };
 use tokio::runtime::Runtime;
 
@@ -31,9 +33,9 @@ use crate::identity::OynaIdentity;
 use crate::strings::{c_string, fail, fail_message, read_string};
 use crate::{
     OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_MASK_ALL,
-    OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_CONNECTED, OYNA_OK,
-    OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
-    OYNA_TRANSPORT_UDP,
+    OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE,
+    OYNA_ERROR_NOT_CONNECTED, OYNA_OK, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED,
+    OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP,
 };
 
 /// Longest accepted host name or address, in bytes.
@@ -48,6 +50,10 @@ const MAX_FPS: u16 = 240;
 const MAX_BITRATE_KBPS: u32 = 1_000_000;
 /// The protocol's clipboard limit, in bytes.
 const MAX_CLIPBOARD_BYTES: usize = oyna_protocol::CLIPBOARD_LIMIT;
+/// The most files one drop may offer.
+const MAX_FILES_PER_DROP: usize = 64;
+/// The longest accepted local path, in UTF-8 bytes (Windows allows 32k UTF-16).
+const MAX_FILE_PATH_BYTES: usize = 32_768;
 
 /// One session's tokio runtime, created on first use. Two worker threads are
 /// enough for the control socket; the viewer creates no per-session threads.
@@ -282,6 +288,30 @@ impl OynaMetrics {
     }
 }
 
+/// File-drop progress, polled by the shell while a drop runs.
+///
+/// Polling instead of a progress callback keeps the C# side free of delegate
+/// lifetimes: the drop UI already has a timer for the metrics line.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OynaFileProgress {
+    /// The wire transfer id.
+    pub transfer_id: u32,
+    /// `0` offering, `1` sending, `2` finished, `3` no transfer.
+    pub state: i32,
+    /// `0` none, `1` complete, `2` cancelled, `3` cancelled by the host,
+    /// `4` disconnected, `5` failed.
+    pub outcome: i32,
+    /// Files offered.
+    pub files: u32,
+    /// Sum of the offered sizes.
+    pub total_bytes: u64,
+    /// Bytes handed to the connection.
+    pub sent_bytes: u64,
+    /// Bytes the host has acknowledged writing.
+    pub written_bytes: u64,
+}
+
 /// State changes. `detail` is a NUL-terminated UTF-8 message for `FAILED`, and
 /// null otherwise; it lives only for the callback.
 pub type OynaStateCallback =
@@ -362,6 +392,11 @@ struct SessionInner {
     /// The last `helloAck`, used to scale presenter pixels into the host's
     /// pointer space. `None` until `STREAMING`.
     info: Mutex<Option<OynaStreamInfo>>,
+    /// The running (or just-finished) file drop the shell polls. One transfer
+    /// per session, which is what the viewer engine allows.
+    files: Mutex<Option<FileTransfer>>,
+    /// The finished transfer's human-readable outcome, for the status line.
+    file_detail: Mutex<Option<CString>>,
     events: SessionEvents,
 }
 
@@ -376,6 +411,16 @@ impl SessionInner {
 
     fn lock_info(&self) -> MutexGuard<'_, Option<OynaStreamInfo>> {
         self.info.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_files(&self) -> MutexGuard<'_, Option<FileTransfer>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_file_detail(&self) -> MutexGuard<'_, Option<CString>> {
+        self.file_detail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Map a pointer position from stream pixels (what the native presenter
@@ -610,6 +655,8 @@ pub unsafe extern "C" fn oyna_session_connect(
         cancelled: AtomicBool::new(false),
         handle: Mutex::new(None),
         info: Mutex::new(None),
+        files: Mutex::new(None),
+        file_detail: Mutex::new(None),
         events: SessionEvents {
             on_state: callbacks.on_state,
             on_info: callbacks.on_info,
@@ -683,6 +730,11 @@ pub unsafe extern "C" fn oyna_session_disconnect(session: *mut OynaSession) -> i
         );
     };
     session.inner.cancelled.store(true, Ordering::Release);
+    if let Some(transfer) = session.inner.lock_files().take()
+        && transfer.progress().state != TransferState::Finished
+    {
+        transfer.cancel();
+    }
     let handle = session.inner.lock_handle().take();
     if let Some(handle) = handle {
         handle.close();
@@ -705,6 +757,11 @@ pub unsafe extern "C" fn oyna_session_free(session: *mut OynaSession) {
     // SAFETY: non-null and produced by `Box::into_raw` in connect, not freed.
     let session = unsafe { Box::from_raw(session) };
     session.inner.cancelled.store(true, Ordering::Release);
+    if let Some(transfer) = session.inner.lock_files().take()
+        && transfer.progress().state != TransferState::Finished
+    {
+        transfer.cancel();
+    }
     let handle = session.inner.lock_handle().take();
     if let Some(handle) = handle {
         handle.close();
@@ -947,6 +1004,261 @@ pub unsafe extern "C" fn oyna_session_request_clipboard(session: *mut OynaSessio
     };
     handle.request_clipboard();
     OYNA_OK
+}
+
+/// Offer local files to the host (plan 06 M5).
+///
+/// One transfer at a time, which is what the viewer engine allows. Progress is
+/// read with [`oyna_session_file_progress`]; [`oyna_session_file_detail`] gives
+/// the final line to show. The paths are UTF-8 and must be absolute.
+///
+/// Returns `OYNA_OK`, `OYNA_ERROR_INVALID_ARGUMENT` for a bad path or an empty
+/// list, `OYNA_ERROR_NOT_CONNECTED` before the session is up, and
+/// `OYNA_ERROR_NOT_AVAILABLE` when the host does not take files from this
+/// device or a transfer is already running.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+/// `paths` must point to `count` NUL-terminated UTF-8 strings that stay valid
+/// for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_files(
+    session: *mut OynaSession,
+    paths: *const *const c_char,
+    count: usize,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_files: session is required",
+        );
+    };
+    if count == 0 {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "no files were given");
+    }
+    if count > MAX_FILES_PER_DROP {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            &format!("at most {MAX_FILES_PER_DROP} files can be sent at once"),
+        );
+    }
+    if paths.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_files: paths is required",
+        );
+    }
+    // SAFETY: the caller guarantees `count` valid pointers for this call.
+    let pointers = unsafe { std::slice::from_raw_parts(paths, count) };
+    let mut decoded = Vec::with_capacity(count);
+    for (index, pointer) in pointers.iter().enumerate() {
+        // SAFETY: each pointer comes from the caller's array and is a
+        // NUL-terminated UTF-8 string, as the function contract requires.
+        match unsafe {
+            read_string(
+                *pointer,
+                MAX_FILE_PATH_BYTES,
+                &format!("file path {}", index + 1),
+            )
+        } {
+            Ok(value) => decoded.push(PathBuf::from(value)),
+            Err(message) => return fail_message(OYNA_ERROR_INVALID_ARGUMENT, &message),
+        }
+    }
+
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    let mut files = session.inner.lock_files();
+    if let Some(existing) = files.as_ref()
+        && existing.progress().state != TransferState::Finished
+    {
+        return fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            "another file transfer is already running",
+        );
+    }
+    match handle.send_files(decoded, Arc::new(SilentFileListener)) {
+        Ok(transfer) => {
+            *files = Some(transfer);
+            *session.inner.lock_file_detail() = None;
+            OYNA_OK
+        }
+        Err(error) => {
+            let code = match &error {
+                ViewerError::FileTransfer {
+                    reason:
+                        FileTransferError::NotPermitted
+                        | FileTransferError::Unknown
+                        | FileTransferError::Busy,
+                } => OYNA_ERROR_NOT_AVAILABLE,
+                _ => OYNA_ERROR_INVALID_ARGUMENT,
+            };
+            fail_message(code, &error.to_string())
+        }
+    }
+}
+
+/// Read the running transfer's progress.
+///
+/// Returns `1` while a transfer is running, `2` once it finished, and `0` when
+/// the session has never sent files. `out_progress` is always written (with
+/// `state = 3` for "no transfer").
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_progress` must be null or writable for one [`OynaFileProgress`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_file_progress(
+    session: *const OynaSession,
+    out_progress: *mut OynaFileProgress,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_file_progress: session is required",
+        );
+        return -1;
+    };
+    if out_progress.is_null() {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_file_progress: out_progress is required",
+        );
+        return -1;
+    }
+
+    let files = session.inner.lock_files();
+    let Some(transfer) = files.as_ref() else {
+        // SAFETY: checked non-null above.
+        unsafe {
+            out_progress.write(OynaFileProgress {
+                state: 3,
+                ..OynaFileProgress::default()
+            });
+        }
+        return 0;
+    };
+    let snapshot = transfer.progress();
+    // SAFETY: checked non-null above.
+    unsafe {
+        out_progress.write(OynaFileProgress {
+            transfer_id: snapshot.transfer_id,
+            state: file_state_code(snapshot.state),
+            outcome: outcome_code(snapshot.outcome.as_ref()),
+            files: u32::try_from(snapshot.files.len()).unwrap_or(u32::MAX),
+            total_bytes: snapshot.total_bytes,
+            sent_bytes: snapshot.sent_bytes,
+            written_bytes: snapshot.written_bytes,
+        });
+    }
+    if snapshot.state != TransferState::Finished {
+        return 1;
+    }
+    if let Some(outcome) = snapshot.outcome.as_ref() {
+        let mut detail = session.inner.lock_file_detail();
+        if detail.is_none() {
+            *detail = Some(c_string(&describe_outcome(outcome)));
+        }
+    }
+    2
+}
+
+/// The finished transfer's human-readable line ("Sent 2 files", an error, …).
+///
+/// The pointer is valid until the next transfer starts or the session is
+/// freed; null when no transfer has finished.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_file_detail(session: *const OynaSession) -> *const c_char {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return ptr::null();
+    };
+    let detail = session.inner.lock_file_detail();
+    detail.as_ref().map_or(ptr::null(), |value| value.as_ptr())
+}
+
+/// Stop the running transfer. The host deletes its partial file.
+///
+/// Returns `OYNA_OK`, or `OYNA_ERROR_NOT_AVAILABLE` when nothing is running.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_cancel_files(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_cancel_files: session is required",
+        );
+    };
+    let files = session.inner.lock_files();
+    let Some(transfer) = files.as_ref() else {
+        return fail_message(OYNA_ERROR_NOT_AVAILABLE, "no file transfer is running");
+    };
+    if transfer.progress().state == TransferState::Finished {
+        return fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            "the file transfer already finished",
+        );
+    }
+    transfer.cancel();
+    OYNA_OK
+}
+
+/// Progress is polled, so the engine's listener is intentionally empty.
+struct SilentFileListener;
+
+impl FileTransferListener for SilentFileListener {}
+
+const fn file_state_code(state: TransferState) -> i32 {
+    match state {
+        TransferState::Offering => 0,
+        TransferState::Sending => 1,
+        TransferState::Finished => 2,
+    }
+}
+
+fn outcome_code(outcome: Option<&TransferOutcome>) -> i32 {
+    match outcome {
+        Some(TransferOutcome::Complete { .. }) => 1,
+        Some(TransferOutcome::Cancelled) => 2,
+        Some(TransferOutcome::HostCancelled { .. }) => 3,
+        Some(TransferOutcome::Disconnected) => 4,
+        // `TransferOutcome` is non-exhaustive: `Failed` and any future kind are
+        // still a failure to the shell.
+        Some(_) => 5,
+        None => 0,
+    }
+}
+
+fn describe_outcome(outcome: &TransferOutcome) -> String {
+    match outcome {
+        TransferOutcome::Complete { saved } => {
+            let noun = if *saved == 1 { "file" } else { "files" };
+            format!("Sent {saved} {noun}")
+        }
+        TransferOutcome::Cancelled => "Cancelled".to_owned(),
+        TransferOutcome::HostCancelled { reason } => reason.to_string(),
+        TransferOutcome::Disconnected => "The session closed".to_owned(),
+        TransferOutcome::Failed { error } => format!("Failed: {error}"),
+        // Non-exhaustive: a future outcome still needs a line the person can read.
+        other => other.to_string(),
+    }
 }
 
 /// Turn host audio on or off; `opus` asks for Opus when the host offered it.

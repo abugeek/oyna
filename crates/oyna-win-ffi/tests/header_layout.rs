@@ -14,13 +14,13 @@ use oyna_win_ffi::{
     OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE, OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP,
     OYNA_OK, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
     OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit,
-    OynaAudioPacket, OynaConnectRequest, OynaHostRecord, OynaMetrics, OynaPresenterStats,
-    OynaSessionCallbacks, OynaStreamInfo,
+    OynaAudioPacket, OynaConnectRequest, OynaFileProgress, OynaHostRecord, OynaMetrics,
+    OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
 };
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 2);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 3);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -153,6 +153,19 @@ fn metrics_match_the_header() {
     assert_offset!(packet_loss_pct, 64);
     assert_offset!(packet_loss_p95_pct, 72);
     assert_offset!(pongs, 80);
+}
+
+#[test]
+fn file_progress_matches_the_header() {
+    assert_eq!(size_of::<OynaFileProgress>(), 40);
+    assert_eq!(align_of::<OynaFileProgress>(), 8);
+    assert_eq!(offset_of!(OynaFileProgress, transfer_id), 0);
+    assert_eq!(offset_of!(OynaFileProgress, state), 4);
+    assert_eq!(offset_of!(OynaFileProgress, outcome), 8);
+    assert_eq!(offset_of!(OynaFileProgress, files), 12);
+    assert_eq!(offset_of!(OynaFileProgress, total_bytes), 16);
+    assert_eq!(offset_of!(OynaFileProgress, sent_bytes), 24);
+    assert_eq!(offset_of!(OynaFileProgress, written_bytes), 32);
 }
 
 #[test]

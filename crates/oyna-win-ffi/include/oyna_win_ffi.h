@@ -188,6 +188,19 @@ typedef struct OynaMetrics {
     uint64_t pongs;
 } OynaMetrics;
 
+typedef struct OynaFileProgress {
+    uint32_t transfer_id;
+    /* 0 offering, 1 sending, 2 finished, 3 no transfer. */
+    int32_t state;
+    /* 0 none, 1 complete, 2 cancelled, 3 cancelled by the host, 4 disconnected,
+     * 5 failed. */
+    int32_t outcome;
+    uint32_t files;
+    uint64_t total_bytes;
+    uint64_t sent_bytes;
+    uint64_t written_bytes;
+} OynaFileProgress;
+
 typedef void (*OynaStateCallback)(void *user_data, int32_t state, const char *detail);
 typedef void (*OynaInfoCallback)(void *user_data, const OynaStreamInfo *info);
 typedef void (*OynaVideoCallback)(void *user_data, const OynaAccessUnit *unit);
@@ -225,6 +238,17 @@ int32_t oyna_session_send_key(void *session, int32_t down, uint32_t keysym);
 
 int32_t oyna_session_send_clipboard(void *session, const char *text);
 int32_t oyna_session_request_clipboard(void *session);
+
+/* File drop (plan 06). One transfer per session. `paths` is an array of
+ * `count` NUL-terminated UTF-8 absolute paths. */
+int32_t oyna_session_send_files(void *session, const char *const *paths,
+                                size_t count);
+/* 1 while running, 2 once finished, 0 when this session never sent files. */
+int32_t oyna_session_file_progress(const void *session,
+                                   OynaFileProgress *out_progress);
+/* The finished transfer's line ("Sent 2 files", an error, ...), or NULL. */
+const char *oyna_session_file_detail(const void *session);
+int32_t oyna_session_cancel_files(void *session);
 /* Ask the host for an IDR after a decoder reset. The presenter flags the need;
  * the shell consumes it and calls this so recovery does not wait for the
  * host's periodic keyframe. */

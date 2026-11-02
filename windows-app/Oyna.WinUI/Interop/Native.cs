@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 2;
+    internal const uint AbiVersionExpected = 3;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -122,6 +122,18 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_request_clipboard(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_files(IntPtr session, IntPtr paths, nuint count);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_file_progress(IntPtr session, out FileProgress progress);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_session_file_detail(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_cancel_files(IntPtr session);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_request_keyframe(IntPtr session);
@@ -281,6 +293,18 @@ internal struct Metrics
     public double PacketLossPct;
     public double PacketLossP95Pct;
     public ulong Pongs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct FileProgress
+{
+    public uint TransferId;
+    public int State;
+    public int Outcome;
+    public uint Files;
+    public ulong TotalBytes;
+    public ulong SentBytes;
+    public ulong WrittenBytes;
 }
 
 [StructLayout(LayoutKind.Sequential)]

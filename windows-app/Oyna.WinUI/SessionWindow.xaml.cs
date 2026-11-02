@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Storage;
 using Windows.System;
 using WinRT;
 
@@ -26,6 +27,7 @@ public sealed partial class SessionWindow : Window
     private readonly object _presenterGate = new();
     private readonly AudioPlayer _audio = new();
     private readonly DispatcherTimer _metricsTimer;
+    private readonly DispatcherTimer _fileTimer;
     private GCHandle _self;
     private IntPtr _session;
     private IntPtr _presenter;
@@ -80,6 +82,12 @@ public sealed partial class SessionWindow : Window
 
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _metricsTimer.Tick += (_, _) => UpdateMetrics();
+
+        // File drops poll for progress instead of crossing the ABI with a
+        // callback: the transfer is short, and the top bar can update four
+        // times a second without any delegate lifetime to keep alive.
+        _fileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _fileTimer.Tick += (_, _) => PollFiles();
 
         // A decoder that reset cannot show anything until an IDR arrives, and
         // the host's periodic keyframe is up to ten seconds away. Poll the
@@ -750,10 +758,189 @@ public sealed partial class SessionWindow : Window
         e.Handled = true;
     }
 
+    // ---- File drop (plan 06 M5) -------------------------------------------
+
+    private void Root_DragEnter(object sender, DragEventArgs e) => ShowDropTarget(e);
+
+    private void Root_DragOver(object sender, DragEventArgs e) => ShowDropTarget(e);
+
+    private void Root_DragLeave(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowDropTarget(DragEventArgs e)
+    {
+        if (_session == IntPtr.Zero ||
+            !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        if (e.DragUIOverride is not null)
+        {
+            e.DragUIOverride.Caption = "Send to the Mac";
+            e.DragUIOverride.IsCaptionVisible = true;
+        }
+        DropOverlay.Visibility = Visibility.Visible;
+        e.Handled = true;
+    }
+
+    private async void Root_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+        if (_session == IntPtr.Zero || !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+        var deferral = e.GetDeferral();
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = new List<string>();
+            foreach (var item in items)
+            {
+                if (item is StorageFile file && !string.IsNullOrEmpty(file.Path))
+                {
+                    paths.Add(file.Path);
+                }
+            }
+            if (paths.Count == 0)
+            {
+                ShowFileStatus("Only files can be sent; folders are not supported.");
+                return;
+            }
+            SendDroppedFiles(paths);
+        }
+        catch (Exception error)
+        {
+            Log.Write("files", $"drop failed: {error}");
+            ShowFileStatus($"Could not read the dropped files: {error.Message}");
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    private void SendDroppedFiles(List<string> paths)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        var pointers = new IntPtr[paths.Count];
+        try
+        {
+            for (var index = 0; index < paths.Count; index++)
+            {
+                pointers[index] = Marshal.StringToCoTaskMemUTF8(paths[index]);
+            }
+            int result;
+            unsafe
+            {
+                fixed (IntPtr* array = pointers)
+                {
+                    result = Native.oyna_session_send_files(
+                        _session, (IntPtr)array, (nuint)pointers.Length);
+                }
+            }
+            if (result != Native.Ok)
+            {
+                ShowFileStatus(Native.LastError());
+                return;
+            }
+            FileStatusPanel.Visibility = Visibility.Visible;
+            CancelFilesButton.Visibility = Visibility.Visible;
+            FileStatusText.Text = paths.Count == 1
+                ? "Sending 1 file…"
+                : $"Sending {paths.Count} files…";
+            _fileTimer.Start();
+            Log.Write("files", $"offered {paths.Count} file(s)");
+        }
+        finally
+        {
+            // The DLL copies the paths while starting the transfer, so the
+            // buffers can go as soon as the call returns.
+            foreach (var pointer in pointers)
+            {
+                if (pointer != IntPtr.Zero)
+                {
+                    Marshal.FreeCoTaskMem(pointer);
+                }
+            }
+        }
+    }
+
+    private void PollFiles()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            _fileTimer.Stop();
+            return;
+        }
+        var result = Native.oyna_session_file_progress(_session, out var progress);
+        if (result == 1)
+        {
+            FileStatusPanel.Visibility = Visibility.Visible;
+            CancelFilesButton.Visibility = Visibility.Visible;
+            if (progress.TotalBytes > 0)
+            {
+                var percent = Math.Clamp(
+                    (int)(progress.SentBytes * 100 / progress.TotalBytes), 0, 100);
+                FileStatusText.Text = progress.Files == 1
+                    ? $"Sending file… {percent}%"
+                    : $"Sending {progress.Files} files… {percent}%";
+            }
+            else
+            {
+                FileStatusText.Text = "Sending…";
+            }
+            return;
+        }
+        if (result != 2)
+        {
+            _fileTimer.Stop();
+            return;
+        }
+        _fileTimer.Stop();
+        CancelFilesButton.Visibility = Visibility.Collapsed;
+        var detail = Marshal.PtrToStringUTF8(Native.oyna_session_file_detail(_session));
+        FileStatusText.Text = string.IsNullOrEmpty(detail)
+            ? "File transfer finished."
+            : detail;
+        Log.Write("files", FileStatusText.Text);
+    }
+
+    private void CancelFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_session_cancel_files(_session) != Native.Ok)
+        {
+            FileStatusText.Text = Native.LastError();
+            return;
+        }
+        FileStatusText.Text = "Cancelling…";
+        CancelFilesButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowFileStatus(string text)
+    {
+        FileStatusPanel.Visibility = Visibility.Visible;
+        CancelFilesButton.Visibility = Visibility.Collapsed;
+        FileStatusText.Text = text;
+    }
+
     private void Cleanup()
     {
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
+        _fileTimer.Stop();
         _decodeWatchTimer.Stop();
         _moveTimer.Stop();
         _moveScheduled = false;
@@ -792,6 +979,7 @@ public sealed partial class SessionWindow : Window
     {
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
+        _fileTimer.Stop();
         _decodeWatchTimer.Stop();
         _moveTimer.Stop();
         _moveScheduled = false;

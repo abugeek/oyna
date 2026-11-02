@@ -6,7 +6,13 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
-    <Grid Background="Black">
+    <Grid
+        Background="Black"
+        AllowDrop="True"
+        DragEnter="Root_DragEnter"
+        DragOver="Root_DragOver"
+        DragLeave="Root_DragLeave"
+        Drop="Root_Drop">
         <Grid.RowDefinitions>
             <RowDefinition Height="36" />
             <RowDefinition Height="*" />
@@ -17,6 +23,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     x:Name="MetricsText"
@@ -25,9 +32,30 @@
                     FontSize="12"
                     TextTrimming="CharacterEllipsis"
                     Text="Connecting…" />
+                <StackPanel
+                    x:Name="FileStatusPanel"
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="FileStatusText"
+                        VerticalAlignment="Center"
+                        Foreground="#B8B8B8"
+                        FontSize="12"
+                        TextTrimming="CharacterEllipsis"
+                        MaxWidth="360" />
+                    <Button
+                        x:Name="CancelFilesButton"
+                        Content="Cancel"
+                        Click="CancelFiles_Click"
+                        Padding="8,2"
+                        FontSize="12" />
+                </StackPanel>
                 <Button
                     x:Name="DisconnectButton"
-                    Grid.Column="1"
+                    Grid.Column="2"
                     Content="Disconnect"
                     Click="Disconnect_Click"
                     Padding="10,4"
@@ -66,6 +94,23 @@
                 FontSize="14"
                 IsHitTestVisible="False"
                 Text="Waiting for the first frame…" />
+            <Border
+                x:Name="DropOverlay"
+                Background="#CC0A0A0A"
+                BorderBrush="#4CC2C2C2"
+                BorderThickness="2"
+                Visibility="Collapsed"
+                IsHitTestVisible="False"
+                Margin="24"
+                CornerRadius="8">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    TextAlignment="Center"
+                    Foreground="#E8E8E8"
+                    FontSize="18"
+                    Text="Drop files to send them to this Mac" />
+            </Border>
         </Grid>
     </Grid>
 </Window>

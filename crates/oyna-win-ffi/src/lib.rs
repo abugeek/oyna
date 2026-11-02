@@ -70,12 +70,14 @@ pub use presenter::{
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
-    OynaInfoCallback, OynaMetrics, OynaNoticeCallback, OynaSession, OynaSessionCallbacks,
-    OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_session_connect,
-    oyna_session_disconnect, oyna_session_free, oyna_session_metrics,
+    OynaFileProgress, OynaInfoCallback, OynaMetrics, OynaNoticeCallback, OynaSession,
+    OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback,
+    oyna_session_cancel_files, oyna_session_connect, oyna_session_disconnect,
+    oyna_session_file_detail, oyna_session_file_progress, oyna_session_free, oyna_session_metrics,
     oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
-    oyna_session_send_clipboard, oyna_session_send_key, oyna_session_send_pointer,
-    oyna_session_set_audio, oyna_session_set_bitrate, oyna_session_state,
+    oyna_session_send_clipboard, oyna_session_send_files, oyna_session_send_key,
+    oyna_session_send_pointer, oyna_session_set_audio, oyna_session_set_bitrate,
+    oyna_session_state,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
@@ -83,7 +85,8 @@ pub use session::{
 /// instead of as a marshalling crash later.
 ///
 /// Version 2 added input, clipboard/notice callbacks and the native presenter.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 2;
+/// Version 3 added the file-drop calls and `OynaFileProgress`.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 3;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
