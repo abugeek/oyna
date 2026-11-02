@@ -92,6 +92,93 @@ public final class AppPrompter: HostPrompter {
         return decision
     }
 
+    /// One file in the visitor transfer prompt (plan 13 rule 7).
+    public struct FilePromptItem: Sendable {
+        public let name: String
+        public let size: UInt64
+        /// The warning line for a risky type, already carrying the plan's
+        /// "This file can run code" wording; `nil` for an ordinary file.
+        public let warning: String?
+
+        public init(name: String, size: UInt64, warning: String?) {
+            self.name = name
+            self.size = size
+            self.warning = warning
+        }
+    }
+
+    /// Asks whether a one-off visitor may send these files.
+    ///
+    /// The list is the point: the person must see every name and size, with
+    /// risky types in the warning colour, before anything is written.
+    public func filesRequest(peer: String, items: [FilePromptItem]) -> Bool {
+        let allowed = ask(timeout: consentTimeout) {
+            self.willPrompt?()
+            return self.filesAlert(peer: peer, items: items)
+        } ?? false
+        log(allowed
+            ? "file transfer from \(peer) allowed (\(items.count) files)"
+            : "file transfer from \(peer) refused or timed out")
+        return allowed
+    }
+
+    private func filesAlert(peer: String,
+                            items: [FilePromptItem]) -> (NSAlert, (NSApplication.ModalResponse) -> Bool) {
+        let alert = NSAlert()
+        let count = items.count
+        alert.messageText = count == 1
+            ? "\(peer) wants to send a file"
+            : "\(peer) wants to send \(count) files"
+        alert.informativeText = """
+            Files are saved to your Downloads folder, quarantined by macOS, and \
+            never opened automatically.
+            """
+        alert.addButton(withTitle: "Receive")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+
+        let body: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        let warning: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: NSColor.systemOrange,
+        ]
+        let text = NSMutableAttributedString()
+        for item in items.prefix(16) {
+            text.append(NSAttributedString(
+                string: "\(item.name)  —  \(Self.byteCount(item.size))\n",
+                attributes: body))
+            if let line = item.warning {
+                text.append(NSAttributedString(string: "    \(line)\n", attributes: warning))
+            }
+        }
+        if count > 16 {
+            text.append(NSAttributedString(
+                string: "… and \(count - 16) more\n", attributes: body))
+        }
+
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 170))
+        view.isEditable = false
+        view.isSelectable = false
+        view.drawsBackground = false
+        view.textStorage?.setAttributedString(text)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 170))
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.documentView = view
+        alert.accessoryView = scroll
+
+        return (alert, { $0 == .alertFirstButtonReturn })
+    }
+
+    private static func byteCount(_ bytes: UInt64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: Int64(clamping: bytes))
+    }
+
     // MARK: - The two dialogs
 
     /// `true` when the person pressed Pair.

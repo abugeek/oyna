@@ -14,11 +14,11 @@
         DragLeave="Root_DragLeave"
         Drop="Root_Drop">
         <Grid.RowDefinitions>
-            <RowDefinition Height="36" />
+            <RowDefinition Height="Auto" MinHeight="36" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#141414" Padding="12,0">
+        <Border Grid.Row="0" Background="#141414" Padding="12,0" MinHeight="36">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -28,10 +28,13 @@
                 <TextBlock
                     x:Name="MetricsText"
                     VerticalAlignment="Center"
-                    Foreground="#B8B8B8"
+                    Foreground="#E6E6E6"
                     FontSize="12"
-                    TextTrimming="CharacterEllipsis"
-                    Text="Connecting…" />
+                    TextWrapping="Wrap"
+                    Text="Connecting…"
+                    AutomationProperties.Name="Connection metrics"
+                    AutomationProperties.LiveSetting="Off"
+                    IsTextScaleFactorEnabled="True" />
                 <StackPanel
                     x:Name="FileStatusPanel"
                     Grid.Column="1"
@@ -42,16 +45,19 @@
                     <TextBlock
                         x:Name="FileStatusText"
                         VerticalAlignment="Center"
-                        Foreground="#B8B8B8"
+                        Foreground="#E6E6E6"
                         FontSize="12"
-                        TextTrimming="CharacterEllipsis"
-                        MaxWidth="360" />
+                        TextWrapping="Wrap"
+                        MaxWidth="360"
+                        AutomationProperties.Name="File transfer status"
+                        AutomationProperties.LiveSetting="Polite" />
                     <Button
                         x:Name="CancelFilesButton"
                         Content="Cancel"
                         Click="CancelFiles_Click"
                         Padding="8,2"
-                        FontSize="12" />
+                        FontSize="12"
+                        AutomationProperties.Name="Cancel the file transfer" />
                 </StackPanel>
                 <Button
                     x:Name="DisconnectButton"
@@ -59,14 +65,16 @@
                     Content="Disconnect"
                     Click="Disconnect_Click"
                     Padding="10,4"
-                    FontSize="12" />
+                    FontSize="12"
+                    AutomationProperties.Name="Disconnect the session" />
             </Grid>
         </Border>
 
         <Grid Grid.Row="1">
             <SwapChainPanel
                 x:Name="VideoPanel"
-                SizeChanged="VideoPanel_SizeChanged" />
+                SizeChanged="VideoPanel_SizeChanged"
+                AutomationProperties.Name="Remote screen" />
             <Grid
                 x:Name="InputLayer"
                 Background="Transparent"
@@ -90,10 +98,13 @@
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 TextAlignment="Center"
-                Foreground="#B8B8B8"
+                Foreground="#E6E6E6"
                 FontSize="14"
                 IsHitTestVisible="False"
-                Text="Waiting for the first frame…" />
+                Text="Waiting for the first frame…"
+                AutomationProperties.Name="Session status"
+                AutomationProperties.LiveSetting="Assertive"
+                IsTextScaleFactorEnabled="True" />
             <Border
                 x:Name="DropOverlay"
                 Background="#CC0A0A0A"

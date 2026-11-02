@@ -15,20 +15,27 @@
         </Grid.RowDefinitions>
 
         <StackPanel Spacing="4">
-            <TextBlock Text="Oyna" Style="{StaticResource TitleTextBlockStyle}" />
+            <TextBlock
+                Text="Oyna"
+                Style="{StaticResource TitleTextBlockStyle}"
+                AutomationProperties.HeadingLevel="Level1" />
             <TextBlock
                 x:Name="StatusText"
                 Text="Looking for computers on your network…"
                 Style="{StaticResource BodyTextBlockStyle}"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                TextWrapping="Wrap" />
+                TextWrapping="Wrap"
+                AutomationProperties.Name="Discovery status"
+                AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
 
         <ListView
             x:Name="HostsList"
             Grid.Row="1"
             SelectionMode="Single"
-            SelectionChanged="HostsList_SelectionChanged">
+            SelectionChanged="HostsList_SelectionChanged"
+            AutomationProperties.Name="Computers on your network"
+            AutomationProperties.HelpText="Use the up and down arrows to choose a computer.">
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Padding="0,8" Spacing="2">
@@ -47,31 +54,57 @@
                 x:Name="HostBox"
                 Header="Address"
                 PlaceholderText="192.168.1.10"
-                TextChanged="HostBox_TextChanged" />
+                TextChanged="HostBox_TextChanged"
+                AutomationProperties.Name="Host address"
+                AutomationProperties.AutomationId="HostBox" />
             <TextBox
                 x:Name="PairingCodeBox"
                 Header="Pairing code (first time only)"
                 PlaceholderText="Paste the code from the host's Oyna menu"
-                TextWrapping="Wrap" />
-            <ComboBox x:Name="AuthBox" Header="Sign in as" SelectedIndex="0">
+                TextWrapping="Wrap"
+                AutomationProperties.Name="Pairing code"
+                AutomationProperties.AutomationId="PairingCodeBox" />
+            <ComboBox
+                x:Name="AuthBox"
+                Header="Sign in as"
+                SelectedIndex="0"
+                AutomationProperties.Name="Sign in as"
+                AutomationProperties.AutomationId="AuthBox">
                 <ComboBoxItem Content="This device (already paired)" />
                 <ComboBoxItem Content="Pairing code" />
                 <ComboBoxItem Content="One-off guest (view only)" />
             </ComboBox>
-            <ComboBox x:Name="CodecBox" Header="Video codec" SelectedIndex="2">
+            <ComboBox
+                x:Name="CodecBox"
+                Header="Video codec"
+                SelectedIndex="2"
+                AutomationProperties.Name="Video codec"
+                AutomationProperties.AutomationId="CodecBox">
                 <ComboBoxItem Content="Automatic" />
                 <ComboBoxItem Content="H.264" />
                 <ComboBoxItem Content="HEVC" />
                 <ComboBoxItem Content="AV1" />
             </ComboBox>
             <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button x:Name="RefreshButton" Content="Refresh" Click="Refresh_Click" />
-                <Button x:Name="PairButton" Content="Pair…" Click="Pair_Click" />
+                <Button
+                    x:Name="RefreshButton"
+                    Content="Refresh"
+                    Click="Refresh_Click"
+                    AutomationProperties.Name="Refresh the computer list"
+                    AutomationProperties.AutomationId="RefreshButton" />
+                <Button
+                    x:Name="PairButton"
+                    Content="Pair…"
+                    Click="Pair_Click"
+                    AutomationProperties.Name="Pair with a computer"
+                    AutomationProperties.AutomationId="PairButton" />
                 <Button
                     x:Name="ConnectButton"
                     Content="Connect"
                     Style="{StaticResource AccentButtonStyle}"
-                    Click="Connect_Click" />
+                    Click="Connect_Click"
+                    AutomationProperties.Name="Connect to the selected computer"
+                    AutomationProperties.AutomationId="ConnectButton" />
             </StackPanel>
         </StackPanel>
     </Grid>

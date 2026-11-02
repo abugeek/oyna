@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -137,6 +138,8 @@ public sealed partial class PairingWindow : Window
     {
         PeerText.Text = peer.Length == 0 ? $"{_host}:{_port}" : peer;
         DigitsText.Text = digits.Length == 6 ? $"{digits[..3]} {digits[3..]}" : digits;
+        // Plan 15 AX3: the reader hears the code, not just "text".
+        AutomationProperties.SetName(DigitsText, $"Pairing code {DigitsText.Text}");
         EmblemHost.Children.Clear();
         EmblemHost.ColumnDefinitions.Clear();
         for (var index = 0; index < 4; index++)
