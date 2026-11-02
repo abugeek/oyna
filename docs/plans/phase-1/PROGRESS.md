@@ -136,7 +136,7 @@ capability- and flag-gated, so video alone stays a complete path.
 |---|---|---|
 | [ ] | R1-S0 move-rect coverage probe | log move rects vs dirty rects while scrolling in Edge/Chrome, VS Code, Word, Explorer, Settings, Notepad; decide whether the Mac needs a block-matcher |
 | [ ] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min |
-| [ ] | R2-S0 PresentMon flip-mode probe | measure the viewer's flip mode and vblank reporting before phase-lock work |
+| [ ] | R2-S0 PresentMon flip-mode probe | measure the viewer's flip mode and vblank reporting before phase-lock work. **Code read 2026-11-02:** the WinUI session surface is `CreateSwapChainForComposition` (composed flip by definition), so `DXGI_PRESENT_ALLOW_TEARING` can never tear in the `SwapChainPanel`; only the native HWND popup path (`CreateSwapChainForHwnd`) could reach independent flip and full-screen tearing. Consequence: R2-M3 applies to the popup/full-screen path only; phase lock (R2-M1/M2) is unaffected. PresentMon on the rig still owed |
 | [ ] | R2 beam racing + phase lock | spike → 2-week prototype; gate: median glass-to-glass at 60 Hz fixed refresh improves, tear lines below the stated threshold |
 | [ ] | R3 GPU-only lossless text layer | 3-week prototype; gate: pixel-exact text on change, total bitrate ≤ 1.3× video-only, no added latency |
 | [ ] | R4 motion-only super-resolution | 1-week prototype on the RTX 5070 at the throttled 2.4 GHz profile; gate: upscaled VMAF NEG ≥ native-resolution baseline |
@@ -205,6 +205,18 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-02 (encoder teardown + R2-S0 code read)
+
+- A frame that reaches VideoToolbox after the session was flushed and
+  invalidated (a viewer disconnecting during startup) is now dropped silently;
+  it used to log `VideoToolbox rejected a frame status=-1`, which read like a
+  real encode failure on a live viewer. Real VT errors still warn.
+- R2-S0 code read: the WinUI surface is a composition swap chain, so windowed
+  tearing is impossible in the `SwapChainPanel`; only the HWND popup path could
+  reach independent flip. Beam-racing tearing is therefore popup/full-screen
+  only; phase lock is unaffected. PresentMon on the rig is still owed.
+
 
 ### 2026-11-02 (09-M4: DNSServiceRegister advertiser)
 

@@ -1448,7 +1448,11 @@ impl VtEncoder {
     ) -> Result<(), i32> {
         let keys = vt_keys();
         let Some(session) = &self.session else {
-            return Err(-1);
+            // The session was flushed and invalidated before this frame
+            // reached the encoder, which happens when a viewer disconnects
+            // during startup. Dropping the frame is correct; it is not an
+            // encode error and nothing is watching.
+            return Ok(());
         };
         let mut frame_properties: Option<CFRetained<CFDictionary<CFString, CFType>>> = None;
         if force_keyframe {
