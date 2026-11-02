@@ -38,6 +38,7 @@ extern "C" {
 #define OYNA_STATE_STREAMING 2
 #define OYNA_STATE_CLOSED 3
 #define OYNA_STATE_FAILED 4
+#define OYNA_STATE_RESUMING 5
 
 /* Authentication modes (OynaConnectRequest.auth). */
 #define OYNA_AUTH_PLAIN 0
