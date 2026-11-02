@@ -110,15 +110,39 @@ pub fn real_media(
     display_index: usize,
     match_refresh: bool,
 ) -> (Arc<dyn DisplaySource>, Arc<dyn AudioSource>) {
+    real_media_with_pause(
+        show_cursor,
+        quality_factor,
+        display_index,
+        match_refresh,
+        None,
+    )
+}
+
+/// [`real_media`] with a shared pause flag (the menu bar's Pause).
+///
+/// While the flag is set, both capture and the audio pipeline drop their
+/// frames before encoding, so the viewer keeps the last picture and no CPU is
+/// spent encoding frames nobody will see.
+#[must_use]
+pub fn real_media_with_pause(
+    show_cursor: bool,
+    quality_factor: f64,
+    display_index: usize,
+    match_refresh: bool,
+    pause: Option<Arc<std::sync::atomic::AtomicBool>>,
+) -> (Arc<dyn DisplaySource>, Arc<dyn AudioSource>) {
     let timeline = MediaTimeline::new();
     let display: Arc<dyn DisplaySource> = Arc::new(
         MacDisplaySource::new()
             .with_show_cursor(show_cursor)
             .with_quality_factor(quality_factor)
+            .with_pause(pause.clone())
             .with_match_refresh(match_refresh)
             .with_timeline(Arc::clone(&timeline)),
     );
-    let audio: Arc<dyn AudioSource> = Arc::new(MacAudioSource::new(display_index, timeline));
+    let audio: Arc<dyn AudioSource> =
+        Arc::new(MacAudioSource::new(display_index, timeline).with_pause(pause));
     (display, audio)
 }
 

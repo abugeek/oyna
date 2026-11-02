@@ -66,6 +66,8 @@ pub struct MacAudioSource {
     timeline: Arc<MediaTimeline>,
     /// Whether `opus-rs` works here, probed once.
     opus: OnceLock<bool>,
+    /// While set, captured audio is discarded (the menu bar's Pause).
+    pause: Option<Arc<AtomicBool>>,
 }
 
 impl MacAudioSource {
@@ -76,7 +78,15 @@ impl MacAudioSource {
             display_index,
             timeline,
             opus: OnceLock::new(),
+            pause: None,
         }
+    }
+
+    /// Discards captured audio while `pause` is set.
+    #[must_use]
+    pub fn with_pause(mut self, pause: Option<Arc<AtomicBool>>) -> Self {
+        self.pause = pause;
+        self
     }
 }
 
@@ -99,11 +109,12 @@ impl AudioSource for MacAudioSource {
         let timeline = Arc::clone(&self.timeline);
         let stop = Arc::clone(&config.stop);
         let bitrate_bps = config.bitrate_bps;
+        let pause = self.pause.clone();
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("oyna-audio".to_owned())
             .spawn(move || {
-                audio_thread(display_id, timeline, config, bitrate_bps, &ready_tx);
+                audio_thread(display_id, timeline, config, bitrate_bps, pause, &ready_tx);
             })
             .map_err(|error| format!("start the audio thread: {error}"))?;
         match ready_rx.recv_timeout(FIRST_SAMPLE_TIMEOUT + Duration::from_secs(3)) {
@@ -177,6 +188,7 @@ fn audio_thread(
     timeline: Arc<MediaTimeline>,
     config: AudioConfig,
     bitrate_bps: i32,
+    pause: Option<Arc<AtomicBool>>,
     ready: &mpsc::Sender<Result<(), String>>,
 ) {
     sys::set_user_interactive_qos();
@@ -185,6 +197,7 @@ fn audio_thread(
         Arc::clone(&config.mode),
         Arc::clone(&timeline),
         bitrate_bps,
+        pause,
     )));
     let (first_tx, first_rx) = mpsc::channel();
     let stats = Arc::new(AudioStats::default());
@@ -361,6 +374,8 @@ pub(crate) struct AudioPipeline {
     opus_errors: u64,
     /// Samples dropped because no video frame has fixed the timeline yet.
     untimed: u64,
+    /// While set, packets are discarded (pause), never queued.
+    pause: Option<Arc<AtomicBool>>,
     last_summary: Instant,
 }
 
@@ -371,6 +386,7 @@ impl AudioPipeline {
         mode: Arc<AtomicU8>,
         timeline: Arc<MediaTimeline>,
         bitrate_bps: i32,
+        pause: Option<Arc<AtomicBool>>,
     ) -> Self {
         Self {
             output: AudioOutput {
@@ -392,6 +408,7 @@ impl AudioPipeline {
             opus_errors: 0,
             untimed: 0,
             last_summary: Instant::now(),
+            pause,
         }
     }
 
@@ -403,6 +420,17 @@ impl AudioPipeline {
     /// Queues one captured buffer and sends every complete 20 ms frame.
     pub(crate) fn push(&mut self, samples: &[f32], pts_us: u64) {
         if samples.is_empty() {
+            return;
+        }
+        if self
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.load(Ordering::Relaxed))
+        {
+            // Drop at the source so unmuting does not replay stale sound.
+            self.dropped = self
+                .dropped
+                .saturating_add(u64::try_from(samples.len() / 2).unwrap_or(u64::MAX));
             return;
         }
         let mode = self.current_mode();
@@ -662,6 +690,7 @@ mod tests {
             Arc::new(AtomicU8::new(AudioMode::Off as u8)),
             MediaTimeline::with_base(1_000),
             192_000,
+            None,
         )
     }
 
@@ -785,10 +814,35 @@ mod tests {
             Arc::new(AtomicU8::new(AudioMode::Pcm as u8)),
             MediaTimeline::new(),
             192_000,
+            None,
         );
         pipeline.push(&tone(960, 0), 7_000);
         assert!(rx.try_recv().is_err(), "no origin yet, so no packet");
         assert_eq!(pipeline.untimed, 1);
+    }
+
+    #[test]
+    fn pause_discards_samples_and_resumes_without_a_backlog() {
+        let (output, mut rx) = output();
+        let pause = Arc::new(AtomicBool::new(true));
+        let mut pipeline = AudioPipeline::new(
+            &output,
+            Arc::new(AtomicU8::new(AudioMode::Pcm as u8)),
+            MediaTimeline::with_base(0),
+            192_000,
+            Some(Arc::clone(&pause)),
+        );
+        pipeline.push(&tone(960, 0), 1_000);
+        assert!(rx.try_recv().is_err(), "paused audio is not queued");
+        assert!(pipeline.dropped > 0, "the samples are counted as dropped");
+
+        pause.store(false, Ordering::Relaxed);
+        pipeline.push(&tone(960, 960), 21_000);
+        let packet = rx.try_recv().expect("audio resumes after unpause");
+        assert!(
+            protocol::AudioHeader::decode(&packet[protocol::HEADER_SIZE..]).is_ok(),
+            "the resumed packet is a real audio frame"
+        );
     }
 
     #[test]

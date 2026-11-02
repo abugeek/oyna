@@ -178,11 +178,6 @@ final class HostModel: ObservableObject {
         }
     }
 
-    /// Pause is a Swift-host feature for now; the Rust engine has none.
-    var canPause: Bool {
-        engine is SwiftKitEngine
-    }
-
     init() {
         let rust = UserDefaults.standard.bool(forKey: Self.rustEngineKey)
         useRustEngine = rust

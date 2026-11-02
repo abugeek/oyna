@@ -24,7 +24,6 @@ struct MenuContent: View {
 
         if model.isRunning {
             Button(model.isPaused ? "Resume Sharing" : "Pause Sharing") { model.togglePause() }
-                .disabled(!model.canPause)
             Button("Pair a Device…") { model.pairDevice() }
             Button("Trusted Devices…") { model.showTrustedDevices() }
             Toggle("Allow access at the login window", isOn: Binding(

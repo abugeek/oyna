@@ -215,7 +215,6 @@ pub async fn run_with_shutdown(
                 let connection_pairing = pairing.clone();
                 let connection_active = Arc::clone(&active_viewers);
                 tokio::spawn(async move {
-                    connection_backends.observer.session_started(peer);
                     let result = handle_connection(
                         stream,
                         peer,

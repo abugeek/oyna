@@ -19,7 +19,7 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -91,7 +91,7 @@ pub trait HostPrompts: Send + Sync {
 /// Session lifecycle for the menu bar and the banner.
 #[uniffi::export(with_foreign)]
 pub trait HostEvents: Send + Sync {
-    fn session_started(&self, peer: String);
+    fn session_started(&self, peer: String, can_control: bool);
     fn session_ended(&self, peer: String);
     fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
     fn permission_problem(&self, message: String);
@@ -123,6 +123,7 @@ pub struct HostStatus {
     pub running: bool,
     pub port: u16,
     pub viewers: u32,
+    pub paused: bool,
     pub error: Option<String>,
 }
 
@@ -216,9 +217,9 @@ struct EventBridge {
 }
 
 impl HostObserver for EventBridge {
-    fn session_started(&self, peer: SocketAddr) {
+    fn session_started(&self, peer: SocketAddr, can_control: bool) {
         self.viewers.fetch_add(1, Ordering::Relaxed);
-        self.foreign.session_started(peer.to_string());
+        self.foreign.session_started(peer.to_string(), can_control);
     }
 
     fn session_ended(&self, peer: SocketAddr) {
@@ -254,6 +255,8 @@ struct Running {
 pub struct HostEngine {
     inner: Mutex<Option<Running>>,
     viewers: Arc<AtomicUsize>,
+    /// Shared with the capture and audio backends.
+    paused: Arc<AtomicBool>,
     last_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -265,6 +268,7 @@ impl HostEngine {
         Arc::new(Self {
             inner: Mutex::new(None),
             viewers: Arc::new(AtomicUsize::new(0)),
+            paused: Arc::new(AtomicBool::new(false)),
             last_error: Arc::new(Mutex::new(None)),
         })
     }
@@ -297,7 +301,13 @@ impl HostEngine {
             }),
         ));
 
-        let (display, audio) = backend::real_media(false, 0.72, config.monitor as usize, true);
+        let (display, audio) = backend::real_media_with_pause(
+            false,
+            0.72,
+            config.monitor as usize,
+            true,
+            Some(Arc::clone(&self.paused)),
+        );
         let input = backend::real_input(config.monitor as usize);
         let mut backends = backend::mac_backends_with_audio(
             display,
@@ -337,6 +347,7 @@ impl HostEngine {
         let last_error = Arc::clone(&self.last_error);
         let viewers = Arc::clone(&self.viewers);
         *lock(&self.last_error) = None;
+        self.paused.store(false, Ordering::Relaxed);
         viewers.store(0, Ordering::Relaxed);
 
         std::thread::Builder::new()
@@ -377,7 +388,16 @@ impl HostEngine {
         if let Some(running) = running {
             let _ = running.shutdown.send(true);
             self.viewers.store(0, Ordering::Relaxed);
+            self.paused.store(false, Ordering::Relaxed);
         }
+    }
+
+    /// Freezes the picture and mutes audio without ending sessions.
+    ///
+    /// Capture and audio drop frames before encoding while set, so viewers keep
+    /// the last frame and the CPU is not spent encoding frames nobody sees.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
     }
 
     #[must_use]
@@ -388,6 +408,7 @@ impl HostEngine {
             running: inner.is_some() && error.is_none(),
             port: inner.as_ref().map_or(0, |running| running.port),
             viewers: u32::try_from(self.viewers.load(Ordering::Relaxed)).unwrap_or(u32::MAX),
+            paused: self.paused.load(Ordering::Relaxed),
             error,
         }
     }

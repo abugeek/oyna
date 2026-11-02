@@ -276,7 +276,8 @@ impl AudioSource for MockAudioSource {
             .name("oyna-mock-audio".to_owned())
             .spawn(move || {
                 sys::set_user_interactive_qos();
-                let mut pipeline = AudioPipeline::new(&output, mode, timeline, config.bitrate_bps);
+                let mut pipeline =
+                    AudioPipeline::new(&output, mode, timeline, config.bitrate_bps, None);
                 let mut block = vec![0f32; MOCK_AUDIO_FRAMES * 2];
                 // Emit on a clock, not on a tick count: a late wake-up must not
                 // shift the stream's timeline, it must send the frames that are

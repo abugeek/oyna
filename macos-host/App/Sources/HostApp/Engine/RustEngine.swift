@@ -17,9 +17,9 @@ public final class RustEngine: HostEngine {
     public private(set) var status: EngineStatus = .stopped
     public private(set) var viewers: [ViewerSession] = []
 
-    /// The Rust engine has no pause yet. The menu hides the item while this
-    /// engine runs rather than promising a frozen frame it cannot hold.
-    public var isPaused: Bool { false }
+    /// Set by the menu; capture and audio drop frames while true, so viewers
+    /// keep the last picture and the encoder does no work.
+    public private(set) var isPaused = false
 
     private let control = OynaHostFfi.HostEngine()
     private let prompts = RustPrompts()
@@ -68,6 +68,7 @@ public final class RustEngine: HostEngine {
         // The main thread must stay free to run that prompt (and the menu bar),
         // so the FFI start runs off-main, like the Swift engine's server thread.
         running = true
+        isPaused = false
         generation += 1
         let generation = generation
         setStatus(.running(port: configuration.port))
@@ -110,14 +111,17 @@ public final class RustEngine: HostEngine {
         control.stop()
         advertiser?.stop()
         advertiser = nil
+        isPaused = false
         setViewers([])
         setStatus(.stopped)
         log("rust engine: stopped")
     }
 
     public func setPaused(_ paused: Bool) {
-        // Not supported yet; the menu disables the item for this engine.
-        log("rust engine: pause is not supported yet")
+        guard running else { return }
+        control.setPaused(paused: paused)
+        isPaused = paused
+        log(paused ? "rust engine: paused" : "rust engine: resumed")
     }
 
     public func openPairingOffer() throws -> Date {
@@ -138,11 +142,9 @@ public final class RustEngine: HostEngine {
 
     // MARK: - Engine callbacks
 
-    fileprivate func sessionStarted(peer: String) {
+    fileprivate func sessionStarted(peer: String, canControl: Bool) {
         var next = viewers.filter { $0.peer != peer }
-        // The Rust observer does not carry the admission decision yet; a
-        // view-only session shows as control until the trait carries it.
-        next.append(ViewerSession(peer: peer, canControl: true))
+        next.append(ViewerSession(peer: peer, canControl: canControl))
         setViewers(next)
     }
 
@@ -164,6 +166,7 @@ public final class RustEngine: HostEngine {
                     self.advertiser = nil
                     self.setStatus(.failed(error))
                 } else if status.running {
+                    self.isPaused = status.paused
                     self.setStatus(.running(port: status.port))
                 }
             }
@@ -232,9 +235,9 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
         self.owner = owner
     }
 
-    func sessionStarted(peer: String) {
+    func sessionStarted(peer: String, canControl: Bool) {
         DispatchQueue.main.async { [weak self] in
-            self?.owner?.sessionStarted(peer: peer)
+            self?.owner?.sessionStarted(peer: peer, canControl: canControl)
         }
     }
 

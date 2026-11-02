@@ -221,6 +221,9 @@ where
             "local loopback client: relative mouse injection is disabled to prevent cursor feedback"
         );
     }
+    backends
+        .observer
+        .session_started(peer, access.control_allowed(Instant::now()));
     let (mut read_half, mut write_half) = tokio::io::split(stream);
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
     // Audio has its own queue and the writer polls it first. A video or

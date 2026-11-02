@@ -48,6 +48,9 @@ pub struct MacDisplaySource {
     /// Where the first encoded frame's PTS is published for the audio thread.
     /// A standalone source (the self test) owns a private one.
     timeline: Arc<MediaTimeline>,
+    /// While set, capture frames are dropped before the encoder: the viewer
+    /// keeps the last frame it received and the encoder does no work.
+    pause: Option<Arc<AtomicBool>>,
 }
 
 impl Default for MacDisplaySource {
@@ -60,6 +63,7 @@ impl Default for MacDisplaySource {
             quality_factor: DEFAULT_QUALITY_FACTOR,
             match_refresh: true,
             timeline: MediaTimeline::new(),
+            pause: None,
         }
     }
 }
@@ -96,6 +100,13 @@ impl MacDisplaySource {
     #[must_use]
     pub fn with_timeline(mut self, timeline: Arc<MediaTimeline>) -> Self {
         self.timeline = timeline;
+        self
+    }
+
+    /// Drops captured frames while `pause` is set (the menu bar's Pause).
+    #[must_use]
+    pub fn with_pause(mut self, pause: Option<Arc<AtomicBool>>) -> Self {
+        self.pause = pause;
         self
     }
 
@@ -201,6 +212,7 @@ impl DisplaySource for MacDisplaySource {
             stats: Arc::clone(&self.stats),
             logged_format: AtomicBool::new(false),
             last_frame: Mutex::new(None),
+            pause: self.pause.clone(),
         });
         let stop = Arc::clone(&config.stop);
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -272,6 +284,8 @@ struct SessionShared {
     /// pixels, so a keyframe request on a static screen re-encodes this one
     /// instead of waiting for the next change.
     last_frame: Mutex<Option<(sys::RetainedBuffer, u64)>>,
+    /// Drops frames before the encoder while the person paused sharing.
+    pause: Option<Arc<AtomicBool>>,
 }
 
 /// Commands the capture thread applies between frames.
@@ -298,6 +312,16 @@ impl sys::CaptureDelegate for FrameDelegate {
             return;
         }
         if !sys::sample_is_valid(sample) {
+            return;
+        }
+        // Paused: drop before the encoder, so the viewer holds the last frame
+        // it received and the reference chain is still intact on resume.
+        if self
+            .shared
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.load(Ordering::Relaxed))
+        {
             return;
         }
         // An idle sample carries no new pixels, so it is not forwarded. A

@@ -7,8 +7,12 @@ use std::net::SocketAddr;
 
 /// Receives host events. Implementations must not block.
 pub trait HostObserver: Send + Sync {
-    /// A viewer began an OYN1 session.
-    fn session_started(&self, _peer: SocketAddr) {}
+    /// A viewer was admitted to an OYN1 session.
+    ///
+    /// `can_control` is the admission decision at this moment. A one-off
+    /// visitor starts watch-only and gains control after the delay; that later
+    /// transition is not reported again.
+    fn session_started(&self, _peer: SocketAddr, _can_control: bool) {}
 
     /// A viewer's session ended, for any reason.
     fn session_ended(&self, _peer: SocketAddr) {}
