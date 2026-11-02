@@ -163,6 +163,35 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (the last frame of a burst was never shown)
+
+**Fixed.** The owner pinned the symptom precisely: in a terminal (Orca ADE),
+after typing a word and pressing space, the space appeared only when the mouse
+moved or another key arrived. Apple Screen Sharing showed it instantly.
+
+That is a held frame, not latency. ScreenCaptureKit delivers a frame only when
+the screen changes; the Windows side keeps one frame in its decode/present
+stage. A burst therefore ends with **its final frame held**: the last letter,
+or the space after it, waits for the next change — which is exactly the next
+input. A native text view that repaints continuously (TextEdit) never shows it,
+which is why TextEdit felt instant and the terminal did not.
+
+Fix: after a **sparse** capture, the host sends one duplicate frame 20 ms
+later. The duplicate pushes the held frame out, so the last change is shown
+without further input.
+
+- Sparse means the gap since the previous capture was over 80 ms. Dragging and
+  video stay dense, so they pay nothing; typing, a caret blink or a one-off
+  change pay one extra encode.
+- The check is armed by a *capture*, never by an emission, so a flush cannot
+  chain another one (the first version did exactly that: 25 flushes/second).
+  An earlier version identified the flush by its PTS, which VideoToolbox
+  rounds, so it also looped — the capture-armed generation is what fixed it.
+- Measured after the fix: a hidden desktop (static screen) produced 4-5 flushes
+  per second around three keys and none while the screen was busy; the encode
+  gate returned to its 175-frames-per-5-seconds baseline from 298 during the
+  loop.
+
 ### 2026-11-02 (typing: TextEdit is instant, the terminal app is not)
 
 Owner check on a clean session after the fixes: typing into **TextEdit is

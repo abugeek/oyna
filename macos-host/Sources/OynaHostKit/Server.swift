@@ -572,6 +572,14 @@ final class ClientSession {
     /// Edge-triggers the pause notice so a transition sends one packet rather
     /// than one per dropped frame.
     private var pauseNotice = PauseNotice()
+    /// The most recent captured frame and its presentation time, so a stream
+    /// that goes quiet after a change can be flushed out of the one-frame
+    /// stage on the Windows side (see `scheduleQuietFlush`).
+    private let flushLock = NSLock()
+    private var lastCapturedBuffer: CVPixelBuffer?
+    private var lastCapturedPtsMicros: UInt64 = 0
+    private var flushGeneration: UInt64 = 0
+    private var lastCaptureAt: UInt64 = 0
     /// The peer name reported to `HostEvents`, and whether it was announced at
     /// all, so a refused or failed handshake never produces a stray "ended".
     private var announcedPeer: String?
@@ -850,6 +858,22 @@ final class ClientSession {
         }
         capturer.onFrame = { [weak self, weak encoder] pixelBuffer, time in
             guard let self else { return }
+            self.flushLock.lock()
+            self.lastCapturedBuffer = pixelBuffer
+            self.lastCapturedPtsMicros = UInt64(max(0, CMTimeGetSeconds(time)) * 1_000_000)
+            self.flushGeneration &+= 1
+            let generation = self.flushGeneration
+            // A burst of changes (dragging, video) produces frames far faster
+            // than this; the next frame flushes the previous one by itself.
+            // Only a sparse stream — typing, a cursor blink — needs the
+            // duplicate.
+            let now = hostMonotonicMicros()
+            let sparse = self.lastCaptureAt == 0 || now &- self.lastCaptureAt > 80_000
+            self.lastCaptureAt = now
+            self.flushLock.unlock()
+            if sparse {
+                self.scheduleQuietFlush(generation: generation)
+            }
             self.idleDumper?.note(pixelBuffer, pts: time)
             if let pacer = self.framePacer {
                 pacer.submit(pixelBuffer)
@@ -880,6 +904,7 @@ final class ClientSession {
             if self.sendEncoded(frame) {
                 self.stats.record(bytes: frame.count, keyframe: frame.keyframe)
             }
+
         }
 
         capturer.onError = { [weak self] message in
@@ -1599,6 +1624,35 @@ final class ClientSession {
             case .mouse(let event): injector.postMouse(event)
             case .key(let event): injector.postKey(event)
             }
+        }
+    }
+
+    /// Sends one duplicate frame when a change is the last one for a while.
+    ///
+    /// ScreenCaptureKit delivers a frame only when the screen changes, and the
+    /// Windows side keeps one frame in its decode/present stage. A burst ends
+    /// with its final frame held, so the last letter of a word — or the space
+    /// after it — is not shown until the next change (a mouse move, or the next
+    /// key). One duplicate 20 ms later pushes the held frame out. During
+    /// continuous motion the next capture invalidates the check, so this costs
+    /// nothing while dragging.
+    ///
+    /// Armed from a capture, never from an emission: a flush emits a frame but
+    /// captures nothing, so it cannot chain another flush.
+    private func scheduleQuietFlush(generation: UInt64) {
+        guard encodeGate != nil else { return }
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.020) { [weak self] in
+            guard let self else { return }
+            self.flushLock.lock()
+            guard self.flushGeneration == generation,
+                  let buffer = self.lastCapturedBuffer else {
+                self.flushLock.unlock()
+                return
+            }
+            let pts = self.lastCapturedPtsMicros &+ 1_000
+            self.flushLock.unlock()
+            if self.isPausedForViewer() { return }
+            self.encodeGate?.submit(buffer, ptsMicros: pts, hostMicros: hostMonotonicMicros())
         }
     }
 
