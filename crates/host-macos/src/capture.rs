@@ -292,10 +292,10 @@ struct SessionShared {
     last_frame: Mutex<Option<(sys::RetainedBuffer, u64)>>,
     /// Drops frames before the encoder while the person paused sharing.
     pause: Option<Arc<AtomicBool>>,
-    /// Content hash of the last encoded frame. ScreenCaptureKit reports
+    /// Luma thumbnail of the last encoded frame. ScreenCaptureKit reports
     /// complete frames even when nothing moved; encoding them wastes the link
     /// and hides the still period the refinement pass waits for.
-    last_signature: Mutex<Option<u64>>,
+    last_signature: Mutex<Option<Vec<u8>>>,
 }
 
 /// Commands the capture thread applies between frames.
@@ -304,6 +304,55 @@ enum Command {
     Bitrate(u32),
     Fps(u32),
     Reconfigure(CaptureTarget),
+}
+
+/// Thumbnail size for duplicate suppression (luma pixels).
+const SIGNATURE_WIDTH: usize = 160;
+const SIGNATURE_HEIGHT: usize = 90;
+/// Side of one comparison block in the thumbnail.
+const SIGNATURE_BLOCK: usize = 8;
+/// Largest block mean at or below this counts as an unchanged frame.
+///
+/// A whole-frame mean (the first version, threshold 2) hid the cursor but also
+/// suppressed the drifting wallpaper, which was fine for idle traffic. A hash
+/// of any change (the second) saw the cursor but encoded the wallpaper at
+/// ~22 fps, starving the encoder. Blocks separate the two: a pointer block
+/// differs by ~15, uniform wallpaper drift by 1.
+const UNCHANGED_DIFF: u32 = 4;
+
+/// Largest mean absolute luma difference over any [`SIGNATURE_BLOCK`] square.
+fn signature_diff(previous: &[u8], current: &[u8]) -> u32 {
+    if previous.len() != current.len() || current.is_empty() {
+        return u32::MAX;
+    }
+    let width = SIGNATURE_WIDTH;
+    let height = current.len() / width;
+    if width == 0 || height == 0 {
+        return u32::MAX;
+    }
+    let mut worst = 0u32;
+    for block_y in (0..height).step_by(SIGNATURE_BLOCK) {
+        let rows = SIGNATURE_BLOCK.min(height - block_y);
+        for block_x in (0..width).step_by(SIGNATURE_BLOCK) {
+            let columns = SIGNATURE_BLOCK.min(width - block_x);
+            let mut total = 0u32;
+            for y in block_y..block_y + rows {
+                let row = y * width;
+                for x in block_x..block_x + columns {
+                    let Some(a) = previous.get(row + x) else {
+                        return u32::MAX;
+                    };
+                    let Some(b) = current.get(row + x) else {
+                        return u32::MAX;
+                    };
+                    total += u32::from(a.abs_diff(*b));
+                }
+            }
+            let pixels = u32::try_from(rows * columns).unwrap_or(1);
+            worst = worst.max(total / pixels);
+        }
+    }
+    worst
 }
 
 /// Forwards capture frames from the ScreenCaptureKit queue to the encoder.
@@ -390,12 +439,13 @@ impl sys::CaptureDelegate for FrameDelegate {
             return;
         };
         let force = self.shared.force_keyframe.load(Ordering::Relaxed);
-        let signature = sys::pixel_buffer_signature(&buffer);
-        let unchanged = signature.is_some_and(|current| {
-            self.shared
-                .last_signature
-                .lock()
-                .is_ok_and(|previous| previous.as_ref() == Some(&current))
+        let signature = sys::pixel_buffer_signature(&buffer, SIGNATURE_WIDTH, SIGNATURE_HEIGHT);
+        let unchanged = signature.as_ref().is_some_and(|current| {
+            self.shared.last_signature.lock().is_ok_and(|previous| {
+                previous
+                    .as_ref()
+                    .is_some_and(|previous| signature_diff(previous, current) <= UNCHANGED_DIFF)
+            })
         });
         if !unchanged {
             self.shared
@@ -704,5 +754,54 @@ impl CaptureHandle for MacCaptureHandle {
 impl Drop for MacCaptureHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIGNATURE_HEIGHT, SIGNATURE_WIDTH, UNCHANGED_DIFF, signature_diff};
+
+    fn blank() -> Vec<u8> {
+        vec![0u8; SIGNATURE_WIDTH * SIGNATURE_HEIGHT]
+    }
+
+    #[test]
+    fn identical_thumbnails_are_unchanged() {
+        let frame = blank();
+        assert_eq!(signature_diff(&frame, &frame), 0);
+    }
+
+    #[test]
+    fn a_moving_cursor_is_not_unchanged() {
+        let mut after = blank();
+        // A 2x2 bright footprint in one 8x8 block: block mean 15, above 4.
+        for y in 20..22 {
+            for x in 20..22 {
+                after[y * SIGNATURE_WIDTH + x] = 255;
+            }
+        }
+        assert!(signature_diff(&blank(), &after) > UNCHANGED_DIFF);
+    }
+
+    #[test]
+    fn drifting_wallpaper_is_still_unchanged() {
+        let mut before = blank();
+        let mut after = blank();
+        for index in 0..before.len() {
+            before[index] = 100;
+            after[index] = 101;
+        }
+        assert_eq!(signature_diff(&before, &after), 1);
+    }
+
+    #[test]
+    fn a_full_block_change_is_loud() {
+        let mut after = blank();
+        for y in 0..8 {
+            for x in 0..8 {
+                after[y * SIGNATURE_WIDTH + x] = 120;
+            }
+        }
+        assert_eq!(signature_diff(&blank(), &after), 120);
     }
 }
