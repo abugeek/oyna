@@ -73,7 +73,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
 | [~] | 06-M3 `crates/protocol::files` | | Codecs for OYN1 types 20–25 (`fileOffer`, `fileReply`, `fileData`, `fileCredit`, `fileCancel`, `fileDone`), name validation (basename only, NFC, 255 bytes, case-insensitive collisions), the sans-IO `FileReceiver` (ordering, credit window, zero-length files, cancel/abort) and the `UnixFileSink` (`openat` + `O_NOFOLLOW`, `linkat` so nothing is overwritten, `com.apple.quarantine`, `Drop` deletes a partial). `cargo test -p oyna-protocol`: 107 lib + 6 vectors. **Not done:** `FileSender` (viewer side, plan 06 M5), the fuzz target. |
-| [~] | 06-M4 Unix sink + host wiring | | The engine advertises `files` (only for a paired device whose trust record grants `Permissions::FILES`), drives `FileReceiver` in the session loop for types 20/22/24, answers `fileReply`/`fileCredit`/`fileDone`, refuses an offer from a watch-only or unentitled viewer with `noPermission`, and aborts the partial at session end. `Backends.files` is a `FileSinkSource` seam; the Mac implementation writes to `~/Downloads/Oyna` (`0700`) and `crates/host-macos/tests/file_drop.rs` proves byte-identical delivery over real device TLS into a tempdir, duplicate naming, hostile names, an interrupted transfer with no partial, `noPermission` for a device without `files`, and cancel. **Not done:** the Mac banner / notification UI (needs `host-ffi`, plan 06 M4's "banner + notification"), the one-off visitor prompt (see below), the Windows sink (M6, `files: None` on that host). |
+| [~] | 06-M4 Unix sink + host wiring | | The engine advertises `files` (only for a paired device whose trust record grants `Permissions::FILES`), drives `FileReceiver` in the session loop for types 20/22/24, answers `fileReply`/`fileCredit`/`fileDone`, refuses an offer from a watch-only or unentitled viewer with `noPermission`, and aborts the partial at session end. `Backends.files` is a `FileSinkSource` seam; the Mac implementation writes to `~/Downloads/Oyna` (`0700`) and `crates/host-macos/tests/file_drop.rs` proves byte-identical delivery over real device TLS into a tempdir, duplicate naming, hostile names, an interrupted transfer with no partial, `noPermission` for a device without `files`, and cancel. **Mac receive UI done 2026-11-02:** the Rust engine reports `files_received` through `host-ffi`; the app shows a non-activating "Received N files from 192.168.1.5" panel with "Show in Finder" (opens `~/Downloads/Oyna` with the new files selected — verified on the rig, Finder frontmost with the dropped file selected) and "Dismiss", and announces it. Verified over the live Rust-engine session on the PC: five consecutive drops each showed the panel, and it reuses nothing — a fresh panel per drop (a reused `NSPanel` stayed ordered out after the first). **Not done:** the one-off visitor prompt (see below), the Windows sink (M6, `files: None` on that host). |
 | [~] | 06-M5 Viewer `send_files` | | `crates/viewer/src/files.rs`: the sender half of the frozen wire format (no protocol change) — pre-flight path and name validation, one transfer per session, credit-window accounting, 16 KiB chunks, `fileCancel` on a local cancel or error, typed refusals for every `fileReply` status. `SessionHandle::send_files`/`send_files_with` return a `FileTransfer` handle with `cancel()`, `progress()` and `wait()`. The writer runs two queues, control first, one 16 KiB file frame at a time (`next_outgoing`); `FilePacing::Spare` implements the plan's pacing formula for a shell that has a link estimate (OYN1 sends none, so the default is unpaced). `HostFeatures.files` decodes the capability; without it `send_files` refuses before a byte of type 20 is sent, because a host that predates the feature closes the session on unknown types. `crates/viewer/tests/files.rs` drives the real engine over real device TLS with the real `UnixFileSink` in a tempdir: byte-identical single file, three files in offer order, a device without `files` refused with nothing created, symlink/directory/missing refused before any bytes, cancel with no partial left, and the in-flight window never above `window`. `cargo test -p oyna-viewer`: 32 lib + 8 file-drop + 7 session/device/reconnect. **Viewer UI done 2026-11-02:** `oyna-win-ffi` ABI 3 exports `oyna_session_send_files`/`file_progress`/`file_detail`/`cancel_files` (progress is polled, and the call enters the viewer runtime before spawning its writer — without that a drop aborted the process); the WinUI session window accepts drops with an overlay, a progress line and Cancel. Verified on the PC: dragging `drop-test.txt` onto a live session against the Rust host (`--mock-stream`, port 5906) wrote byte-identical content to `~/Downloads/Oyna`. The Swift host has no file-drop receiver yet, so the daily driver still refuses a drop until 09-M6. Owed: the `noPermission` path is a local refusal because a host only advertises `files` to a permitted device (the wire reply is covered in `crates/host`); no hardware latency measurement (plan's rig check). |
 
 ## Stage 5b — waking a sleeping Mac (17)
@@ -205,6 +205,24 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-02 (06-M4: Mac received-files banner)
+
+- The Rust engine's `files_received` now reaches the app: `oyna-host-ffi`
+  forwards it to Swift, `RustEngine` hops to the main queue, and the app shows a
+  non-activating panel ("Received 1 file from 192.168.1.5", "Saved in
+  Downloads/Oyna", **Show in Finder** / **Dismiss**), announces it, and brackets
+  it with the session banner.
+- Two fixes found on the rig: a reused `NSPanel` stayed ordered out after its
+  first `orderOut`, so only the first drop after launch appeared — the panel is
+  now created per drop; and positioning used the pre-layout frame (1×0 → off
+  screen), so it now uses the settled window size with the port stripped from
+  the peer label.
+- Verified over the live Rust-engine session from the PC: five consecutive
+  drops each showed the panel; **Show in Finder** brought Finder forward with
+  the new file selected; **Dismiss** removed only the file panel and left the
+  session banner.
+
 
 ### 2026-11-02 (09-M6: engine log and login-window keys)
 

@@ -206,6 +206,22 @@ final class HostModel: ObservableObject {
                 Announce.say("No one is watching this Mac")
             }
         }
+        engine.onFilesReceived = { [weak self] peer, saved, names in
+            self?.showFilesReceived(peer: peer, saved: saved, names: names)
+        }
+    }
+
+    /// Plan 06 M4: say files arrived, offer Finder, open nothing.
+    private func showFilesReceived(peer: String, saved: UInt16, names: [String]) {
+        let noun = saved == 1 ? "file" : "files"
+        Announce.say("Received \(saved) \(noun) from \(peer)")
+        FileBanner.shared.show(peer: peer, saved: saved) {
+            let directory = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Downloads/Oyna", isDirectory: true)
+            let urls = names.map { directory.appendingPathComponent($0) }
+            let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+            NSWorkspace.shared.activateFileViewerSelecting(existing.isEmpty ? [directory] : existing)
+        }
     }
 
     /// Stops the current engine, selects the other one, and restores sharing

@@ -36,6 +36,9 @@ public protocol HostEngine: AnyObject {
     /// Trusts the login-window helper this Mac installed, without a handshake.
     func addLocalSibling(peerKey: Data, name: String) throws
 
+    /// A viewer finished sending files; `names` are the saved file names.
+    var onFilesReceived: ((String, UInt16, [String]) -> Void)? { get set }
+
     func start(_ configuration: EngineConfiguration) throws
     func stop()
     func setPaused(_ paused: Bool)

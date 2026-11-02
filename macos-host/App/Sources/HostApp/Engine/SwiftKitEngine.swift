@@ -9,6 +9,8 @@ import OynaHostKit
 public final class SwiftKitEngine: HostEngine, HostEvents {
     public var onChange: ((EngineStatus) -> Void)?
     public var onViewers: (([ViewerSession]) -> Void)?
+    /// The Swift host has no file-drop receiver, so this never fires.
+    public var onFilesReceived: ((String, UInt16, [String]) -> Void)?
 
     public private(set) var status: EngineStatus = .stopped {
         didSet {
