@@ -51,7 +51,7 @@ pub use backend::{
     AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioOutput, AudioSource, Backends,
     CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo,
     DisplaySource, EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource,
-    WakeSource,
+    PermissionSource, WakeSource,
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};

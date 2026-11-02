@@ -107,6 +107,7 @@ fn windows_backends() -> Backends {
         // behaviour. Wake-on-LAN for Windows hosts is Phase 2.
         power: None,
         wake: None,
+        permissions: None,
     }
 }
 

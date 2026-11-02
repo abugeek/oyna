@@ -28,6 +28,7 @@ use crate::clock::MacClock;
 use crate::files::MacFileSinks;
 use crate::input::MacInputSource;
 use crate::mdns::DnsSdAdvertiser;
+use crate::permissions::MacPermissions;
 use crate::power::MacPower;
 use crate::prompter::{CliPrompter, PromptSwitches};
 use crate::timeline::MediaTimeline;
@@ -77,6 +78,9 @@ pub fn mac_backends_with_audio(
         power: Some(SessionPower::new(Arc::new(MacPower::new()))),
         // Plan 17 WK2: wake details are only ever sent to a trusted device.
         wake: Some(Arc::new(MacWake)),
+        // Plan 09 M4: preflight probes for Screen Recording and Accessibility.
+        // A missing grant is a warning, never a reason to refuse to start.
+        permissions: Some(Arc::new(MacPermissions)),
     }
 }
 

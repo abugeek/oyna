@@ -478,6 +478,7 @@ fn backends(
         // The platform can enumerate interfaces. Only a trusted device session
         // may see them, which is what the device-TLS test asserts.
         wake: Some(Arc::new(FakeWake)),
+        permissions: None,
     }
 }
 

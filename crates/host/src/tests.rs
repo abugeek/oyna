@@ -26,7 +26,8 @@ use crate::admission::{
 };
 use crate::backend::{
     Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
-    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource, WakeSource,
+    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource, PermissionSource,
+    WakeSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -261,16 +262,32 @@ impl FileSinkSource for MemoryFileSource {
     }
 }
 
-/// Records what the engine told a shell about received files.
+/// Records what the engine told a shell about received files and permissions.
 #[derive(Debug, Default)]
 struct RecordingObserver {
     received: Mutex<Vec<(u16, Vec<String>)>>,
+    permission_problems: Mutex<Vec<String>>,
+}
+
+impl RecordingObserver {
+    fn permission_problems(&self) -> Vec<String> {
+        self.permission_problems
+            .lock()
+            .map(|problems| problems.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl crate::observer::HostObserver for RecordingObserver {
     fn files_received(&self, _peer: SocketAddr, saved: u16, names: &[String]) {
         if let Ok(mut received) = self.received.lock() {
             received.push((saved, names.to_vec()));
+        }
+    }
+
+    fn permission_problem(&self, message: &str) {
+        if let Ok(mut problems) = self.permission_problems.lock() {
+            problems.push(message.to_owned());
         }
     }
 }
@@ -339,6 +356,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         observer: Arc::new(NoopObserver),
         power: None,
         wake: None,
+        permissions: None,
     }
 }
 
@@ -360,7 +378,40 @@ fn test_backends_with_files(
         observer,
         power: None,
         wake: None,
+        permissions: None,
     }
+}
+
+/// Two grants missing, for the startup probe test.
+#[derive(Debug)]
+struct TwoMissingPermissions;
+
+impl PermissionSource for TwoMissingPermissions {
+    fn missing(&self) -> Vec<String> {
+        vec![
+            "Screen Recording permission is missing.".to_owned(),
+            "Accessibility permission is missing.".to_owned(),
+        ]
+    }
+}
+
+#[test]
+fn missing_permissions_reach_the_shell_one_message_each() {
+    let state = Arc::new(FakeState::default());
+    let observer = Arc::new(RecordingObserver::default());
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.observer = Arc::clone(&observer) as Arc<dyn crate::observer::HostObserver>;
+    backends.permissions = Some(Arc::new(TwoMissingPermissions));
+
+    crate::engine::report_missing_permissions(&backends);
+
+    assert_eq!(
+        observer.permission_problems(),
+        vec![
+            "Screen Recording permission is missing.".to_owned(),
+            "Accessibility permission is missing.".to_owned(),
+        ]
+    );
 }
 
 /// Two interfaces a fake Mac could be woken on.
@@ -1704,6 +1755,7 @@ fn spawn_display_session(
         observer: Arc::new(NoopObserver),
         power: None,
         wake: None,
+        permissions: None,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);

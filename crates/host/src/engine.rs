@@ -200,6 +200,11 @@ pub async fn run_with_shutdown(
         }
     }
 
+    // Plan 09 M4: report each missing privacy grant once, before the first
+    // viewer arrives. The probes are preflight reads, so a headless host never
+    // puts a system prompt on screen; the app shell owns the prompting calls.
+    report_missing_permissions(&backends);
+
     let config = Arc::new(config);
     let backends = Arc::new(backends);
     let active_viewers = Arc::new(AtomicUsize::new(0));
@@ -253,6 +258,22 @@ pub async fn run_with_shutdown(
         power.release_all();
     }
     result
+}
+
+/// Tells the log and the shell about every grant the host is missing.
+///
+/// One `warn!` and one [`HostObserver::permission_problem`] per message, in the
+/// order the platform reports them. A platform without probes does nothing.
+///
+/// [`HostObserver::permission_problem`]: crate::observer::HostObserver::permission_problem
+pub(crate) fn report_missing_permissions(backends: &Backends) {
+    let Some(missing) = backends.permissions.as_ref().map(|p| p.missing()) else {
+        return;
+    };
+    for message in missing {
+        tracing::warn!(%message, "missing permission");
+        backends.observer.permission_problem(&message);
+    }
 }
 
 /// A short, stable tag for a device in logs: `dev#a1b2c3`.

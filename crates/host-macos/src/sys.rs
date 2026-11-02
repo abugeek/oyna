@@ -11,8 +11,9 @@
 //! `objc2-foundation`. The only hand-written declarations are the three
 //! VideoToolbox property keys newer than the bindings ship
 //! ([`constant_quality_key`], [`variable_bitrate_key`],
-//! [`vbv_max_bitrate_key`]); VideoToolbox property keys are plain `CFString`s,
-//! so the Swift host builds them the same way.
+//! [`vbv_max_bitrate_key`]) and the Accessibility trust check from
+//! `ApplicationServices`; VideoToolbox property keys are plain `CFString`s, so
+//! the Swift host builds them the same way.
 #![allow(unsafe_code)]
 // Integer/float conversions are inherent here: screen sizes, bitrates and
 // CMTime fields cross a C API whose widths Rust does not model.
@@ -122,6 +123,29 @@ pub(crate) fn monotonic_now_us() -> u64 {
 #[must_use]
 pub(crate) fn preflight_screen_recording() -> bool {
     CGPreflightScreenCaptureAccess()
+}
+
+// `ApplicationServices` (HIServices) owns the Accessibility trust check, and
+// `objc2-core-graphics` covers CoreGraphics but not it. This is the only symbol
+// the host needs from that framework, so it is declared here instead of adding
+// another crate dependency.
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    /// Whether this process holds the Accessibility grant.
+    ///
+    /// This is the preflight form: it takes no options and never prompts.
+    /// `AXIsProcessTrustedWithOptions` with `kAXTrustedCheckOptionPrompt` is the
+    /// prompting variant, and only the app shell calls it.
+    fn AXIsProcessTrusted() -> u8;
+}
+
+/// Whether Accessibility is already granted for this process.
+#[must_use]
+pub(crate) fn accessibility_trusted() -> bool {
+    // SAFETY: `AXIsProcessTrusted` takes no arguments, has no preconditions and
+    // only reads this process's TCC state.
+    unsafe { AXIsProcessTrusted() != 0 }
 }
 
 // ---------------------------------------------------------------------------

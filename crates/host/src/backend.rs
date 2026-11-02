@@ -395,6 +395,17 @@ pub trait WakeSource: Send + Sync + fmt::Debug {
     fn interfaces(&self) -> Vec<oyna_protocol::WakeInterface>;
 }
 
+/// The platform grants the host needs before it can serve a viewer.
+///
+/// Implementations only read the current state: a preflight probe never
+/// prompts, so the engine can ask at startup and a shell can ask again while a
+/// person fixes the setting.
+pub trait PermissionSource: Send + Sync {
+    /// One human-readable message per missing permission; empty when all are
+    /// granted.
+    fn missing(&self) -> Vec<String>;
+}
+
 /// Everything the engine needs from the platform.
 ///
 /// One value per host process; the engine never replaces a backend after
@@ -422,6 +433,8 @@ pub struct Backends {
     pub power: Option<Arc<SessionPower>>,
     /// Wake-on-LAN details for trusted viewers.
     pub wake: Option<Arc<dyn WakeSource>>,
+    /// Preflight probes for the platform's privacy grants, when it has any.
+    pub permissions: Option<Arc<dyn PermissionSource>>,
 }
 
 impl fmt::Debug for Backends {
@@ -433,6 +446,7 @@ impl fmt::Debug for Backends {
             .field("advertiser", &self.advertiser.is_some())
             .field("power", &self.power.is_some())
             .field("wake", &self.wake.is_some())
+            .field("permissions", &self.permissions.is_some())
             .finish_non_exhaustive()
     }
 }

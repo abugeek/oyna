@@ -79,6 +79,8 @@ pub mod mock;
 #[cfg(target_os = "macos")]
 pub mod opus;
 #[cfg(target_os = "macos")]
+pub mod permissions;
+#[cfg(target_os = "macos")]
 pub mod power;
 #[cfg(target_os = "macos")]
 pub mod prompter;
@@ -107,6 +109,8 @@ pub use encoder::{DEFAULT_QUALITY_FACTOR, EncoderCallback, RateControl};
 pub use files::MacFileSinks;
 #[cfg(target_os = "macos")]
 pub use mdns::DnsSdAdvertiser;
+#[cfg(target_os = "macos")]
+pub use permissions::MacPermissions;
 #[cfg(target_os = "macos")]
 pub use power::MacPower;
 #[cfg(target_os = "macos")]
