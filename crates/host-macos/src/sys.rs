@@ -987,9 +987,29 @@ fn block_payload(block: &CMBlockBuffer) -> Option<&[u8]> {
     Some(unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), total) })
 }
 
+/// A retained pixel buffer from a complete screen sample.
+pub(crate) type CapturedBuffer = CFRetained<CVImageBuffer>;
+
+/// A CoreVideo buffer kept across the delegate/thread boundary.
+///
+/// `CFRetained<CVImageBuffer>` is not declared `Send`/`Sync`, but a captured
+/// pixel buffer is immutable and the encoder already reads it from another
+/// thread (VideoToolbox consumes it asynchronously after `encode`).
+pub(crate) struct RetainedBuffer(pub(crate) CapturedBuffer);
+
+// SAFETY: read-only, retained, never mutated after capture.
+unsafe impl Send for RetainedBuffer {}
+unsafe impl Sync for RetainedBuffer {}
+
+impl Clone for RetainedBuffer {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
 /// The captured pixel buffer of a screen sample, retained for the encoder.
 #[must_use]
-pub(crate) fn image_buffer(sample: &CMSampleBuffer) -> Option<CFRetained<CVImageBuffer>> {
+pub(crate) fn image_buffer(sample: &CMSampleBuffer) -> Option<CapturedBuffer> {
     // SAFETY: `sample` is alive for the call and the returned buffer is
     // retained, so VideoToolbox can read it asynchronously.
     unsafe { sample.image_buffer() }

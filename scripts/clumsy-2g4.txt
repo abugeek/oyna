@@ -1,0 +1,35 @@
+# clumsy profile: "bad 2.4 GHz" (plan 08 target: p95 latency <= 60 ms)
+#
+# clumsy is a Windows GUI wrapper around WinDivert; it has no importable profile
+# format, so these are the settings to enter by hand. They are chosen to match
+# the measured behaviour of the owner's 2.4 GHz path rather than a synthetic
+# worst case.
+#
+# IMPORTANT: do not filter by the Mac's IP address while the rig is controlled
+# over SSH from that Mac. The controller and the stream host are the same
+# machine, so an IP filter also throttles the SSH session that drives the PC.
+# Prefer clumsy's program filter for Oyna.WinUI.exe when the installed version
+# offers it; otherwise run the throttled profile from the PC's own console.
+#
+# Filtering
+#   Program: Oyna.WinUI.exe        (preferred)
+#   or Protocol: TCP + UDP, Port: 5901 + the negotiated UDP media port
+#   Direction: both
+#
+# Settings
+#   Lag            55 ms           (one-way; matches a busy 2.4 GHz channel)
+#   Jitter         15 ms
+#   Packet loss    3 %
+#   Duplication    0.5 %
+#   Reorder        1 %             (clumsy reorders only when duplication is on)
+#   Bandwidth      unlimited       (the target is latency, not throughput)
+#   Drop on overflow: off
+#
+# Runs (plan 08):
+#   1. 5 min of scrolling at 3 % loss: no presented-frame gap > 200 ms.
+#   2. 1 s full drop, then recovery to the next distinct frame <= 300 ms
+#      (switch loss to 100 % for one second).
+#   3. 100 glass-to-glass samples with the camera, p95 <= 60 ms.
+#
+# The 2.4 GHz result is a simulation. After it passes, the Honor test on a real
+# 2.4 GHz channel is still required (plan 08, "not real Wi-Fi").

@@ -29,6 +29,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// frame to be forwarded so the encoder can produce an IDR immediately.
     private let forceLock = NSLock()
     private var forwardOneIdleFrame = false
+    /// The newest complete frame, so a forced keyframe can be produced while
+    /// the desktop is still (idle samples usually carry no pixels).
+    private var lastCompleteBuffer: CVPixelBuffer?
+    private var lastCompletePts: CMTime = .zero
 
     public func configure(display: SCDisplay) {
         self.display = display
@@ -103,12 +107,36 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         log("capture stopped")
     }
 
-    /// Lets one otherwise-idle frame through, so a pending keyframe request can
-    /// be encoded without waiting for the desktop to change.
+    /// Seeds the cache with the last frame from a previous session.
+    ///
+    /// A new capturer has no complete frame, and on a still desktop
+    /// ScreenCaptureKit can take seconds to deliver the first one. The screen
+    /// has not changed, so the previous session's final frame is the current
+    /// picture; encoding it makes a reconnect immediate instead of black.
+    public func prime(buffer: CVPixelBuffer, ptsMicros: UInt64) {
+        forceLock.lock()
+        lastCompleteBuffer = buffer
+        lastCompletePts = CMTime(value: CMTimeValue(ptsMicros), timescale: 1_000_000)
+        forceLock.unlock()
+    }
+
     public func requestFrame() {
         forceLock.lock()
-        forwardOneIdleFrame = true
+        let cached = lastCompleteBuffer
+        let pts = lastCompletePts
+        if cached == nil {
+            // Nothing captured yet: let the first idle callback through.
+            forwardOneIdleFrame = true
+        } else {
+            forwardOneIdleFrame = false
+        }
         forceLock.unlock()
+        if let cached {
+            // Encode immediately rather than waiting for an idle callback: a
+            // still desktop may not deliver one, and a session must not start
+            // black. EncodeGate serialises this with the capture queue.
+            onFrame?(cached, pts)
+        }
     }
 
     public func setFrameRate(_ fps: Int) async throws {
@@ -152,15 +180,23 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             forceLock.lock()
             let forced = forwardOneIdleFrame
             forwardOneIdleFrame = false
+            let cachedBuffer = lastCompleteBuffer
+            let cachedPts = lastCompletePts
             forceLock.unlock()
-            guard forced, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-                return
-            }
+            guard forced else { return }
+            // An idle sample often carries no image buffer, so a keyframe
+            // request on a static screen would otherwise wait forever and a
+            // new session would stay black. Re-encode the last complete frame.
+            let sampleBufferImage = CMSampleBufferGetImageBuffer(sampleBuffer)
+            guard let pixelBuffer = sampleBufferImage ?? cachedBuffer else { return }
+            lastCompleteNs = DispatchTime.now().uptimeNanoseconds
+            let pts = sampleBufferImage == nil
+                ? cachedPts
+                : CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             // A pending keyframe request needs a frame to encode. This one may
             // be stale, which is fine: the encoder turns it into an IDR and the
             // next real change overwrites it.
-            lastCompleteNs = DispatchTime.now().uptimeNanoseconds
-            onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+            onFrame?(pixelBuffer, pts)
             return
         }
 
@@ -177,12 +213,17 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         lastCompleteNs = now
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        forceLock.lock()
+        lastCompleteBuffer = pixelBuffer
+        lastCompletePts = pts
+        forceLock.unlock()
         if !loggedFormat {
             loggedFormat = true
             let format = CVPixelBufferGetPixelFormatType(pixelBuffer)
             log("capture buffer: \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) format=0x\(String(format: "%08x", format))")
         }
-        onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        onFrame?(pixelBuffer, pts)
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {

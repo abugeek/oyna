@@ -816,6 +816,20 @@ final class ClientSession {
 
         let capturer = ScreenCapturer()
         capturer.configure(display: display)
+        if !restart {
+            // The previous session's last frame is still the current picture
+            // when the desktop is still. Handing it to the new capturer is
+            // what keeps a reconnect from waiting seconds for ScreenCaptureKit.
+            flushLock.lock()
+            let previous = lastCapturedBuffer
+            let previousPts = lastCapturedPtsMicros
+            flushLock.unlock()
+            if let previous,
+               CVPixelBufferGetWidth(previous) == width,
+               CVPixelBufferGetHeight(previous) == height {
+                capturer.prime(buffer: previous, ptsMicros: previousPts)
+            }
+        }
         self.capturer = capturer
 
         let injector = InputInjector(
@@ -948,7 +962,10 @@ final class ClientSession {
 
         guard !restart else {
             // ready stays true across a resolution restart; only the encoder
-            // and capture geometry change.
+            // and capture geometry change. The gate is already open, so a
+            // requested frame can go out at once.
+            encoder.requestKeyframe()
+            capturer.requestFrame()
             return
         }
 
@@ -965,6 +982,13 @@ final class ClientSession {
         }
         writeLock.unlock()
         sendTrustRecords()
+
+        // The first complete frame can arrive while the gate is still shut, so
+        // it is dropped. On a still desktop no second frame follows and the
+        // viewer stays black until the mouse moves. Now that the ack has been
+        // written and the gate is open, ask for one IDR of the cached frame.
+        encoder.requestKeyframe()
+        capturer.requestFrame()
 
         slog("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OYN2" : "TCP/OYN1")")
     }

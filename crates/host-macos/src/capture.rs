@@ -200,6 +200,7 @@ impl DisplaySource for MacDisplaySource {
             epoch_us: Arc::clone(&config.epoch_us),
             stats: Arc::clone(&self.stats),
             logged_format: AtomicBool::new(false),
+            last_frame: Mutex::new(None),
         });
         let stop = Arc::clone(&config.stop);
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -267,6 +268,10 @@ struct SessionShared {
     stats: Arc<CaptureStats>,
     /// Whether the one-time capture format log line was written.
     logged_format: AtomicBool,
+    /// The newest complete frame and its PTS (`us`). Idle samples carry no
+    /// pixels, so a keyframe request on a static screen re-encodes this one
+    /// instead of waiting for the next change.
+    last_frame: Mutex<Option<(sys::RetainedBuffer, u64)>>,
 }
 
 /// Commands the capture thread applies between frames.
@@ -295,14 +300,43 @@ impl sys::CaptureDelegate for FrameDelegate {
         if !sys::sample_is_valid(sample) {
             return;
         }
-        // A stale or idle sample carries no new pixels; forwarding it would make
-        // the viewer repeat or skip frames.
+        // An idle sample carries no new pixels, so it is not forwarded. A
+        // pending keyframe is the exception: a viewer that connects to a
+        // static screen must still get its first frame. Idle samples usually
+        // have no image buffer, so re-encode the last complete frame.
         if sys::frame_status(sample) != Some(sys::SCFrameStatus::Complete) {
+            if !self.shared.force_keyframe.load(Ordering::Relaxed) {
+                return;
+            }
+            let cached = self
+                .shared
+                .last_frame
+                .lock()
+                .ok()
+                .and_then(|frame| frame.clone());
+            let Some((buffer, pts_us)) = cached else {
+                return;
+            };
+            let encoder = self
+                .shared
+                .encoder
+                .lock()
+                .ok()
+                .and_then(|encoder| encoder.clone());
+            let Some(encoder) = encoder else {
+                return;
+            };
+            let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
+            encoder.encode(&buffer.0, pts_us, sys::monotonic_now_us(), force);
             return;
         }
         let Some(buffer) = sys::image_buffer(sample) else {
             return;
         };
+        let pts_us = sys::sample_pts_us(sample);
+        if let Ok(mut frame) = self.shared.last_frame.lock() {
+            *frame = Some((sys::RetainedBuffer(buffer.clone()), pts_us));
+        }
         if !self.shared.logged_format.swap(true, Ordering::Relaxed) {
             let (width, height, format) = sys::pixel_buffer_description(&buffer);
             tracing::info!(
@@ -321,7 +355,6 @@ impl sys::CaptureDelegate for FrameDelegate {
         let Some(encoder) = encoder else {
             return;
         };
-        let pts_us = sys::sample_pts_us(sample);
         let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
         encoder.encode(&buffer, pts_us, sys::monotonic_now_us(), force);
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
