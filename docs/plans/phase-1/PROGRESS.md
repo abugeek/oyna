@@ -188,13 +188,23 @@ reconnect landed in the same state.
   remote session can click, because the password field captures secure input.
 - Every session line now carries `s#N`: overlapping sessions were what made
   the earlier logs read like one session dying rather than an old one waking up.
-- Measured after the fix, on a 2560x1440 HEVC session over Wi-Fi: 15 s of
-  250 moves/second drags of a Finder window (the window travels ~1100 px per
-  second; the encoder presents 60 fps throughout) held `loss 0.1 % avg /
-  0.6 % p95`, `rtt 4-7 ms (p95 24)`, `encode 9-10 ms`, `transit 3-11 ms`,
-  `age 12-21 ms`, `pongs` climbing at 4/s, and no ABR step-down. A viewer
-  reconnect after a host restart came up with a live control link on the first
-  try (`accepted` to `streaming` in 109 ms).
+- Measured after the fix, on a 2560x1440 HEVC session over Wi-Fi, with the
+  drag driven through the real input path from the Windows app (relative
+  `MOUSEEVENTF_MOVE` deltas, ~65 injected drags/second, the Finder window
+  travelling ~3000 px/s): 12 s of that held `loss 0.1 % avg / 0.8 % p95`,
+  `rtt 13-24 ms during the drag (p95 24)`, `encode 9-10 ms`,
+  `transit 6-9 ms with one 42 ms spike`, `age 16-18 ms with one 52 ms spike`,
+  `pongs` steady at 4/s, and `presented` 59-63 fps. The ABR dipped once,
+  20.0 -> 18.0 -> 19.8 Mbit/s, and stayed at 100 % resolution.
+- A Mac-local drag of the same window (250 moves/second, window ~1100 px/s)
+  measured the same way: `loss 0.1 % / 0.6 % p95`, `rtt 4-7 ms (p95 24)`,
+  `transit 3-11 ms`, `age 12-21 ms`, no ABR step.
+- A viewer reconnect after a host restart came up with a live control link on
+  the first try (`accepted` to `streaming` in 109 ms).
+- Rig note: `SetCursorPos` jumps from the Windows side do not start a window
+  drag on the Mac (they deliver ~3 moves/s and the press never turns into a
+  drag), while relative `mouse_event` deltas do. The benchmark script now uses
+  relative motion, which is also what a physical mouse sends.
 - Rig note: reinstalling the app bundle dropped its **Accessibility** grant, and
   the app used to launch without starting anything (no listener, no window, no
   log). It now says `app: not starting: needs Accessibility` and shows the

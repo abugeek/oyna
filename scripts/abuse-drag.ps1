@@ -1,6 +1,7 @@
-# Abusive window drag over an Oyna session, for measuring the control link and
-# the ABR under a real workload. The drag grabs the mirrored Finder window by
-# its title bar and throws it around at ~200 moves/second for twelve seconds.
+# Abusive window drag over an Oyna session, driven with the same relative
+# motion a physical mouse produces (MOUSEEVENTF_MOVE deltas, not SetCursorPos
+# jumps). Grabs the mirrored Finder window by its title bar and throws it
+# around at ~120 moves/second for twelve seconds.
 #
 # Run inside the interactive session (the scheduled task OynaAbuse does this):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\abuse-drag.ps1
@@ -25,13 +26,15 @@ function Write-Log([string]$message) {
     Add-Content -Path $logPath -Value ("{0:HH:mm:ss.fff} {1}" -f (Get-Date), $message)
 }
 
-$LefDown = 0x0002
-$LefUp = 0x0004
+$LeftDown = 0x0002
+$LeftUp = 0x0004
+$Move = 0x0001
+$Absolute = 0x8000
 
 $proc = Get-Process Oyna.WinUI -ErrorAction Stop | Select-Object -First 1
 $hwnd = $proc.MainWindowHandle
 if ($hwnd -eq [IntPtr]::Zero) { throw "Oyna.WinUI has no main window" }
-$foreground = [AbuseWin]::SetForegroundWindow($hwnd)
+[void][AbuseWin]::SetForegroundWindow($hwnd)
 Start-Sleep -Milliseconds 400
 
 $rect = New-Object AbuseWin+RECT
@@ -39,29 +42,20 @@ $rect = New-Object AbuseWin+RECT
 $origin = New-Object AbuseWin+POINT
 [void][AbuseWin]::ClientToScreen($hwnd, [ref]$origin)
 
-# The client area is the streamed Mac desktop plus a 36 px title strip, and the
-# desktop is 2560x1440 points. Map a Mac point into client pixels.
 $header = 36
-$panelWidth = $rect.Right
-$panelHeight = $rect.Bottom - $header
-$scaleX = $panelWidth / 2560.0
-$scaleY = $panelHeight / 1440.0
+$scaleX = $rect.Right / 2560.0
+$scaleY = ($rect.Bottom - $header) / 1440.0
 
 function Map-Point([double]$x, [double]$y) {
-    $px = $origin.X + [int]($x * $scaleX)
-    $py = $origin.Y + $header + [int]($y * $scaleY)
-    return @($px, $py)
+    return @(($origin.X + [int]($x * $scaleX)), ($origin.Y + $header + [int]($y * $scaleY)))
 }
 
-Write-Log ("hwnd={0} foreground={1} client={2}x{3} origin={4},{5} scale={6}x{7}" -f $hwnd, $foreground, $rect.Right, $rect.Bottom, $origin.X, $origin.Y, $scaleX, $scaleY)
-
-# The Finder window sits at (200,200) with its title bar at the top; grab it
-# well inside the bar so the press is not a resize edge.
+# Park the pointer on the Finder title bar first, then press.
 $grab = Map-Point 600 414
-Write-Log ("grab={0},{1}" -f $grab[0], $grab[1])
 [void][AbuseWin]::SetCursorPos($grab[0], $grab[1])
-Start-Sleep -Milliseconds 150
-[AbuseWin]::mouse_event($LefDown, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 250
+[AbuseWin]::mouse_event($LeftDown, 0, 0, 0, [UIntPtr]::Zero)
+Write-Log ("grab={0},{1} client={2}x{3} origin={4},{5}" -f $grab[0], $grab[1], $rect.Right, $rect.Bottom, $origin.X, $origin.Y)
 
 $deadline = (Get-Date).AddSeconds(12)
 $targets = @(
@@ -71,18 +65,22 @@ $targets = @(
     (Map-Point 350 450)
 )
 $index = 0
-$steps = 4
+$x = $grab[0]
+$y = $grab[1]
 while ((Get-Date) -lt $deadline) {
     $to = $targets[$index % $targets.Count]
     $index++
+    $steps = 40
     for ($step = 1; $step -le $steps; $step++) {
-        $x = $grab[0] + [int](($to[0] - $grab[0]) * $step / $steps)
-        $y = $grab[1] + [int](($to[1] - $grab[1]) * $step / $steps)
-        [void][AbuseWin]::SetCursorPos($x, $y)
-        Start-Sleep -Milliseconds 4
+        $nx = $grab[0] + [int](($to[0] - $grab[0]) * $step / $steps)
+        $ny = $grab[1] + [int](($to[1] - $grab[1]) * $step / $steps)
+        [AbuseWin]::mouse_event($Move, $nx - $x, $ny - $y, 0, [UIntPtr]::Zero)
+        $x = $nx
+        $y = $ny
+        Start-Sleep -Milliseconds 8
     }
     $grab = $to
 }
 
-[AbuseWin]::mouse_event($LefUp, 0, 0, 0, [UIntPtr]::Zero)
+[AbuseWin]::mouse_event($LeftUp, 0, 0, 0, [UIntPtr]::Zero)
 Write-Log "abuse drag finished"
