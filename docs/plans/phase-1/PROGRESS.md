@@ -142,15 +142,20 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Open blockers
 
-- TCC is granted for `dev.oyna.hostapp` (one switch in Device Control and Data
-  Access, one in Screen & System Audio Recording); the launchd-started app
-  captures, advertises and listens on 5901 with no terminal.
-- The Mac's display locks when idle, so any rig run that needs live capture has
-  to be done with someone signed in.
-- `windows-app/` holds packaging config only (plan 19). The WinUI shell is
-  missing: the `m5-winui` worker's `windows-app/` was never committed and its
-  worktree was removed, so the shell has to be redone; `crates/oyna-win-ffi`
-  (the C ABI it would call) is merged.
+- **Plan 02 blocks phase close.** The login-window helper and the privileged
+  daemon are built and rig-proven, but the S2 sign-out/sign-in check and one
+  Touch ID approval need the owner physically at the Mac; they cannot be done
+  remotely (secure input blocks injected keystrokes).
+- **The Mac's display locks when idle**, so any rig run that needs live capture
+  has to be done with someone signed in.
+- **SEC2 is open.** Both host binaries still start a plaintext listener when
+  neither an identity directory nor a pairing key is supplied
+  (`crates/windows-host`, `macos-host`). The engine (`crates/host`) has no
+  plaintext path and the menu-bar app always passes `--device-dir`, but the
+  default flags must be safe on their own.
+- Tauri is frozen: `cargo clippy --workspace` still fails in `src-tauri`
+  (pre-existing); every other crate is clean. Its plaintext connect path is
+  already refused viewer-side (SEC1).
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
 - Plan 14 PR2 trimmed the Bonjour record (`rid`/`role`/`state`/`ver`, neutral
   label), but the operating system still publishes the Mac's **Local Host
@@ -160,6 +165,16 @@ hardware or the owner · `[-]` dropped by owner decision.
   yet. The Rust Windows host advertises no `rid` until `AdvertiseInfo` can
   carry one (a `crates/host` change left to that worker), so its own viewers
   cannot resolve it by name.
+
+Resolved since this section was first written:
+
+- The **WinUI shell exists** (`windows-app/Oyna.WinUI`: tray, single instance,
+  discovery, pairing window, session window with the native composition
+  presenter) and is deployed to the PC; `crates/oyna-win-ffi` is the C ABI it
+  calls. The old "shell has to be redone" note was stale.
+- TCC is granted for `dev.oyna.hostapp` (Device Control and Data Access,
+  Screen & System Audio Recording); the launchd-started app captures,
+  advertises and listens on 5901 with no terminal.
 
 ## Session log
 
