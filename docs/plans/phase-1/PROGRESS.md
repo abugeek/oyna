@@ -163,6 +163,19 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (typing: TextEdit is instant, the terminal app is not)
+
+Owner check on a clean session after the fixes: typing into **TextEdit is
+almost instant**, typing into the **Orca ADE terminal** has a slight lag. That
+is the discrimination the measurements could not make — the remaining delay
+belongs to the app's own renderer (a terminal grid redraws on its own cadence),
+not to the input path, capture, encode or the presenter. The earlier "one
+keystroke behind" is gone.
+
+Useful for future reports: ask which app. A native text view is the baseline;
+a web/Electron terminal or a browser field adds its own frame. Chasing the
+pipeline after a TextEdit report that says "instant" would be wasted work.
+
 ### 2026-11-02 (typing latency: the input path is not the delay)
 
 Measured the keyboard path end to end with temporary probes (all removed):
