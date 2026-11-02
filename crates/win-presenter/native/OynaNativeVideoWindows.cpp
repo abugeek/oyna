@@ -1052,11 +1052,11 @@ void Reproject(Handle *handle, int units) {
     handle->reproject_offset =
         std::clamp(handle->reproject_offset + predicted, -limit, limit);
     const int total = handle->reproject_offset;
-    if (total == 0) {
-        return;
-    }
     Log("reprojection: %d wheel units -> %d px (offset %d)", units, predicted, total);
 
+    // A reverse scroll can bring the prediction back to zero. Repaint the
+    // unshifted last frame rather than leaving the previous prediction up
+    // until the next real frame.
     int destination_y = 0;
     int source_y = 0;
     int copy_height = height;
