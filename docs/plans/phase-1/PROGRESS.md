@@ -163,6 +163,34 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (capture no longer waits for the encoder)
+
+Measured on the person's own stress run, the host log showed the signature of the
+remaining freeze: `capture gap 600 ms (37 idle/blank frame(s) in between)` while
+the Mac's own screen was moving. ScreenCaptureKit was ticking at 60 Hz and
+reporting "no change", so the client had nothing to show.
+
+- **Encoding ran inline on ScreenCaptureKit's delivery queue.** A 1440p HEVC
+  frame spends about `11 ms` inside `VTCompressionSessionEncodeFrame` out of a
+  `16.7 ms` budget at 60 fps. That leaves almost no slack: any extra delay in the
+  callback makes SCK skip frames, and the client sees a frozen picture while the
+  Mac's compositor is fine.
+- **`EncodeGate` moves encoding to its own serial queue.** The capture callback
+  now hands the frame over and returns; the gate keeps at most one waiting frame
+  and replaces it while the encoder is busy, so latency cannot accumulate and the
+  session degrades to the encoder's real throughput instead of stalling capture.
+  It reports `encode gate: N frames, M replaced` every five seconds; `M = 0` on
+  this link, so nothing is being thrown away.
+- **Measured:** a full-screen 60 fps animation gave `55–58 fps` at
+  `19.5 Mbps`, `encode gate: ... 0 replaced`, `dropped=0`, `slowest=13 ms`, and no
+  `capture gap` lines.
+- **Still owed:** a real reproduction. Synthetic loads — a full-screen animation,
+  9 000 injected mouse events in 15 s, and a 1400×1100 window dragged by
+  `cliclick` — all held 58–63 fps with no capture gaps, so the remaining trigger
+  is something only the person's own gesture produces. The host now logs
+  `capture gap`, `encoder: ... dropped=`, and `encode gate: ... replaced`, which
+  separates the three possible stages on the next report.
+
 ### 2026-11-02 (freeze recovery: a decoder reset now costs one round trip)
 
 Report: a fast drag of a large window froze the picture for 10–15 s while the

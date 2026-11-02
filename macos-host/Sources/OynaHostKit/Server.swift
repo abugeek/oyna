@@ -473,6 +473,9 @@ final class ClientSession {
     private var idleDumper: IdleFrameDumper?
     private var encoder: VideoEncoder?
     private var framePacer: FramePacer?
+    /// Encodes off the capture queue so ScreenCaptureKit is never blocked by
+    /// VideoToolbox. nil when the cadence pacer owns encoding.
+    private var encodeGate: EncodeGate?
     private var injector: InputInjector?
     private var udpSender: UnsafeMutableRawPointer?
     private let timingLock = NSLock()
@@ -780,9 +783,15 @@ final class ClientSession {
                                 captureHostUs: hostMonotonicMicros())
             }
             framePacer = pacer
+            encodeGate = nil
             pacer.start()
         } else {
             framePacer = nil
+            encodeGate = EncodeGate { [weak encoder] pixelBuffer, ptsMicros, hostMicros in
+                encoder?.encode(pixelBuffer: pixelBuffer,
+                                ptsMicros: ptsMicros,
+                                captureHostUs: hostMicros)
+            }
         }
         if let directory = options.dumpFrameOnIdle {
             let dumper = IdleFrameDumper(directory: URL(fileURLWithPath: directory))
@@ -796,14 +805,14 @@ final class ClientSession {
                 pacer.submit(pixelBuffer)
                 return
             }
-            guard let encoder else { return }
+            guard encoder != nil else { return }
             let seconds = CMTimeGetSeconds(time)
             let micros: UInt64 = seconds.isFinite && seconds >= 0
                 ? UInt64(seconds * 1_000_000)
                 : hostMonotonicMicros()
-            encoder.encode(pixelBuffer: pixelBuffer,
-                           ptsMicros: micros,
-                           captureHostUs: hostMonotonicMicros())
+            self.encodeGate?.submit(pixelBuffer,
+                                    ptsMicros: micros,
+                                    hostMicros: hostMonotonicMicros())
         }
         capturer.onAudio = { [weak self, weak encoder] samples in
             guard let self, let encoder else { return }
@@ -1289,6 +1298,8 @@ final class ClientSession {
     private func stopVideoOnly() {
         framePacer?.stop()
         framePacer = nil
+        encodeGate?.stop()
+        encodeGate = nil
         capturer?.onFrame = nil
         capturer?.onAudio = nil
         capturer?.onError = nil
@@ -1333,6 +1344,8 @@ final class ClientSession {
         replayQueue.sync {}
         framePacer?.stop()
         framePacer = nil
+        encodeGate?.stop()
+        encodeGate = nil
         capturer?.onFrame = nil
         capturer?.onAudio = nil
         capturer?.onError = nil
@@ -1467,6 +1480,8 @@ final class ClientSession {
 
     private func cleanup() {
         stopMedia()
+        encodeGate?.stop()
+        encodeGate = nil
         capturer?.onFrame = nil
         capturer?.onError = nil
         encoder?.onFrame = nil
