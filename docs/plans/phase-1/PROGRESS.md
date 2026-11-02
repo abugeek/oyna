@@ -163,6 +163,34 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (typing latency: the input path is not the delay)
+
+Measured the keyboard path end to end with temporary probes (all removed):
+
+- client key -> host: **~3 ms** (both clocks differ by a fixed offset, measured
+  against the key log);
+- host `key down` -> `key injected`: **the same millisecond** — the input
+  queue is not in the way;
+- after a key, ScreenCaptureKit delivers frames every **16 ms** (60 fps) for
+  the next 400 ms, so the change is not waiting for a slow capture tick;
+- encode **9-10 ms**, network **1-2 ms**, and the presenter's
+  arrival->present `delay=0 ms`;
+- a frame dump of the presenter's own backbuffer put the glyph 1-2 frames
+  after the key, but the dump cadence (100 ms) makes that an upper bound, not
+  a measurement.
+
+So the pipeline is ~40-50 ms key-to-glass, and the pieces left are the app's
+own draw and one composition frame. Nothing in the input path is a stall: the
+three-second Keychain pause that used to block the session thread was the only
+real stall, and it is gone.
+
+The remaining question needs one ten-second test from the person: type while
+moving the mouse in circles. Continuous frames make ~60 fps; if typing then
+feels instant, the delay is the idle compositor's handling of sparse frames; if
+it feels the same, it is raw latency in the encoder/compositor and the next
+lever is the presentation path (a child-HWND swapchain instead of the WinUI
+composition surface).
+
 ### 2026-11-02 (typing latency, measured hop by hop)
 
 Typing through the session showed the previous character: at a fast rate the
