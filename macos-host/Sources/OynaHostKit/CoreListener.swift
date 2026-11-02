@@ -320,7 +320,11 @@ final class CoreListener {
         var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
         var raw = address.sin_addr
         guard inet_ntop(AF_INET, &raw, &buffer, socklen_t(buffer.count)) != nil else { return nil }
-        return String(cString: buffer)
+        // The source port identifies the caller on the client side: a repeated
+        // attempt once a second is a retry loop, and the port names the process
+        // that owns it.
+        let host = String(cString: buffer)
+        return address.sin_port == 0 ? host : "\(host):\(UInt16(bigEndian: address.sin_port))"
     }
 
     private func ipv4Bytes(_ text: String) -> Data? {
