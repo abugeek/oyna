@@ -225,6 +225,15 @@ Resolved since this section was first written:
 
 ## Follow-ups
 
+- **Stale consent prompts (found 2026-11-02, before the soak).** Repeatedly
+  killing the viewer mid-handshake leaves the Rust host prompting for
+  connections that never authenticate; those prompts can sit in front of a
+  later trusted session's handshake and make it time out (observed as
+  `another viewer may already be streaming` / `the host did not answer`).
+  The host should drop a connection that never presents a device identity
+  instead of prompting, and the viewer's resume must reuse the trusted device
+  identity. This is a stability fix for the soak, not a new feature.
+
 - **Sign-in handoff (plan 02 S2, known gap).** When the login-window helper
   exits at sign-in, the viewer's automatic resume retries the remembered 5902
   endpoint for its 30 s budget and then closes; the user-session host is on
