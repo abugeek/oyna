@@ -383,6 +383,7 @@ async fn handle_connection(
                     files,
                     None,
                     Some(&trust),
+                    true,
                 )
                 .await
             }
@@ -413,6 +414,7 @@ async fn handle_connection(
                     false,
                     None,
                     None,
+                    true,
                 )
                 .await
             }
@@ -509,6 +511,7 @@ async fn handle_connection(
                         false,
                         allow_control.then_some(ONE_OFF_CONTROL_DELAY),
                         None,
+                        false,
                     ),
                 )
                 .await
@@ -551,6 +554,7 @@ async fn handle_connection(
             false,
             None,
             None,
+            true,
         )
         .await
     } else {
@@ -565,6 +569,7 @@ async fn handle_connection(
             false,
             None,
             None,
+            true,
         )
         .await
     }

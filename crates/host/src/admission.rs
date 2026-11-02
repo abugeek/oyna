@@ -136,6 +136,15 @@ pub struct AdmissionPolicy {
 }
 
 impl AdmissionPolicy {
+    /// A paired device is already trusted: the consent prompt exists to ask a
+    /// person before a stranger sees the screen, not on every daily connect.
+    #[must_use]
+    pub fn for_trusted(config: &EngineConfig) -> Self {
+        let mut policy = Self::from_config(config);
+        policy.require_consent = false;
+        policy
+    }
+
     /// The policy the engine runs.
     #[must_use]
     pub const fn from_config(config: &EngineConfig) -> Self {
@@ -179,7 +188,7 @@ pub async fn authorize_viewer(
 
 /// Rejects the viewer when over the limit or refused by the host user,
 /// otherwise serves it. The caller keeps the viewer slot until this returns.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) async fn admit_and_serve<S>(
     stream: S,
     peer: SocketAddr,
@@ -191,6 +200,7 @@ pub(crate) async fn admit_and_serve<S>(
     files: bool,
     control_delay: Option<Duration>,
     trust: Option<&TrustSync>,
+    trusted: bool,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -198,13 +208,12 @@ where
     if !has_slot {
         return reject_busy(stream, peer).await;
     }
-    let Some(mut access) = authorize_viewer(
-        peer,
-        AdmissionPolicy::from_config(config),
-        &*backends.prompter,
-    )
-    .await
-    else {
+    let policy = if trusted {
+        AdmissionPolicy::for_trusted(config)
+    } else {
+        AdmissionPolicy::from_config(config)
+    };
+    let Some(mut access) = authorize_viewer(peer, policy, &*backends.prompter).await else {
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
     if force_view_only {

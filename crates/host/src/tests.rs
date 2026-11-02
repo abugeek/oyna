@@ -748,6 +748,7 @@ async fn full_host_answers_busy_without_serving_the_viewer() {
         false,
         None,
         None,
+        false,
     )
     .await;
 
@@ -767,6 +768,17 @@ async fn full_host_answers_busy_without_serving_the_viewer() {
         state.opened.load(Ordering::Relaxed),
         0,
         "no capture started"
+    );
+}
+
+#[test]
+fn a_trusted_viewer_does_not_prompt() {
+    let mut config = test_config();
+    config.require_consent = true;
+    assert!(admission::AdmissionPolicy::from_config(&config).require_consent);
+    assert!(
+        !admission::AdmissionPolicy::for_trusted(&config).require_consent,
+        "a paired device must connect without a prompt"
     );
 }
 
@@ -790,6 +802,7 @@ async fn a_declined_viewer_also_gets_the_busy_ack() {
         false,
         None,
         None,
+        false,
     )
     .await;
 
