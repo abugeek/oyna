@@ -8,9 +8,10 @@
 //! - `--selftest` captures the display and writes an Annex-B file;
 //! - `--list-devices` / `--revoke-device` manage the trusted-device group in
 //!   `--device-dir`;
-//! - anything else with `--port` serves viewers through `oyna-host-engine`, over
-//!   plain OYN1, device TLS (`--device-dir`), or the pinned-code identity
-//!   (`--pairing-key-file`);
+//! - anything else with `--port` serves viewers through `oyna-host-engine` over
+//!   device TLS (`--device-dir`, the default) or the pinned-code identity
+//!   (`--pairing-key-file`). There is no plaintext serving path except
+//!   `--allow-plaintext-loopback` with a `--mock-stream` on 127.0.0.1;
 //! - `--mock-stream PATH` serves a clip from `--encodetest` instead of a display.
 
 // A binary crate's items are unreachable by definition; the lint would flag

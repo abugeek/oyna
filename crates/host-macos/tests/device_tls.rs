@@ -174,6 +174,38 @@ async fn read_packet<S: AsyncRead + Unpin>(stream: &mut S) -> std::io::Result<(u
 }
 
 #[tokio::test]
+async fn a_plaintext_hello_is_refused() {
+    // Plan 13 SEC2's gate: a host with a device identity must never answer a
+    // plain OYN1 hello. The TLS server sees it as a malformed handshake and
+    // closes; what matters is that no OYN1 ack comes back.
+    let host_dir = tempfile::tempdir().expect("host dir");
+    let acceptor = host_keystore(host_dir.path());
+    let port = free_port();
+    let shutdown = start_host(port, acceptor).await;
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    stream.write_all(&hello()).await.expect("plain hello");
+
+    let mut header = [0u8; HEADER_SIZE];
+    let outcome =
+        tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut header)).await;
+    if let Ok(Ok(read)) = outcome {
+        assert_eq!(read, HEADER_SIZE);
+        assert!(
+            decode_header(&header).is_err(),
+            "a plaintext client received an OYN1 header: {header:?}"
+        );
+    }
+    // A closed connection or a TLS alert are both a refusal; only an
+    // authenticated session could produce a header, and none was authenticated.
+
+    shutdown.send(true).expect("stop");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+}
+
+#[tokio::test]
 async fn a_paired_device_is_served_without_pairing_again() {
     let host_dir = tempfile::tempdir().expect("host dir");
     let viewer_dir = tempfile::tempdir().expect("viewer dir");

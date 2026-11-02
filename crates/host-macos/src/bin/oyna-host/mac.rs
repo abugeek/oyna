@@ -116,12 +116,9 @@ fn with_device_store<T>(
         .auth_mode()
         .map_err(|error| format!("{error}\n\n{}", args_help_hint()))?;
     if mode != AuthMode::Device {
-        return Err(format!(
-            "--list-devices and --revoke-device need --device-dir (default {})",
-            keystore::default_device_dir().display()
-        ));
+        return Err("--list-devices and --revoke-device need a device identity".to_owned());
     }
-    let directory = args.device_dir.clone().unwrap_or_default();
+    let directory = args.effective_device_dir();
     let name = args.name.clone().unwrap_or_else(ffi_host::hostname);
     let (runtime, source) = keystore::open_runtime(&directory, &name, key_store_choice(args))?;
     tracing::info!(
@@ -372,10 +369,7 @@ fn serve(args: &Args) -> Result<(), String> {
     // startup error, not a viewer that never gets past the TLS handshake.
     let device = match auth {
         AuthMode::Device => {
-            let directory = args
-                .device_dir
-                .clone()
-                .ok_or_else(|| "--device-dir is missing".to_owned())?;
+            let directory = args.effective_device_dir();
             let (runtime, source) =
                 keystore::open_runtime(&directory, &instance_name, key_store_choice(args))?;
             tracing::info!(
@@ -397,7 +391,14 @@ fn serve(args: &Args) -> Result<(), String> {
             }
             Some(acceptor)
         }
-        AuthMode::PinnedCode | AuthMode::Plain => None,
+        AuthMode::PinnedCode => None,
+        AuthMode::MockPlaintext => {
+            tracing::warn!(
+                bind = %args.bind,
+                "serving a mock clip WITHOUT TLS on loopback: test/rig only"
+            );
+            None
+        }
     };
 
     let config = args.engine_config(device, instance_name)?;

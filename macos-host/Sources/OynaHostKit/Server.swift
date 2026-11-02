@@ -356,8 +356,15 @@ public final class StreamServer {
     public func run() throws {
         let isPaired = options.pairingKeyFile != nil
         let isDevice = options.deviceDir != nil
-        let listener = try makeListener(port: !isPaired && !isDevice ? options.port : 0,
-                                        loopback: isPaired || isDevice)
+        // Plan 13 SEC2: the legacy plaintext listener is gone. A host that
+        // cannot authenticate a viewer must not stream at all, so refuse to
+        // start rather than bind an open port.
+        guard isPaired || isDevice else {
+            throw HostError.network(
+                "no cryptographic identity: start with --device-dir <path> (recommended) "
+                    + "or --pairing-key-file <path>. A plaintext listener is no longer allowed.")
+        }
+        let listener = try makeListener(port: 0, loopback: true)
         listenerLock.lock()
         listenerFD = listener
         let alreadyStopped = shuttingDown

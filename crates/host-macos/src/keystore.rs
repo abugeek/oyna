@@ -68,10 +68,10 @@ impl KeySource {
     }
 }
 
-/// The identity directory the menu-bar app and the Swift CLI use.
+/// The identity directory the menu-bar app and the CLI use.
 ///
-/// `--device-dir` defaults to nothing (device sessions off, as in the Swift
-/// CLI); this is the path a person passes to share the existing Mac identity.
+/// `oyna-host` uses this when `--device-dir` is not given, so a host started
+/// with no identity flags still serves TLS and shares the app's trust store.
 #[must_use]
 pub fn default_device_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);

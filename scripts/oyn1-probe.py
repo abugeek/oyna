@@ -3,12 +3,13 @@
 
 This is a *probe*, not a viewer: it speaks the wire format directly so a host
 can be checked without a GUI, and it prints the bytes it saw instead of decoding
-them. It connects with a plain hello (no TLS), so point it at a host started
-without `--device-dir`/`--pairing-key-file`, or use `--mock-stream` to serve
-something without a display:
+them. It connects with a plain hello (no TLS), so it only works against the
+test-only loopback path: a mock clip on 127.0.0.1. A host never serves a real
+display without TLS (plan 13 SEC2), so no identity flags are involved here:
 
     oyna-host --encodetest --seconds 2 --fps 30 --out /tmp/oyn-clip.h264
-    oyna-host --port 5911 --mock-stream /tmp/oyn-clip.h264
+    oyna-host --port 5911 --mock-stream /tmp/oyn-clip.h264 \
+        --allow-plaintext-loopback --bind 127.0.0.1
     python3 scripts/oyn1-probe.py --port 5911 --frames 12
 
 What it checks:

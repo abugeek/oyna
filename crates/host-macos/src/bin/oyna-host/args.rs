@@ -75,10 +75,15 @@ pub struct Args {
     #[arg(long)]
     pub name: Option<String>,
     /// Keep this Mac's device identity and trusted devices here; viewers pair by
-    /// comparing a code. The menu-bar app uses
-    /// ~/Library/Application Support/dev.oyna.hostapp/device.
+    /// comparing a code. Defaults to the menu-bar app's identity
+    /// (~/Library/Application Support/dev.oyna.hostapp/device); a host never
+    /// serves a plaintext session unless --allow-plaintext-loopback is given.
     #[arg(long = "device-dir")]
     pub device_dir: Option<PathBuf>,
+    /// Test/rig only: serve a --mock-stream clip without TLS on 127.0.0.1.
+    /// Refused for a real capture or a non-loopback bind.
+    #[arg(long = "allow-plaintext-loopback", default_value_t = false)]
+    pub allow_plaintext_loopback: bool,
     /// Keep the wrapping key in `wrapping.key` (mode 0600) instead of the login
     /// Keychain. For rigs, SSH and headless runs, where no one can approve the
     /// Keychain prompt; the Swift host writes and reads the same file.
@@ -157,12 +162,14 @@ pub struct Args {
 /// Which authentication path the host will serve on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
-    /// Plain OYN1: no TLS, no pairing (the legacy compatibility path).
-    Plain,
     /// Device TLS through `oyna-device`: trusted devices, pairing, one-off.
+    /// This is the default, even without flags, and the only production path.
     Device,
     /// Pinned-code TLS for old viewers (`OPA1`), which upgrade to identities.
     PinnedCode,
+    /// A `--mock-stream` clip on loopback without TLS, for the wire probe and
+    /// rigs only. Never a real capture; refused for a non-loopback bind.
+    MockPlaintext,
 }
 
 impl Args {
@@ -170,30 +177,65 @@ impl Args {
     ///
     /// # Errors
     ///
-    /// A message for a flag that needs another one, or for choosing both device
-    /// TLS and the pinned-code identity, which the Swift CLI also refuses.
+    /// A message for a flag that needs another one, for choosing both device
+    /// TLS and the pinned-code identity, or for asking for plaintext without a
+    /// mock stream on loopback.
     pub fn auth_mode(&self) -> Result<AuthMode, String> {
         if self.device_dir.is_some() && self.pairing_key_file.is_some() {
             return Err("choose --device-dir or --pairing-key-file, not both".to_owned());
         }
-        if self.device_dir.is_some() {
-            return Ok(AuthMode::Device);
-        }
-        for (flag, set) in [
-            ("--pair-device", self.pair_device),
-            ("--pair-typed", self.pair_typed),
-            ("--accept-pairing", self.accept_pairing),
-            ("--list-devices", self.list_devices),
-            ("--revoke-device", self.revoke_device.is_some()),
-        ] {
-            if set {
-                return Err(format!("{flag} needs --device-dir"));
+        if self.allow_plaintext_loopback {
+            if self.device_dir.is_some() || self.pairing_key_file.is_some() {
+                return Err(
+                    "--allow-plaintext-loopback cannot be combined with --device-dir or \
+                     --pairing-key-file"
+                        .to_owned(),
+                );
             }
+            if self.mock_stream.is_none() {
+                return Err(
+                    "--allow-plaintext-loopback needs --mock-stream: a real display is never \
+                     served without TLS"
+                        .to_owned(),
+                );
+            }
+            if !is_loopback(&self.bind) {
+                return Err(format!(
+                    "--allow-plaintext-loopback needs a loopback --bind (got {}); a plaintext \
+                     listener must never be reachable from the network",
+                    self.bind
+                ));
+            }
+            return Ok(AuthMode::MockPlaintext);
         }
         if self.pairing_key_file.is_some() {
+            for (flag, set) in [
+                ("--pair-device", self.pair_device),
+                ("--pair-typed", self.pair_typed),
+                ("--accept-pairing", self.accept_pairing),
+                ("--list-devices", self.list_devices),
+                ("--revoke-device", self.revoke_device.is_some()),
+            ] {
+                if set {
+                    return Err(format!(
+                        "{flag} needs a device identity, not --pairing-key-file"
+                    ));
+                }
+            }
             return Ok(AuthMode::PinnedCode);
         }
-        Ok(AuthMode::Plain)
+        // Secure by default: a host started with no identity flags uses the
+        // menu-bar app's identity directory and serves TLS only. Device flags
+        // (--pair-device, --list-devices, ...) apply to that same identity.
+        Ok(AuthMode::Device)
+    }
+
+    /// The identity directory to open: the flag, or the app's default.
+    #[must_use]
+    pub fn effective_device_dir(&self) -> PathBuf {
+        self.device_dir
+            .clone()
+            .unwrap_or_else(oyna_host_macos::keystore::default_device_dir)
     }
 
     /// The wire codec to serve, or `None` to negotiate whatever the viewer can
@@ -287,6 +329,11 @@ impl Args {
     }
 }
 
+/// Whether a bind address can only be reached from this machine.
+fn is_loopback(bind: &str) -> bool {
+    matches!(bind, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -307,7 +354,7 @@ mod tests {
         assert_eq!(args.bitrate, 20_000);
         assert_eq!(args.monitor, 0);
         assert_eq!(args.max_viewers, 4);
-        assert_eq!(args.auth_mode().expect("auth"), AuthMode::Plain);
+        assert_eq!(args.auth_mode().expect("auth"), AuthMode::Device);
         assert_eq!(args.wire_codec().expect("codec"), None);
         assert_eq!(args.file_codec().expect("codec"), WireCodec::H264);
         assert!(!args.require_consent);
@@ -336,12 +383,45 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_listener_is_the_default_auth_mode() {
+    fn a_host_with_no_identity_flags_is_still_a_device_host() {
         let args = parse(&["--port", "5902", "--fps", "60", "--bitrate", "8000"]);
-        assert_eq!(args.auth_mode().expect("auth"), AuthMode::Plain);
+        assert_eq!(args.auth_mode().expect("auth"), AuthMode::Device);
+        assert_eq!(
+            args.effective_device_dir(),
+            oyna_host_macos::keystore::default_device_dir(),
+            "the default identity is the menu-bar app's directory"
+        );
         assert_eq!(args.port, 5902);
         assert_eq!(args.fps, 60);
         assert_eq!(args.bitrate, 8_000);
+    }
+
+    #[test]
+    fn plaintext_needs_a_mock_stream_on_loopback() {
+        let real = parse(&["--allow-plaintext-loopback", "--bind", "127.0.0.1"]);
+        let error = real
+            .auth_mode()
+            .expect_err("a real capture is never plaintext");
+        assert!(error.contains("--mock-stream"), "{error}");
+
+        let exposed = parse(&[
+            "--allow-plaintext-loopback",
+            "--mock-stream",
+            "/tmp/clip.h264",
+        ]);
+        let error = exposed
+            .auth_mode()
+            .expect_err("a public plaintext listener");
+        assert!(error.contains("loopback"), "{error}");
+
+        let rig = parse(&[
+            "--allow-plaintext-loopback",
+            "--mock-stream",
+            "/tmp/clip.h264",
+            "--bind",
+            "127.0.0.1",
+        ]);
+        assert_eq!(rig.auth_mode().expect("auth"), AuthMode::MockPlaintext);
     }
 
     #[test]
@@ -374,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn device_flags_without_a_directory_are_refused() {
+    fn device_flags_use_the_default_identity() {
         for flag in [
             "--pair-device",
             "--pair-typed",
@@ -382,14 +462,55 @@ mod tests {
             "--list-devices",
         ] {
             let args = parse(&[flag]);
-            let error = args.auth_mode().expect_err(flag);
-            assert!(error.contains("needs --device-dir"), "{flag}: {error}");
+            assert_eq!(
+                args.auth_mode().expect(flag),
+                AuthMode::Device,
+                "{flag} applies to the default identity"
+            );
         }
-        let args = parse(&["--revoke-device", "ABUPC"]);
+    }
+
+    #[test]
+    fn device_flags_with_the_pinned_code_are_refused() {
+        for flag in [
+            "--pair-device",
+            "--pair-typed",
+            "--accept-pairing",
+            "--list-devices",
+        ] {
+            let args = parse(&[flag, "--pairing-key-file", "/tmp/oyna.key"]);
+            let error = args.auth_mode().expect_err(flag);
+            assert!(error.contains("device identity"), "{flag}: {error}");
+        }
+    }
+
+    #[test]
+    fn plaintext_cannot_be_combined_with_an_identity() {
+        let args = parse(&[
+            "--allow-plaintext-loopback",
+            "--mock-stream",
+            "/tmp/clip.h264",
+            "--bind",
+            "127.0.0.1",
+            "--device-dir",
+            "/tmp/oyna-device",
+        ]);
+        let error = args.auth_mode().expect_err("identity and plaintext");
+        assert!(error.contains("cannot be combined"), "{error}");
+    }
+
+    #[test]
+    fn revoking_with_the_pinned_code_is_refused() {
+        let args = parse(&[
+            "--revoke-device",
+            "ABUPC",
+            "--pairing-key-file",
+            "/tmp/oyna.key",
+        ]);
         assert!(
             args.auth_mode()
                 .expect_err("revoke")
-                .contains("needs --device-dir")
+                .contains("device identity")
         );
     }
 

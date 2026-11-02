@@ -124,6 +124,23 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | MD2 host pipelines | The engine serves one capture + encode + OYN2 sender per display. `streamOpen` (31) is validated (id 1–3, host display id, duplicate display, codec mask, UDP port, sizes/fps/bitrate clamped), answered with `streamAck` (32, own random OYN2 session id), and each stream seals with its own exporter key (`oyna_device::SessionAccepted::stream_keys`, stream 1–3). `streamClose` (33) stops that pipeline; a display that vanishes from the backend's list closes its stream with `reason=gone` after the session's next 2 s check. The manager (`crates/host/src/streams.rs`) splits the negotiated bitrate: stream 0 keeps ≥ half unless minimised, background streams run at ≤ 30 fps with a small share, the focused stream takes the remainder; the split is latched on every encoder and sender and stream 0's ABR is clamped to its share. `multiDisplay` is advertised only for a session with per-stream keys, a backend whose `supports_multi_display` is true, more than one display, and a viewer that may control the host; the Windows backend keeps the default `false`. Mac `MacDisplaySource` reports every SC display, de-duplicated by Core Graphics id (engine index 0 is main, `n` is SC `n-1`, so a two-display Mac may use index 2), and its `open` already builds a fresh `SCStream` + `VTCompressionSession` per call. **Not verified:** two live `SCStream`s on the Mac mini with a display + virtual display (no display attached to this Mac); the MD3 rig check. **Gaps:** plan 10 has no focus/minimise message, so `selectDisplay` (control 22) is the focus signal and minimise is only modelled/tested in `split_budget`; the capabilities `displays` list still carries one entry (protocol frozen for this milestone), so MD3 cannot discover a second display id from the document. |
 | [ ] | MD3 WinUI windows | not started; needs the WinUI session window (03-M7). |
 
+## Plan 12 — frontier research
+
+**Owner decision 2026-11-02: all four stay in Phase 1 scope.** This section was
+missing from the ledger, which made the largest remaining scope invisible.
+Each item is a time-boxed prototype with a go/no-go gate; a failed gate goes to
+the owner, and nothing ships that makes the picture worse. Every item is
+capability- and flag-gated, so video alone stays a complete path.
+
+| Status | Milestone | Note |
+|---|---|---|
+| [ ] | R1-S0 move-rect coverage probe | log move rects vs dirty rects while scrolling in Edge/Chrome, VS Code, Word, Explorer, Settings, Notepad; decide whether the Mac needs a block-matcher |
+| [ ] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min |
+| [ ] | R2-S0 PresentMon flip-mode probe | measure the viewer's flip mode and vblank reporting before phase-lock work |
+| [ ] | R2 beam racing + phase lock | spike → 2-week prototype; gate: median glass-to-glass at 60 Hz fixed refresh improves, tear lines below the stated threshold |
+| [ ] | R3 GPU-only lossless text layer | 3-week prototype; gate: pixel-exact text on change, total bitrate ≤ 1.3× video-only, no added latency |
+| [ ] | R4 motion-only super-resolution | 1-week prototype on the RTX 5070 at the throttled 2.4 GHz profile; gate: upscaled VMAF NEG ≥ native-resolution baseline |
+
 ## Plan 19 — releases and updates
 
 | Status | Milestone | Note |
@@ -137,7 +154,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [x] | SEC1 remove plaintext in the viewers | **Rig-proven on iOS: a plaintext host is refused with the exact message and never streams** (`testPlaintextHostIsRefused`, 15 s), while the paired TLS suite passes (5 UI tests). Tauri: `connect_plain` and its fallback are gone; `OpenFailure::HostTooOld` carries the exact message "This host is running an old, insecure version. Update it." and a handshake guard refuses any transport without a media key. A device-TLS failure that looks like a non-TLS peer (protocol/timeout/immediate close) maps to that refusal; a TLS alert or certificate error stays an authentication error. Tests drive the client against a mock listener and prove no TCP connection is opened. Android: the "trying the plain protocol" branch is gone; `selectViewerTransport` (pure Kotlin) has no plaintext case, `StreamFailure.HostTooOld` is a typed Flow value, the status line shows the exact message, the loop stops instead of retrying, and the saved host is untouched. JVM tests cover the mapping. iOS: `ViewerSecurity` in `apple-client-core` has only device TLS and pinned TLS; `HostTransport` refuses before TCP/hello when neither is available, `StreamEngine` refuses an unauthenticated media token before UDP/hello, the Compatibility picker is gone, and the long code still wins over a stale `paired=false`. Swift tests pin the refusal and the TLS-failure mapping. **iOS harness reworked for SEC1:** the plaintext UI tests were replaced by the refusal test and a paired HEVC→H.264 fallback test; live touch/clipboard/display coverage stays on the device-TLS fixture. The old plaintext play tests were testing a removed feature, not weakened coverage. **Not verified:** Android on a device (JVM test + build only), Tauri against a live old host. SEC2 (host listeners) was deliberately not touched. |
-| [ ] | SEC2 remove plaintext in the hosts | not started in this branch; Windows and Swift hosts still have their legacy listeners |
+| [x] | SEC2 remove plaintext in the hosts | **Hosts are TLS-only by default.** The Rust Mac host's `AuthMode::Plain` is gone: with no identity flags it opens the menu-bar app's identity (`~/Library/Application Support/dev.oyna.hostapp/device`) and serves device TLS, and `--list-devices`/`--pair-device` now apply to that default identity. The Windows host creates `%LOCALAPPDATA%\Oyna\host-identity` (DPAPI-sealed) when `--device-dir` is absent. The Swift host refuses to start without `--device-dir`/`--pairing-key-file` instead of binding the old public plaintext port. One test-only escape hatch remains for the wire probes: `--allow-plaintext-loopback`, which requires `--mock-stream` on the Mac (and any content on Windows), forces a loopback bind, and is refused when combined with an identity or a non-loopback `--bind`. **Proven:** `a_plaintext_hello_is_refused` (real engine + device identity, 2 s) and on the PC: default flags created the identity and a plain client was closed with no OYN1 bytes; `--allow-plaintext-loopback` without `--bind 127.0.0.1` exited with the refusal message; loopback plaintext served on `127.0.0.1:5999` and created no identity. `swift test` 69 pass (1 skipped); `cargo clippy -p oyna-host-macos --all-targets -D warnings` clean. |
 | [ ] | SEC3–SEC9 | not started |
 
 ## Open blockers
@@ -177,6 +194,42 @@ Resolved since this section was first written:
   advertises and listens on 5901 with no terminal.
 
 ## Session log
+
+### 2026-11-02 (SEC2: the hosts serve TLS only)
+
+Owner decisions recorded: **all four plan 12 items stay in Phase 1** (R1
+reprojection, R2 beam racing + phase lock, R3 GPU text layer, R4
+super-resolution), and **`03-M3`/`03-M4` stay open**. Plan 12 now has a ledger
+section; it had none, which had hidden the largest remaining scope.
+
+The plaintext listener is gone from every host (plan 13 SEC2):
+
+- **Rust Mac host.** `AuthMode::Plain` is deleted. With no identity flags the
+  CLI opens the menu-bar app's identity
+  (`~/Library/Application Support/dev.oyna.hostapp/device`) and serves device
+  TLS; `--list-devices`, `--pair-device` and the other device flags now apply
+  to that default identity. Verified from a temporary `HOME`: the identity is
+  created in the default directory and `--list-devices` reads it.
+- **Windows host.** `--device-dir` defaults to
+  `%LOCALAPPDATA%\Oyna\host-identity` (DPAPI). On the PC: default flags created
+  `identity.sealed`/`advertising.sealed`/`trust.sealed`, and a plain 64-byte
+  client was closed with no OYN1 bytes.
+- **Swift host.** `run()` refuses to start without `--device-dir` or
+  `--pairing-key-file` instead of binding the old public port. The menu-bar app
+  always passes `--device-dir`, so its behaviour is unchanged.
+
+The two wire probes need a deliberate, loopback-only escape hatch: the new
+`--allow-plaintext-loopback` requires `--mock-stream` on the Mac, is refused
+with an identity or a non-loopback `--bind`, and on Windows was verified to
+exit without `--bind 127.0.0.1` and to serve on `127.0.0.1:5999` without
+creating an identity. `oyn1-probe.py` and `multi-viewer-smoke.py` document the
+new invocation.
+
+Gate: `a_plaintext_hello_is_refused` starts the real engine with a device
+identity and asserts that a plain hello never receives an OYN1 header (2 s).
+`swift test` 69 pass (1 skipped), `cargo clippy -p oyna-host-macos
+--all-targets -- -D warnings` clean, and `cargo build -p oyna-windows-host`
+green on the PC.
 
 ### 2026-11-02 (the last frame of a burst was never shown)
 

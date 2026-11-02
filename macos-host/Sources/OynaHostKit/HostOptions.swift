@@ -131,6 +131,8 @@ public struct HostOptions {
       --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
       --device-dir PATH   keep this Mac's device identity and trusted devices here;
                           viewers pair by comparing a code, no long code needed
+                          (one of --device-dir / --pairing-key-file is required:
+                          a plaintext listener is no longer allowed, plan 13 SEC2)
       --pair-device       open a device-pairing offer at startup for two minutes
       --accept-pairing    accept the next comparison without asking (test rig only)
       --accept-one-off    serve one-off requests without approval (test rig only)

@@ -53,6 +53,7 @@ fn parse_args() -> HostArgs {
     let mut device_dir: Option<String> = None;
     let mut allow_pairing = false;
     let mut pair_typed = false;
+    let mut plaintext_loopback = false;
     let mut iter = env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -125,43 +126,81 @@ fn parse_args() -> HostArgs {
             "--pair-typed" => {
                 pair_typed = true;
             }
+            "--allow-plaintext-loopback" => {
+                plaintext_loopback = true;
+            }
             "--headless" => {
                 args.headless = true;
             }
             "--help" | "-h" => {
                 println!(
-                    "oyna-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --device-dir <path> keep this host's device identity and trusted devices here;\n                      viewers pair by comparing a code, no pairing code needed\n  --allow-pairing     let a new device pair for the first two minutes (needs --device-dir)\n  --pair-typed        show the code and wait for the other device to type it\n  --headless          no screen at this PC: send one-off requests to the owner's\n                      trusted devices for a signed approval\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --max-viewers <n>   simultaneous viewers, one NVENC session each (default 4, max 8)\n  --require-consent   ask at this PC before serving each viewer\n  --view-only         viewers can watch but not control\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
+                    "oyna-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --allow-plaintext-loopback  test/rig only: serve without TLS\n                      (needs --bind 127.0.0.1; never for a real desktop)\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --device-dir <path> keep this host's device identity and trusted devices here;\n                      viewers pair by comparing a code, no pairing code needed\n                      (default %LOCALAPPDATA%\\\\Oyna\\\\host-identity; a host\n                      never serves plaintext, even with no identity flags)\n  --allow-pairing     let a new device pair for the first two minutes\n  --pair-typed        show the code and wait for the other device to type it\n  --headless          no screen at this PC: send one-off requests to the owner's\n                      trusted devices for a signed approval\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --max-viewers <n>   simultaneous viewers, one NVENC session each (default 4, max 8)\n  --require-consent   ask at this PC before serving each viewer\n  --view-only         viewers can watch but not control\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
                 );
                 std::process::exit(0);
             }
             other => eprintln!("ignoring unknown argument: {other}"),
         }
     }
-    if let Some(dir) = device_dir {
-        let name = env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
-        match oyna_windows_host::device::build_acceptor(
-            std::path::Path::new(&dir),
-            args.pairing_key_file.as_deref().map(std::path::Path::new),
-            &name,
-            pair_typed,
-        ) {
-            Ok(acceptor) => {
-                if allow_pairing {
-                    acceptor.open_pairing_offer();
-                }
-                args.approvals = Some(std::sync::Arc::new(oyna_device::ApprovalHub::new(
-                    std::sync::Arc::clone(acceptor.runtime()),
-                )));
-                args.device = Some(acceptor);
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(1);
-            }
+    if plaintext_loopback {
+        if device_dir.is_some() || args.pairing_key_file.is_some() {
+            eprintln!(
+                "--allow-plaintext-loopback cannot be combined with --device-dir or \
+                 --pairing-key-file"
+            );
+            std::process::exit(1);
         }
-    } else if allow_pairing {
-        eprintln!("--allow-pairing needs --device-dir");
-        std::process::exit(1);
+        if !matches!(
+            args.bind.as_str(),
+            "127.0.0.1" | "localhost" | "::1" | "[::1]"
+        ) {
+            eprintln!(
+                "--allow-plaintext-loopback needs --bind 127.0.0.1; a plaintext listener must \
+                 never be reachable from the network"
+            );
+            std::process::exit(1);
+        }
+        eprintln!("serving WITHOUT TLS on {}: test/rig only", args.bind);
+        return args;
+    }
+
+    // Secure by default (plan 13 SEC2): with no identity flags the host still
+    // opens a device identity, so it never serves a plaintext session.
+    let dir = device_dir
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(default_device_dir);
+    let name = env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
+    match oyna_windows_host::device::build_acceptor(
+        &dir,
+        args.pairing_key_file.as_deref().map(std::path::Path::new),
+        &name,
+        pair_typed,
+    ) {
+        Ok(acceptor) => {
+            if allow_pairing {
+                acceptor.open_pairing_offer();
+            }
+            args.approvals = Some(std::sync::Arc::new(oyna_device::ApprovalHub::new(
+                std::sync::Arc::clone(acceptor.runtime()),
+            )));
+            args.device = Some(acceptor);
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
     }
     args
+}
+
+/// The identity directory used when `--device-dir` is not given.
+///
+/// `%LOCALAPPDATA%\Oyna\host-identity` is per-user and writable without
+/// elevation; `DeviceRuntime::open_windows` seals it with DPAPI.
+#[cfg(target_os = "windows")]
+fn default_device_dir() -> std::path::PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("Oyna")
+        .join("host-identity")
 }

@@ -3,15 +3,20 @@
 
 Starts nothing itself: run the host first, e.g.
 
-    oyna-win-host --port 5901 --max-viewers 2
+    oyna-win-host --port 5901 --max-viewers 2 \
+        --allow-plaintext-loopback --bind 127.0.0.1
     python scripts/multi-viewer-smoke.py cap
-    oyna-win-host --port 5901 --view-only
+    oyna-win-host --port 5901 --view-only \
+        --allow-plaintext-loopback --bind 127.0.0.1
     python scripts/multi-viewer-smoke.py viewonly
-    oyna-win-host --port 5901 --require-consent
+    oyna-win-host --port 5901 --require-consent \
+        --allow-plaintext-loopback --bind 127.0.0.1
     python scripts/multi-viewer-smoke.py consent
 
 Windows only. `viewonly` and `consent` move the real mouse cursor briefly.
-Uses the legacy (unpaired) OYN1 TCP path, so do not pass --pairing-key-file.
+Uses the test-only plaintext loopback path (plan 13 SEC2): pass
+`--allow-plaintext-loopback --bind 127.0.0.1` and no identity flags. A host
+with default flags serves TLS only.
 """
 from __future__ import annotations
 
