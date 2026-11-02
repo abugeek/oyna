@@ -25,9 +25,9 @@ session the agent runs in.
 
 | # | Step | Expected | Recorded |
 |---|---|---|---|
-| 1 | `sudo scripts/install-login-window-agent.sh` | plist written, identity created, key printed | not run |
-| 2 | Sign out | helper runs as root in the `LoginWindow` session; `/Library/Logs/Oyna/loginwindow.log` shows `login-window mode` | not run |
-| 3 | From the PC: is the Mac listed with `role=loginwindow`? | listed | not run |
+| 1 | `sudo scripts/install-login-window-agent.sh` | plist written, identity created, key printed | **run 2026-11-02**: plist valid, identity at `/Library/Application Support/Oyna/loginwindow`, helper key `daf5b580…6e9f90cd`. The in-app `SMAppService.daemon` path fails with EPERM (error 1) on this macOS + Apple Development identity, so the password-based spike installer is the working path. |
+| 2 | Sign out | helper runs as root in the `LoginWindow` session; `/Library/Logs/Oyna/loginwindow.log` shows `login-window mode` | **run 2026-11-02**: `login-window mode: port 5902`, advertising `Mac · 0FJT` on `_oyna._tcp`, trusted-device listener on 5902. Log also said `no sibling key to trust (install from the app)` — the daemon normally writes it. |
+| 3 | From the PC: is the Mac listed with `role=loginwindow`? | listed | **partially**: the helper advertised, but no viewer connected during the first run. `sibling-host.key` (the app key) and the three ABUPC viewer keys were seeded into the helper store for the second run. |
 | 4 | Connect | login screen visible; not black | not run |
 | 5 | Type the password from the PC | desktop appears; helper exits; viewer reconnects to 5901 | not run |
 | 6 | Restart with FileVault **off** | same as 2–5 | not run |

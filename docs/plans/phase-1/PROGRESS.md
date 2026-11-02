@@ -195,6 +195,30 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-02 (02/S2 first sign-out: the helper starts, the trust link was missing)
+
+- The in-app install cannot work on this machine yet: `SMAppService.daemon
+  (...).register()` returns **EPERM (SMAppServiceErrorDomain 1)** before any
+  password prompt. On macOS 27 that is the privileged-helper restriction for
+  an Apple Development (free/personal) signing identity; it needs a paid
+  Developer ID. The background-activity toggle is already on and is not the
+  missing piece.
+- Installed the password-based spike agent instead
+  (`scripts/install-login-window-agent.sh`, fixed to use the embedded CLI and
+  `--file-keystore`). The plist is valid, the helper identity is root-owned,
+  and `--print-public-key` returns `daf5b580…6e9f90cd`.
+- **First sign-out run:** the helper started at the login window, logged
+  `login-window mode: port 5902`, advertised `Mac · 0FJT` with
+  `role=loginwindow`, and listened on 5902. It also logged `no sibling key to
+  trust (install from the app)` — the daemon normally writes `sibling-host.key`
+  — and no viewer connected, so capture was not exercised.
+- Bootstrapped the missing trust for the spike: added `--print-public-key`,
+  `--list-device-keys` and `--trust-key` to the Rust CLI; wrote the app's key
+  as `sibling-host.key` and paired the three ABUPC viewer identities into the
+  helper store (as root, `--file-keystore`). Second sign-out run: connect the
+  WinUI viewer to the `role=loginwindow` entry.
+
+
 ### 2026-11-02 (HEVC from the Rust host: the presenter never asked for an IDR)
 
 Root cause of the `decoded=0` HEVC sessions, found with a wire dump:
