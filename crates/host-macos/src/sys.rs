@@ -1043,22 +1043,18 @@ pub(crate) fn image_buffer(sample: &CMSampleBuffer) -> Option<CapturedBuffer> {
 
 /// Pixel size and pixel format of a captured buffer, for the one-time log.
 #[must_use]
-/// A small luma thumbnail of one captured frame, for duplicate suppression.
+/// A content hash of one captured frame, for duplicate suppression.
 ///
-/// NV12's plane 0 is luma, so the capture can compare two frames without a
-/// conversion. `None` for a buffer without planes or a failed lock; the caller
-/// then encodes as before.
-pub(crate) fn pixel_buffer_signature(
-    buffer: &CVPixelBuffer,
-    width: usize,
-    height: usize,
-) -> Option<Vec<u8>> {
-    let source_width = CVPixelBufferGetWidth(buffer);
-    let source_height = CVPixelBufferGetHeight(buffer);
-    if source_width == 0 || source_height == 0 || width == 0 || height == 0 {
-        return None;
-    }
-    if CVPixelBufferGetPlaneCount(buffer) == 0 {
+/// The first version downsampled to a 64x36 mean, which cannot see a pointer:
+/// a 24x24 cursor covers less than one thumbnail pixel, so moving it changed
+/// the mean by under 2 and the host dropped the frame (pointer lag on an
+/// otherwise static screen). Hashing every second luma sample keeps small
+/// bright objects, needs no threshold, and idle ScreenCaptureKit frames hash
+/// identically.
+pub(crate) fn pixel_buffer_signature(buffer: &CVPixelBuffer) -> Option<u64> {
+    let width = CVPixelBufferGetWidth(buffer);
+    let height = CVPixelBufferGetHeight(buffer);
+    if width == 0 || height == 0 || CVPixelBufferGetPlaneCount(buffer) == 0 {
         return None;
     }
     // SAFETY: the buffer is alive for the call; read-only locking does not
@@ -1070,24 +1066,62 @@ pub(crate) fn pixel_buffer_signature(
     let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0).cast::<u8>();
     // SAFETY: a locked, valid buffer reports its own stride.
     let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
-    if base.is_null() || stride == 0 {
-        // SAFETY: the buffer is locked by this function.
-        unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
-        return None;
-    }
-    let mut out = vec![0u8; width * height];
-    for y in 0..height {
-        let source_y = y * source_height / height;
-        // SAFETY: source_y < source_height and the row is `source_width` bytes.
-        let row = unsafe { std::slice::from_raw_parts(base.add(source_y * stride), source_width) };
-        let out_row = &mut out[y * width..(y + 1) * width];
-        for (x, value) in out_row.iter_mut().enumerate() {
-            *value = row[x * source_width / width];
-        }
-    }
+    let signature = if base.is_null() || stride < width {
+        None
+    } else {
+        // SAFETY: the plane spans at least `stride * height` bytes.
+        let plane = unsafe { std::slice::from_raw_parts(base, stride * height) };
+        Some(luma_signature(plane, stride, width, height))
+    };
     // SAFETY: this function took the lock above.
     unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
-    Some(out)
+    signature
+}
+
+/// FNV-1a over every second luma sample (x and y), so a small cursor changes
+/// the hash while an identical idle frame does not.
+pub(crate) fn luma_signature(plane: &[u8], stride: usize, width: usize, height: usize) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for y in (0..height).step_by(2) {
+        let Some(row) = plane.get(y * stride..y * stride + width) else {
+            return 0;
+        };
+        for value in row.iter().step_by(2) {
+            hash ^= u64::from(*value);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::luma_signature;
+
+    #[test]
+    fn identical_planes_hash_identically() {
+        let plane = vec![7u8; 64 * 64];
+        assert_eq!(
+            luma_signature(&plane, 64, 64, 64),
+            luma_signature(&plane, 64, 64, 64)
+        );
+    }
+
+    #[test]
+    fn a_small_bright_object_changes_the_hash() {
+        let before = vec![0u8; 64 * 64];
+        let mut after = before.clone();
+        // A 4x4 object, like a tiny pointer footprint.
+        for y in 10..14 {
+            for x in 10..14 {
+                after[y * 64 + x] = 255;
+            }
+        }
+        assert_ne!(
+            luma_signature(&before, 64, 64, 64),
+            luma_signature(&after, 64, 64, 64)
+        );
+    }
 }
 
 pub(crate) fn pixel_buffer_description(buffer: &CVPixelBuffer) -> (usize, usize, u32) {
