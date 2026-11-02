@@ -25,6 +25,7 @@ internal static unsafe class Native
     internal const int StateStreaming = 2;
     internal const int StateClosed = 3;
     internal const int StateFailed = 4;
+    internal const int StateResuming = 5;
 
     internal const int AuthPlain = 0;
     internal const int AuthDevice = 1;

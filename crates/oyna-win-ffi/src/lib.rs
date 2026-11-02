@@ -107,6 +107,9 @@ pub const OYNA_STATE_STREAMING: i32 = 2;
 pub const OYNA_STATE_CLOSED: i32 = 3;
 /// The session ended with an error; `detail` says why.
 pub const OYNA_STATE_FAILED: i32 = 4;
+/// The link dropped and the viewer is retrying; `detail` carries the attempt
+/// and delay. The shell should dim the last frame and say "Reconnecting…".
+pub const OYNA_STATE_RESUMING: i32 = 5;
 
 /// How the viewer authenticates the host (`OynaConnectRequest.auth`).
 pub const OYNA_AUTH_PLAIN: i32 = 0;

@@ -24,8 +24,8 @@ use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
     AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, FileTransfer,
     FileTransferError, FileTransferListener, InputSpace, MediaTransport, PointerEvent,
-    SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot, TransferOutcome, TransferState,
-    ViewerError, ViewerRuntime,
+    ResumeProgress, SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot, TransferOutcome,
+    TransferState, ViewerError, ViewerRuntime,
 };
 use tokio::runtime::Runtime;
 
@@ -35,7 +35,7 @@ use crate::{
     OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_MASK_ALL,
     OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE,
     OYNA_ERROR_NOT_CONNECTED, OYNA_OK, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED,
-    OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP,
+    OYNA_STATE_RESUMING, OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP,
 };
 
 /// Longest accepted host name or address, in bytes.
@@ -559,6 +559,22 @@ impl SessionSink for FfiSink {
             let text = c_string(text);
             // SAFETY: validated non-null; `text` outlives the call.
             unsafe { callback(self.inner.user_data(), text.as_ptr()) };
+        }
+    }
+
+    fn on_resume(&self, progress: &ResumeProgress) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        match progress {
+            ResumeProgress::Resuming { attempt, delay_ms } => {
+                let detail = format!("attempt {attempt} in {delay_ms} ms");
+                self.inner.emit_state(OYNA_STATE_RESUMING, Some(&detail));
+            }
+            ResumeProgress::Resumed { downtime_ms } => {
+                let detail = format!("resumed after {downtime_ms} ms");
+                self.inner.emit_state(OYNA_STATE_STREAMING, Some(&detail));
+            }
         }
     }
 

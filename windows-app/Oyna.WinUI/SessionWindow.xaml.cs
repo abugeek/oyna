@@ -288,9 +288,16 @@ public sealed partial class SessionWindow : Window
         switch (state)
         {
             case Native.StateStreaming:
+                Log.Write("session", $"streaming: {detail}");
                 HintText.Visibility = Visibility.Collapsed;
                 // Ask for PCM; the C# player is a 16-bit 48 kHz stereo sink.
                 _ = Native.oyna_session_set_audio(_session, 1, 0);
+                break;
+            case Native.StateResuming:
+                // Plan 18 A: keep the last frame and say what is happening.
+                Log.Write("session", $"reconnecting: {detail}");
+                HintText.Text = "Reconnecting…";
+                HintText.Visibility = Visibility.Visible;
                 break;
             case Native.StateFailed:
                 Log.Write("session", $"failed: {detail}");
