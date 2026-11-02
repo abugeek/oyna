@@ -195,6 +195,36 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-02 (09-M5 rig: Swift vs Rust on the same Mac, same identity)
+
+Ran the two hosts back to back on this Mac mini (2560x1440, 60 fps, HEVC, the
+PC's existing trusted identity, `--codec hevc --bitrate 20000`):
+
+| | Swift host (app) | Rust host (`oyna-host`) |
+|---|---|---|
+| CPU, 62 s of remote wheel scrolling | **5.86 %** mean, 8.7 % peak | **5.12 %** mean, 11.0 % peak |
+| Idle video | `stream: 0.3 fps, 0.0 Mbps` | no frames; sender stats quiet |
+| Idle host->viewer | 1.73 Mbps, **all PCM audio** | ~3 kbps at the socket (nettop undercounts the sender); its own log shows 163 kbps PCM |
+| Idle viewer->host | 6.8 kbps | 8.5 kbps |
+| Accept -> streaming | 109-207 ms (earlier sessions) | **530 ms** (08:07:36.594 listening -> 08:07:37.127 streaming) |
+
+Both are within a few percent of each other on CPU; the plan's < 5 % target is
+not met by either under a full-window remote scroll, and the gap is the
+encoder + capture, not the Rust extraction. The idle target (< 100 kbps with
+audio on) is blocked by the viewer's PCM-only sink on both hosts, not by the
+video path.
+
+**First frame is the one number not yet comparable.** The Rust host's viewer
+metrics showed `decoded=0` during the run, but the presenter was visibly
+writing frames; that run was polluted by the temporary diagnostic DLL, so it is
+not evidence either way. The clean DLL was redeployed and the Swift session
+now reports `decoded=367 presented=367`. The Rust first-frame number needs one
+clean re-run.
+
+Glass-to-glass and the 2.4 GHz profile remain owed for the physical reasons
+recorded above (no camera rig; no `clumsy` on the PC).
+
+
 ### 2026-11-02 (09-M5 rig: the static-screen first frame was missing)
 
 Measured the Swift host on this Mac:
