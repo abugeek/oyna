@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use oyna_core::{Permissions, Platform};
 use oyna_device::{Accepted, ApprovalHub, HostAcceptor};
@@ -174,6 +174,13 @@ pub async fn run_with_shutdown(
         config.platform,
         config.instance_name.to_ascii_lowercase()
     );
+    // Plan 14 A: the advertisement carries today's rotating rid, never the
+    // advertising key. A host without an identity still advertises a neutral
+    // platform word.
+    let rid = config.device.as_ref().map(|device| {
+        let key = device.runtime().advertising_key();
+        key.rid_on(key.day(SystemTime::now()))
+    });
     if let Some(advertiser) = &backends.advertiser {
         let info = AdvertiseInfo {
             instance_name: &config.instance_name,
@@ -183,13 +190,10 @@ pub async fn run_with_shutdown(
             codecs_txt: &advertised_codecs,
             fps: config.fps,
             paired: pairing.is_some() || config.device.is_some(),
+            rid,
         };
         match advertiser.register(&info) {
-            Ok(()) => tracing::info!(
-                instance_name = %config.instance_name,
-                port = config.port,
-                "advertising _oyna._tcp over mDNS"
-            ),
+            Ok(()) => tracing::info!(port = config.port, "advertising _oyna._tcp over mDNS"),
             Err(error) => {
                 tracing::warn!(%error, "mDNS advertising failed; connect by IP instead");
             }

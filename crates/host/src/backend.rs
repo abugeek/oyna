@@ -353,6 +353,12 @@ pub struct AdvertiseInfo<'a> {
     pub fps: u32,
     /// Whether the host requires pairing or a trusted device.
     pub paired: bool,
+    /// Today's resolvable id from the advertising key (plan 14 A).
+    ///
+    /// `None` still advertises a neutral label, but the owner's devices cannot
+    /// resolve this host by name; they connect by address after a scan shows
+    /// the platform word alone.
+    pub rid: Option<[u8; oyna_core::RID_LEN]>,
 }
 
 /// Publishes the host on the local network.

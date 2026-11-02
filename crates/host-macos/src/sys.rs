@@ -22,9 +22,10 @@
     clippy::cast_sign_loss
 )]
 
-use std::ffi::c_void;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -1995,6 +1996,215 @@ fn link_address(ifa: &libc::ifaddrs) -> Option<[u8; 6]> {
         std::ptr::copy_nonoverlapping(ifa.ifa_addr.cast::<u8>().add(offset), mac.as_mut_ptr(), 6);
     }
     if mac == [0; 6] { None } else { Some(mac) }
+}
+
+// ---------------------------------------------------------------------------
+// DNS-SD (Bonjour)
+// ---------------------------------------------------------------------------
+
+/// A `DNSServiceRef` from the system responder; opaque outside this module.
+type DnsServiceRef = *mut c_void;
+
+type DnsServiceRegisterReply = unsafe extern "C" fn(
+    DnsServiceRef,
+    u32,
+    i32,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *mut c_void,
+);
+
+// These live in libSystem (`libsystem_dnssd`), which every Rust binary links,
+// so no `#[link]` is needed.
+unsafe extern "C" {
+    fn DNSServiceRegister(
+        sd_ref: *mut DnsServiceRef,
+        flags: u32,
+        interface_index: u32,
+        name: *const c_char,
+        regtype: *const c_char,
+        domain: *const c_char,
+        host: *const c_char,
+        port: u16,
+        txt_len: u16,
+        txt_record: *const c_void,
+        callback: Option<DnsServiceRegisterReply>,
+        context: *mut c_void,
+    ) -> i32;
+    fn DNSServiceProcessResult(sd_ref: DnsServiceRef) -> i32;
+    fn DNSServiceRefSockFD(sd_ref: DnsServiceRef) -> c_int;
+    fn DNSServiceRefDeallocate(sd_ref: DnsServiceRef);
+}
+
+/// One live Bonjour registration and the thread servicing its socket.
+///
+/// `DNSServiceRegister` is asynchronous: the publish reply (and any later name
+/// conflict) is delivered through `DNSServiceProcessResult`, which blocks on
+/// the service's socket. A dedicated thread polls that socket with a timeout so
+/// [`Drop`] can stop it without touching the reference from another thread.
+///
+/// This is deliberately not `mdns-sd`: its responder registers without error on
+/// macOS but publishes nothing to the system responder, so a viewer browsing
+/// with `dns-sd` or Network.framework never sees the record.
+pub(crate) struct DnsRegistration {
+    reference: DnsServiceRef,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for DnsRegistration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DnsRegistration")
+            .field("live", &!self.reference.is_null())
+            .finish_non_exhaustive()
+    }
+}
+
+// SAFETY: the reference is touched only by the servicing thread until `drop`
+// stops and joins that thread; `DNSServiceRefDeallocate` runs afterwards.
+unsafe impl Send for DnsRegistration {}
+
+impl DnsRegistration {
+    /// Publishes `name` on `_oyna._tcp` at `port`, with the raw `txt` record.
+    ///
+    /// # Errors
+    ///
+    /// A message when the name has a NUL, the TXT record exceeds 64 KiB, or the
+    /// system responder refuses the registration.
+    pub(crate) fn register(name: &str, port: u16, txt: &[u8]) -> Result<Self, String> {
+        let name = CString::new(name)
+            .map_err(|_| "the Bonjour instance name contains a NUL".to_string())?;
+        let txt_len =
+            u16::try_from(txt.len()).map_err(|_| "the TXT record is too long".to_string())?;
+        let mut reference: DnsServiceRef = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call; `reference` is written
+        // out and owned by the value returned below. The port must be in
+        // network byte order.
+        let status = unsafe {
+            DNSServiceRegister(
+                std::ptr::addr_of_mut!(reference),
+                0,
+                0,
+                name.as_ptr(),
+                c"_oyna._tcp.".as_ptr(),
+                c"local.".as_ptr(),
+                std::ptr::null(),
+                port.to_be(),
+                txt_len,
+                if txt.is_empty() {
+                    std::ptr::null()
+                } else {
+                    txt.as_ptr().cast()
+                },
+                Some(register_reply),
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 {
+            return Err(format!("DNSServiceRegister failed with error {status}"));
+        }
+        if reference.is_null() {
+            return Err("DNSServiceRegister returned no reference".to_string());
+        }
+        // SAFETY: `reference` is a live registration.
+        let socket = unsafe { DNSServiceRefSockFD(reference) };
+        if socket < 0 {
+            // SAFETY: nothing else holds the registration.
+            unsafe { DNSServiceRefDeallocate(reference) };
+            return Err("DNSServiceRefSockFD failed".to_string());
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let reference_address = reference as usize;
+        let thread = std::thread::Builder::new()
+            .name("oyna-dnssd".to_owned())
+            .spawn(move || {
+                let reference = reference_address as DnsServiceRef;
+                // 500 ms in poll() bounds how long `drop` waits for this
+                // thread; DNS-SD has nothing to do on a quiet network.
+                let mut descriptor = libc::pollfd {
+                    fd: socket,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                while !thread_stop.load(Ordering::Relaxed) {
+                    // SAFETY: plain poll of a descriptor owned by this thread.
+                    let ready = unsafe { libc::poll(std::ptr::addr_of_mut!(descriptor), 1, 500) };
+                    if ready < 0 {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    if ready == 0 {
+                        continue;
+                    }
+                    // SAFETY: this thread owns the reference until `drop`
+                    // joins it.
+                    let status = unsafe { DNSServiceProcessResult(reference) };
+                    if status != 0 {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| {
+                // SAFETY: nothing else holds the registration.
+                unsafe { DNSServiceRefDeallocate(reference) };
+                format!("could not start the Bonjour thread: {error}")
+            })?;
+
+        Ok(Self {
+            reference,
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for DnsRegistration {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            tracing::warn!("the Bonjour thread panicked");
+        }
+        // SAFETY: the servicing thread has stopped, so this is the last user of
+        // the registration.
+        unsafe { DNSServiceRefDeallocate(self.reference) };
+        self.reference = std::ptr::null_mut();
+    }
+}
+
+unsafe extern "C" fn register_reply(
+    _reference: DnsServiceRef,
+    _flags: u32,
+    error: i32,
+    name: *const c_char,
+    _regtype: *const c_char,
+    _domain: *const c_char,
+    _context: *mut c_void,
+) {
+    // DNS-SD passes a NUL-terminated instance name valid for this call.
+    let name = if name.is_null() {
+        "?".to_string()
+    } else {
+        // SAFETY: checked non-NULL above; the string is valid for the call.
+        unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    catch_panics(|| {
+        if error == 0 {
+            tracing::info!(name = %name, "bonjour published");
+        } else {
+            tracing::warn!(name = %name, error, "bonjour publish failed");
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------

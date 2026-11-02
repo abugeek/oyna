@@ -28,7 +28,6 @@ public final class RustEngine: HostEngine {
     private var configuration: EngineConfiguration?
     private var running = false
     private var generation = 0
-    private var advertiser: HostAdvertiser?
     private var pollTimer: DispatchSourceTimer?
 
     /// This Mac's public key while the host runs (plan 02).
@@ -98,11 +97,9 @@ public final class RustEngine: HostEngine {
                     self.control.stop()
                     return
                 }
-                // The app owns the advertisement, as it does for the Swift engine.
-                let advertiser = HostAdvertiser(port: configuration.port,
-                                                deviceDirectory: configuration.deviceDirectory)
-                advertiser.start()
-                self.advertiser = advertiser
+                // The Rust engine publishes `_oyna._tcp` itself through
+                // DNSServiceRegister (plan 09-M4); the app must not publish a
+                // second, differently named record for the same port.
                 self.startPolling()
                 self.setStatus(.running(port: configuration.port))
                 // Lengths only: the advertising key is a secret.
@@ -115,14 +112,12 @@ public final class RustEngine: HostEngine {
     }
 
     public func stop() {
-        guard running || advertiser != nil else { return }
+        guard running else { return }
         running = false
         generation += 1
         pollTimer?.cancel()
         pollTimer = nil
         control.stop()
-        advertiser?.stop()
-        advertiser = nil
         isPaused = false
         setViewers([])
         setStatus(.stopped)
@@ -174,8 +169,6 @@ public final class RustEngine: HostEngine {
                 guard self.running else { return }
                 if let error = status.error {
                     self.running = false
-                    self.advertiser?.stop()
-                    self.advertiser = nil
                     self.setStatus(.failed(error))
                 } else if status.running {
                     self.isPaused = status.paused

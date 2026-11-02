@@ -26,7 +26,8 @@
 //! clipboard, system audio (ScreenCaptureKit → 20 ms PCM/Opus), the CLI prompts,
 //! the device keystore (Keychain with the mode-0600 file fallback) and
 //! `oyna-device`'s pairing/trust acceptor, so `oyna-host` serves a real viewer on
-//! the wire. The dns-sd advertiser is still missing and is advertised off.
+//! the wire, and the DNS-SD advertiser (`mdns.rs`) publishes the host on
+//! `_oyna._tcp` through the system responder.
 //!
 //! `unsafe` lives only in `sys.rs` and the `ffi_*` modules; every other module
 //! is safe Rust.
@@ -72,6 +73,8 @@ pub mod input;
 #[cfg(target_os = "macos")]
 pub mod keystore;
 #[cfg(target_os = "macos")]
+pub mod mdns;
+#[cfg(target_os = "macos")]
 pub mod mock;
 #[cfg(target_os = "macos")]
 pub mod opus;
@@ -102,6 +105,8 @@ pub use displays::{
 pub use encoder::{DEFAULT_QUALITY_FACTOR, EncoderCallback, RateControl};
 #[cfg(target_os = "macos")]
 pub use files::MacFileSinks;
+#[cfg(target_os = "macos")]
+pub use mdns::DnsSdAdvertiser;
 #[cfg(target_os = "macos")]
 pub use power::MacPower;
 #[cfg(target_os = "macos")]

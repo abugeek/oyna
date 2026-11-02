@@ -245,15 +245,13 @@ impl WindowsAdvertiser {
 impl Advertiser for WindowsAdvertiser {
     fn register(&self, info: &AdvertiseInfo<'_>) -> Result<(), String> {
         // Plan 14 A: the advertisement is neutral and says nothing about the
-        // owner. `AdvertiseInfo` has no rid yet (the engine's `AdvertiseInfo`
-        // is shared with other workers), so this host publishes role, state and
-        // ver without a rid: a stranger learns nothing, but this host's own
-        // devices cannot resolve it by name until that field exists. `info`
-        // stays in the signature because the trait is the engine's.
+        // owner. The engine supplies today's rid when this host has an
+        // identity, so the owner's devices can resolve it; a stranger only sees
+        // the rotating code.
         let advertiser = HostAdvertiser::register(&Advertisement {
             port: info.port,
             platform_word: "Windows",
-            rid: None,
+            rid: info.rid.as_ref(),
             role: "host",
             state: "ready",
         })?;

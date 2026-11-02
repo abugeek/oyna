@@ -6,11 +6,6 @@
 //! [`crate::prompter`]. The engine owns every protocol decision; nothing here
 //! chooses what to send.
 //!
-//! One backend is deliberately absent in this build and the engine advertises
-//! it off instead of pretending: **mDNS advertising** (`DNSServiceRegister`, M4),
-//! so viewers connect by IP or by the TTL-decayed records the Swift host
-//! published while it ran.
-//!
 //! System audio is real: [`MacAudioSource`] captures ScreenCaptureKit audio and
 //! sends 20 ms PCM or Opus frames. [`real_media`] builds it next to the display
 //! source that shares its media timeline; [`mac_backends`] itself takes the
@@ -32,6 +27,7 @@ use crate::clipboard::MacClipboard;
 use crate::clock::MacClock;
 use crate::files::MacFileSinks;
 use crate::input::MacInputSource;
+use crate::mdns::DnsSdAdvertiser;
 use crate::power::MacPower;
 use crate::prompter::{CliPrompter, PromptSwitches};
 use crate::timeline::MediaTimeline;
@@ -69,13 +65,10 @@ pub fn mac_backends_with_audio(
         // folder can actually be prepared, so a viewer never sees a `files`
         // capability this Mac cannot honour.
         files: MacFileSinks::advertised(),
-        // No mDNS yet: the shared `mdns-sd` responder registers without error
-        // on macOS but publishes nothing — neither the system responder
-        // (`dns-sd -B`) nor a second `mdns-sd` browse on the same machine ever
-        // sees the record, while the Swift host's Network.framework service is
-        // visible immediately. Advertising on the Mac needs DNSServiceRegister
-        // against the system responder; until then viewers connect by address.
-        advertiser: None,
+        // Plan 14 A: DNSServiceRegister against the system responder, with a
+        // neutral label and today's rid. The shared `mdns-sd` responder
+        // registers without error on macOS but publishes nothing.
+        advertiser: Some(Arc::new(DnsSdAdvertiser::new())),
         clock: Arc::new(MacClock),
         prompter: Arc::new(CliPrompter::new(switches)) as Arc<dyn HostPrompter>,
         observer: Arc::new(NoopObserver),
