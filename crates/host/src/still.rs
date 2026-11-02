@@ -16,6 +16,10 @@ pub const STILL_AFTER: std::time::Duration = std::time::Duration::from_millis(25
 /// change. A capture that never delivers the frame must not refine forever.
 pub const REFINE_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Frames this soon after the refinement are the capture re-encoding the same
+/// still image (the keyframe and an encoder reconfigure), not new motion.
+pub const REFINE_GRACE: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// What the session should do with the capture handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefineStep {
@@ -30,9 +34,13 @@ pub enum RefineStep {
 pub struct StillRefiner {
     still_after_us: u64,
     window_us: u64,
+    grace_us: u64,
     last_encoded_seen: u64,
     refining_since_us: Option<u64>,
     refined: bool,
+    /// When the refinement frame was seen. A frame that arrives right after it
+    /// is the capture re-encoding the same still image, not new motion.
+    refined_at_us: Option<u64>,
 }
 
 impl Default for StillRefiner {
@@ -48,9 +56,11 @@ impl StillRefiner {
         Self {
             still_after_us: u64::try_from(still_after.as_micros()).unwrap_or(u64::MAX),
             window_us: u64::try_from(window.as_micros()).unwrap_or(u64::MAX),
+            grace_us: u64::try_from(REFINE_GRACE.min(window).as_micros()).unwrap_or(u64::MAX),
             last_encoded_seen: 0,
             refining_since_us: None,
             refined: false,
+            refined_at_us: None,
         }
     }
 
@@ -64,12 +74,22 @@ impl StillRefiner {
         self.last_encoded_seen = last_encoded_us;
 
         if new_frame {
-            self.refined = false;
             if self.refining_since_us.take().is_some() {
-                // The refinement frame (or new motion) reached the encoder.
-                // Treat the still period as served; motion will reset it.
+                // The refinement frame reached the encoder. Treat the still
+                // period as served; motion will reset it.
                 self.refined = true;
+                self.refined_at_us = Some(now_us);
                 return Some(RefineStep::Finish);
+            }
+            // The capture can emit more than one frame for the same still image
+            // (the refine keyframe and the encoder's reconfigure). Those are
+            // not motion, so they must not arm another refinement.
+            let own_refinement = self
+                .refined_at_us
+                .is_some_and(|at| now_us.saturating_sub(at) <= self.grace_us);
+            if !own_refinement {
+                self.refined = false;
+                self.refined_at_us = None;
             }
         }
 
@@ -77,6 +97,7 @@ impl StillRefiner {
             if now_us.saturating_sub(since) >= self.window_us {
                 self.refining_since_us = None;
                 self.refined = true;
+                self.refined_at_us = Some(now_us);
                 return Some(RefineStep::Finish);
             }
             return None;
@@ -173,6 +194,39 @@ mod tests {
         let quiet = last + 490 * MS;
         assert_eq!(
             refiner.observe(quiet + 251 * MS, quiet),
+            Some(RefineStep::Start)
+        );
+    }
+
+    #[test]
+    fn the_refinement_frame_does_not_arm_another_refinement() {
+        let mut refiner = StillRefiner::new(
+            std::time::Duration::from_millis(250),
+            std::time::Duration::from_millis(400),
+        );
+        let last = 1_000 * MS;
+        assert_eq!(
+            refiner.observe(last + 251 * MS, last),
+            Some(RefineStep::Start)
+        );
+        // The keyframe lands, then the encoder emits a second frame for the
+        // same still image: neither may start a new refinement.
+        assert_eq!(
+            refiner.observe(last + 300 * MS, last + 290 * MS),
+            Some(RefineStep::Finish)
+        );
+        assert_eq!(refiner.observe(last + 320 * MS, last + 310 * MS), None);
+        // No more refinement until the screen actually changes.
+        for tick in 0..20 {
+            assert_eq!(
+                refiner.observe(last + (400 + tick * 100) * MS, last + 310 * MS),
+                None
+            );
+        }
+        // Real motion re-arms the next still period.
+        assert_eq!(refiner.observe(last + 3000 * MS, last + 2990 * MS), None);
+        assert_eq!(
+            refiner.observe(last + 3300 * MS, last + 2990 * MS),
             Some(RefineStep::Start)
         );
     }
