@@ -1084,6 +1084,14 @@ pub unsafe extern "C" fn oyna_session_send_files(
             "another file transfer is already running",
         );
     }
+    // Starting a transfer spawns its writer on the viewer's runtime. The C#
+    // caller runs on the UI thread, which is not inside that runtime, so enter
+    // it here; without this the spawn panics and takes the process down.
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(message) => return fail_message(OYNA_ERROR_INTERNAL, message),
+    };
+    let _entered = runtime.enter();
     match handle.send_files(decoded, Arc::new(SilentFileListener)) {
         Ok(transfer) => {
             *files = Some(transfer);
