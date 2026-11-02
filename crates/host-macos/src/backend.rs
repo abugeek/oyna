@@ -108,12 +108,14 @@ pub fn real_media(
     show_cursor: bool,
     quality_factor: f64,
     display_index: usize,
+    match_refresh: bool,
 ) -> (Arc<dyn DisplaySource>, Arc<dyn AudioSource>) {
     let timeline = MediaTimeline::new();
     let display: Arc<dyn DisplaySource> = Arc::new(
         MacDisplaySource::new()
             .with_show_cursor(show_cursor)
             .with_quality_factor(quality_factor)
+            .with_match_refresh(match_refresh)
             .with_timeline(Arc::clone(&timeline)),
     );
     let audio: Arc<dyn AudioSource> = Arc::new(MacAudioSource::new(display_index, timeline));
@@ -228,6 +230,10 @@ impl DisplaySource for LimitedSize {
         self.display.supports_multi_display()
     }
 
+    fn match_refresh(&self, index: usize, width: u32, height: u32, fps: u32) -> Option<u32> {
+        self.display.match_refresh(index, width, height, fps)
+    }
+
     fn open(
         &self,
         config: CaptureConfig,
@@ -284,6 +290,10 @@ impl DisplaySource for FixedCodec {
 
     fn supports_multi_display(&self) -> bool {
         self.display.supports_multi_display()
+    }
+
+    fn match_refresh(&self, index: usize, width: u32, height: u32, fps: u32) -> Option<u32> {
+        self.display.match_refresh(index, width, height, fps)
     }
 
     fn open(

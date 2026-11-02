@@ -60,10 +60,13 @@ pub struct Args {
     /// Clamp the streamed height (default: native display).
     #[arg(long = "max-height", default_value_t = 0)]
     pub max_height: u32,
-    /// Raise the display refresh rate to the requested frame rate (only acts in
-    /// --selftest until the engine has a display-selection hook).
-    #[arg(long = "match-refresh", default_value_t = false)]
+    /// Let clients switch the display refresh rate to the frame rate they ask
+    /// for (default; the Swift host's behaviour).
+    #[arg(long = "match-refresh", default_value_t = true)]
     pub match_refresh: bool,
+    /// Never change the display refresh rate.
+    #[arg(long = "no-match-refresh", default_value_t = false)]
+    pub no_match_refresh: bool,
     /// Draw the pointer into the captured frames.
     #[arg(long = "show-cursor", default_value_t = false)]
     pub show_cursor: bool,
@@ -278,6 +281,12 @@ impl Args {
         }
     }
 
+    /// Whether a viewer or the self test may change the display refresh rate.
+    #[must_use]
+    pub const fn match_refresh_enabled(&self) -> bool {
+        self.match_refresh && !self.no_match_refresh
+    }
+
     /// The rig shortcuts the terminal prompter answers with.
     #[must_use]
     pub const fn prompt_switches(&self) -> PromptSwitches {
@@ -451,6 +460,16 @@ mod tests {
         ]);
         let error = args.auth_mode().expect_err("both modes");
         assert!(error.contains("not both"), "{error}");
+    }
+
+    #[test]
+    fn refresh_matching_is_on_by_default_and_can_be_pinned() {
+        assert!(
+            parse(&[]).match_refresh_enabled(),
+            "the Swift CLI matches refresh by default"
+        );
+        assert!(parse(&["--match-refresh"]).match_refresh_enabled());
+        assert!(!parse(&["--no-match-refresh"]).match_refresh_enabled());
     }
 
     #[test]

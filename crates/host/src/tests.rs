@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use oyna_protocol::{
     ACK_STATUS_BUSY, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE,
-    CONTROL_SET_FPS, ControlEvent, Hello, InputBatch, InputEvent, TYPE_ACK, TYPE_CAPABILITIES,
-    TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_PONG, control_packet, mouse_packet, packet, ping_packet,
+    CONTROL_SET_FPS, ControlEvent, HELLO_FLAG_MATCH_REFRESH, Hello, InputBatch, InputEvent,
+    TYPE_ACK, TYPE_CAPABILITIES, TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_PONG, control_packet,
+    mouse_packet, packet, ping_packet,
 };
 use oyna_transport::codec::{Codec, CodecSet};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -83,6 +84,8 @@ struct FakeState {
     reconfigured: AtomicUsize,
     bitrate_bps: AtomicU32,
     fps: AtomicU32,
+    /// The rate `match_refresh` reports; `0` means "cannot change it".
+    match_rate: AtomicU32,
     stopped: AtomicBool,
     released: AtomicBool,
     pointers: Mutex<Vec<(u8, u16, u16)>>,
@@ -105,6 +108,11 @@ impl DisplaySource for FakeDisplay {
             width: 1920,
             height: 1080,
         })
+    }
+
+    fn match_refresh(&self, _index: usize, _width: u32, _height: u32, _fps: u32) -> Option<u32> {
+        let rate = self.0.match_rate.load(Ordering::Relaxed);
+        (rate > 0).then_some(rate)
     }
 
     fn open(
@@ -974,6 +982,122 @@ async fn session_answers_hello_and_applies_control() {
     assert!(result.is_err(), "a closed connection is a session error");
     assert!(state.stopped.load(Ordering::Relaxed), "capture stopped");
     assert!(state.released.load(Ordering::Relaxed), "input released");
+}
+
+#[tokio::test]
+async fn a_refresh_match_hello_caps_fps_to_the_panel() {
+    // Plan 09-M5 parity: hello flag bit 0 asks the host to raise the display
+    // refresh rate; when the panel tops out lower, the stream is capped there
+    // instead of duplicating frames.
+    let state = Arc::new(FakeState::default());
+    state.match_rate.store(60, Ordering::Relaxed);
+    let mut config = test_config();
+    config.fps = 144;
+    let config = Arc::new(config);
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: HELLO_FLAG_MATCH_REFRESH,
+        width: 1280,
+        height: 720,
+        fps: 120,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello with match-refresh");
+    let (kind, ack) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_ACK);
+    assert_eq!(ack[0], 0, "accepted");
+    assert_eq!(
+        state.fps.load(Ordering::Relaxed),
+        60,
+        "the stream is capped at the panel's real rate"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn without_the_refresh_flag_the_requested_fps_stands() {
+    let state = Arc::new(FakeState::default());
+    state.match_rate.store(60, Ordering::Relaxed);
+    let mut config = test_config();
+    config.fps = 144;
+    let config = Arc::new(config);
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 120,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello without the flag");
+    let (kind, _) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_ACK);
+    assert_eq!(
+        state.fps.load(Ordering::Relaxed),
+        120,
+        "a viewer that did not ask keeps its requested rate"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 }
 
 #[tokio::test]

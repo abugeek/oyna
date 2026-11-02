@@ -43,6 +43,8 @@ pub struct MacDisplaySource {
     codecs: OnceLock<CodecSet>,
     show_cursor: bool,
     quality_factor: f64,
+    /// Whether a viewer may switch the display's refresh rate (plan 09-M5).
+    match_refresh: bool,
     /// Where the first encoded frame's PTS is published for the audio thread.
     /// A standalone source (the self test) owns a private one.
     timeline: Arc<MediaTimeline>,
@@ -56,6 +58,7 @@ impl Default for MacDisplaySource {
             // The Swift CLI streams the cursor unless `--no-cursor` is given.
             show_cursor: true,
             quality_factor: DEFAULT_QUALITY_FACTOR,
+            match_refresh: true,
             timeline: MediaTimeline::new(),
         }
     }
@@ -79,6 +82,13 @@ impl MacDisplaySource {
     #[must_use]
     pub fn with_quality_factor(mut self, quality_factor: f64) -> Self {
         self.quality_factor = quality_factor;
+        self
+    }
+
+    /// Whether a viewer may switch this display's refresh rate (`--match-refresh`).
+    #[must_use]
+    pub fn with_match_refresh(mut self, match_refresh: bool) -> Self {
+        self.match_refresh = match_refresh;
         self
     }
 
@@ -144,6 +154,19 @@ impl DisplaySource for MacDisplaySource {
         // display is attached is a separate question the capability offer
         // checks before advertising.
         true
+    }
+
+    /// Plan 09-M5 parity with the Swift host's `matchDisplayRefresh`.
+    fn match_refresh(&self, index: usize, width: u32, height: u32, fps: u32) -> Option<u32> {
+        if !self.match_refresh {
+            return None;
+        }
+        let display_id = displays::display_id(index).ok()?;
+        let actual = displays::match_refresh(display_id, width, height, fps);
+        if !actual.is_finite() || actual < 1.0 {
+            return None;
+        }
+        u32::try_from(actual.round() as i64).ok()
     }
 
     fn open(

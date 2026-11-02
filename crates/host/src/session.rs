@@ -332,6 +332,24 @@ where
     let fps = u32::from(hello.fps.max(1))
         .min(config.fps.max(1))
         .clamp(1, 240);
+    // Plan 09-M5 parity: a viewer can ask the host to raise the display's
+    // refresh rate to the frame rate it wants (hello flag bit 0). A panel that
+    // cannot scan that fast caps the stream instead of duplicating frames.
+    let fps = if hello.wants_match_refresh() {
+        match backends
+            .display
+            .match_refresh(config.monitor, width, height, fps)
+        {
+            Some(actual) if actual < fps => {
+                let actual = actual.clamp(1, 240);
+                tracing::info!(requested = fps, actual, "display refresh limits the stream");
+                actual
+            }
+            _ => fps,
+        }
+    } else {
+        fps
+    };
     let bitrate_kbps = hello
         .bitrate_kbps
         .max(1_000)

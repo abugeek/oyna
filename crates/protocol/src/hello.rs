@@ -8,7 +8,9 @@
 use alloc::vec::Vec;
 
 use crate::ProtocolError;
-use crate::capabilities::{HELLO_FLAG_UDP, HELLO_SESSION_KEYS, SESSION_KEYS};
+use crate::capabilities::{
+    HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, SESSION_KEYS,
+};
 use crate::header::{PacketType, packet};
 
 /// Byte offset of the uplink capability flags in `helloAck`.
@@ -152,6 +154,13 @@ impl Hello {
     #[must_use]
     pub fn wants_session_keys(self) -> bool {
         self.flags & HELLO_SESSION_KEYS != 0
+    }
+
+    /// The client asked the host to match the display refresh rate to `fps`
+    /// (hello flag bit 0).
+    #[must_use]
+    pub fn wants_match_refresh(self) -> bool {
+        self.flags & HELLO_FLAG_MATCH_REFRESH != 0
     }
 
     /// The hello carries a usable OYN2 UDP endpoint.
@@ -411,6 +420,17 @@ mod tests {
         assert!(!hello.use_udp());
         assert_eq!(hello.width, 2560);
         assert_eq!(hello.height, 1440);
+    }
+
+    #[test]
+    fn hello_flag_bit_zero_requests_refresh_matching() {
+        let mut hello = Hello::decode(&[
+            0, 1, 1, 0b001, 5, 0, 2, 208, 0, 60, 0, 0, 78, 32, 80, 0, 0, 0, 0, 0, 0, 7, 1,
+        ])
+        .expect("hello");
+        assert!(hello.wants_match_refresh());
+        hello.flags = 0b110;
+        assert!(!hello.wants_match_refresh());
     }
 
     #[test]

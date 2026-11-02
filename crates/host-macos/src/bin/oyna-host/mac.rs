@@ -250,7 +250,7 @@ fn run_selftest(args: &Args) -> Result<(), String> {
         seconds = args.seconds,
         bitrate_kbps = args.bitrate,
         rate_control = ?rate_control,
-        match_refresh = args.match_refresh,
+        match_refresh = args.match_refresh_enabled(),
         path = %path.display(),
         "selftest"
     );
@@ -267,7 +267,7 @@ fn run_selftest(args: &Args) -> Result<(), String> {
         rate_control,
         quality_factor: args.quality,
         show_cursor: args.show_cursor,
-        match_refresh: args.match_refresh,
+        match_refresh: args.match_refresh_enabled(),
         seconds: args.seconds.max(0.1),
     };
     let report = run_self_test(&options, sink)?;
@@ -333,11 +333,6 @@ fn serve(args: &Args) -> Result<(), String> {
     let auth = args.auth_mode()?;
     let instance_name = args.name.clone().unwrap_or_else(ffi_host::hostname);
     let codec = args.wire_codec()?;
-    if args.match_refresh {
-        tracing::warn!(
-            "--match-refresh applies to --selftest; the engine has no display-selection hook yet"
-        );
-    }
 
     // Audio and video must share one media timeline, so the two real backends
     // are built together; a replayed clip has no encoder to fix the origin
@@ -357,8 +352,12 @@ fn serve(args: &Args) -> Result<(), String> {
             };
             (Arc::new(mock), audio)
         } else {
-            let (display, audio) =
-                backend::real_media(args.show_cursor, args.quality, args.monitor);
+            let (display, audio) = backend::real_media(
+                args.show_cursor,
+                args.quality,
+                args.monitor,
+                args.match_refresh_enabled(),
+            );
             (display, (!args.no_audio).then_some(audio))
         };
 

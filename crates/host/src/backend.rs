@@ -175,6 +175,17 @@ pub trait DisplaySource: Send + Sync {
         Ok(vec![self.display(0)?])
     }
 
+    /// Switches the display's refresh rate to scan out at least `fps` at the
+    /// streamed pixel size, and returns the rate it will actually scan out at.
+    ///
+    /// The engine calls this once per session, before capture starts, only
+    /// when the viewer asked for it (hello flag bit 0). `None` means the
+    /// backend cannot change the refresh rate, so the stream keeps the
+    /// requested fps. The default is `None`.
+    fn match_refresh(&self, _index: usize, _width: u32, _height: u32, _fps: u32) -> Option<u32> {
+        None
+    }
+
     /// Whether this backend can run one capture pipeline per display.
     ///
     /// Only this flag makes the host advertise `multiDisplay` (plan 16 MD2).

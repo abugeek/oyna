@@ -51,10 +51,10 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
 | [x] | 09-M1 Windows host on crates/host | | `crates/host` (`oyna-host-engine`) owns admission, the OYN1 session, OYN2/ABR, capabilities and the parameter-set repair behind backend traits; `windows-host` is now `HostArgs` + Windows backends and is unchanged on the wire. 21 engine tests run on macOS and again on the Windows PC (`cargo test --release -p oyna-host-engine -p oyna-windows-host`: 21 + 18 pass), so the extraction is verified on the platform it came from. |
-| [~] | 09-M2 ingest + clock | | `crates/host-macos` implements `DisplaySource`/`CaptureHandle`/`HostClock` on ScreenCaptureKit + VideoToolbox behind the `crates/host` traits, with `--list-displays`, `--encodetest`, `--selftest`. 27 unit tests run without a display. On this Mac: `--selftest --seconds 5` gives 137/137 frames and 1 keyframe (Swift: identical), `--encodetest` gives 288 frames / 588523 bytes (same as Swift), and the VBR clips are byte-identical; quality-mode clips differ in one SPS byte. The OYN1/OYN2 session wiring landed on `m4-host-serve` (see 09-M3/M4) and the engine's `--match-refresh` hook is still missing. |
+| [~] | 09-M2 ingest + clock | | `crates/host-macos` implements `DisplaySource`/`CaptureHandle`/`HostClock` on ScreenCaptureKit + VideoToolbox behind the `crates/host` traits, with `--list-displays`, `--encodetest`, `--selftest`. 27 unit tests run without a display. On this Mac: `--selftest --seconds 5` gives 137/137 frames and 1 keyframe (Swift: identical), `--encodetest` gives 288 frames / 588523 bytes (same as Swift), and the VBR clips are byte-identical; quality-mode clips differ in one SPS byte. The OYN1/OYN2 session wiring landed on `m4-host-serve` (see 09-M3/M4) and the engine's `--match-refresh` hook landed with 09-M5. |
 | [~] | 09-M3 input, clipboard, audio | | `oyna-host` serves a real viewer: `--port --fps --bitrate --codec --monitor --max-width/--max-height --view-only --require-consent --max-viewers --log-input --mock-stream` run the `crates/host` session loop over capture/encode. Input is done (CGEvent pointer/scroll/relative/keys through `crates/mac-input-bridge`'s keysym vocabulary, Swift `Input.swift` key table, modifier tracking, `release_all`, unicode fallback in `ffi_event.rs`) and so is the text clipboard (NSPasteboard). Audio is done: ScreenCaptureKit 48 kHz stereo float on its own audio-only `SCStream`, cut into 20 ms frames on the session's video timeline (`MediaTimeline`, the origin the video encoder fixes on its first frame) and sent as PCM (control 21 = 1) or Opus via `opus-rs` at 192 kbps (control 21 = 2), Opus over the OYN2 sender when the session has one. `--mock-stream` now also carries a synthetic 440 Hz tone (`MockAudioSource`, as the Swift host does), `--audiotest` captures and encodes for N seconds and prints frame/bitrate counts, and `--no-audio`/`--no-opus`/`--audio-bitrate`/`--audio-redundancy` are wired to the engine. Audio is advertised only when it really starts: no output device, no display for the content filter, ScreenCaptureKit refusing to start, a non-48 kHz format, or no sample within 500 ms each mean `"audio": false` and video carries on. Verified without a display by `tests/serve_loop.rs` (real engine + mock capture + a raw OYN1 client), `tests/audio_wire.rs` (capabilities, control 21, PCM and Opus packets decoded with an independent decoder, mute, and a failing audio source still serving video) and `scripts/oyn1-probe.py --audio` against the binary. **Not done:** display selection / refresh matching, so `--match-refresh` only acts in `--selftest`. **Not verified:** real ScreenCaptureKit audio, because this Mac has no display attached (`--audiotest` says `no displays found`) — one unlocked run on the Mac mini is still owed, and the tone in `--mock-stream` proves the pipeline, not the OS capture. |
 | [~] | 09-M4 keystore, advertiser, CLI | | Device TLS is wired: `--device-dir` reuses `oyna_device::HostAcceptor` exactly as `windows-host` does, with `--pair-device`, `--pair-typed`, `--accept-pairing`, `--accept-one-off`, `--list-devices`, `--revoke-device`; `--pairing-key-file` keeps the `OPA1`/`OPA2` path. `keystore.rs` seals with the same Keychain item (`oyna.abugeek.device`/`wrap-v1`) and AES-256-GCM combined box as the Swift host, with the `wrapping.key` 0600 fallback and `--file-keystore` for rigs. `tests/device_tls.rs` proves pair → reconnect → restart from disk → revoke with two temporary identities. **Not done:** LocalAuthentication unlock (the CLI keystore answers `authenticate` with `Ok`, like the Swift file fallback) and the permission probes. The advertiser is blocked by a measurement, not by wiring: the shared `mdns-sd` responder returns Ok on macOS but publishes nothing — `dns-sd -B _oyna._tcp` and a second `mdns-sd` browse both see zero records while the Swift host's Network.framework service is visible instantly — so the Mac host needs DNSServiceRegister against the system responder. Viewers connect by address until then. Also worth knowing: `scan_oyna_hosts` deliberately filters out local IPs, so a browse on the host machine always returns nothing even when advertising works. **Open:** opening the Swift-created identity on this Mac needs one Keychain approval by a person; while the screen is locked the read times out after 15 s and says so, so the "already-paired viewer connects without re-pairing" rig check still has to be run at an unlocked Mac. |
-| [ ] | 09-M5 Mac parity | | |
+| [~] | 09-M5 Mac parity | | **Parity audit against the Swift host.** Present: device TLS, pairing by comparison and typed, one-off (10 s control delay and the engine's 3600 s session timeout), headless approvals, trust sync and revocation, legacy `--pairing-key-file` pinned TLS, OYN1 TCP + OYN2 UDP with per-session keys, H.264/HEVC with CQ + VBR, fps/bitrate control, display list and selection (`CaptureConfig.display_index`), cursor show/hide, PCM + Opus, clipboard both ways, view-only, max viewers, consent, `--mock-stream`, `--selftest`, `--encodetest`, `--list-devices`, `--revoke-device`. **Match refresh ported** (2026-11-02): a viewer's hello bit 0 calls `DisplaySource::match_refresh`; on macOS it raises the panel to the requested rate and caps the stream at what the panel really scans out. `--match-refresh` is now the default and `--no-match-refresh` pins the mode, matching the Swift CLI. Tests: `a_refresh_match_hello_caps_fps_to_the_panel`, `without_the_refresh_flag_the_requested_fps_stands`, and the protocol's hello-bit test. **Steady cadence is deliberately not ported:** the Swift flag paced duplicate buffers, while the Rust host's `EncodeGate` keeps newest-frame-wins (owner decision), so the behaviour is equal or better without a second pacing layer. **Owed:** the side-by-side rig numbers (first frame, glass-to-glass, CPU, idle traffic) and the Swift-vs-Rust behavioural matrix on the real Mac mini. |
 | [ ] | 09-M6 host-ffi | | |
 | [ ] | 09-M7 Swift host deleted | | |
 
@@ -194,6 +194,31 @@ Resolved since this section was first written:
   advertises and listens on 5901 with no terminal.
 
 ## Session log
+
+### 2026-11-02 (09-M5 audit: match refresh ported, steady cadence superseded)
+
+The parity list was audited row by row against the Swift host. Everything
+except two rows was already present; the audit is recorded in the 09-M5 row.
+That matters because the ledger had carried a stale "not done: display
+selection / refresh matching" note — selection was already wired through
+`CaptureConfig.display_index`.
+
+**Match refresh is ported.** `DisplaySource` gained
+`match_refresh(index, width, height, fps) -> Option<u32>` (default `None`). The
+session calls it before opening capture, only when the viewer's hello sets bit
+0, and caps `fps` at what the panel reports. macOS implements it with
+`displays::match_refresh`, which raises the mode and returns the rate actually
+in effect. `--match-refresh` is now on by default and `--no-match-refresh`
+pins the mode, mirroring the Swift CLI. The size/codec wrappers delegate the
+hook so `--max-width` and `--codec` do not silently disable it.
+
+**Steady cadence is not ported.** The Swift flag paced duplicate buffers onto a
+dedicated queue; the Rust host chose newest-frame-wins through `EncodeGate`
+(owner decision), which is the same goal without a second pacing layer. The
+ledger records the decision rather than pretending it is missing.
+
+Owed for 09-M5: the side-by-side rig numbers and the behavioural matrix on the
+Mac mini.
 
 ### 2026-11-02 (SEC2: the hosts serve TLS only)
 
