@@ -217,6 +217,17 @@ private final class RustPrompts: HostPrompts, @unchecked Sendable {
         false
     }
 
+    func confirmFiles(peer: String, files: [FilePromptInfo]) -> Bool {
+        AppPrompter.shared.filesRequest(
+            peer: peer,
+            items: files.map { file in
+                AppPrompter.FilePromptItem(
+                    name: file.name,
+                    size: file.size,
+                    warning: file.warning)
+            })
+    }
+
     func pairRequest(peer: String,
                      digits: String,
                      emblemSeed: Data,

@@ -33,6 +33,32 @@ pub enum OneOffDecision {
     Deny,
 }
 
+/// One file a visitor asks to send, with its risk classification.
+///
+/// Built in the session from the validated `fileOffer`, so the prompt can name
+/// every file and mark the types that can run code (plan 13 rule 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePrompt {
+    /// Validated basename, already stripped of any path.
+    pub name: String,
+    /// Declared size in bytes.
+    pub size: u64,
+    /// Why the name is risky, or `None` for an ordinary type.
+    pub risk: Option<oyna_protocol::files::RiskKind>,
+}
+
+impl FilePrompt {
+    /// The warning line for a risky type, or `None`.
+    ///
+    /// The wording is the plan's: "This file can run code", with the category
+    /// in brackets so the person knows what to expect.
+    #[must_use]
+    pub fn warning(&self) -> Option<String> {
+        self.risk
+            .map(|kind| format!("{} ({kind})", oyna_protocol::files::risk::WARNING))
+    }
+}
+
 /// Consent prompts shown at the host machine.
 pub trait HostPrompter: Send + Sync {
     /// Asks whether a viewer that already authenticated may be served.
@@ -43,4 +69,12 @@ pub trait HostPrompter: Send + Sync {
 
     /// After a one-off visitor was allowed: may this device be remembered?
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool>;
+
+    /// Asks whether a one-off visitor may send this transfer.
+    ///
+    /// There is no default that allows: a platform without a window for this
+    /// question refuses, because a visitor's file must never arrive unseen.
+    fn confirm_files(&self, _peer: SocketAddr, _files: &[FilePrompt]) -> PromptFuture<'_, bool> {
+        Box::pin(async { false })
+    }
 }

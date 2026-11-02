@@ -42,6 +42,7 @@ use crate::files::{SessionFiles, refusal};
 use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 use crate::permissions::HostAction;
+use crate::prompter::FilePrompt;
 use crate::still::{RefineStep, StillRefiner};
 use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams, Share, StreamContext, StreamSecrets};
 
@@ -580,7 +581,10 @@ where
     // Incoming files: one sink per session, opened before the capabilities are
     // sent so a destination this Mac cannot use is advertised as "no files"
     // rather than failing halfway through a transfer.
-    let mut files = if access.allows(HostAction::FileTransfer, Instant::now()) {
+    // A visitor is asked per transfer; this remembers the answer for the
+    // transfer that is running. Trusted devices never prompt.
+    let mut visitor_files_ok = false;
+    let mut files = if access.may_eventually_allow(HostAction::FileTransfer) {
         match backends.files.as_ref() {
             Some(source) => match source.open() {
                 Ok(sink) => Some(SessionFiles::new(sink)),
@@ -1001,11 +1005,47 @@ where
                 }
             }
             TYPE_FILE_OFFER | TYPE_FILE_DATA | TYPE_FILE_CANCEL => {
-                let allowed = access.allows(HostAction::FileTransfer, Instant::now());
+                let now = Instant::now();
+                let mut allowed = access.allows(HostAction::FileTransfer, now);
+                // Plan 13 rule 7: a visitor's first offer asks the person,
+                // once per transfer. The table says "may ask"; this is the
+                // human gate that names every file and marks risky types.
+                if allowed
+                    && access.one_off()
+                    && kind == TYPE_FILE_OFFER
+                    && !visitor_files_ok
+                    && let Ok(offer) = oyna_protocol::files::FileOffer::decode(&payload)
+                {
+                    let prompts: Vec<FilePrompt> = offer
+                        .files
+                        .iter()
+                        .map(|file| FilePrompt {
+                            name: file.name.clone(),
+                            size: file.size,
+                            risk: oyna_protocol::files::classify(&file.name),
+                        })
+                        .collect();
+                    allowed = backends.prompter.confirm_files(peer, &prompts).await;
+                    visitor_files_ok = allowed;
+                    tracing::info!(
+                        %peer,
+                        files = prompts.len(),
+                        allowed,
+                        "visitor file transfer"
+                    );
+                }
                 let packets = match files.as_mut() {
                     Some(session) => session.handle(kind, &payload, allowed),
                     None => refusal(kind, &payload),
                 };
+                if kind == TYPE_FILE_CANCEL
+                    || packets
+                        .iter()
+                        .any(|packet| packet.kind == PacketType::FileDone)
+                {
+                    // The next transfer asks again.
+                    visitor_files_ok = false;
+                }
                 for packet in packets {
                     match packet.kind {
                         PacketType::FileReply => {

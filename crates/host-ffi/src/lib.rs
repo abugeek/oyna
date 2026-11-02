@@ -25,7 +25,8 @@ use std::time::Duration;
 
 use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
 use oyna_host_engine::{
-    EngineConfig, HostObserver, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision,
+    EngineConfig, FilePrompt, HostObserver, HostPrompter, OneOffDecision, PromptFuture,
+    ViewerDecision,
 };
 use oyna_host_macos::backend;
 use oyna_host_macos::keystore::{self, KeyStoreChoice};
@@ -93,6 +94,18 @@ pub enum PairAnswer {
     Reject,
 }
 
+/// One file a one-off visitor asks to send (plan 13 rule 7).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FilePromptInfo {
+    /// Validated basename.
+    pub name: String,
+    /// Declared size in bytes.
+    pub size: u64,
+    /// `None` for an ordinary file; otherwise the full warning line, e.g.
+    /// "This file can run code (installer)".
+    pub warning: Option<String>,
+}
+
 /// What the host asks the app, through SwiftUI windows.
 #[uniffi::export(with_foreign)]
 pub trait HostPrompts: Send + Sync {
@@ -102,6 +115,9 @@ pub trait HostPrompts: Send + Sync {
     fn ask_one_off(&self, peer: String) -> PromptDecision;
     /// After one-off access: may this device be remembered?
     fn ask_remember(&self, peer: String) -> bool;
+    /// A one-off visitor asks to send these files. The list carries every
+    /// name, size and the risky-type warning; `false` refuses the transfer.
+    fn confirm_files(&self, peer: String, files: Vec<FilePromptInfo>) -> bool;
     /// A new device shows the same six digits and emblem; do they match?
     ///
     /// The emblem arrives ready to draw (`shapes`/`colors`), so the app does
@@ -202,6 +218,24 @@ impl HostPrompter for PromptBridge {
                 PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
                 PromptDecision::Deny => OneOffDecision::Deny,
             }
+        })
+    }
+
+    fn confirm_files(&self, peer: SocketAddr, files: &[FilePrompt]) -> PromptFuture<'_, bool> {
+        let foreign = Arc::clone(&self.foreign);
+        let peer = peer.to_string();
+        let files: Vec<FilePromptInfo> = files
+            .iter()
+            .map(|file| FilePromptInfo {
+                name: file.name.clone(),
+                size: file.size,
+                warning: file.warning(),
+            })
+            .collect();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || foreign.confirm_files(peer, files))
+                .await
+                .unwrap_or(false)
         })
     }
 

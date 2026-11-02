@@ -10,6 +10,7 @@
 //! Every prompt runs on the blocking pool: the session task keeps servicing the
 //! socket while a person reads the line.
 
+use std::fmt::Write as _;
 use std::future::Future;
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -19,7 +20,7 @@ use std::time::Duration;
 
 use oyna_core::Emblem;
 use oyna_device::{PairingAnswer, PairingPrompt, PairingRequest};
-use oyna_host_engine::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
+use oyna_host_engine::{FilePrompt, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
 
 /// How long the terminal waits for an answer to a pairing prompt.
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(120);
@@ -87,6 +88,37 @@ impl HostPrompter for CliPrompter {
                 PromptAnswer::ViewOnly => OneOffDecision::ViewOnly,
                 PromptAnswer::Deny => OneOffDecision::Deny,
             }
+        })
+    }
+
+    fn confirm_files(&self, peer: SocketAddr, files: &[FilePrompt]) -> PromptFuture<'_, bool> {
+        let files = files.to_vec();
+        Box::pin(async move {
+            if self.switches.accept_one_off {
+                tracing::info!(%peer, "auto-accepting a visitor file transfer (--accept-one-off)");
+                return true;
+            }
+            if !is_terminal() {
+                return false;
+            }
+            let mut question = format!("{peer} wants to send {} file(s):\n", files.len());
+            for file in files.iter().take(16) {
+                // Formatting into a String cannot fail; this is not I/O.
+                let _ = writeln!(question, "  {} ({} bytes)", file.name, file.size);
+                if let Some(warning) = file.warning() {
+                    let _ = writeln!(question, "    {warning}");
+                }
+            }
+            if files.len() > 16 {
+                let _ = writeln!(question, "  … and {} more", files.len() - 16);
+            }
+            question.push_str("Files are quarantined and never opened. Receive? [y/N] ");
+            ask_line(&question, CONSENT_TIMEOUT)
+                .await
+                .is_some_and(|answer| {
+                    let answer = answer.trim().to_ascii_lowercase();
+                    answer == "y" || answer == "yes"
+                })
         })
     }
 

@@ -301,11 +301,15 @@ impl HostClock for FakeClock {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct FakePrompter {
     viewer: ViewerDecision,
     one_off: OneOffDecision,
     remember: bool,
+    /// Answer to [`HostPrompter::confirm_files`].
+    files: bool,
+    /// Every file prompt this fake was asked, for assertions.
+    file_prompts: Arc<Mutex<Vec<Vec<crate::prompter::FilePrompt>>>>,
 }
 
 impl FakePrompter {
@@ -314,6 +318,8 @@ impl FakePrompter {
             viewer: ViewerDecision::Control,
             one_off: OneOffDecision::Control,
             remember: false,
+            files: true,
+            file_prompts: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -322,6 +328,19 @@ impl FakePrompter {
             viewer: ViewerDecision::Deny,
             one_off: OneOffDecision::Deny,
             remember: false,
+            files: false,
+            file_prompts: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Answers file prompts with `files`, recording each list.
+    fn files(files: bool, recorded: Arc<Mutex<Vec<Vec<crate::prompter::FilePrompt>>>>) -> Self {
+        Self {
+            viewer: ViewerDecision::Control,
+            one_off: OneOffDecision::Control,
+            remember: false,
+            files,
+            file_prompts: recorded,
         }
     }
 }
@@ -340,6 +359,20 @@ impl HostPrompter for FakePrompter {
     fn ask_remember(&self, _peer: SocketAddr) -> PromptFuture<'_, bool> {
         let remember = self.remember;
         Box::pin(async move { remember })
+    }
+
+    fn confirm_files(
+        &self,
+        _peer: SocketAddr,
+        files: &[crate::prompter::FilePrompt],
+    ) -> PromptFuture<'_, bool> {
+        let answer = self.files;
+        let recorded = Arc::clone(&self.file_prompts);
+        let files = files.to_vec();
+        Box::pin(async move {
+            recorded.lock().expect("file prompts").push(files);
+            answer
+        })
     }
 }
 
@@ -848,6 +881,7 @@ async fn view_only_comes_from_the_policy_or_the_device_permission() {
 fn one_off_viewers_get_control_after_ten_seconds() {
     let start = Instant::now();
     let mut access = ViewerAccess::new(false, start);
+    access.mark_one_off();
     access.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
 
     assert_eq!(access.control_after(), start + Duration::from_secs(10));
@@ -862,6 +896,7 @@ fn one_off_viewers_get_control_after_ten_seconds() {
     // A one-off viewer the host person only allowed to watch never gains
     // control, however long the session runs.
     let mut watch_only = ViewerAccess::new(true, start);
+    watch_only.mark_one_off();
     watch_only.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
     assert!(!watch_only.control_allowed(start + Duration::from_secs(3_600)));
 }
@@ -1285,13 +1320,22 @@ fn spawn_file_session_with(
     tokio::io::DuplexStream,
     tokio::task::JoinHandle<Result<(), String>>,
 ) {
+    spawn_file_session_prompted(state, files, access, FakePrompter::control(), observer)
+}
+
+/// [`spawn_file_session`] with a chosen prompter, for the visitor prompt.
+fn spawn_file_session_prompted(
+    state: &Arc<FakeState>,
+    files: &Arc<FakeFiles>,
+    access: ViewerAccess,
+    prompter: FakePrompter,
+    observer: Arc<dyn crate::observer::HostObserver>,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+) {
     let config = Arc::new(test_config());
-    let backends = Arc::new(test_backends_with_files(
-        state,
-        FakePrompter::control(),
-        files,
-        observer,
-    ));
+    let backends = Arc::new(test_backends_with_files(state, prompter, files, observer));
     let (client, host_side) = tokio::io::duplex(256 * 1_024);
     let server = tokio::spawn(async move {
         crate::session::serve_client(
@@ -1400,6 +1444,150 @@ async fn a_permitted_viewer_sends_a_file_over_the_session() {
         observer.received.lock().expect("observer").as_slice(),
         &[(1, vec!["notes.txt".to_string()])]
     );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_trusted_viewer_with_files_is_not_prompted() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.grant_files();
+    let (mut client, server) = spawn_file_session_prompted(
+        &state,
+        &files,
+        access,
+        FakePrompter::files(true, Arc::clone(&prompts)),
+        Arc::new(NoopObserver),
+    );
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let _ = next_packet(&mut client).await;
+    client
+        .write_all(&permuted_offer(0x0A0B, &[("notes.txt", 5)]))
+        .await
+        .expect("offer");
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_REPLY);
+    assert_eq!(
+        FileReply::decode(&payload).expect("reply").status,
+        ReplyStatus::Accepted.wire_id()
+    );
+    assert!(
+        prompts.lock().expect("prompts").is_empty(),
+        "a trusted device with the files permission never prompts"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_one_off_visitor_is_asked_before_every_file_transfer() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.mark_one_off();
+    let (mut client, server) = spawn_file_session_prompted(
+        &state,
+        &files,
+        access,
+        FakePrompter::files(true, Arc::clone(&prompts)),
+        Arc::new(NoopObserver),
+    );
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+    assert_eq!(json["files"]["version"], 1, "a visitor may ask: {json}");
+
+    let first = b"hello";
+    let second = b"world";
+    client
+        .write_all(&permuted_offer(
+            0x0A0B,
+            &[("setup.exe", 5), ("notes.txt", 5)],
+        ))
+        .await
+        .expect("offer");
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_REPLY);
+    assert_eq!(
+        FileReply::decode(&payload).expect("reply").status,
+        ReplyStatus::Accepted.wire_id()
+    );
+    {
+        let recorded = prompts.lock().expect("prompts");
+        assert_eq!(recorded.len(), 1, "one prompt per transfer");
+        assert_eq!(recorded[0].len(), 2);
+        assert_eq!(recorded[0][0].name, "setup.exe");
+        assert_eq!(
+            recorded[0][0].risk,
+            Some(oyna_protocol::files::RiskKind::Executable)
+        );
+        assert_eq!(recorded[0][1].name, "notes.txt");
+        assert_eq!(recorded[0][1].risk, None);
+    }
+
+    send_file(&mut client, 0x0A0B, 0, first).await;
+    send_file(&mut client, 0x0A0B, 1, second).await;
+    loop {
+        let (kind, _) = next_packet(&mut client).await;
+        if kind == TYPE_FILE_DONE {
+            break;
+        }
+    }
+
+    // A second transfer asks again: the answer is per transfer, not per session.
+    client
+        .write_all(&permuted_offer(0x0A0C, &[("notes.txt", 5)]))
+        .await
+        .expect("offer");
+    let (kind, _) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_REPLY);
+    assert_eq!(prompts.lock().expect("prompts").len(), 2);
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_refused_visitor_transfer_gets_no_permission() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.mark_one_off();
+    let (mut client, server) = spawn_file_session_prompted(
+        &state,
+        &files,
+        access,
+        FakePrompter::files(false, Arc::clone(&prompts)),
+        Arc::new(NoopObserver),
+    );
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let _ = next_packet(&mut client).await;
+
+    client
+        .write_all(&permuted_offer(0x0A0D, &[("setup.exe", 5)]))
+        .await
+        .expect("offer");
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_REPLY);
+    let reply = FileReply::decode(&payload).expect("reply");
+    assert_eq!(reply.transfer_id, 0x0A0D);
+    assert_eq!(reply.status, ReplyStatus::NoPermission.wire_id());
+    assert_eq!(prompts.lock().expect("prompts").len(), 1);
+    assert!(files.files.lock().expect("files").is_empty());
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;

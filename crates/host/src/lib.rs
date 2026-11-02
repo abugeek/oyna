@@ -62,4 +62,4 @@ pub use files::SessionFiles;
 pub use observer::{HostObserver, NoopObserver};
 pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};
 pub use power::{CountingPower, PowerAssertion, PowerHold, PowerScope, SessionPower};
-pub use prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
+pub use prompter::{FilePrompt, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};

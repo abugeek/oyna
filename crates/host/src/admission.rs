@@ -58,6 +58,9 @@ pub struct ViewerAccess {
     /// The device record grants [`oyna_core::Permissions::FILES`] and the
     /// session is mutually authenticated. Watch-only still overrides it.
     files: bool,
+    /// An unpaired visitor, even after the control delay. Their file transfer
+    /// is allowed by the table but the session still asks per transfer.
+    one_off: bool,
 }
 
 impl ViewerAccess {
@@ -68,6 +71,7 @@ impl ViewerAccess {
             view_only,
             control_after: now,
             files: false,
+            one_off: false,
         }
     }
 
@@ -90,6 +94,17 @@ impl ViewerAccess {
     /// they never see the `files` capability.
     pub const fn grant_files(&mut self) {
         self.files = true;
+    }
+
+    /// Marks an unpaired visitor. Admission calls this on the one-off path.
+    pub const fn mark_one_off(&mut self) {
+        self.one_off = true;
+    }
+
+    /// Whether this is an unpaired visitor.
+    #[must_use]
+    pub const fn one_off(self) -> bool {
+        self.one_off
     }
 
     /// Whether the viewer holds the `files` grant, whatever the clock says.
@@ -232,6 +247,9 @@ where
     let Some(mut access) = authorize_viewer(peer, policy, &*backends.prompter).await else {
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
+    if !trusted {
+        access.mark_one_off();
+    }
     if force_view_only {
         access.force_view_only();
     }

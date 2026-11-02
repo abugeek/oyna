@@ -29,7 +29,7 @@
 //! | input batch (sealed UDP) | | | ✓ | | ✓ | ✓ |
 //! | clipboard read | | | ✓ | | ✓ | ✓ |
 //! | clipboard write | | | ✓ | | ✓ | ✓ |
-//! | file transfer | | | | | | ✓ |
+//! | file transfer | | | ✓* | | | ✓ |
 //! | audio control | | | ✓ | | ✓ | ✓ |
 //! | select display | | | ✓ | | ✓ | ✓ |
 //! | set bitrate | | | ✓ | | ✓ | ✓ |
@@ -42,9 +42,13 @@
 //! Rules this encodes (plan 13 rule 3): input and every control-driven action
 //! require `control`; clipboard read and write require `control`; files need
 //! the `files` grant *and* control; view-only accepts none of them; a one-off
-//! visitor gets control only after [`crate::admission::ONE_OFF_CONTROL_DELAY`]; capabilities may
-//! be read by any admitted viewer. A one-off visitor is never granted files in
-//! this build (the per-transfer prompt of plan 06 is not built yet).
+//! visitor gets control only after [`crate::admission::ONE_OFF_CONTROL_DELAY`];
+//! capabilities may be read by any admitted viewer.
+//!
+//! `*` A one-off visitor's transfer is allowed by the table once control
+//! starts, but the session asks the person at the host before accepting each
+//! transfer ([`crate::prompter::HostPrompter::confirm_files`]). The table says
+//! "may ask"; the prompt is the second, human gate.
 
 use std::time::Instant;
 
@@ -155,11 +159,12 @@ const WITH_CONTROL: PermissionRow = PermissionRow {
     device_files: true,
 };
 
-/// Files need the `files` grant and control. No one else gets them.
+/// Files need the `files` grant and control; a one-off visitor may ask once
+/// control starts, but only through the per-transfer prompt the session shows.
 const WITH_FILES: PermissionRow = PermissionRow {
     view_only: false,
     one_off_waiting: false,
-    one_off_controlled: false,
+    one_off_controlled: true,
     device_no_control: false,
     device_control: false,
     device_files: true,
@@ -220,8 +225,12 @@ impl ViewerAccess {
         let row = PERMISSIONS.row(action);
         if self.view_only() {
             row.view_only
-        } else if now < self.control_after() {
-            row.one_off_waiting
+        } else if self.one_off() {
+            if now < self.control_after() {
+                row.one_off_waiting
+            } else {
+                row.one_off_controlled
+            }
         } else if self.files_granted() {
             row.device_files
         } else {
@@ -240,10 +249,12 @@ impl ViewerAccess {
         let row = PERMISSIONS.row(action);
         if self.view_only() {
             row.view_only
+        } else if self.one_off() {
+            row.one_off_controlled
         } else if self.files_granted() {
             row.device_files
         } else {
-            row.one_off_controlled || row.device_control
+            row.device_control
         }
     }
 }
@@ -300,7 +311,7 @@ mod tests {
         ),
         (
             HostAction::FileTransfer,
-            [false, false, false, false, false, true],
+            [false, false, true, false, false, true],
         ),
         (
             HostAction::AudioControl,
@@ -337,6 +348,7 @@ mod tests {
     /// one-off, which is evaluated exactly at the end of its delay.
     fn profiles(start: Instant) -> [(ViewerAccess, Instant); PROFILE_COUNT] {
         let mut waiting = ViewerAccess::new(false, start);
+        waiting.mark_one_off();
         waiting.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
         let mut files = ViewerAccess::new(false, start);
         files.grant_files();
@@ -424,6 +436,7 @@ mod tests {
     fn the_one_off_delay_boundary_is_exact() {
         let start = Instant::now();
         let mut access = ViewerAccess::new(false, start);
+        access.mark_one_off();
         access.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
 
         let before = start + Duration::from_millis(9_999);
@@ -442,9 +455,11 @@ mod tests {
             assert!(access.allows(action, after), "{action:?} at 10.001 s");
         }
 
-        // Capabilities never wait, and files never arrive on this path.
+        // Capabilities never wait. A visitor may ask to send files once
+        // control starts, but the session still asks the person per transfer.
         assert!(access.allows(HostAction::ReadCapabilities, start));
-        assert!(!access.allows(HostAction::FileTransfer, after));
+        assert!(!access.allows(HostAction::FileTransfer, before));
+        assert!(access.allows(HostAction::FileTransfer, after));
 
         // The wrapper the observer and the logging use agrees with the table.
         assert_eq!(
@@ -486,6 +501,7 @@ mod tests {
     fn advertising_follows_the_table_but_ignores_the_delay() {
         let start = Instant::now();
         let mut waiting = ViewerAccess::new(false, start);
+        waiting.mark_one_off();
         waiting.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
         assert!(!waiting.allows(HostAction::OpenDisplayStream, start));
         assert!(

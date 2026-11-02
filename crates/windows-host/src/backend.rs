@@ -296,6 +296,22 @@ impl HostPrompter for WindowsPrompter {
         })
     }
 
+    fn confirm_files(
+        &self,
+        peer: SocketAddr,
+        files: &[oyna_host_engine::FilePrompt],
+    ) -> PromptFuture<'_, bool> {
+        let files = files.to_vec();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || crate::consent::ask_files(peer, &files))
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "file prompt task failed; refusing the transfer");
+                    false
+                })
+        })
+    }
+
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool> {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || crate::consent::ask_remember(peer))
