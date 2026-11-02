@@ -163,6 +163,28 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (zombie sessions, and input injection off the read loop)
+
+Two more faults fell out of watching the new per-second metrics line.
+
+- **A failed control write left a zombie session.** `sendPacket` set `closed` and
+  then returned early for every later packet, while video kept streaming over
+  UDP. The client showed a picture and reported no latency, but pings, keyframe
+  requests and receiver feedback were all silently dropped — the exact state
+  that makes a lost reference frame unrecoverable. `write failed for timing
+  (errno 32)` was in the log. A failed write now ends the session so the client
+  reconnects onto a fresh control link, and the closed-link drop is logged once.
+- **Input injection ran on the control read loop.** Posting a CGEvent costs
+  hundreds of microseconds; behind a 250 Hz drag storm it delayed the next pong,
+  which is why the status bar's RTT read `60–110 ms` on a link whose video
+  transit was `2 ms`. Mouse and key events now go through a dedicated serial
+  queue; adjacent moves collapse to the newest position so the backlog cannot
+  grow, and buttons/keys keep strict order.
+- **Measured on a clean session:** `rtt 2.8–3.6 ms (p95 19–22)`,
+  `encode 9.4–10.1 ms`, `transit 0.9–1.9 ms`, `age 10.3–12.4 ms`,
+  `pongs` climbing, `presented 25–43 fps`. A burst raised `transit` to `13 ms`
+  and `age` to `23 ms` — network queueing, not capture or encode.
+
 ### 2026-11-02 (latency under abuse, measured instead of felt)
 
 No freezes remain after the loopback fix. The person now sees only micro lags
