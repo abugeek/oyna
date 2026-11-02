@@ -534,6 +534,15 @@ final class ClientSession {
     private var restartingMedia = false
     private var lastUplinkLog = Date.distantPast
     private var pingCount = 0
+    private var loggedClosedWrite = false
+    /// Input is injected off the control read loop. Posting a CGEvent costs
+    /// hundreds of microseconds; doing it inline behind a 250 Hz drag storm
+    /// delayed the next pong (the status bar's RTT read 60-110 ms on a link
+    /// whose video transit was 3 ms) and every control message behind it.
+    private let inputQueue = DispatchQueue(label: "oyna.input", qos: .userInteractive)
+    private let inputLock = NSLock()
+    private var inputBacklog: [InputAction] = []
+    private var inputScheduled = false
     /// Keyframe requests are logged at most every two seconds, with a count:
     /// the presenter asks up to ten times a second while it is stuck.
     private var keyframeRequests = 0
@@ -948,12 +957,12 @@ final class ClientSession {
             switch header.type {
             case .mouse:
                 if canControl, let event = MouseEvent.parse(payload) {
-                    injector?.postMouse(event)
+                    enqueueInput(.mouse(event))
                     if options.mockStream != nil { log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.action.rawValue) scroll=\(event.scrollX),\(event.scrollY)") }
                 }
             case .key:
                 if canControl, let event = KeyEvent.parse(payload) {
-                    injector?.postKey(event)
+                    enqueueInput(.key(event))
                     // Explicit mock-stream diagnostics are the one place input
                     // may be logged (plan 13 rule 8). // log-ok: mock stream only
                     if options.mockStream != nil { log("MOCK KEY down=\(event.down) keysym=\(event.keysym)") }
@@ -1505,14 +1514,72 @@ final class ClientSession {
         return true
     }
 
+    /// One queued injection. Keys and buttons keep strict order; two adjacent
+    /// moves collapse to the newest position, so a fast drag cannot build a
+    /// backlog of stale cursor positions.
+    private enum InputAction {
+        case mouse(MouseEvent)
+        case key(KeyEvent)
+    }
+
+    private func enqueueInput(_ action: InputAction) {
+        inputLock.lock()
+        if case .mouse(let event) = action, event.action == .move,
+           case .mouse(let previous)? = inputBacklog.last, previous.action == .move {
+            inputBacklog[inputBacklog.count - 1] = action
+        } else if inputBacklog.count < 512 {
+            inputBacklog.append(action)
+        }
+        let start = !inputScheduled
+        inputScheduled = true
+        inputLock.unlock()
+        if start {
+            inputQueue.async { [weak self] in self?.drainInput() }
+        }
+    }
+
+    private func drainInput() {
+        while true {
+            inputLock.lock()
+            guard !inputBacklog.isEmpty, let injector else {
+                inputBacklog.removeAll(keepingCapacity: true)
+                inputScheduled = false
+                inputLock.unlock()
+                return
+            }
+            let action = inputBacklog.removeFirst()
+            inputLock.unlock()
+            switch action {
+            case .mouse(let event): injector.postMouse(event)
+            case .key(let event): injector.postKey(event)
+            }
+        }
+    }
+
     private func sendPacket(type: PacketType, flags: UInt8, payload: Data) {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard !closed else { return }
+        guard !closed else {
+            // A single failed write used to silence every later control packet
+            // while video kept flowing over UDP, so the client looked connected
+            // and measured no latency at all. Say it once.
+            if !loggedClosedWrite {
+                loggedClosedWrite = true
+                log("control link is closed; dropping \(type) packets")
+            }
+            return
+        }
         seq &+= 1
         let packet = encodePacket(type: type, flags: flags, seq: seq, payload: payload)
         if !writeAll(fd, packet) {
+            // Continuing after this leaves a zombie: video keeps flowing over
+            // UDP while pings, keyframe requests and feedback are silently
+            // dropped, so the client shows a picture with no telemetry and
+            // cannot recover from a lost reference frame. End the session and
+            // let the client reconnect instead.
+            log("write failed for \(type) (errno \(errno)); ending the session")
             closed = true
+            shutdown(fd, SHUT_RDWR)
         }
     }
 
