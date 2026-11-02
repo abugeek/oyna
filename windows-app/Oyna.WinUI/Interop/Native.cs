@@ -124,6 +124,9 @@ internal static unsafe class Native
     internal static extern int oyna_session_request_clipboard(IntPtr session);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_request_keyframe(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_set_audio(IntPtr session, int enabled, int opus);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

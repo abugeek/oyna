@@ -225,6 +225,10 @@ int32_t oyna_session_send_key(void *session, int32_t down, uint32_t keysym);
 
 int32_t oyna_session_send_clipboard(void *session, const char *text);
 int32_t oyna_session_request_clipboard(void *session);
+/* Ask the host for an IDR after a decoder reset. The presenter flags the need;
+ * the shell consumes it and calls this so recovery does not wait for the
+ * host's periodic keyframe. */
+int32_t oyna_session_request_keyframe(void *session);
 int32_t oyna_session_set_audio(void *session, int32_t enabled, int32_t opus);
 int32_t oyna_session_set_bitrate(void *session, uint32_t bitrate_kbps);
 int32_t oyna_session_select_display(void *session, uint32_t display_id);

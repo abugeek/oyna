@@ -39,6 +39,7 @@ public sealed partial class SessionWindow : Window
     private ISwapChainPanelNative? _panelNative;
     private readonly Stopwatch _inputClock = Stopwatch.StartNew();
     private readonly DispatcherTimer _moveTimer;
+    private readonly DispatcherTimer _decodeWatchTimer;
     private TimeSpan _lastMoveSent;
     private bool _moveScheduled;
     private ushort _pendingMoveX;
@@ -79,6 +80,13 @@ public sealed partial class SessionWindow : Window
 
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _metricsTimer.Tick += (_, _) => UpdateMetrics();
+
+        // A decoder that reset cannot show anything until an IDR arrives, and
+        // the host's periodic keyframe is up to ten seconds away. Poll the
+        // presenter's one-shot flag and ask for a frame immediately; this is
+        // what turns a ten-second freeze into a sub-second hiccup.
+        _decodeWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _decodeWatchTimer.Tick += (_, _) => RequestKeyframeIfNeeded();
 
         // Pointer moves arrive far faster than a 60/120 Hz display. Keep only
         // the newest one and send at most one per 4 ms; buttons and wheel
@@ -148,6 +156,7 @@ public sealed partial class SessionWindow : Window
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
                 $"{_options.Width}x{_options.Height}@{_options.Fps}");
             _metricsTimer.Start();
+            _decodeWatchTimer.Start();
             MetricsText.Text = "Connecting…";
         }
         finally
@@ -223,6 +232,35 @@ public sealed partial class SessionWindow : Window
             $" · {metrics.PacketLossPct:0.0}% loss · {presentedFps:0} fps presented" +
             (_audio.IsRunning ? " · audio 48 kHz" : string.Empty) +
             (stats.Failures > 0 ? $" · {stats.Failures} decode errors" : string.Empty);
+    }
+
+    /// Consumes the presenter's one-shot "decoder reset" flag. The presenter
+    /// reads it and the shell asks the host for an IDR, so the next frame the
+    /// decoder can use arrives in one round trip instead of at the host's next
+    /// periodic keyframe.
+    private void RequestKeyframeIfNeeded()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        PresenterStats stats = default;
+        lock (_presenterGate)
+        {
+            if (_presenter == IntPtr.Zero ||
+                Native.oyna_presenter_stats(_presenter, out stats) != Native.Ok)
+            {
+                return;
+            }
+        }
+        if (stats.NeedsKeyframe == 0)
+        {
+            return;
+        }
+        if (Native.oyna_session_request_keyframe(_session) == Native.Ok)
+        {
+            Log.Write("presenter", "decoder reset; requested a keyframe");
+        }
     }
 
     private void HandleState(int state, string detail)
@@ -704,6 +742,7 @@ public sealed partial class SessionWindow : Window
     {
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
+        _decodeWatchTimer.Stop();
         _moveTimer.Stop();
         _moveScheduled = false;
         if (_session != IntPtr.Zero)
@@ -741,6 +780,7 @@ public sealed partial class SessionWindow : Window
     {
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
+        _decodeWatchTimer.Stop();
         _moveTimer.Stop();
         _moveScheduled = false;
         if (_session != IntPtr.Zero)

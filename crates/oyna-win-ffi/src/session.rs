@@ -859,6 +859,35 @@ pub unsafe extern "C" fn oyna_session_send_key(
     OYNA_OK
 }
 
+/// Ask the host for an IDR without changing anything else.
+///
+/// A presenter calls this after a decoder reset: a decoder that lost its
+/// reference frame shows nothing until an IDR arrives, and the host's periodic
+/// keyframe is up to ten seconds away.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_request_keyframe(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_request_keyframe: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.request_keyframe();
+    OYNA_OK
+}
+
 /// Replace the host's clipboard.
 ///
 /// # Safety

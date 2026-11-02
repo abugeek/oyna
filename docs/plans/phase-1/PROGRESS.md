@@ -163,6 +163,40 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (freeze recovery: a decoder reset now costs one round trip)
+
+Report: a fast drag of a large window froze the picture for 10–15 s while the
+Mac's own screen kept moving.
+
+- **The host was not the problem.** With a full-screen 60 fps animation the
+  host held `60.0 fps` at `19.5–20.0 Mbps` for minutes, `dropped=0`, and the
+  slowest `VTCompressionSessionEncodeFrame` call was `11 ms`; the WinUI viewer
+  presented `61 fps` with `queue=0` and no decode failures. The freeze was the
+  viewer waiting for a frame it could decode.
+- **The decoder's "I need a keyframe" flag went nowhere.** `win-presenter`
+  raised it on every `ProcessInput`/`ProcessOutput` failure and on a failed
+  output-type change, but no shell read it, so recovery waited for the host's
+  periodic IDR — `MaxKeyFrameIntervalDuration` is 10 s, which is exactly the
+  reported 10–15 s.
+- **Wired it end to end.** `oyna_presenter_stats` now consumes the flag
+  (exchange to 0), `oyna_session_request_keyframe` is a new FFI entry point, and
+  the shell polls every 200 ms and asks the host for an IDR. A reset costs one
+  round trip instead of up to ten seconds.
+- **A stalled decoder is detected, not just a reset one.** The presenter tracks
+  when a frame last reached the screen; if frames keep arriving but nothing is
+  presented for 500 ms, it raises the same flag (at most once a second). A
+  skipped present — occluded or busy panel — refreshes the tick, so a hidden
+  window never looks like a stall.
+- **Host-side visibility.** The encoder logs
+  `submitted/dropped/emitted/avg/slowest` every two seconds, and ScreenCaptureKit
+  logs `capture gap N ms` when it stops delivering complete frames for 250 ms.
+  Those two lines separate "capture stopped", "encoder dropped" and "network"
+  the next time this is reported.
+- **Measured after the change:** the same full-screen animation presented at
+  `61 fps`, `0.4 %` loss, `18 ms` RTT, and no `capture gap` lines.
+- **Owed:** the person's own drag test on 0.1.5; if it still freezes, the host
+  log now says which stage stalled.
+
 ### 2026-11-02 (quality pass: stop the ABR from dropping image quality)
 
 Feedback on 0.1.3: better, but still below Apple Screen Sharing, which keeps

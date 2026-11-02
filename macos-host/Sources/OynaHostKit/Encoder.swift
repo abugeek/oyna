@@ -93,6 +93,18 @@ public final class VideoEncoder {
     private let captureHostLock = NSLock()
     private var captureHostByPts: [UInt64: UInt64] = [:]
 
+    /// Encoder health, logged once per interval while a session is running.
+    /// `dropped` is VideoToolbox's low-latency rate control discarding a source
+    /// frame; if it climbs, the session shows motion as a slideshow even though
+    /// every packet arrives.
+    private let diagLock = NSLock()
+    private var diagSubmitted = 0
+    private var diagDropped = 0
+    private var diagEmitted = 0
+    private var diagBytes = 0
+    private var diagSlowestMicros: UInt64 = 0
+    private var diagLastLog = Date()
+
     private init(codec: VideoCodec,
                  width: Int,
                  height: Int,
@@ -328,6 +340,7 @@ public final class VideoEncoder {
 
     public func encode(pixelBuffer: CVPixelBuffer, ptsMicros: UInt64, captureHostUs: UInt64) {
         guard let session else { return }
+        let callStarted = DispatchTime.now().uptimeNanoseconds
 
         captureHostLock.lock()
         captureHostByPts[ptsMicros] = captureHostUs
@@ -360,6 +373,42 @@ public final class VideoEncoder {
         if status != noErr {
             log("encode failed (\(status))")
         }
+        if infoFlags.contains(.frameDropped) {
+            diagLock.lock()
+            diagDropped += 1
+            diagLock.unlock()
+        }
+        let callMicros = (DispatchTime.now().uptimeNanoseconds &- callStarted) / 1_000
+        diagLock.lock()
+        diagSlowestMicros = max(diagSlowestMicros, callMicros)
+        diagLock.unlock()
+        logEncoderHealth()
+    }
+
+    /// One line every two seconds while a session is live.
+    private func logEncoderHealth() {
+        diagLock.lock()
+        diagSubmitted += 1
+        let submitted = diagSubmitted
+        let now = Date()
+        guard now.timeIntervalSince(diagLastLog) >= 2 else {
+            diagLock.unlock()
+            return
+        }
+        let dropped = diagDropped
+        let emitted = diagEmitted
+        let bytes = diagBytes
+        let slowest = diagSlowestMicros
+        diagSubmitted = 0
+        diagDropped = 0
+        diagEmitted = 0
+        diagBytes = 0
+        diagSlowestMicros = 0
+        diagLastLog = now
+        diagLock.unlock()
+        let average = emitted > 0 ? bytes / emitted : 0
+        let slowestMs = slowest / 1000
+        log("encoder: submitted=\(submitted) dropped=\(dropped) emitted=\(emitted) avg=\(average)B slowest=\(slowestMs)ms")
     }
 
     private func takeCaptureHost(ptsMicros: UInt64) -> UInt64? {
@@ -435,6 +484,10 @@ public final class VideoEncoder {
         guard writeOffset == total, let buffer = RetainedFrameBlock(block: staging) else {
             return
         }
+        diagLock.lock()
+        diagEmitted += 1
+        diagBytes += total
+        diagLock.unlock()
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let seconds = CMTimeGetSeconds(pts)

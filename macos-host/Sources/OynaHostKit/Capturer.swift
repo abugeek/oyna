@@ -19,6 +19,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var pixelSize: CGSize = .zero
 
     private var loggedFormat = false
+    /// Capture health: a stream that goes quiet while the screen changes is the
+    /// one failure the client cannot see from its own side.
+    private var lastCompleteNs: UInt64 = 0
+    private var nonCompleteFrames = 0
 
     public func configure(display: SCDisplay) {
         self.display = display
@@ -123,14 +127,28 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         guard type == .screen, sampleBuffer.isValid else { return }
 
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let first = attachments.first,
-              let rawStatus = first[.status] as? Int,
-              let status = SCFrameStatus(rawValue: rawStatus),
-              status == .complete
-        else {
+        let status = (CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])
+            .flatMap { $0.first }
+            .flatMap { $0[.status] as? Int }
+            .flatMap { SCFrameStatus(rawValue: $0) }
+        guard status == .complete else {
+            // Idle/blank frames are normal on a static desktop; they are only
+            // reported when they sit inside a visible capture gap.
+            nonCompleteFrames += 1
             return
         }
+
+        let now = DispatchTime.now().uptimeNanoseconds
+        if lastCompleteNs != 0 {
+            let gapMs = (now &- lastCompleteNs) / 1_000_000
+            if gapMs >= 250 {
+                // WindowServer stopped compositing for us. Without this line a
+                // frozen client picture looks like a network or encoder fault.
+                log("capture gap \(gapMs) ms (\(nonCompleteFrames) idle/blank frame(s) in between)")
+            }
+        }
+        nonCompleteFrames = 0
+        lastCompleteNs = now
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         if !loggedFormat {

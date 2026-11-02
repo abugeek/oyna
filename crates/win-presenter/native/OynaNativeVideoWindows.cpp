@@ -139,6 +139,10 @@ struct Handle {
     std::atomic<uint64_t> failures{0};
     std::atomic<int> status{0};
     std::atomic<int> needs_keyframe{0};
+    /// Last time a frame reached the screen, and the last time this watchdog
+    /// asked for an IDR (both in GetTickCount64 milliseconds).
+    std::atomic<uint64_t> last_present_tick{0};
+    std::atomic<uint64_t> last_stall_request{0};
     std::atomic<bool> stop{false};
     std::atomic<bool> reset_requested{false};
 
@@ -962,8 +966,10 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
              : handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
     if (hr == DXGI_STATUS_OCCLUDED || hr == DXGI_ERROR_WAS_STILL_DRAWING) {
         // No room in the present queue (or the window is occluded). Drop this
-        // presentation but keep the decoder moving.
+        // presentation but keep the decoder moving. The stall watchdog follows
+        // this tick too: a hidden window is not a stalled decoder.
         handle->skipped.fetch_add(1);
+        handle->last_present_tick.store(GetTickCount64());
         return true;
     }
     if (FAILED(hr)) {
@@ -971,6 +977,7 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
         return false;
     }
     handle->presented.fetch_add(1);
+    handle->last_present_tick.store(GetTickCount64());
     return true;
 }
 
@@ -1040,9 +1047,29 @@ void DrainOutputs(Handle *handle) {
     }
 }
 
+/// How long a decoder may accept frames without putting one on screen before
+/// we assume it is waiting for a reference frame and ask the host for an IDR.
+constexpr uint64_t kDecoderStallMs = 500;
+/// Never ask more often than this, however slow the link is.
+constexpr uint64_t kStallRequestMs = 1000;
+
 bool DecodeFrame(Handle *handle, const Frame &frame) {
     if (!EnsureDecoder(handle)) {
         return false;
+    }
+    // A decoder that lost its reference frame keeps accepting input and
+    // producing nothing, so the picture stays frozen until the host's next
+    // periodic keyframe (up to ten seconds). Flag the need and let the shell
+    // ask for an IDR in one round trip instead.
+    const uint64_t now = GetTickCount64();
+    const uint64_t last_present = handle->last_present_tick.load();
+    const uint64_t last_stall = handle->last_stall_request.load();
+    if (last_present != 0 && now - last_present >= kDecoderStallMs &&
+        now - last_stall >= kStallRequestMs) {
+        handle->last_stall_request.store(now);
+        handle->needs_keyframe.store(1);
+        Log("decoder stalled for %llu ms; requesting a keyframe",
+            static_cast<unsigned long long>(now - last_present));
     }
     ComPtr<IMFSample> sample;
     CHECK_HR(MFCreateSample(&sample));
@@ -1519,7 +1546,11 @@ void oyna_native_video_win_stats(void *pointer,
         *status = handle->status.load();
     }
     if (needs_keyframe) {
-        *needs_keyframe = handle->needs_keyframe.load();
+        // Consume the flag: a decoder that reset can show nothing until an IDR
+        // arrives, and the host's periodic keyframe is up to ten seconds away.
+        // The shell polls this, asks the host for a frame, and the next poll
+        // must not ask again.
+        *needs_keyframe = handle->needs_keyframe.exchange(0);
     }
 }
 
