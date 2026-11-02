@@ -13,6 +13,9 @@ public sealed class HostItem
 
     public required string Security { get; init; }
 
+    /// One spoken label for the list row: name first, then the status line.
+    public string AccessibleName => $"{Name}, {Detail}";
+
     public string Detail
     {
         get

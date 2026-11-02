@@ -36,6 +36,11 @@
             SelectionChanged="HostsList_SelectionChanged"
             AutomationProperties.Name="Computers on your network"
             AutomationProperties.HelpText="Use the up and down arrows to choose a computer.">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                </Style>
+            </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Padding="0,8" Spacing="2">
