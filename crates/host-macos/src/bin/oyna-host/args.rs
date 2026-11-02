@@ -107,6 +107,17 @@ pub struct Args {
     /// Print the trusted-device group for --device-dir and exit.
     #[arg(long = "list-devices", default_value_t = false)]
     pub list_devices: bool,
+    /// Print this device's public key as hex and exit.
+    #[arg(long = "print-public-key", default_value_t = false)]
+    pub print_public_key: bool,
+    /// Print each trusted device's public key (`name`, platform, hex) and exit.
+    #[arg(long = "list-device-keys", default_value_t = false)]
+    pub list_device_keys: bool,
+    /// Trust a device public key (64 hex characters) as a paired device and
+    /// exit. Rig/bootstrap only: the login-window helper uses it to accept the
+    /// viewer whose key the user-session app already recorded.
+    #[arg(long = "trust-key")]
+    pub trust_key: Option<String>,
     /// Revoke a trusted device by name and exit.
     #[arg(long = "revoke-device")]
     pub revoke_device: Option<String>,

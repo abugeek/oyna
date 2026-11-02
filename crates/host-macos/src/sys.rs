@@ -999,6 +999,7 @@ pub(crate) struct RetainedBuffer(pub(crate) CapturedBuffer);
 
 // SAFETY: read-only, retained, never mutated after capture.
 unsafe impl Send for RetainedBuffer {}
+// SAFETY: same as the Send impl: shared access is read-only.
 unsafe impl Sync for RetainedBuffer {}
 
 impl Clone for RetainedBuffer {

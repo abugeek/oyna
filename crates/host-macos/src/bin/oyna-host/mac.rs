@@ -49,11 +49,39 @@ pub(super) fn run() -> std::process::ExitCode {
             run_audio_test_cmd(&args).map_err(|error| format!("audiotest failed: {error}")),
         );
     }
-    if args.list_devices || args.revoke_device.is_some() {
+    if args.list_devices
+        || args.revoke_device.is_some()
+        || args.print_public_key
+        || args.list_device_keys
+        || args.trust_key.is_some()
+    {
         return report(with_device_store(&args, |runtime| {
             if let Some(name) = args.revoke_device.as_deref() {
                 let device = keystore::revoke_device(runtime, name)?;
                 println!("revoked {name} ({device})");
+                return Ok(());
+            }
+            if args.print_public_key {
+                println!("{}", hex(runtime.identity().public_key()));
+                return Ok(());
+            }
+            if args.list_device_keys {
+                for device in keystore::list_devices(runtime)? {
+                    println!(
+                        "{}\t{:?}\t{}",
+                        device.name,
+                        device.platform,
+                        hex(&device.public_key)
+                    );
+                }
+                return Ok(());
+            }
+            if let Some(value) = args.trust_key.as_deref() {
+                let key = decode_hex(value)?;
+                runtime
+                    .add_local_sibling(key, "Oyna viewer (bootstrap)", oyna_core::Platform::Windows)
+                    .map_err(|error| format!("could not trust the key: {error}"))?;
+                println!("trusted {}", hex(&key));
                 return Ok(());
             }
             let devices = keystore::list_devices(runtime)?;
@@ -73,6 +101,34 @@ pub(super) fn run() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         }
     }
+}
+
+/// Lowercase hex, for keys printed by the CLI.
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// Parses exactly 32 bytes of lowercase or uppercase hex.
+fn decode_hex(text: &str) -> Result<[u8; 32], String> {
+    let text = text.trim();
+    if text.len() != 64 {
+        return Err(format!(
+            "a device key is 64 hex characters, got {}",
+            text.len()
+        ));
+    }
+    let mut key = [0u8; 32];
+    for (index, pair) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let pair = std::str::from_utf8(pair).map_err(|_| "a device key must be hex".to_owned())?;
+        key[index] = u8::from_str_radix(pair, 16)
+            .map_err(|_| format!("invalid hex in device key: {pair}"))?;
+    }
+    Ok(key)
 }
 
 fn report(result: Result<(), String>) -> std::process::ExitCode {
