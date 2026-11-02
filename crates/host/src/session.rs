@@ -763,10 +763,8 @@ where
                     );
                 }
             }
-            Some(RefineStep::Finish) => {
-                // Nothing was changed, so there is nothing to restore.
-            }
-            None => {}
+            // Nothing was changed, so there is nothing to restore.
+            Some(RefineStep::Finish) | None => {}
         }
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
