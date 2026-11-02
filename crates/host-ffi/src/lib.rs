@@ -1,0 +1,429 @@
+//! UniFFI control surface for the macOS menu-bar host (plan 09-M6).
+//!
+//! Control only: the engine owns capture, encode, TLS and the session; nothing
+//! media-shaped crosses this boundary. The Swift app implements the prompts
+//! and the observer with its existing SwiftUI windows, and drives the engine
+//! through the same `HostEngine` protocol the Swift host implements, so the
+//! menu bar never learns which engine is running.
+//!
+//! The crate is macOS-only: it links the real ScreenCaptureKit/VideoToolbox
+//! backends. On other platforms the library is empty and the workspace still
+//! builds.
+#![cfg(target_os = "macos")]
+// UniFFI's generated scaffolding is FFI and uses unsafe; the hand-written code
+// below does not.
+#![allow(unsafe_code)]
+// UniFFI methods take their arguments by value, and the config's flags mirror
+// the record the Swift app builds one to one.
+#![allow(clippy::needless_pass_by_value, clippy::struct_excessive_bools)]
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
+use oyna_host_engine::{
+    EngineConfig, HostObserver, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision,
+};
+use oyna_host_macos::backend;
+use oyna_host_macos::keystore::{self, KeyStoreChoice};
+use oyna_host_macos::prompter::PromptSwitches;
+
+uniffi::setup_scaffolding!();
+
+/// Why a control call failed.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum HostError {
+    #[error("the engine is already running")]
+    AlreadyRunning,
+    #[error("the engine is not running")]
+    NotRunning,
+    #[error("device identity: {0}")]
+    Device(String),
+    #[error("engine: {0}")]
+    Engine(String),
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+/// What the call returned: the person's choice for a viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PromptDecision {
+    Control,
+    ViewOnly,
+    Deny,
+}
+
+/// The person's answer to a pairing comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PairAnswer {
+    Accept,
+    Reject,
+}
+
+/// What the host asks the app, through SwiftUI windows.
+#[uniffi::export(with_foreign)]
+pub trait HostPrompts: Send + Sync {
+    /// A device that already authenticated asks to be served.
+    fn confirm_viewer(&self, peer: String) -> PromptDecision;
+    /// An unknown device asks for one-off access.
+    fn ask_one_off(&self, peer: String) -> PromptDecision;
+    /// After one-off access: may this device be remembered?
+    fn ask_remember(&self, peer: String) -> bool;
+    /// A new device shows the same six digits and emblem; do they match?
+    ///
+    /// `emblem_seed` is the seed for the app's existing emblem drawing. Typed
+    /// pairing is not exposed yet: the app compares, as it does today.
+    fn pair_request(&self, peer: String, digits: String, emblem_seed: Vec<u8>) -> PairAnswer;
+}
+
+/// Session lifecycle for the menu bar and the banner.
+#[uniffi::export(with_foreign)]
+pub trait HostEvents: Send + Sync {
+    fn session_started(&self, peer: String);
+    fn session_ended(&self, peer: String);
+    fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
+    fn permission_problem(&self, message: String);
+}
+
+/// Everything the app decides that the engine needs.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostConfig {
+    pub port: u16,
+    /// The shared identity directory (`--device-dir`).
+    pub device_dir: String,
+    pub instance_name: String,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+    pub monitor: u32,
+    pub max_viewers: u32,
+    pub require_consent: bool,
+    pub view_only: bool,
+    pub opus: bool,
+    pub audio_bitrate_kbps: u32,
+    pub audio_redundancy: u8,
+    pub encode_quality: bool,
+    pub log_input: bool,
+}
+
+/// What the menu bar reads.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostStatus {
+    pub running: bool,
+    pub port: u16,
+    pub viewers: u32,
+    pub error: Option<String>,
+}
+
+/// One trusted device, for the Trusted Devices window.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub platform: String,
+    pub permissions: String,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct PromptBridge {
+    foreign: Arc<dyn HostPrompts>,
+}
+
+impl HostPrompter for PromptBridge {
+    fn confirm_viewer(&self, peer: SocketAddr) -> PromptFuture<'_, ViewerDecision> {
+        let foreign = Arc::clone(&self.foreign);
+        let peer = peer.to_string();
+        Box::pin(async move {
+            // The foreign method opens a window and blocks; keep it off the
+            // engine's worker.
+            let answer = tokio::task::spawn_blocking(move || foreign.confirm_viewer(peer))
+                .await
+                .unwrap_or(PromptDecision::Deny);
+            match answer {
+                PromptDecision::Control => ViewerDecision::Control,
+                PromptDecision::ViewOnly => ViewerDecision::ViewOnly,
+                PromptDecision::Deny => ViewerDecision::Deny,
+            }
+        })
+    }
+
+    fn ask_one_off(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision> {
+        let foreign = Arc::clone(&self.foreign);
+        let peer = peer.to_string();
+        Box::pin(async move {
+            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(peer))
+                .await
+                .unwrap_or(PromptDecision::Deny);
+            match answer {
+                PromptDecision::Control => OneOffDecision::Control,
+                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
+                PromptDecision::Deny => OneOffDecision::Deny,
+            }
+        })
+    }
+
+    fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool> {
+        let foreign = Arc::clone(&self.foreign);
+        let peer = peer.to_string();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || foreign.ask_remember(peer))
+                .await
+                .unwrap_or(false)
+        })
+    }
+}
+
+impl PairingPrompt for PromptBridge {
+    fn confirm(&self, request: PairingRequest) -> PromptFuture<'_, PairingAnswer> {
+        let foreign = Arc::clone(&self.foreign);
+        Box::pin(async move {
+            let answer = tokio::task::spawn_blocking(move || {
+                foreign.pair_request(
+                    request.peer_name,
+                    request.digits,
+                    request.emblem_seed.to_vec(),
+                )
+            })
+            .await
+            .unwrap_or(PairAnswer::Reject);
+            match answer {
+                PairAnswer::Accept => PairingAnswer::Accept,
+                PairAnswer::Reject => PairingAnswer::Reject,
+            }
+        })
+    }
+}
+
+struct EventBridge {
+    foreign: Arc<dyn HostEvents>,
+    viewers: Arc<AtomicUsize>,
+}
+
+impl HostObserver for EventBridge {
+    fn session_started(&self, peer: SocketAddr) {
+        self.viewers.fetch_add(1, Ordering::Relaxed);
+        self.foreign.session_started(peer.to_string());
+    }
+
+    fn session_ended(&self, peer: SocketAddr) {
+        // Saturating: an observer that missed a start must not wrap the count.
+        let _ = self
+            .viewers
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                Some(current.saturating_sub(1))
+            });
+        self.foreign.session_ended(peer.to_string());
+    }
+
+    fn files_received(&self, peer: SocketAddr, saved: u16, names: &[String]) {
+        self.foreign
+            .files_received(peer.to_string(), saved, names.to_vec());
+    }
+
+    fn permission_problem(&self, message: &str) {
+        self.foreign.permission_problem(message.to_owned());
+    }
+}
+
+#[derive(Debug)]
+struct Running {
+    shutdown: tokio::sync::watch::Sender<bool>,
+    acceptor: Arc<HostAcceptor>,
+    runtime: Arc<DeviceRuntime>,
+    port: u16,
+}
+
+/// The engine handle the menu-bar app owns.
+#[derive(Debug, uniffi::Object)]
+pub struct HostEngine {
+    inner: Mutex<Option<Running>>,
+    viewers: Arc<AtomicUsize>,
+    last_error: Arc<Mutex<Option<String>>>,
+}
+
+#[uniffi::export]
+impl HostEngine {
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(None),
+            viewers: Arc::new(AtomicUsize::new(0)),
+            last_error: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    /// Opens the shared identity and starts serving. Returns once the listener
+    /// thread is up, not when the first viewer arrives.
+    pub fn start(
+        &self,
+        config: HostConfig,
+        prompts: Arc<dyn HostPrompts>,
+        events: Arc<dyn HostEvents>,
+    ) -> Result<(), HostError> {
+        let mut inner = lock(&self.inner);
+        if inner.is_some() {
+            return Err(HostError::AlreadyRunning);
+        }
+
+        let (runtime, _source) = keystore::open_runtime(
+            Path::new(&config.device_dir),
+            &config.instance_name,
+            KeyStoreChoice::Auto,
+        )
+        .map_err(HostError::Device)?;
+        let runtime = Arc::new(runtime);
+        let acceptor = Arc::new(HostAcceptor::new(
+            Arc::clone(&runtime),
+            None,
+            Arc::new(PromptBridge {
+                foreign: Arc::clone(&prompts),
+            }),
+        ));
+
+        let (display, audio) = backend::real_media(false, 0.72, config.monitor as usize, true);
+        let input = backend::real_input(config.monitor as usize);
+        let mut backends = backend::mac_backends_with_audio(
+            display,
+            input,
+            Some(audio),
+            PromptSwitches::default(),
+        );
+        backends.prompter = Arc::new(PromptBridge { foreign: prompts }) as Arc<dyn HostPrompter>;
+        backends.observer = Arc::new(EventBridge {
+            foreign: events,
+            viewers: Arc::clone(&self.viewers),
+        }) as Arc<dyn HostObserver>;
+
+        let engine = EngineConfig {
+            bind: "0.0.0.0".to_owned(),
+            port: config.port,
+            fps: config.fps,
+            bitrate_kbps: config.bitrate_kbps,
+            monitor: config.monitor as usize,
+            max_viewers: config.max_viewers as usize,
+            require_consent: config.require_consent,
+            view_only: config.view_only,
+            headless: false,
+            opus: config.opus,
+            audio_bitrate_kbps: config.audio_bitrate_kbps,
+            audio_redundancy: config.audio_redundancy,
+            encode_quality: config.encode_quality,
+            log_input: config.log_input,
+            pairing_key_file: None,
+            device: Some(Arc::clone(&acceptor)),
+            approvals: None,
+            instance_name: config.instance_name.clone(),
+            platform: "macos".to_owned(),
+        };
+
+        let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+        let last_error = Arc::clone(&self.last_error);
+        let viewers = Arc::clone(&self.viewers);
+        *lock(&self.last_error) = None;
+        viewers.store(0, Ordering::Relaxed);
+
+        std::thread::Builder::new()
+            .name("oyna.host.engine".to_owned())
+            .spawn(move || {
+                let result = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .map_err(|error| format!("tokio runtime: {error}"))
+                    .and_then(|runtime| {
+                        runtime.block_on(oyna_host_engine::run_with_shutdown(
+                            engine,
+                            backends,
+                            shutdown_rx,
+                        ))
+                    });
+                if let Err(message) = result {
+                    *lock(&last_error) = Some(message);
+                }
+                viewers.store(0, Ordering::Relaxed);
+            })
+            .map_err(|error| HostError::Engine(format!("engine thread: {error}")))?;
+
+        *inner = Some(Running {
+            shutdown,
+            acceptor,
+            runtime,
+            port: config.port,
+        });
+        Ok(())
+    }
+
+    /// Stops the listener. Sessions end; the thread exits on its own, so the
+    /// caller (the menu bar) never waits on a wedged capture.
+    pub fn stop(&self) {
+        let running = lock(&self.inner).take();
+        if let Some(running) = running {
+            let _ = running.shutdown.send(true);
+            self.viewers.store(0, Ordering::Relaxed);
+        }
+    }
+
+    #[must_use]
+    pub fn status(&self) -> HostStatus {
+        let inner = lock(&self.inner);
+        let error = lock(&self.last_error).clone();
+        HostStatus {
+            running: inner.is_some() && error.is_none(),
+            port: inner.as_ref().map_or(0, |running| running.port),
+            viewers: u32::try_from(self.viewers.load(Ordering::Relaxed)).unwrap_or(u32::MAX),
+            error,
+        }
+    }
+
+    /// Opens a two-minute comparison offer, the same as `--pair-device`.
+    pub fn open_pairing_offer(&self) -> Result<(), HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        running.acceptor.open_pairing_offer();
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn pairing_offer_open(&self) -> bool {
+        lock(&self.inner)
+            .as_ref()
+            .is_some_and(|running| running.acceptor.pairing_offer_open())
+    }
+
+    /// The trusted devices, for the Trusted Devices window.
+    pub fn list_devices(&self) -> Result<Vec<DeviceInfo>, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let devices = keystore::list_devices(&running.runtime).map_err(HostError::Device)?;
+        Ok(devices
+            .into_iter()
+            .map(|device| DeviceInfo {
+                name: device.name,
+                platform: format!("{:?}", device.platform),
+                permissions: format!("{:?}", device.permissions),
+            })
+            .collect())
+    }
+
+    /// Revokes a trusted device by name.
+    pub fn revoke_device(&self, name: String) -> Result<(), HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        keystore::revoke_device(&running.runtime, &name).map_err(HostError::Device)?;
+        Ok(())
+    }
+}
+
+/// The pair-offer lifetime the app shows in its countdown.
+#[must_use]
+pub fn pairing_offer_seconds() -> u64 {
+    // `HostAcceptor` owns the two-minute window; this keeps the app's label in
+    // one place with the Rust side.
+    Duration::from_secs(120).as_secs()
+}

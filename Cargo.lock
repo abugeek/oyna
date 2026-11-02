@@ -3349,6 +3349,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oyna-host-ffi"
+version = "1.0.0"
+dependencies = [
+ "oyna-device",
+ "oyna-host-engine",
+ "oyna-host-macos",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uniffi",
+]
+
+[[package]]
 name = "oyna-host-macos"
 version = "1.0.0"
 dependencies = [
