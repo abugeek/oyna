@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 use oyna_device::{ApprovalHub, DeviceRuntime};
 use oyna_protocol::{
     self as protocol, ACK_STATUS_BAD_REQUEST, ACK_STATUS_UNSUPPORTED, AudioMode, CONTROL_AUDIO,
-    CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_SELECT_DISPLAY, ControlEvent,
-    FeedbackEvent, GamepadEvent, HEADER_SIZE, Hello, InputBatch, InputEvent, KeyEvent, MouseEvent,
+    CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
+    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent, FeedbackEvent,
+    GamepadEvent, HEADER_SIZE, Hello, InputBatch, InputEvent, KeyEvent, MouseEvent,
     MultiDisplayCapability, NackEvent, PacketType, StreamClose, StreamOpen, TYPE_APPROVAL,
     TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL,
     TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_KEY,
@@ -40,6 +41,7 @@ use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, refusal};
 use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
+use crate::permissions::HostAction;
 use crate::still::{RefineStep, StillRefiner};
 use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams, Share, StreamContext, StreamSecrets};
 
@@ -578,7 +580,7 @@ where
     // Incoming files: one sink per session, opened before the capabilities are
     // sent so a destination this Mac cannot use is advertised as "no files"
     // rather than failing halfway through a transfer.
-    let mut files = if access.files_allowed(Instant::now()) {
+    let mut files = if access.allows(HostAction::FileTransfer, Instant::now()) {
         match backends.files.as_ref() {
             Some(source) => match source.open() {
                 Ok(sink) => Some(SessionFiles::new(sink)),
@@ -698,7 +700,7 @@ where
                     ticker.tick().await;
                     while let Some(payload) = sender.poll_input() {
                         let now = Instant::now();
-                        if !access.control_allowed(now) {
+                        if !access.allows(HostAction::UdpInput, now) {
                             continue;
                         }
                         let Ok(batch) = InputBatch::decode(&payload) else {
@@ -769,7 +771,6 @@ where
             }
             None => {}
         }
-        let control = access.control_allowed(Instant::now());
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
         }
@@ -830,7 +831,9 @@ where
                         // A local viewer would read the injected movement back
                         // as new pointer-lock input and drive the cursor into a
                         // feedback loop, so require a remote client.
-                        if !local_client && control {
+                        if !local_client
+                            && access.allows(HostAction::RelativePointerInput, Instant::now())
+                        {
                             lock_input(&input).0.relative_pointer(
                                 rfb_buttons(event.buttons),
                                 event.x.cast_signed(),
@@ -839,13 +842,15 @@ where
                                 event.scroll_y,
                             );
                         }
-                    } else if control {
+                    } else if access.allows(HostAction::PointerInput, Instant::now()) {
                         {
                             let mut guard = lock_input(&input);
                             guard
                                 .0
                                 .pointer(rfb_buttons(event.buttons), event.x, event.y);
-                            if event.action == 3 {
+                            if event.action == 3
+                                && access.allows(HostAction::ScrollInput, Instant::now())
+                            {
                                 guard.0.scroll(event.scroll_x, event.scroll_y);
                             }
                         }
@@ -859,7 +864,7 @@ where
                         // only the fact and the direction are diagnostic.
                         tracing::info!(%peer, down = event.down, "input: key");
                     }
-                    if control {
+                    if access.allows(HostAction::KeyInput, Instant::now()) {
                         lock_input(&input).0.key(event.down, event.keysym);
                     }
                 }
@@ -868,7 +873,7 @@ where
                 // The viewer mirrors anything unacknowledged after 40 ms here,
                 // carrying the same sequence; the sequencer applies whichever
                 // copy arrived first and acknowledges the contiguous run.
-                if control
+                if access.allows(HostAction::InputBatch, Instant::now())
                     && let Ok(batch) = InputBatch::decode(&payload)
                     && let Some(ack) = feed_input_batch(&input, &batch.events, Instant::now())
                     && let Some(sender) = sender.as_ref()
@@ -876,8 +881,9 @@ where
                     let _ = sender.input_ack(ack);
                 }
             }
-            TYPE_GAMEPAD if control => {
-                if let Some(event) = GamepadEvent::parse(&payload)
+            TYPE_GAMEPAD => {
+                if access.allows(HostAction::GamepadInput, Instant::now())
+                    && let Some(event) = GamepadEvent::parse(&payload)
                     && log_input
                 {
                     tracing::debug!(
@@ -917,13 +923,16 @@ where
             }
             TYPE_CONTROL => {
                 if let Some(event) = ControlEvent::parse(&payload) {
+                    let now = Instant::now();
                     match event.command {
-                        CONTROL_REQUEST_CAPABILITIES => {
+                        CONTROL_REQUEST_CAPABILITIES
+                            if access.allows(HostAction::ReadCapabilities, now) =>
+                        {
                             if let Err(error) = packet_tx.send(capabilities.packet()).await {
                                 tracing::debug!(?error, "packet_tx.send failed");
                             }
                         }
-                        CONTROL_AUDIO => {
+                        CONTROL_AUDIO if access.allows(HostAction::AudioControl, now) => {
                             let mode = AudioMode::from_control(event.value, opus_offered);
                             let previous = audio_mode.swap(mode as u8, Ordering::Relaxed);
                             if previous != mode as u8 {
@@ -939,7 +948,7 @@ where
                                 );
                             }
                         }
-                        CONTROL_CLIPBOARD_READ if control => {
+                        CONTROL_CLIPBOARD_READ if access.allows(HostAction::ClipboardRead, now) => {
                             let text = backends.clipboard.read_text().unwrap_or_default();
                             tracing::info!(bytes = text.len(), "clipboard read");
                             if let Err(error) =
@@ -951,7 +960,7 @@ where
                         // Plan 16: until MD3 sends a dedicated focus message,
                         // the existing display selection is the focus signal.
                         // No new protocol bytes.
-                        CONTROL_SELECT_DISPLAY if control => {
+                        CONTROL_SELECT_DISPLAY if access.allows(HostAction::SelectDisplay, now) => {
                             if let Some(share) = display_streams.focus_display(event.value) {
                                 tracing::info!(
                                     display_id = event.value,
@@ -965,21 +974,34 @@ where
                                 );
                             }
                         }
-                        _ => handle_control(
-                            event,
-                            capture.as_deref_mut(),
-                            &mut encoder_target,
-                            sender.as_ref(),
-                            ControlLimits {
-                                fps: config.fps,
-                                bitrate_kbps: config.bitrate_kbps,
-                            },
-                        ),
+                        command => {
+                            // The three controls that retarget the encoder are
+                            // applied per command, so each one's row in the
+                            // permission table is the gate.
+                            let action = match command {
+                                CONTROL_REQUEST_KEYFRAME => Some(HostAction::RequestKeyframe),
+                                CONTROL_SET_BITRATE => Some(HostAction::SetBitrate),
+                                CONTROL_SET_FPS => Some(HostAction::SetFps),
+                                _ => None,
+                            };
+                            if action.is_some_and(|action| access.allows(action, now)) {
+                                handle_control(
+                                    event,
+                                    capture.as_deref_mut(),
+                                    &mut encoder_target,
+                                    sender.as_ref(),
+                                    ControlLimits {
+                                        fps: config.fps,
+                                        bitrate_kbps: config.bitrate_kbps,
+                                    },
+                                );
+                            }
+                        }
                     }
                 }
             }
             TYPE_FILE_OFFER | TYPE_FILE_DATA | TYPE_FILE_CANCEL => {
-                let allowed = access.files_allowed(Instant::now());
+                let allowed = access.allows(HostAction::FileTransfer, Instant::now());
                 let packets = match files.as_mut() {
                     Some(session) => session.handle(kind, &payload, allowed),
                     None => refusal(kind, &payload),
@@ -1034,22 +1056,28 @@ where
                 // start. A stream id the decoder refuses is echoed back so the
                 // refusal is about the stream the viewer asked for.
                 let outcome = match StreamOpen::decode(&payload) {
-                    Ok(request) if multi_offered.is_some() && control => match keys.streams {
-                        Some(secrets) => display_streams.open(
-                            request,
-                            &StreamContext {
-                                config,
-                                display: backends.display.as_ref(),
-                                write_tx: &packet_tx,
-                                peer_ip: peer.ip(),
-                                secrets,
-                                epoch_us: Arc::clone(&epoch_us),
-                            },
-                        ),
-                        // `multiDisplay` is only offered with real secrets, so
-                        // this is unreachable; refusing is still the safe read.
-                        None => crate::streams::refused(request.stream_id),
-                    },
+                    Ok(request)
+                        if multi_offered.is_some()
+                            && access.allows(HostAction::OpenDisplayStream, Instant::now()) =>
+                    {
+                        match keys.streams {
+                            Some(secrets) => display_streams.open(
+                                request,
+                                &StreamContext {
+                                    config,
+                                    display: backends.display.as_ref(),
+                                    write_tx: &packet_tx,
+                                    peer_ip: peer.ip(),
+                                    secrets,
+                                    epoch_us: Arc::clone(&epoch_us),
+                                },
+                            ),
+                            // `multiDisplay` is only offered with real secrets,
+                            // so this is unreachable; refusing is still the safe
+                            // read.
+                            None => crate::streams::refused(request.stream_id),
+                        }
+                    }
                     Ok(request) => {
                         let status = if multi_offered.is_none() {
                             "this session has no multiDisplay capability"
@@ -1075,20 +1103,22 @@ where
                     apply_stream0_share(&mut encoder_target, &mut capture, sender.as_ref(), share);
                 }
             }
-            TYPE_STREAM_CLOSE => match StreamClose::decode(&payload) {
-                Ok(close) => {
-                    if let Some(share) = display_streams.close(close.stream_id) {
-                        apply_stream0_share(
-                            &mut encoder_target,
-                            &mut capture,
-                            sender.as_ref(),
-                            share,
-                        );
+            TYPE_STREAM_CLOSE if access.allows(HostAction::CloseDisplayStream, Instant::now()) => {
+                match StreamClose::decode(&payload) {
+                    Ok(close) => {
+                        if let Some(share) = display_streams.close(close.stream_id) {
+                            apply_stream0_share(
+                                &mut encoder_target,
+                                &mut capture,
+                                sender.as_ref(),
+                                share,
+                            );
+                        }
                     }
+                    Err(error) => tracing::warn!(%error, "malformed streamClose"),
                 }
-                Err(error) => tracing::warn!(%error, "malformed streamClose"),
-            },
-            TYPE_CLIPBOARD if control => {
+            }
+            TYPE_CLIPBOARD if access.allows(HostAction::ClipboardWrite, Instant::now()) => {
                 if payload.len() <= protocol::CLIPBOARD_LIMIT {
                     match String::from_utf8(payload) {
                         Ok(text) => {
@@ -1300,7 +1330,10 @@ pub(crate) fn multi_display_offer(
     authenticated: bool,
     access: ViewerAccess,
 ) -> Option<MultiDisplayCapability> {
-    if !authenticated || access.view_only() || !display.supports_multi_display() {
+    if !authenticated
+        || !access.may_eventually_allow(HostAction::OpenDisplayStream)
+        || !display.supports_multi_display()
+    {
         return None;
     }
     let displays = display.displays().ok()?;

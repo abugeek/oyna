@@ -1210,6 +1210,28 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
         .write_all(&oyna_protocol::clipboard_packet("secret"))
         .await
         .expect("clipboard write");
+    // SEC3: control-driven actions are refused too, not just input and the
+    // clipboard. A watch-only viewer must not retarget the encoder or switch
+    // the audio stream on.
+    let keyframes = state.keyframes.load(Ordering::Relaxed);
+    let bitrate_bps = state.bitrate_bps.load(Ordering::Relaxed);
+    let fps = state.fps.load(Ordering::Relaxed);
+    client
+        .write_all(&control(CONTROL_REQUEST_KEYFRAME, 0))
+        .await
+        .expect("keyframe");
+    client
+        .write_all(&control(CONTROL_SET_BITRATE, 1_000))
+        .await
+        .expect("bitrate");
+    client
+        .write_all(&control(CONTROL_SET_FPS, 15))
+        .await
+        .expect("fps");
+    client
+        .write_all(&control(oyna_protocol::CONTROL_AUDIO, 1))
+        .await
+        .expect("audio");
     client.write_all(&ping_packet(1)).await.expect("ping");
     sync(&mut client).await;
 
@@ -1218,6 +1240,21 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
     assert!(
         state.clipboard.lock().expect("clipboard").is_empty(),
         "a watch-only viewer must not change the host clipboard"
+    );
+    assert_eq!(
+        state.keyframes.load(Ordering::Relaxed),
+        keyframes,
+        "a watch-only viewer must not request an IDR"
+    );
+    assert_eq!(
+        state.bitrate_bps.load(Ordering::Relaxed),
+        bitrate_bps,
+        "a watch-only viewer must not retarget the bitrate"
+    );
+    assert_eq!(
+        state.fps.load(Ordering::Relaxed),
+        fps,
+        "a watch-only viewer must not retarget the frame rate"
     );
 
     drop(client);

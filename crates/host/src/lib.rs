@@ -37,6 +37,7 @@ pub mod files;
 pub mod input_udp;
 pub mod observer;
 mod parameter_sets;
+pub mod permissions;
 pub mod power;
 pub mod prompter;
 mod session;
@@ -59,5 +60,6 @@ pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, sca
 pub use engine::{EngineConfig, run, run_with_shutdown};
 pub use files::SessionFiles;
 pub use observer::{HostObserver, NoopObserver};
+pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};
 pub use power::{CountingPower, PowerAssertion, PowerHold, PowerScope, SessionPower};
 pub use prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};

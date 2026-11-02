@@ -1,0 +1,501 @@
+//! Plan 13 rule 3: one table that says which viewer may apply what.
+//!
+//! Every message whose payload the host *applies* is gated by
+//! [`ViewerAccess::allows`] — not by an ad-hoc `if control` at the call site.
+//! The decision lives in [`PermissionTable`]: one row per [`HostAction`], one
+//! column per access profile. Adding a message type means adding an action, a
+//! row here and an entry in the test's expectation table; the test module
+//! fails to compile without the expectation.
+//!
+//! The six profiles:
+//!
+//! | profile | how a session gets it |
+//! |---|---|
+//! | view-only | `--view-only`, a `ViewOnly` consent answer, or a device without `control` |
+//! | one-off, waiting | a one-off visitor before [`crate::admission::ONE_OFF_CONTROL_DELAY`] |
+//! | one-off, controlled | the same visitor after the delay |
+//! | device, no control | a trusted device without `control` (arrives view-only) |
+//! | device, control | a trusted device with `control` |
+//! | device, files | a trusted device with `control` **and** `files` |
+//!
+//! | action | view-only | one-off waiting | one-off controlled | device no control | device control | device files |
+//! |---|:--:|:--:|:--:|:--:|:--:|:--:|
+//! | pointer / button input | | | ✓ | | ✓ | ✓ |
+//! | relative pointer input | | | ✓ | | ✓ | ✓ |
+//! | scroll input | | | ✓ | | ✓ | ✓ |
+//! | key input | | | ✓ | | ✓ | ✓ |
+//! | gamepad input | | | ✓ | | ✓ | ✓ |
+//! | input batch (TCP mirror) | | | ✓ | | ✓ | ✓ |
+//! | input batch (sealed UDP) | | | ✓ | | ✓ | ✓ |
+//! | clipboard read | | | ✓ | | ✓ | ✓ |
+//! | clipboard write | | | ✓ | | ✓ | ✓ |
+//! | file transfer | | | | | | ✓ |
+//! | audio control | | | ✓ | | ✓ | ✓ |
+//! | select display | | | ✓ | | ✓ | ✓ |
+//! | set bitrate | | | ✓ | | ✓ | ✓ |
+//! | set frame rate | | | ✓ | | ✓ | ✓ |
+//! | request keyframe | | | ✓ | | ✓ | ✓ |
+//! | read capabilities | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+//! | open display stream | | | ✓ | | ✓ | ✓ |
+//! | close display stream | | | ✓ | | ✓ | ✓ |
+//!
+//! Rules this encodes (plan 13 rule 3): input and every control-driven action
+//! require `control`; clipboard read and write require `control`; files need
+//! the `files` grant *and* control; view-only accepts none of them; a one-off
+//! visitor gets control only after [`crate::admission::ONE_OFF_CONTROL_DELAY`]; capabilities may
+//! be read by any admitted viewer. A one-off visitor is never granted files in
+//! this build (the per-transfer prompt of plan 06 is not built yet).
+
+use std::time::Instant;
+
+use crate::admission::ViewerAccess;
+
+/// One operation the host applies on a viewer's behalf.
+///
+/// Transport chatter the host answers without touching host state (ping, NACK,
+/// receiver reports) and the trust-store messages (`trust`, `approval`) are not
+/// actions: they are gated by the transport and the trust store, not by what a
+/// viewer may do to the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HostAction {
+    /// Pointer movement and button events (`TYPE_MOUSE`, actions 0–2).
+    PointerInput,
+    /// Pointer-locked deltas (`TYPE_MOUSE`, action 4); only remote clients.
+    RelativePointerInput,
+    /// Wheel events, both the `TYPE_MOUSE` action 3 and UDP `Scroll`.
+    ScrollInput,
+    /// Key press and release (`TYPE_KEY`, UDP `Key`).
+    KeyInput,
+    /// `TYPE_GAMEPAD`. Parsed and logged today; no injector call exists yet, so
+    /// the gate keeps it from ever becoming an unguarded path.
+    GamepadInput,
+    /// The TCP mirror of a sequenced input batch (`TYPE_INPUT_SEQ`).
+    InputBatch,
+    /// A sealed input batch read from the OYN2 uplink socket.
+    UdpInput,
+    /// `CONTROL_CLIPBOARD_READ`: sends the host clipboard to the viewer.
+    ClipboardRead,
+    /// `TYPE_CLIPBOARD`: writes the viewer's text to the host clipboard.
+    ClipboardWrite,
+    /// `TYPE_FILE_OFFER` / `TYPE_FILE_DATA` / `TYPE_FILE_CANCEL`.
+    FileTransfer,
+    /// `CONTROL_AUDIO`: switch the audio stream off, PCM or Opus.
+    AudioControl,
+    /// `CONTROL_SELECT_DISPLAY`: change which display stream has focus.
+    SelectDisplay,
+    /// `CONTROL_SET_BITRATE`: retarget the encoder's bitrate.
+    SetBitrate,
+    /// `CONTROL_SET_FPS`: retarget the encoder's frame rate.
+    SetFps,
+    /// `CONTROL_REQUEST_KEYFRAME`: make the encoder emit an IDR.
+    RequestKeyframe,
+    /// `CONTROL_REQUEST_CAPABILITIES`: re-send the capabilities document.
+    ReadCapabilities,
+    /// `TYPE_STREAM_OPEN`: start a pipeline for another display.
+    OpenDisplayStream,
+    /// `TYPE_STREAM_CLOSE`: stop an extra display pipeline.
+    CloseDisplayStream,
+}
+
+impl HostAction {
+    /// Number of actions; the table and the tests are sized by it.
+    pub const COUNT: usize = 18;
+
+    /// Every action, in table order.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::PointerInput,
+        Self::RelativePointerInput,
+        Self::ScrollInput,
+        Self::KeyInput,
+        Self::GamepadInput,
+        Self::InputBatch,
+        Self::UdpInput,
+        Self::ClipboardRead,
+        Self::ClipboardWrite,
+        Self::FileTransfer,
+        Self::AudioControl,
+        Self::SelectDisplay,
+        Self::SetBitrate,
+        Self::SetFps,
+        Self::RequestKeyframe,
+        Self::ReadCapabilities,
+        Self::OpenDisplayStream,
+        Self::CloseDisplayStream,
+    ];
+}
+
+/// One table row: which of the six profiles may perform the action.
+///
+/// The bools are the point: this is a truth table, not a state machine.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermissionRow {
+    /// Watch-only: `--view-only`, a `ViewOnly` answer, or no `control`.
+    pub view_only: bool,
+    /// A one-off visitor before the ten-second control delay.
+    pub one_off_waiting: bool,
+    /// A one-off visitor after the delay. Equal to [`Self::device_control`] by
+    /// rule 3: control is control, and neither profile has the files grant.
+    pub one_off_controlled: bool,
+    /// A trusted device without `control` (arrives watch-only).
+    pub device_no_control: bool,
+    /// A trusted device with `control` but not `files`.
+    pub device_control: bool,
+    /// A trusted device with `control` and `files`.
+    pub device_files: bool,
+}
+
+/// Rows that need control: everything except reading capabilities.
+const WITH_CONTROL: PermissionRow = PermissionRow {
+    view_only: false,
+    one_off_waiting: false,
+    one_off_controlled: true,
+    device_no_control: false,
+    device_control: true,
+    device_files: true,
+};
+
+/// Files need the `files` grant and control. No one else gets them.
+const WITH_FILES: PermissionRow = PermissionRow {
+    view_only: false,
+    one_off_waiting: false,
+    one_off_controlled: false,
+    device_no_control: false,
+    device_control: false,
+    device_files: true,
+};
+
+/// Any admitted viewer, including watch-only.
+const ANY_ADMITTED: PermissionRow = PermissionRow {
+    view_only: true,
+    one_off_waiting: true,
+    one_off_controlled: true,
+    device_no_control: true,
+    device_control: true,
+    device_files: true,
+};
+
+/// The one permission table. Indexed by [`HostAction`].
+#[derive(Debug, Clone, Copy)]
+pub struct PermissionTable([PermissionRow; HostAction::COUNT]);
+
+impl PermissionTable {
+    /// The row for one action.
+    #[must_use]
+    pub const fn row(self, action: HostAction) -> PermissionRow {
+        self.0[action as usize]
+    }
+}
+
+/// The table every session consults.
+pub static PERMISSIONS: PermissionTable = PermissionTable([
+    WITH_CONTROL, // PointerInput
+    WITH_CONTROL, // RelativePointerInput
+    WITH_CONTROL, // ScrollInput
+    WITH_CONTROL, // KeyInput
+    WITH_CONTROL, // GamepadInput
+    WITH_CONTROL, // InputBatch
+    WITH_CONTROL, // UdpInput
+    WITH_CONTROL, // ClipboardRead
+    WITH_CONTROL, // ClipboardWrite
+    WITH_FILES,   // FileTransfer
+    WITH_CONTROL, // AudioControl
+    WITH_CONTROL, // SelectDisplay
+    WITH_CONTROL, // SetBitrate
+    WITH_CONTROL, // SetFps
+    WITH_CONTROL, // RequestKeyframe
+    ANY_ADMITTED, // ReadCapabilities
+    WITH_CONTROL, // OpenDisplayStream
+    WITH_CONTROL, // CloseDisplayStream
+]);
+
+impl ViewerAccess {
+    /// Whether this viewer may perform `action` at `now`.
+    ///
+    /// This is the only permission decision the session loop makes. The clock
+    /// only matters for the one-off delay: a one-off visitor is "waiting" while
+    /// `now < control_after` and controlled from that instant on.
+    #[must_use]
+    pub fn allows(self, action: HostAction, now: Instant) -> bool {
+        let row = PERMISSIONS.row(action);
+        if self.view_only() {
+            row.view_only
+        } else if now < self.control_after() {
+            row.one_off_waiting
+        } else if self.files_granted() {
+            row.device_files
+        } else {
+            row.device_control
+        }
+    }
+
+    /// Whether this viewer could perform `action` at some point in the session,
+    /// ignoring the one-off delay.
+    ///
+    /// Only for deciding what to advertise; a message is always applied through
+    /// [`ViewerAccess::allows`]. Without it a one-off visitor would not be
+    /// offered `multiDisplay` even though it may open a stream after the delay.
+    #[must_use]
+    pub fn may_eventually_allow(self, action: HostAction) -> bool {
+        let row = PERMISSIONS.row(action);
+        if self.view_only() {
+            row.view_only
+        } else if self.files_granted() {
+            row.device_files
+        } else {
+            row.one_off_controlled || row.device_control
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::admission::ONE_OFF_CONTROL_DELAY;
+
+    /// Six profiles, in table-column order, and the instant to evaluate at.
+    const PROFILE_COUNT: usize = 6;
+
+    /// The expected matrix, written out independently of [`PERMISSIONS`] so a
+    /// changed row or a new action cannot pass unnoticed.
+    const EXPECTED: [(HostAction, [bool; PROFILE_COUNT]); HostAction::COUNT] = [
+        (
+            HostAction::PointerInput,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::RelativePointerInput,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::ScrollInput,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::KeyInput,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::GamepadInput,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::InputBatch,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::UdpInput,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::ClipboardRead,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::ClipboardWrite,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::FileTransfer,
+            [false, false, false, false, false, true],
+        ),
+        (
+            HostAction::AudioControl,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::SelectDisplay,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::SetBitrate,
+            [false, false, true, false, true, true],
+        ),
+        (HostAction::SetFps, [false, false, true, false, true, true]),
+        (
+            HostAction::RequestKeyframe,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::ReadCapabilities,
+            [true, true, true, true, true, true],
+        ),
+        (
+            HostAction::OpenDisplayStream,
+            [false, false, true, false, true, true],
+        ),
+        (
+            HostAction::CloseDisplayStream,
+            [false, false, true, false, true, true],
+        ),
+    ];
+
+    /// The six access profiles, evaluated at `start` except the controlled
+    /// one-off, which is evaluated exactly at the end of its delay.
+    fn profiles(start: Instant) -> [(ViewerAccess, Instant); PROFILE_COUNT] {
+        let mut waiting = ViewerAccess::new(false, start);
+        waiting.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+        let mut files = ViewerAccess::new(false, start);
+        files.grant_files();
+        [
+            (ViewerAccess::new(true, start), start),
+            (waiting, start),
+            (waiting, start + ONE_OFF_CONTROL_DELAY),
+            (ViewerAccess::new(true, start), start),
+            (ViewerAccess::new(false, start), start),
+            (files, start),
+        ]
+    }
+
+    /// Table position for each action, with no wildcard arm: a new action does
+    /// not compile until its expectation is added.
+    const fn expected_index(action: HostAction) -> usize {
+        match action {
+            HostAction::PointerInput => 0,
+            HostAction::RelativePointerInput => 1,
+            HostAction::ScrollInput => 2,
+            HostAction::KeyInput => 3,
+            HostAction::GamepadInput => 4,
+            HostAction::InputBatch => 5,
+            HostAction::UdpInput => 6,
+            HostAction::ClipboardRead => 7,
+            HostAction::ClipboardWrite => 8,
+            HostAction::FileTransfer => 9,
+            HostAction::AudioControl => 10,
+            HostAction::SelectDisplay => 11,
+            HostAction::SetBitrate => 12,
+            HostAction::SetFps => 13,
+            HostAction::RequestKeyframe => 14,
+            HostAction::ReadCapabilities => 15,
+            HostAction::OpenDisplayStream => 16,
+            HostAction::CloseDisplayStream => 17,
+        }
+    }
+
+    #[test]
+    fn every_action_matches_the_expected_matrix() {
+        let start = Instant::now();
+        let profiles = profiles(start);
+        for (action, expected) in EXPECTED {
+            for (index, (access, at)) in profiles.iter().enumerate() {
+                assert_eq!(
+                    access.allows(action, *at),
+                    expected[index],
+                    "{action:?} in profile {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_action_has_one_row_and_one_expectation() {
+        assert_eq!(HostAction::ALL.len(), HostAction::COUNT);
+        assert_eq!(EXPECTED.len(), HostAction::COUNT);
+        let mut seen = [0usize; HostAction::COUNT];
+        for action in HostAction::ALL {
+            let index = expected_index(action);
+            assert_eq!(EXPECTED[index].0, action, "{action:?} is in the wrong row");
+            seen[index] += 1;
+
+            // Every column is checked directly too, including the
+            // `one_off_controlled` column, which `allows` reaches through the
+            // same branch as a controlled device.
+            let row = PERMISSIONS.row(action);
+            assert_eq!(
+                [
+                    row.view_only,
+                    row.one_off_waiting,
+                    row.one_off_controlled,
+                    row.device_no_control,
+                    row.device_control,
+                    row.device_files,
+                ],
+                EXPECTED[index].1,
+                "{action:?} row"
+            );
+        }
+        assert!(seen.iter().all(|count| *count == 1), "one row per action");
+    }
+
+    #[test]
+    fn the_one_off_delay_boundary_is_exact() {
+        let start = Instant::now();
+        let mut access = ViewerAccess::new(false, start);
+        access.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+
+        let before = start + Duration::from_millis(9_999);
+        let at = start + Duration::from_millis(10_000);
+        let after = start + Duration::from_millis(10_001);
+
+        for action in [
+            HostAction::PointerInput,
+            HostAction::KeyInput,
+            HostAction::ClipboardRead,
+            HostAction::SetFps,
+            HostAction::OpenDisplayStream,
+        ] {
+            assert!(!access.allows(action, before), "{action:?} at 9.999 s");
+            assert!(access.allows(action, at), "{action:?} at 10.000 s");
+            assert!(access.allows(action, after), "{action:?} at 10.001 s");
+        }
+
+        // Capabilities never wait, and files never arrive on this path.
+        assert!(access.allows(HostAction::ReadCapabilities, start));
+        assert!(!access.allows(HostAction::FileTransfer, after));
+
+        // The wrapper the observer and the logging use agrees with the table.
+        assert_eq!(
+            access.control_allowed(before),
+            access.allows(HostAction::PointerInput, before)
+        );
+    }
+
+    #[test]
+    fn a_view_only_session_with_files_still_transfers_nothing() {
+        let start = Instant::now();
+        let mut access = ViewerAccess::new(true, start);
+        access.grant_files();
+        let later = start + Duration::from_secs(3_600);
+
+        assert!(!access.files_allowed(later), "files need control too");
+        assert_eq!(
+            access.files_allowed(later),
+            access.allows(HostAction::FileTransfer, later),
+            "files_allowed is a thin wrapper"
+        );
+        for action in HostAction::ALL {
+            assert_eq!(
+                access.allows(action, later),
+                action == HostAction::ReadCapabilities,
+                "{action:?} is refused for a watch-only viewer"
+            );
+        }
+
+        // A device with the files grant but no control is admitted view-only,
+        // so the grant alone must not open the file path.
+        let mut no_control = ViewerAccess::new(false, start);
+        no_control.force_view_only();
+        no_control.grant_files();
+        assert!(!no_control.allows(HostAction::FileTransfer, later));
+    }
+
+    #[test]
+    fn advertising_follows_the_table_but_ignores_the_delay() {
+        let start = Instant::now();
+        let mut waiting = ViewerAccess::new(false, start);
+        waiting.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+        assert!(!waiting.allows(HostAction::OpenDisplayStream, start));
+        assert!(
+            waiting.may_eventually_allow(HostAction::OpenDisplayStream),
+            "a one-off visitor may open a stream after the delay"
+        );
+
+        let watch_only = ViewerAccess::new(true, start);
+        assert!(!watch_only.may_eventually_allow(HostAction::OpenDisplayStream));
+        assert!(!watch_only.may_eventually_allow(HostAction::KeyInput));
+        assert!(watch_only.may_eventually_allow(HostAction::ReadCapabilities));
+    }
+}

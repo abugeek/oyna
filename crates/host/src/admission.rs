@@ -19,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use crate::backend::Backends;
 use crate::engine::EngineConfig;
+use crate::permissions::HostAction;
 use crate::prompter::{HostPrompter, ViewerDecision};
 use crate::session::{self, MediaKeys, TrustSync, read_packet};
 
@@ -91,14 +92,25 @@ impl ViewerAccess {
         self.files = true;
     }
 
+    /// Whether the viewer holds the `files` grant, whatever the clock says.
+    ///
+    /// [`ViewerAccess::files_allowed`] is the decision; this is the state the
+    /// central permission table reads.
+    #[must_use]
+    pub const fn files_granted(self) -> bool {
+        self.files
+    }
+
     /// Whether this viewer may send files at `now`.
     ///
     /// Files are part of control: a watch-only session writes nothing, and the
     /// one-off control delay applies here as it does to input. A device that
     /// has `files` but not `control` arrives as watch-only and is refused.
+    /// This is a thin wrapper over [`ViewerAccess::allows`], which owns the
+    /// decision.
     #[must_use]
     pub fn files_allowed(self, now: Instant) -> bool {
-        self.files && !self.view_only && now >= self.control_after
+        self.allows(HostAction::FileTransfer, now)
     }
 
     /// Takes control away, e.g. the device lacks the control permission.
@@ -118,9 +130,13 @@ impl ViewerAccess {
     }
 
     /// Whether input is allowed at `now`.
+    ///
+    /// A thin wrapper over [`ViewerAccess::allows`]: every control action in
+    /// the table shares one gate, so pointer input is representative. Use
+    /// [`ViewerAccess::allows`] for a specific action.
     #[must_use]
     pub fn control_allowed(self, now: Instant) -> bool {
-        !self.view_only && now >= self.control_after
+        self.allows(HostAction::PointerInput, now)
     }
 }
 
