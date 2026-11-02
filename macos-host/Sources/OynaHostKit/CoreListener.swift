@@ -320,11 +320,12 @@ final class CoreListener {
         var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
         var raw = address.sin_addr
         guard inet_ntop(AF_INET, &raw, &buffer, socklen_t(buffer.count)) != nil else { return nil }
-        // The source port identifies the caller on the client side: a repeated
-        // attempt once a second is a retry loop, and the port names the process
-        // that owns it.
-        let host = String(cString: buffer)
-        return address.sin_port == 0 ? host : "\(host):\(UInt16(bigEndian: address.sin_port))"
+        // A bare address, never `ip:port`: this string is also written into the
+        // OYI2 preamble, where only four bytes fit. A port here made
+        // `ipv4Bytes` fail, the preamble fell back to 127.0.0.1, and the host
+        // streamed every video datagram into loopback — a healthy-looking host
+        // and a frozen client.
+        return String(cString: buffer)
     }
 
     private func ipv4Bytes(_ text: String) -> Data? {

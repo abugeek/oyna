@@ -150,10 +150,29 @@ struct PeerOverride {
 
 private func readPeerOverride(_ fd: Int32) -> PeerOverride? {
     var magic = [UInt8](repeating: 0, count: 4)
-    let peeked = magic.withUnsafeMutableBytes { raw -> Int in
-        recv(fd, raw.baseAddress, raw.count, MSG_PEEK)
+    // The preamble is written by the listener before it hands the socket over,
+    // but it can still be in flight when this runs. A short peek returns fewer
+    // bytes and the session would silently fall back to the socket peer — which
+    // is loopback behind the proxy, so every video datagram would go nowhere.
+    let deadline = Date().addingTimeInterval(0.5)
+    var peeked = 0
+    repeat {
+        peeked = magic.withUnsafeMutableBytes { raw -> Int in
+            recv(fd, raw.baseAddress, raw.count, MSG_PEEK)
+        }
+        if peeked == 4 {
+            break
+        }
+        guard peeked >= 0 else {
+            log("preamble peek failed (errno \(errno))")
+            return nil
+        }
+        usleep(1_000)
+    } while Date() < deadline
+    guard peeked == 4 else {
+        log("no session preamble on the backend socket; media would go to loopback")
+        return nil
     }
-    guard peeked == 4 else { return nil }
 
     if Data(magic) == Data("OYIP".utf8) {
         guard let consumed = readExact(fd, 8), consumed.count == 8 else { return nil }
@@ -514,6 +533,10 @@ final class ClientSession {
     private var inputFrameSize = CGSize.zero
     private var restartingMedia = false
     private var lastUplinkLog = Date.distantPast
+    /// Keyframe requests are logged at most every two seconds, with a count:
+    /// the presenter asks up to ten times a second while it is stuck.
+    private var keyframeRequests = 0
+    private var lastKeyframeLog = Date.distantPast
     /// Device-session bridge details: the exporter keys and whether this
     /// device may inject input.
     private let proxyControl: Bool
@@ -1025,6 +1048,12 @@ final class ClientSession {
     private func handleControl(_ event: ControlEvent) {
         switch event.command {
         case .requestKeyframe:
+            keyframeRequests += 1
+            if Date().timeIntervalSince(lastKeyframeLog) >= 2 {
+                log("client requested a keyframe (\(keyframeRequests) since the last report)")
+                keyframeRequests = 0
+                lastKeyframeLog = Date()
+            }
             encoder?.requestKeyframe()
             capturer?.requestFrame()
         case .setBitrate:
@@ -1178,8 +1207,17 @@ final class ClientSession {
 
     private func startUDPSender(hello: HelloRequest, bitrate: Int) -> UInt16? {
         guard hello.useUdp, let port = hello.udpPort,
-              let session = hello.udpSession, port != 0,
-              let peer = peerOverride ?? peerIPv4(fd) else { return nil }
+              let session = hello.udpSession, port != 0 else { return nil }
+        let observedPeer = peerIPv4(fd)
+        guard let peer = peerOverride ?? observedPeer else { return nil }
+        // Never stream into loopback: inside the backend every proxied session
+        // looks local, so a missing preamble means the address is unknown, not
+        // that the client is on this Mac. Sending there freezes the picture
+        // while the host still logs a healthy frame rate.
+        if peerOverride == nil, peer.hasPrefix("127.") || peer == "::1" {
+            log("refusing to send video to \(peer): no session preamble, client address unknown")
+            return nil
+        }
         if let secret = proxyMediaSecret, let nonce = proxyMediaNonce,
            secret.count == 32, nonce.count == 16 {
             udpSender = secret.withUnsafeBytes { secretBytes in

@@ -400,8 +400,15 @@ pub struct FrameReorderer {
     pending: BTreeMap<u32, CompletedFrame>,
     pending_since: Option<Instant>,
     waiting_for_keyframe: bool,
+    /// When the last keyframe request went out, so a request that is lost (or
+    /// answered while the receiver is still coming up) is repeated instead of
+    /// freezing the picture until the host's next periodic IDR.
+    last_keyframe_request: Option<Instant>,
     grace: Duration,
 }
+
+/// How long to wait before asking for another keyframe while still stuck.
+const KEYFRAME_REQUEST_RETRY: Duration = Duration::from_millis(300);
 
 impl FrameReorderer {
     /// Creates a reorderer with a 12 ms default grace.
@@ -435,14 +442,15 @@ impl FrameReorderer {
             // lost, wait for a fresh IDR instead of feeding WebCodecs a frame
             // whose reference never arrived.
             if !frame.keyframe {
-                let request = !self.waiting_for_keyframe;
                 self.waiting_for_keyframe = true;
+                let request = self.keyframe_request_due(now);
                 return ReorderOutput {
                     frames: Vec::new(),
                     needs_keyframe: request,
                 };
             }
             self.waiting_for_keyframe = false;
+            self.last_keyframe_request = None;
             self.next_frame_id = Some(frame.frame_id);
             self.pending.insert(frame.frame_id, frame);
             return self.drain(now);
@@ -453,6 +461,7 @@ impl FrameReorderer {
         }
         if frame.keyframe {
             self.waiting_for_keyframe = false;
+            self.last_keyframe_request = None;
             if frame.frame_id > next {
                 // A fresh keyframe starts a new decodable GOP. Drop older
                 // pending frames that would keep the decoder stuck on a gap.
@@ -487,6 +496,7 @@ impl FrameReorderer {
             self.pending.clear();
             self.next_frame_id = None;
             self.pending_since = None;
+            self.keyframe_request_due(now);
             return ReorderOutput {
                 frames: Vec::new(),
                 needs_keyframe: true,
@@ -499,6 +509,18 @@ impl FrameReorderer {
         let mut output = self.drain(now);
         output.needs_keyframe = true;
         output
+    }
+
+    /// True when a keyframe should be requested again: the first time, and then
+    /// at most every [`KEYFRAME_REQUEST_RETRY`].
+    fn keyframe_request_due(&mut self, now: Instant) -> bool {
+        let due = self
+            .last_keyframe_request
+            .is_none_or(|last| now.saturating_duration_since(last) >= KEYFRAME_REQUEST_RETRY);
+        if due {
+            self.last_keyframe_request = Some(now);
+        }
+        due
     }
 
     fn drain(&mut self, now: Instant) -> ReorderOutput {
@@ -745,6 +767,37 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![9]
         );
+    }
+
+    #[test]
+    fn a_lost_keyframe_request_is_repeated_instead_of_freezing() {
+        // The first request can be answered while the receiver is still coming
+        // up, or the IDR can be lost. The picture must not then wait for the
+        // host's next periodic keyframe (up to ten seconds).
+        let mut reorderer = FrameReorderer::new();
+        let start = Instant::now();
+        assert!(reorderer.push(frame(3, false), start).needs_keyframe);
+        let quiet = reorderer.push(frame(4, false), start + Duration::from_millis(100));
+        assert!(
+            !quiet.needs_keyframe,
+            "a retry inside the window would only duplicate traffic"
+        );
+        let retry = reorderer.push(frame(5, false), start + Duration::from_millis(310));
+        assert!(retry.needs_keyframe, "the request is repeated after 300 ms");
+
+        let out = reorderer.push(frame(6, true), start + Duration::from_millis(320));
+        assert_eq!(
+            out.frames
+                .iter()
+                .map(|item| item.frame_id)
+                .collect::<Vec<_>>(),
+            vec![6]
+        );
+        // Once recovered, a later gap is handled by the grace timer again
+        // rather than being reported as a start-up wait.
+        let held = reorderer.push(frame(20, false), start + Duration::from_secs(5));
+        assert_eq!(held.frames.len(), 0);
+        assert!(!held.needs_keyframe);
     }
 
     #[test]

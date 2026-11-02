@@ -163,6 +163,35 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (video went into loopback, and a frozen client looked healthy)
+
+The hard one. Chasing "the picture is frozen but the host is fine" ended in two
+separate faults.
+
+- **The host was sending every video datagram to `127.0.0.1`.** The public-port
+  listener terminates TLS and proxies to a loopback backend, and it writes the
+  client's address into the `OYI2` preamble so the backend knows where media
+  goes. My own "log the caller's port" change made `peerIPv4` return
+  `ip:port`, which does not fit the preamble's four bytes, so the proxy wrote
+  `127.0.0.1` instead. The host then streamed at a healthy `30–35 fps` into
+  loopback while the client received nothing — `0.0 %` loss, no decode errors,
+  a stale last frame on screen. Reverted to a bare address, and the preamble
+  reader now waits up to 500 ms for it and refuses to send media to loopback
+  rather than failing silently.
+- **Diagnosis tooling that would have caught it in one shot:** the host logs
+  `refusing to send video to <addr>`, the reader logs `no session preamble`,
+  and the encoder logs `submitted/dropped/emitted/avg/slowest`.
+- **The media socket now sends a one-byte keepalive every 500 ms.** Windows
+  only lets a UDP reply back in while the client's outbound mapping is fresh;
+  a still desktop sends nothing for minutes, the mapping expires, and the
+  picture freezes although the host keeps sending. The host ignores datagrams
+  shorter than an OYN2 header, so this costs nothing.
+- **A lost keyframe request is retried every 300 ms** instead of once. A single
+  request that was answered while the receiver was still coming up used to
+  freeze the picture until the host's periodic IDR.
+- **Verified:** `34 fps presented`, `0.0 %` loss, `presenter queue=0`,
+  `skipped ≤ 1`, host `stream: 33 fps`, `encode gate: ... 0 replaced`.
+
 ### 2026-11-02 (the freeze was a resume loop on a still screen)
 
 Root cause found in the viewer log: `no packet for the stall window; reconnecting

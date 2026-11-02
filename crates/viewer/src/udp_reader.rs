@@ -47,6 +47,14 @@ use crate::sink::{AccessUnit, CloseReason, SessionSink};
 const UDP_RECEIVE_BUFFER: usize = 2_048;
 /// How often NACK candidates are collected and the reorder buffer is flushed.
 const NACK_TICK: Duration = Duration::from_millis(2);
+/// How often the media socket sends a keepalive to the host.
+///
+/// Stateful firewalls (Windows does this) only let the host's video back in
+/// while the client's outbound mapping is fresh. A still desktop sends nothing
+/// from the client for minutes, the mapping expires, and the picture freezes
+/// even though the host keeps sending. A byte every half second keeps it alive;
+/// the host ignores datagrams shorter than an OYN2 header.
+const MEDIA_KEEPALIVE: Duration = Duration::from_millis(500);
 /// How often a receiver report goes to the host.
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 /// How often the input coalescing and mirror timers are checked. One
@@ -342,6 +350,7 @@ pub(crate) async fn run(
 ) -> CloseReason {
     let sink = Arc::clone(shared.sink());
     let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
+    let mut last_keepalive: Option<Instant> = None;
     let mut unwrapper = PtsUnwrapper::default();
     let mut audio = UdpAudio::new();
     let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
@@ -442,7 +451,7 @@ pub(crate) async fn run(
                     Err(error) => {
                         // A corrupt or unrecoverable access unit must not reach
                         // the decoder: resynchronise on an IDR instead.
-                        tracing::debug!(?error, "OYN2 access unit rejected");
+                        tracing::warn!(?error, "OYN2 access unit rejected");
                         request_keyframe(&shared, &mut last_keyframe_request, now);
                     }
                 }
@@ -451,6 +460,15 @@ pub(crate) async fn run(
                 let now = Instant::now();
                 if let Some(uplink) = uplink.as_mut() {
                     uplink.flush(&udp.socket, now).await;
+                }
+                if let Some(target) = udp.uplink_target
+                    && last_keepalive
+                        .is_none_or(|last| now.saturating_duration_since(last) >= MEDIA_KEEPALIVE)
+                {
+                    last_keepalive = Some(now);
+                    if let Err(error) = udp.socket.send_to(&[0u8], target).await {
+                        tracing::debug!(?error, "media keepalive failed");
+                    }
                 }
                 for request in udp.receiver.nack_candidates(now, policy) {
                     let Ok(payload) = encode_nack(&request) else {
