@@ -47,8 +47,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         // Owner decision (01-A4): after setup the host runs whenever the
         // person is signed in, without them opening anything.
-        if PermissionState.probe().isReady {
+        let state = PermissionState.probe()
+        if state.isReady {
             model.start()
+        } else {
+            // A rebuilt or re-signed bundle can lose a grant. Doing nothing
+            // here looks exactly like a healthy host that no viewer can reach:
+            // no listener, no window, no log line. Say what is missing and put
+            // the setup window back so the person can grant it.
+            var missing: [String] = []
+            if !state.screenRecording { missing.append("Screen Recording") }
+            if !state.accessibility { missing.append("Accessibility") }
+            log("app: not starting: needs \(missing.joined(separator: " and "))")
+            showOnboarding()
         }
     }
 

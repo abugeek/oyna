@@ -163,32 +163,44 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
-### 2026-11-02 (open: a reconnected session can come up with a dead control link)
+### 2026-11-02 (a dead control link was a Keychain prompt on the session thread)
 
-**Not fixed.** Reproduced while testing DSCP marking: a session can be created
-and immediately log `control link is closed; dropping capabilities packets` —
-the first `writeAll` on the backend socket fails with `EPIPE`, so pings, timing,
-keyframe requests and feedback all stop while UDP video keeps flowing. It
-happens after a reconnect, roughly ten seconds in, and every session in that
-state recovers only by reconnecting again.
+**Fixed.** A session could come up with video flowing over UDP while the
+control link carried nothing: pings, keyframe requests and receiver feedback
+were all unanswered, so the viewer showed `0 ms` / `0.0 %` forever and every
+reconnect landed in the same state.
 
-- Ruled out: DSCP marking on the control socket (both sides — reverted, no
-  change), the input queue, and the encoder.
-- The client logs `reason=the host closed the session`, and the host logs a
-  failed write on a socket the proxy had just handed over, so the suspicion is
-  the trusted-device bridge handing the backend a connection the client has
-  already abandoned (the client also logs `no device session; trying the plain
-  protocol` around the same time).
-- Now logged from both bridge directions, which narrowed it to the **backend**
-  closing first (`bridge closed (backend to client): closed`), after which the
-  next control write fails. The client is also refused (`ECONNREFUSED`,
-  os error 10061) while reconnecting, which is what a full accept backlog looks
-  like from Windows, so both listeners now accept a backlog of 64 instead of
-  4 and 8. That removes the refusal during a reconnect burst but not the
-  backend close.
-- Mitigation in place: a failed control write now ends the session so the viewer
-  reconnects instead of sitting on a picture it cannot repair. The proper fix is
-  in the trusted-device bridge/backend session handoff; that is the next task.
+- The cause was ordering, not the net. `sendTrustRecords()` ran between the
+  hello ack and `readLoop()`, and it signs introductions through the device
+  store, which asks a person to unlock the Keychain. On this Mac that prompt sat
+  on screen unread, so `startStream` blocked: with per-session IDs in the log,
+  `s#1 streaming` appeared **30.6 s after** `s#1 accepted`, and the control
+  reader only started after that. Video starts before the ack is answered, which
+  is why the picture looked fine.
+- The viewer gives up after ~11 s of unanswered pings, resets the connection and
+  reconnects, so a prompt that stays up produces exactly the "every reconnected
+  session is dead" pattern. The `EPIPE` seen earlier was the backend writing to
+  a socket the viewer had already abandoned for the same reason.
+- Fixed by moving the introductions off the session thread and making them
+  opt-in (`--introduce-devices`; the file keystore and the login-window helper
+  never prompt, so they keep sending them). A dormant prompt that outlived the
+  `LAContext` timeout also had to be dismissed by hand; it is not something a
+  remote session can click, because the password field captures secure input.
+- Every session line now carries `s#N`: overlapping sessions were what made
+  the earlier logs read like one session dying rather than an old one waking up.
+- Measured after the fix, on a 2560x1440 HEVC session over Wi-Fi: 15 s of
+  250 moves/second drags of a Finder window (the window travels ~1100 px per
+  second; the encoder presents 60 fps throughout) held `loss 0.1 % avg /
+  0.6 % p95`, `rtt 4-7 ms (p95 24)`, `encode 9-10 ms`, `transit 3-11 ms`,
+  `age 12-21 ms`, `pongs` climbing at 4/s, and no ABR step-down. A viewer
+  reconnect after a host restart came up with a live control link on the first
+  try (`accepted` to `streaming` in 109 ms).
+- Rig note: reinstalling the app bundle dropped its **Accessibility** grant, and
+  the app used to launch without starting anything (no listener, no window, no
+  log). It now says `app: not starting: needs Accessibility` and shows the
+  setup window. The grant has to be re-approved once at the Mac; the designated
+  requirement is identity-based, so later rebuilds with the same certificate
+  should keep it.
 
 ### 2026-11-02 (zombie sessions, and input injection off the read loop)
 

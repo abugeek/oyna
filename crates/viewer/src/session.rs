@@ -899,6 +899,9 @@ async fn reader_task(
 ) {
     let reason =
         crate::tcp_reader::run(read_half, Arc::clone(&link), Arc::clone(&shared), close).await;
+    // Which task ended the link, and why, decides whether the viewer reconnects
+    // into a healthy session or keeps landing in a half-dead one.
+    tracing::info!(%reason, "control reader ended");
     end_link(&shared, &link, reason);
 }
 

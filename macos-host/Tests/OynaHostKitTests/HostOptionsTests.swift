@@ -44,6 +44,21 @@ final class HostOptionsTests: XCTestCase {
         XCTAssertTrue(HostOptions.usage.contains("5902"))
     }
 
+    /// A Trust-store unlock can sit on the host's screen waiting for a person,
+    /// and an inline wait blocks the control reader for as long as it lasts.
+    /// Introducing devices is therefore opt-in, and the usage text has to say
+    /// so or nobody will discover it.
+    func testIntroduceDevicesIsOffByDefault() throws {
+        let options = try HostOptions.parse(["oyna-host", "--device-dir", "/tmp/x"])
+        XCTAssertFalse(options.introduceDevices)
+        XCTAssertTrue(HostOptions.usage.contains("--introduce-devices"))
+    }
+
+    func testIntroduceDevicesParses() throws {
+        let options = try HostOptions.parse(["oyna-host", "--introduce-devices"])
+        XCTAssertTrue(options.introduceDevices)
+    }
+
     func testVirtualDisplayFlags() throws {
         let options = try HostOptions.parse([
             "oyna-host",

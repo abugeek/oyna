@@ -71,6 +71,12 @@ public struct HostOptions {
     /// The login-window helper has no user Keychain at the login screen, so its
     /// identity must be openable by root alone.
     public var fileKeystore: Bool = false
+    /// Send the introductions a trusted viewer has not seen yet. Signing them
+    /// needs an unlocked identity, and the Keychain store asks for the account
+    /// password — on the host's screen, where the person driving the session
+    /// may not be, and which the session itself cannot click. Off by default;
+    /// the file store authenticates without asking, so it always introduces.
+    public var introduceDevices: Bool = false
     /// Show the code and wait for the other device to type it.
     public var pairTyped: Bool = false
     /// Print the trusted-device group and exit.
@@ -133,6 +139,9 @@ public struct HostOptions {
       --print-public-key  print this device's public key for --device-dir and exit
       --file-keystore     seal the identity with a 0600 file key, not the Keychain
                           (the login-window helper always uses it)
+      --introduce-devices sign and send the trust records a viewer has not seen;
+                          the Keychain store asks the person at this Mac to
+                          unlock, so this is off by default
       --import-advertising-key HEX  store the Mac's advertising key in
                           --device-dir before creating the identity (plan 02)
       --pair-typed        show the code and wait for the other device to type it
@@ -298,6 +307,8 @@ public struct HostOptions {
                 options.printPublicKey = true
             case "--file-keystore":
                 options.fileKeystore = true
+            case "--introduce-devices":
+                options.introduceDevices = true
             case "--import-advertising-key":
                 options.importAdvertisingKey = try nextValue(argument)
             case "--pair-typed":

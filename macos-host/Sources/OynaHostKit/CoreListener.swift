@@ -369,7 +369,17 @@ final class PacketGate {
             return
         }
         preReady.append(data)
-        guard let frameLength = Self.firstFrameLength(preReady) else { return }
+        guard let frameLength = Self.firstFrameLength(preReady) else {
+            // Nothing reaches the client until the first complete OYN1 frame
+            // opens the gate; a backend that speaks a different framing would
+            // leave a session that sends video and no control at all.
+            if preReady.count > 256 * 1024 {
+                log("bridge gate still closed after \(preReady.count) bytes; first four: \(Self.magic(of: preReady))")
+                preReady.removeAll(keepingCapacity: true)
+            }
+            return
+        }
+        log("bridge gate open (\(preReady.count) bytes buffered)")
         try output(preReady.prefix(frameLength))
         if preReady.count > frameLength {
             // More than the ack arrived in one read; it belongs after the gate.
@@ -393,6 +403,12 @@ final class PacketGate {
             return
         }
         try? output(data)
+    }
+
+    /// The first four bytes, for a diagnostic when the gate never opens.
+    static func magic(of bytes: Data) -> String {
+        let head = bytes.prefix(4)
+        return head.map { String(format: "%02x", $0) }.joined(separator: " ")
     }
 
     /// Length of the first complete OYN1 frame in `bytes`, if it is all there.

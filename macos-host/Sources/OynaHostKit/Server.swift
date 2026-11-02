@@ -479,6 +479,12 @@ public final class StreamServer {
 
 final class ClientSession {
     private let fd: Int32
+    /// One number per accepted connection. Sessions overlap when a viewer
+    /// reconnects, and without this a delayed line from an old session reads
+    /// like a fresh one failing.
+    private static let sessionIDLock = NSLock()
+    private static var sessionIDSeq: UInt32 = 0
+    private let sessionID: UInt32
     private let options: HostOptions
     private let mediaToken: Data?
     private let writeLock = NSLock()
@@ -578,6 +584,12 @@ final class ClientSession {
         return mediaToken?.count == 32 ? 0x01 : 0
     }
 
+    /// Session-tagged log line. Every line that describes this connection's
+    /// fate goes through here so overlapping sessions can be untangled.
+    private func slog(_ message: String) {
+        log("s#\(sessionID) \(message)")
+    }
+
     private func logUplinkStats(_ sender: UnsafeMutableRawPointer, final: Bool) {
         guard mediaToken?.count == 32 || proxyMediaSecret != nil else { return }
         var accepted: UInt64 = 0
@@ -587,6 +599,10 @@ final class ClientSession {
     }
 
     init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil, prompter: HostPrompter? = nil, events: HostEvents? = nil, pauseGate: PauseGate = PauseGate()) {
+        Self.sessionIDLock.lock()
+        Self.sessionIDSeq += 1
+        self.sessionID = Self.sessionIDSeq
+        Self.sessionIDLock.unlock()
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
@@ -596,6 +612,7 @@ final class ClientSession {
         self.pauseGate = pauseGate
         let override = readPeerOverride(fd)
         self.peerOverride = override?.address
+        log("s#\(sessionID) accepted from \(override?.address ?? peerIPv4(fd) ?? "unknown")")
         self.proxyControl = override?.control ?? true
         self.proxyMediaSecret = override?.mediaSecret
         self.proxyMediaNonce = override?.mediaNonce
@@ -866,7 +883,7 @@ final class ClientSession {
         }
 
         capturer.onError = { [weak self] message in
-            log("capture error: \(message)")
+            self?.slog("capture error: \(message)")
             guard let self = self else { return }
             self.writeLock.lock()
             self.closed = true
@@ -911,36 +928,65 @@ final class ClientSession {
             if writeAll(fd, encodePacket(type: .helloAck, flags: 0, seq: seq, payload: ack)) {
                 ready = true
             } else {
-                closed = true
+                endControlLink("hello ack write failed")
             }
         }
         writeLock.unlock()
         sendTrustRecords()
 
-        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OYN2" : "TCP/OYN1")")
+        slog("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OYN2" : "TCP/OYN1")")
     }
 
-    /// Sends signed introductions and revocations after the hello ack. The
-    /// device store asks for the unlock before signing them.
+    /// Sends signed introductions and revocations after the hello ack, off the
+    /// session thread on purpose.
+    ///
+    /// The device store asks for an unlock (Touch ID or a Keychain prompt)
+    /// before signing them, and that can wait on a person for a long time.
+    /// Called inline it delayed the control reader by the same amount: video
+    /// kept flowing over UDP while pings, keyframe requests and feedback went
+    /// unanswered, so the viewer showed a picture with `0 ms` latency, gave up
+    /// after a few seconds and reconnected — with every new session landing in
+    /// the same state (measured 2026-11-02, "streaming" logged 30 s after the
+    /// hello ack). Introductions are a convenience; the control link is not.
     private func sendTrustRecords() {
-        guard let device, let peerKey, peerKey.count == 32 else { return }
-        guard let records = try? device.core.recordsFor(peerKey: peerKey), !records.isEmpty else {
-            return
-        }
-        log("sending \(records.count) signed trust record(s)")
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        for record in records {
-            guard !closed else { return }
-            seq &+= 1
-            if !writeAll(fd, encodePacket(type: .trust, flags: 0, seq: seq, payload: record)) {
-                closed = true
-                return
+        // The file store answers an unlock without a person; the Keychain store
+        // asks for the account password, and a prompt left on the host's screen
+        // is not something a remote session can answer (it also blocks the
+        // input injection the session would need to click it). So introduce
+        // devices only when the owner opted in or the store cannot prompt.
+        let canPrompt = options.introduceDevices || options.fileKeystore || options.loginWindow
+        guard canPrompt else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self, let device = self.device,
+                  let peerKey = self.peerKey, peerKey.count == 32 else { return }
+            let started = Date()
+            guard let records = try? device.core.recordsFor(peerKey: peerKey),
+                  !records.isEmpty else { return }
+            let waited = Int(Date().timeIntervalSince(started) * 1000)
+            self.slog("sending \(records.count) signed trust record(s) after \(waited) ms")
+            self.writeLock.lock()
+            defer { self.writeLock.unlock() }
+            for record in records {
+                guard !self.closed else { return }
+                self.seq &+= 1
+                if !writeAll(self.fd, encodePacket(type: .trust, flags: 0, seq: self.seq, payload: record)) {
+                    self.endControlLink("trust record write failed")
+                    return
+                }
             }
         }
     }
 
     private func readLoop() {
+        // One line when this session's control reader stops, with the state that
+        // made every later write a no-op. Without it a session that never sent a
+        // pong looks identical to one whose client simply stayed quiet.
+        defer {
+            writeLock.lock()
+            let wasClosed = closed
+            writeLock.unlock()
+            slog("control reader ended (closed=\(wasClosed))")
+        }
         while true {
             guard let headerData = readExact(fd, packetHeaderSize),
                   let header = PacketHeader.parse(headerData) else {
@@ -1508,7 +1554,7 @@ final class ClientSession {
         seq &+= 1
         let packet = frame.encode(type: .video, seq: seq)
         if !writeAll(fd, packet) {
-            closed = true
+            endControlLink("video frame write failed")
             return false
         }
         return true
@@ -1556,6 +1602,19 @@ final class ClientSession {
         }
     }
 
+    /// Ends the session when the control link fails. Video travels over UDP and
+    /// keeps flowing if the socket is left open, so a session that ignored this
+    /// would look healthy while pings, keyframe requests and receiver feedback
+    /// were all dropped — and it could never recover from a lost reference
+    /// frame. Ending it lets the viewer reconnect onto a working link.
+    /// Caller holds `writeLock`.
+    private func endControlLink(_ why: String) {
+        guard !closed else { return }
+        closed = true
+        slog("control link failed (\(why)); ending the session")
+        shutdown(fd, SHUT_RDWR)
+    }
+
     private func sendPacket(type: PacketType, flags: UInt8, payload: Data) {
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -1565,7 +1624,7 @@ final class ClientSession {
             // and measured no latency at all. Say it once.
             if !loggedClosedWrite {
                 loggedClosedWrite = true
-                log("control link is closed; dropping \(type) packets")
+                slog("control link is closed; dropping \(type) packets")
             }
             return
         }
@@ -1577,9 +1636,7 @@ final class ClientSession {
             // feedback were all silently dropped — and it could never recover
             // from a lost reference frame. End it so the viewer reconnects onto
             // a connection whose control link actually works.
-            log("write failed for \(type) (errno \(errno)); ending the session")
-            closed = true
-            shutdown(fd, SHUT_RDWR)
+            endControlLink("\(type) write failed, errno \(errno)")
         }
     }
 
@@ -1593,6 +1650,7 @@ final class ClientSession {
     }
 
     private func cleanup() {
+        slog("cleanup begins (closed=\(closed))")
         stopMedia()
         encodeGate?.stop()
         encodeGate = nil
@@ -1613,11 +1671,12 @@ final class ClientSession {
         encoder?.invalidate()
 
         writeLock.lock()
+        let wasClosed = closed
         closed = true
         writeLock.unlock()
 
         close(fd)
-        log("client disconnected")
+        slog("client disconnected (closed on entry=\(wasClosed))")
         if let announcedPeer {
             events?.sessionEnded(peer: announcedPeer)
             self.announcedPeer = nil
