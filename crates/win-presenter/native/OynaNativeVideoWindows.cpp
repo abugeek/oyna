@@ -1097,6 +1097,7 @@ int SignatureSad(const std::vector<uint8_t> &base, const std::vector<uint8_t> &c
 /// smoothed so one odd frame cannot skew it.
 void LearnGain(Handle *handle, const std::vector<uint8_t> &base,
                const std::vector<uint8_t> &current, int units) {
+    Log("LearnGain: units=%d stream=%d", units, handle->stream_height);
     if (units == 0 || handle->stream_height <= 0) {
         return;
     }
@@ -1299,7 +1300,10 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
     handle->last_present_tick.store(GetTickCount64());
     if (handle->reproject_enabled && handle->signature_pending) {
         std::vector<uint8_t> current;
-        if (CaptureSignature(handle, &current)) {
+        const bool captured = CaptureSignature(handle, &current);
+        Log("learn block: units=%d captured=%s", handle->signature_units,
+            captured ? "ok" : "failed");
+        if (captured) {
             LearnGain(handle, handle->base_signature, current, handle->signature_units);
         }
         handle->signature_pending = false;
