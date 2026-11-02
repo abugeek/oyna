@@ -1128,13 +1128,16 @@ void LearnGain(Handle *handle, const std::vector<uint8_t> &base,
         static_cast<int>(std::lround(static_cast<double>(expected_backbuffer) *
                                      kSignatureHeight / height));
     // A very large burst has too little overlap to match confidently.
-    if (std::abs(expected) > 40) {
+    if (std::abs(expected) > 110) {
         return;
     }
+    // Scale the search with the prediction: a 240 px burst needs a wider
+    // window than a single notch.
+    const int radius = std::max(6, std::abs(expected) / 4);
     int best = INT_MAX;
     int second = INT_MAX;
     int best_shift = 0;
-    for (int shift = expected - 6; shift <= expected + 6; shift++) {
+    for (int shift = expected - radius; shift <= expected + radius; shift++) {
         const int sad = SignatureSad(base, current, shift);
         if (sad < best) {
             second = best;
@@ -1504,7 +1507,7 @@ void RenderLoop(Handle *handle) {
                     // The host needs the input round trip before its frames
                     // show the scroll; measuring the very next frame would
                     // compare against a picture encoded before the input.
-                    handle->learn_deadline = now + 180;
+                    handle->learn_deadline = now + 120;
                 }
             }
             if (handle->signature_pending) {
