@@ -182,7 +182,8 @@ real `SwapChainPanel` child of the window, and input belongs to the shell.
   presenter's existing table (`F1` → keysym 65470). The old popup remains as a
   fallback when the panel interop is unavailable.
 - **Verified.** With a debug DLL (capturable) the real Mac desktop rendered in
-  the composition path: a screenshot shows the full desktop and the metrics
+  the composition path: `docs/verification/data/phase-1/rig/winui-composition.jpg`
+  shows the full desktop and the metrics
   `2560x1440 · 60 fps · H.264 · TLS + UDP · 3 ms · 0.4% loss · audio 48 kHz`.
   A rig click at panel fraction `0.55,0.55` landed on the Mac at `1409,782`,
   exactly the stream-pixel mapping, and the presenter reported
