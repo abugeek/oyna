@@ -1108,8 +1108,12 @@ void LearnGain(Handle *handle, const std::vector<uint8_t> &base,
     }
     const double expected_stream =
         static_cast<double>(units) * handle->reproject_gain / 120.0;
-    const int expected =
+    const int expected_backbuffer =
         static_cast<int>(std::lround(expected_stream * height / handle->stream_height));
+    // The matcher works in signature rows, not window pixels.
+    const int expected =
+        static_cast<int>(std::lround(static_cast<double>(expected_backbuffer) *
+                                     kSignatureHeight / height));
     // A very large burst has too little overlap to match confidently.
     if (std::abs(expected) > 40) {
         return;
