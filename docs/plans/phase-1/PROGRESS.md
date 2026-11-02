@@ -1,3 +1,4 @@
+
 # Phase 1 progress ledger
 
 Updated automatically as milestones land. One line per milestone; the plan file
@@ -134,12 +135,12 @@ capability- and flag-gated, so video alone stays a complete path.
 
 | Status | Milestone | Note |
 |---|---|---|
-| [ ] | R1-S0 move-rect coverage probe | log move rects vs dirty rects while scrolling in Edge/Chrome, VS Code, Word, Explorer, Settings, Notepad; decide whether the Mac needs a block-matcher |
-| [~] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min. **Prototype 2026-11-02 (viewer-only):** `crates/win-presenter` copies each presented frame to a `last_frame` texture and, on a wheel event (`oyna_presenter_reproject`), shifts that copy immediately — accumulated notches, reverse-to-zero repaint, replaced by the next real frame. Opt-in `OYNA_REPROJECT=1`, gain `OYNA_REPROJECT_GAIN` default 120 px/notch (the host posts wheel units as pixels, so one notch scrolls 120 px). Verified on the rig with the host paused: +2 notches shifted the frozen 2560x1440 frame down 240 px with a strip at the top, −2 returned it to the unshifted frame, and resume replaced it with the real frame (`reprojection: 120 wheel units -> 120 px`). **MotionHint codec done 2026-11-02:** OYN2 type 15 (`crates/oyna-transport/src/motion.rs`) carries `input_seq` and up to 64 regions of `(x, y, w, h, dx, dy)` with a version byte, strict length checks and 6 tests; this is the protocol half of R1-M1. **Learned gain tried 2026-11-02 and reverted:** matching the decoded frame before/after a burst (640x360 luma signature, edge-weighted SAD, 120 ms input-trip delay) found a plausible shift but no clear winner on real content — repeated text and static background make several shifts tie (best 34 at 48 rows, second 34), so it refused to update. The constant 120 px/notch stays; region-accurate motion needs the planned host `MotionHint` (type 15) and Mac block matcher. **Next:** host hints + region limiting, a real flag/setting instead of the env var, and the photodiode/SSIM measurement. Whole-frame prediction is the current limitation (fixed headers move too) |
+| [-] | R1-S0 move-rect coverage probe | log move rects vs dirty rects while scrolling in Edge/Chrome, VS Code, Word, Explorer, Settings, Notepad; decide whether the Mac needs a block-matcher **Deferred with R2-R4 by owner ruling 2026-11-02.** The Mac path needs a block matcher regardless, so the probe only informs a Phase 2 Windows-host path. |
+| [~] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min. **Prototype 2026-11-02 (viewer-only):** `crates/win-presenter` copies each presented frame to a `last_frame` texture and, on a wheel event (`oyna_presenter_reproject`), shifts that copy immediately — accumulated notches, reverse-to-zero repaint, replaced by the next real frame. Opt-in `OYNA_REPROJECT=1`, gain `OYNA_REPROJECT_GAIN` default 120 px/notch (the host posts wheel units as pixels, so one notch scrolls 120 px). Verified on the rig with the host paused: +2 notches shifted the frozen 2560x1440 frame down 240 px with a strip at the top, −2 returned it to the unshifted frame, and resume replaced it with the real frame (`reprojection: 120 wheel units -> 120 px`). **MotionHint codec done 2026-11-02:** OYN2 type 15 (`crates/oyna-transport/src/motion.rs`) carries `input_seq` and up to 64 regions of `(x, y, w, h, dx, dy)` with a version byte, strict length checks and 6 tests; this is the protocol half of R1-M1. **Learned gain tried 2026-11-02 and reverted:** matching the decoded frame before/after a burst (640x360 luma signature, edge-weighted SAD, 120 ms input-trip delay) found a plausible shift but no clear winner on real content — repeated text and static background make several shifts tie (best 34 at 48 rows, second 34), so it refused to update. The constant 120 px/notch stays; region-accurate motion needs the planned host `MotionHint` (type 15) and Mac block matcher. **Next:** host hints + region limiting, a real flag/setting instead of the env var, and the photodiode/SSIM measurement. Whole-frame prediction is the current limitation (fixed headers move too) **Owner ruling 2026-11-02 (Core + Quality close-out):** Phase 1 ships this opt-in prototype as-is. Host `MotionHint` emission/region limiting, the real setting and the photodiode/SSIM gate are deferred to Phase 2; the codec and the finding stay recorded. |
 | [~] | R2-S0 PresentMon flip-mode probe | measure the viewer's flip mode and vblank reporting before phase-lock work. **Code read 2026-11-02:** the WinUI session surface is `CreateSwapChainForComposition` (composed flip by definition), so `DXGI_PRESENT_ALLOW_TEARING` can never tear in the `SwapChainPanel`; only the native HWND popup path (`CreateSwapChainForHwnd`) could reach independent flip and full-screen tearing. Consequence: R2-M3 applies to the popup/full-screen path only; phase lock (R2-M1/M2) is unaffected. PresentMon on the rig still owed |
-| [ ] | R2 beam racing + phase lock | spike → 2-week prototype; gate: median glass-to-glass at 60 Hz fixed refresh improves, tear lines below the stated threshold |
-| [ ] | R3 GPU-only lossless text layer | 3-week prototype; gate: pixel-exact text on change, total bitrate ≤ 1.3× video-only, no added latency |
-| [ ] | R4 motion-only super-resolution | 1-week prototype on the RTX 5070 at the throttled 2.4 GHz profile; gate: upscaled VMAF NEG ≥ native-resolution baseline |
+| [-] | R2 beam racing + phase lock | spike → 2-week prototype; gate: median glass-to-glass at 60 Hz fixed refresh improves, tear lines below the stated threshold **Deferred by owner ruling 2026-11-02 (Core + Quality).** R2-S0 code read stays as the recorded finding: the composition surface cannot tear. |
+| [-] | R3 GPU-only lossless text layer | 3-week prototype; gate: pixel-exact text on change, total bitrate ≤ 1.3× video-only, no added latency **Deferred by owner ruling 2026-11-02 (Core + Quality).** Text sharpness in Phase 1 comes from 07-M2 instead. |
+| [-] | R4 motion-only super-resolution | 1-week prototype on the RTX 5070 at the throttled 2.4 GHz profile; gate: upscaled VMAF NEG ≥ native-resolution baseline **Deferred by owner ruling 2026-11-02 (Core + Quality).** It needs the 2.4 GHz phase-close profile anyway. |
 
 ## Plan 19 — releases and updates
 
@@ -167,12 +168,28 @@ group so the real remaining work is visible. Details are in each plan.
 
 | Status | Milestone | Note |
 |---|---|---|
-| [ ] | 04-M4..M7 native decode/audio path | WASAPI + Opus player, bitstream parsers, D3D11VA decoder, `MediaPathStats`. The WinUI viewer still uses Media Foundation decode and PCM audio. |
-| [ ] | 05-M1..M5 virtual display | No `CGVirtualDisplay` code; S1 proved the SPI works. Only needed for a truly headless Mac. |
+| [~] | 04-M4..M7 native decode/audio path | WASAPI + Opus player, bitstream parsers, D3D11VA decoder, `MediaPathStats`. The WinUI viewer still uses Media Foundation decode and PCM audio. **04-M4 (Opus audio) stays in scope**; the WASAPI/jitter player and the WinUI Opus path are the Phase 1 slice. M5-M7 are deferred by the 2026-11-02 ruling. |
+| [-] | 05-M1..M5 virtual display | No `CGVirtualDisplay` code; S1 proved the SPI works. Only needed for a truly headless Mac. **Deferred to Phase 2 by owner ruling 2026-11-02 (Core + Quality).** The Mac mini runs with its physical display. |
 | [ ] | 07-M1..M5 still refinement + LTR | `StillDetector`, refinement, LTR/`LTR_ACK`, audio silence and the phase numbers; M0 harness exists, baselines not recorded. |
-| [ ] | 11-M1..M8 pipeline/encoder hints | Slice output, dirty/move rects, size cap, VRR, 4:4:4, refresh matching through `VIEWPORT`; P1/P3 spikes unrowed. |
-| [ ] | 12-R3-M0 text-layer probe | Missing from the ledger; R3 needs it before the 3-week prototype. |
-| [ ] | 20 + L1 local input/privacy curtain | Entire plan unstarted; needs the local-input arbitration spike. |
+| [-] | 11-M1..M8 pipeline/encoder hints | Slice output, dirty/move rects, size cap, VRR, 4:4:4, refresh matching through `VIEWPORT`; P1/P3 spikes unrowed. **Deferred to Phase 2 by owner ruling 2026-11-02 (Core + Quality).** |
+| [-] | 12-R3-M0 text-layer probe | Missing from the ledger; R3 needs it before the 3-week prototype. **Deferred with R3 by the 2026-11-02 ruling.** |
+| [-] | 20 + L1 local input/privacy curtain | Entire plan unstarted; needs the local-input arbitration spike. **Deferred to Phase 2 by owner ruling 2026-11-02 (Core + Quality).** |
+
+## Phase 1 scope ruling (owner, 2026-11-02)
+
+**Core + Quality close-out.** Phase 1 ships the daily driver plus these quality
+items and defers the rest with the rows marked `[-]`:
+
+- **In:** 09-M6 (Rust default) → 09-M7 (delete the Swift host), 07-M2
+  (still-text sharpening), 04-M4 (Opus audio in the WinUI viewer), the release
+  artifacts that can be built here, SEC3/4/6/9, AX3/AX5, and the end-of-phase
+  soak.
+- **Out (Phase 2):** plan 05 virtual display, plan 20 privacy curtain/local
+  input arbitration, plan 12 R2/R3/R4, plan 11 pipeline hints, 04-M5..M7.
+- **R1:** ships the opt-in whole-frame scroll prototype; the host `MotionHint`
+  emission, region limiting and the measurement gate are Phase 2.
+- **External:** paid Developer ID (notarization, `SMAppService`), a feed host,
+  the camera/2.4 GHz matrix — recorded as blocked, not code.
 
 ## Open blockers
 
