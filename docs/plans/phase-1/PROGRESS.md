@@ -74,7 +74,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 |---|---|---|---|
 | [~] | 06-M3 `crates/protocol::files` | | Codecs for OYN1 types 20–25 (`fileOffer`, `fileReply`, `fileData`, `fileCredit`, `fileCancel`, `fileDone`), name validation (basename only, NFC, 255 bytes, case-insensitive collisions), the sans-IO `FileReceiver` (ordering, credit window, zero-length files, cancel/abort) and the `UnixFileSink` (`openat` + `O_NOFOLLOW`, `linkat` so nothing is overwritten, `com.apple.quarantine`, `Drop` deletes a partial). `cargo test -p oyna-protocol`: 107 lib + 6 vectors. **Not done:** `FileSender` (viewer side, plan 06 M5), the fuzz target. |
 | [~] | 06-M4 Unix sink + host wiring | | The engine advertises `files` (only for a paired device whose trust record grants `Permissions::FILES`), drives `FileReceiver` in the session loop for types 20/22/24, answers `fileReply`/`fileCredit`/`fileDone`, refuses an offer from a watch-only or unentitled viewer with `noPermission`, and aborts the partial at session end. `Backends.files` is a `FileSinkSource` seam; the Mac implementation writes to `~/Downloads/Oyna` (`0700`) and `crates/host-macos/tests/file_drop.rs` proves byte-identical delivery over real device TLS into a tempdir, duplicate naming, hostile names, an interrupted transfer with no partial, `noPermission` for a device without `files`, and cancel. **Not done:** the Mac banner / notification UI (needs `host-ffi`, plan 06 M4's "banner + notification"), the one-off visitor prompt (see below), the Windows sink (M6, `files: None` on that host). |
-| [~] | 06-M5 Viewer `send_files` | | `crates/viewer/src/files.rs`: the sender half of the frozen wire format (no protocol change) — pre-flight path and name validation, one transfer per session, credit-window accounting, 16 KiB chunks, `fileCancel` on a local cancel or error, typed refusals for every `fileReply` status. `SessionHandle::send_files`/`send_files_with` return a `FileTransfer` handle with `cancel()`, `progress()` and `wait()`. The writer runs two queues, control first, one 16 KiB file frame at a time (`next_outgoing`); `FilePacing::Spare` implements the plan's pacing formula for a shell that has a link estimate (OYN1 sends none, so the default is unpaced). `HostFeatures.files` decodes the capability; without it `send_files` refuses before a byte of type 20 is sent, because a host that predates the feature closes the session on unknown types. `crates/viewer/tests/files.rs` drives the real engine over real device TLS with the real `UnixFileSink` in a tempdir: byte-identical single file, three files in offer order, a device without `files` refused with nothing created, symlink/directory/missing refused before any bytes, cancel with no partial left, and the in-flight window never above `window`. `cargo test -p oyna-viewer`: 32 lib + 8 file-drop + 7 session/device/reconnect. **Not done:** the WinUI drop UI, progress pill and Cancel button (plan 06 M5's other half), so there is no person-facing drag-and-drop yet; the `noPermission` path is a local refusal because a host only advertises `files` to a permitted device (the wire reply is covered in `crates/host`); no hardware latency measurement (plan's rig check). |
+| [~] | 06-M5 Viewer `send_files` | | `crates/viewer/src/files.rs`: the sender half of the frozen wire format (no protocol change) — pre-flight path and name validation, one transfer per session, credit-window accounting, 16 KiB chunks, `fileCancel` on a local cancel or error, typed refusals for every `fileReply` status. `SessionHandle::send_files`/`send_files_with` return a `FileTransfer` handle with `cancel()`, `progress()` and `wait()`. The writer runs two queues, control first, one 16 KiB file frame at a time (`next_outgoing`); `FilePacing::Spare` implements the plan's pacing formula for a shell that has a link estimate (OYN1 sends none, so the default is unpaced). `HostFeatures.files` decodes the capability; without it `send_files` refuses before a byte of type 20 is sent, because a host that predates the feature closes the session on unknown types. `crates/viewer/tests/files.rs` drives the real engine over real device TLS with the real `UnixFileSink` in a tempdir: byte-identical single file, three files in offer order, a device without `files` refused with nothing created, symlink/directory/missing refused before any bytes, cancel with no partial left, and the in-flight window never above `window`. `cargo test -p oyna-viewer`: 32 lib + 8 file-drop + 7 session/device/reconnect. **Viewer UI done 2026-11-02:** `oyna-win-ffi` ABI 3 exports `oyna_session_send_files`/`file_progress`/`file_detail`/`cancel_files` (progress is polled, and the call enters the viewer runtime before spawning its writer — without that a drop aborted the process); the WinUI session window accepts drops with an overlay, a progress line and Cancel. Verified on the PC: dragging `drop-test.txt` onto a live session against the Rust host (`--mock-stream`, port 5906) wrote byte-identical content to `~/Downloads/Oyna`. The Swift host has no file-drop receiver yet, so the daily driver still refuses a drop until 09-M6. Owed: the `noPermission` path is a local refusal because a host only advertises `files` to a permitted device (the wire reply is covered in `crates/host`); no hardware latency measurement (plan's rig check). |
 
 ## Stage 5b — waking a sleeping Mac (17)
 
@@ -205,6 +205,26 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-02 (06-M5: Windows viewer file drop, verified)
+
+- `oyna-win-ffi` ABI 3 adds `oyna_session_send_files`,
+  `oyna_session_file_progress`, `oyna_session_file_detail` and
+  `oyna_session_cancel_files`. Progress is polled rather than pushed, so the
+  C# side keeps no delegate lifetime; the header struct is pinned by
+  `tests/header_layout.rs` and the null-handle contract by
+  `tests/file_drop_api.rs`.
+- The WinUI session window accepts drops (overlay, top-bar progress, Cancel).
+  The first real drop **aborted the app** with `0xc0000409` inside the DLL:
+  `send_files` spawns its writer with `tokio::spawn`, and the FFI ran on the UI
+  thread, outside the runtime. The FFI enters the runtime before starting the
+  transfer; after that the same drag wrote `drop-test.txt` byte-identically into
+  `~/Downloads/Oyna`.
+- The drop was exercised against the Rust host (`--mock-stream`, port 5906),
+  because the Swift host still has no file-drop receiver. Until 09-M6 switches
+  the app to the engine, a drop on the daily driver is refused with "this host
+  does not take files from this device" — accurate, but the feature is not
+  person-facing on the Swift path yet.
 
 ### 2026-11-02 (02/S2 PASS: login-window capture and input from Windows)
 
