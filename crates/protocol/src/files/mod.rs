@@ -47,6 +47,7 @@
 pub mod codec;
 pub mod names;
 pub mod receiver;
+pub mod risk;
 
 #[cfg(all(unix, feature = "std"))]
 pub mod fs_unix;
@@ -57,6 +58,7 @@ pub use codec::{
 };
 pub use names::{MAX_NAME_BYTES, NameError};
 pub use receiver::{FileReceiver, FileSink, OutPacket, SinkError};
+pub use risk::{RiskKind, WARNING, classify};
 
 /// Chunk size a host advertises and a viewer must not exceed (16 KiB).
 pub const DEFAULT_CHUNK_BYTES: u32 = 16_384;
