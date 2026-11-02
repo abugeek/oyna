@@ -742,13 +742,24 @@ where
             motion_frames,
         ) {
             Some(RefineStep::Start) => {
-                if let Some(capture) = capture.as_mut() {
+                // Only a session that the link scaled down has anything to
+                // sharpen: at the full target the last frame is already at the
+                // session's best rate, and a keyframe would just be idle
+                // traffic.
+                let current_bps = encoder_target.bitrate_bps();
+                if current_bps < target_bitrate_bps
+                    && let Some(capture) = capture.as_mut()
+                {
                     // The capture handle caches the last complete frame, so
                     // this re-encodes it at the session's full rate without
                     // waiting for ScreenCaptureKit to deliver anything new.
-                    let refine_bps = target_bitrate_bps.max(encoder_target.bitrate_bps());
-                    capture.set_bitrate_bps(refine_bps);
-                    tracing::info!(%peer, bitrate_bps = refine_bps, "refining a still frame");
+                    capture.set_bitrate_bps(target_bitrate_bps);
+                    tracing::info!(
+                        %peer,
+                        bitrate_bps = target_bitrate_bps,
+                        from_bps = current_bps,
+                        "refining a still frame"
+                    );
                 }
             }
             Some(RefineStep::Finish) => {
