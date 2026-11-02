@@ -17,9 +17,9 @@ internal sealed class SessionOptions
 
     public ushort Fps { get; init; } = 60;
 
-    // 12 Mbit/s keeps 1440p60 HEVC smooth on a 5 GHz Wi-Fi host; the host's
-    // ABR can still climb toward the 20 Mbit/s ceiling when the link is clean.
-    public uint BitrateKbps { get; init; } = 12_000;
+    // 20 Mbit/s is the host's ceiling and gives 1440p60 HEVC room for motion;
+    // the quality-first ABR only steps down on sustained heavy loss.
+    public uint BitrateKbps { get; init; } = 20_000;
 
     /// <summary>Wire codec id when <see cref="CodecMask"/> is zero.</summary>
     public byte Codec { get; init; }

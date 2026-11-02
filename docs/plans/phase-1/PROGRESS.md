@@ -163,6 +163,37 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (quality pass: stop the ABR from dropping image quality)
+
+Feedback on 0.1.3: better, but still below Apple Screen Sharing, which keeps
+its full image during heavy motion while this session softens and steps the
+bitrate down. The cause was the ABR: a normal 2 % Wi-Fi loss was above its
+`20`-per-mille severe trigger, and two reports at 5 % loss dropped resolution.
+
+- **The ABR is now quality-first.** Bitrate may only fall on `> 8 %`
+  pre-repair loss, `> 15 %` NACK pressure, RTT `> 40 ms`, a `> 20 ms` arrival-gap
+  tail, or a decode queue of 16; every step is `-10 %` instead of `-15 %`.
+  Resolution needs four consecutive stress reports (was two) and only reacts to
+  `≥ 8 %` loss, `≥ 20 %` NACKs, a `> 200 ms` gap or a backed-up decoder. It
+  climbs back after five clean reports or `3 s` (was ten / `10 s`), so a single
+  drag no longer leaves the rest of the session at 50 %.
+- **The host now defaults to VBR.** `.quality` selects the AVE encoder, which
+  rejects `MaxFrameDelayCount` and `PrioritizeEncodingSpeedOverQuality` on this
+  Mac and therefore gives up the zero-frame-delay path. `.vbr` keeps the
+  low-latency VideoToolbox session; with `20 Mbit/s` as the ceiling it still
+  spends bits where the desktop needs them.
+- **The viewer asks for the full 20 Mbit/s.** 12 was inside the Wi-Fi budget
+  but left no headroom for motion; the host's ABR is now the only thing allowed
+  to lower it.
+- **Tests:** a new `a_few_percent_loss_keeps_resolution_and_bitrate` pins the
+  2.5 % case (ten reports, still 100 % / full bitrate); the ladder, backlog,
+  gap and recovery tests were rewritten for the four-report rule, and
+  `one_repaired_loss_burst_does_not_lower_the_bitrate` now asserts that 6.8 %
+  is repaired rather than penalized. 19 ABR tests pass.
+- **Owed:** the installed build's own drag test, and the same measurement
+  against Apple Screen Sharing (`nettop` / `screensharingd` on the Mac mini) so
+  the next step is chosen from numbers instead of feel.
+
 ### 2026-11-02 (first latency pass: input, present and codec)
 
 The first real-use feedback was "laggy, especially when dragging a window".

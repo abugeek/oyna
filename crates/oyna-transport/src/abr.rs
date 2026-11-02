@@ -43,7 +43,7 @@ pub struct ReceiverReport {
 const RESOLUTION_LEVELS: [u8; 3] = [100, 75, 50];
 /// Sustained stress needed before dropping a rung. One bad report should only
 /// move bitrate/parity; two in a row indicate a genuinely weak path.
-const RESOLUTION_STRESS_REPORTS: u8 = 2;
+const RESOLUTION_STRESS_REPORTS: u8 = 4;
 /// Pre-repair loss that lowers the bitrate from a single report. Below this a
 /// severe report must be followed by another one: a lone Wi-Fi blip (one burst
 /// of a few packets, or one slow ping while the phone radio dozes) is repaired
@@ -70,9 +70,9 @@ const MIN_MEDIA_PACKETS_FOR_RESOLUTION: u32 = 50;
 /// keeps every sample high, so the floor of a short window still sees it.
 const RTT_WINDOW: usize = 3;
 /// Clean reports needed before climbing back one rung.
-const RESOLUTION_RECOVERY_REPORTS: u8 = 10;
+const RESOLUTION_RECOVERY_REPORTS: u8 = 5;
 /// Minimum time between upward resolution changes.
-const RESOLUTION_RECOVERY_INTERVAL: Duration = Duration::from_secs(10);
+const RESOLUTION_RECOVERY_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Controller limits and cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,9 +252,9 @@ impl AbrController {
             0
         };
 
-        let trigger = if loss_per_mille > 20 {
+        let trigger = if loss_per_mille > 80 {
             Some(AbrTrigger::Loss)
-        } else if nack_per_mille > 50 {
+        } else if nack_per_mille > 150 {
             Some(AbrTrigger::Nack)
         } else if rtt_floor_ms > 40 {
             Some(AbrTrigger::Rtt)
@@ -286,11 +286,16 @@ impl AbrController {
 
         // Stress must stay clearly above the clean bound, or a 30 fps frame
         // cadence counts as both. 120 ms is several missed frames.
+        // A clean LAN can lose a few percent of packets to Wi-Fi bursts and
+        // still carry every frame after NACK/FEC repair. Resolution is the
+        // visible quality knob, so only sustained, heavy pressure may touch it:
+        // four consecutive reports at 8 % loss (or equivalent NACK/gap/queue
+        // pressure) instead of two at 5 %.
         let stress = has_media
-            && (loss_per_mille >= 50
-                || nack_per_mille >= 100
+            && (loss_per_mille >= 80
+                || nack_per_mille >= 200
                 || rtt_floor_ms > 80
-                || report.arrival_gap_p95_ms > 120
+                || report.arrival_gap_p95_ms > 200
                 || report.decode_queue >= DECODE_QUEUE_STRESS_MIN);
 
         let previous_target = self.target_bitrate_bps;
@@ -317,7 +322,7 @@ impl AbrController {
         }
 
         let mut reason = if decrease {
-            self.target_bitrate_bps = percentage(self.target_bitrate_bps, 85)
+            self.target_bitrate_bps = percentage(self.target_bitrate_bps, 90)
                 .max(self.config.min_bitrate_bps)
                 .min(self.config.max_bitrate_bps);
             self.fec_parity_shards = parity_for_loss(loss_per_mille, self.config.max_parity_shards);
@@ -476,7 +481,7 @@ mod tests {
         };
         let decision = controller.update(report, Instant::now());
         assert_eq!(decision.reason, AbrReason::Decrease);
-        assert_eq!(decision.target_bitrate_bps, 34_000_000);
+        assert_eq!(decision.target_bitrate_bps, 36_000_000);
         assert_eq!(decision.fec_parity_shards, 4);
         assert!(decision.changed);
     }
@@ -507,39 +512,39 @@ mod tests {
             ..clean_report()
         };
         let start = Instant::now();
-        let first = controller.update(report, start);
-        assert_eq!(first.resolution_percent, 100);
-        let second = controller.update(report, start + Duration::from_millis(100));
-        assert_eq!(second.resolution_percent, 75);
-        assert!(second.changed);
-        let third = controller.update(report, start + Duration::from_millis(200));
-        assert_eq!(third.resolution_percent, 75);
+        for index in 0..3 {
+            let held = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(held.resolution_percent, 100, "report {index}");
+        }
         let fourth = controller.update(report, start + Duration::from_millis(300));
-        assert_eq!(fourth.resolution_percent, 50);
-        let fifth = controller.update(report, start + Duration::from_millis(400));
-        assert_eq!(
-            fifth.resolution_percent, 50,
-            "ladder stops at 360p for a 720p session"
-        );
+        assert_eq!(fourth.resolution_percent, 75);
+        assert!(fourth.changed);
+        for index in 4..7 {
+            let held = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(held.resolution_percent, 75, "report {index}");
+        }
+        let eighth = controller.update(report, start + Duration::from_millis(700));
+        assert_eq!(eighth.resolution_percent, 50);
     }
 
     #[test]
-    fn decoder_backlog_lowers_resolution_after_two_reports() {
+    fn decoder_backlog_lowers_resolution_after_four_reports() {
         let mut controller = AbrController::new(config()).unwrap();
         let report = ReceiverReport {
             decode_queue: 14,
             ..clean_report()
         };
         let start = Instant::now();
-        let first = controller.update(report, start);
-        assert_eq!(first.trigger, Some(AbrTrigger::DecodeQueue));
-        assert_eq!(first.resolution_percent, 100);
-        assert_eq!(first.reason, AbrReason::Hold);
-        let second = controller.update(report, start + Duration::from_millis(100));
-        assert_eq!(second.trigger, Some(AbrTrigger::DecodeQueue));
-        assert_eq!(second.resolution_percent, 75);
-        assert_eq!(second.reason, AbrReason::Decrease);
-        assert!(second.changed);
+        for index in 0..3 {
+            let held = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(held.trigger, Some(AbrTrigger::DecodeQueue));
+            assert_eq!(held.resolution_percent, 100, "report {index}");
+        }
+        let fourth = controller.update(report, start + Duration::from_millis(300));
+        assert_eq!(fourth.trigger, Some(AbrTrigger::DecodeQueue));
+        assert_eq!(fourth.resolution_percent, 75);
+        assert_eq!(fourth.reason, AbrReason::Decrease);
+        assert!(fourth.changed);
     }
 
     #[test]
@@ -599,16 +604,18 @@ mod tests {
         let mut controller = AbrController::new(config()).unwrap();
         let report = ReceiverReport {
             received_packets: 1000,
-            // Several missed frames: above the 120 ms stress bound.
-            arrival_gap_p95_ms: 150,
+            // Several missed frames: above the 200 ms stress bound.
+            arrival_gap_p95_ms: 250,
             ..clean_report()
         };
         let start = Instant::now();
-        let first = controller.update(report, start);
-        assert_eq!(first.resolution_percent, 100);
-        let second = controller.update(report, start + Duration::from_millis(100));
-        assert_eq!(second.resolution_percent, 75);
-        assert_eq!(second.trigger, Some(AbrTrigger::ArrivalGap));
+        for index in 0..3 {
+            let held = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(held.resolution_percent, 100, "report {index}");
+        }
+        let fourth = controller.update(report, start + Duration::from_millis(300));
+        assert_eq!(fourth.resolution_percent, 75);
+        assert_eq!(fourth.trigger, Some(AbrTrigger::ArrivalGap));
     }
 
     #[test]
@@ -622,19 +629,19 @@ mod tests {
             ..clean_report()
         };
         let start = Instant::now();
-        for index in 0..2 {
+        for index in 0..4 {
             controller.update(stress, start + Duration::from_millis(index * 100));
         }
         assert_eq!(controller.resolution_percent(), 75);
 
-        for index in 0..9 {
+        for index in 0..4 {
             let decision = controller.update(
                 clean_report(),
-                start + Duration::from_millis(400 + index * 100),
+                start + Duration::from_millis(500 + index * 100),
             );
             assert_eq!(decision.resolution_percent, 75);
         }
-        let recovered = controller.update(clean_report(), start + Duration::from_secs(11));
+        let recovered = controller.update(clean_report(), start + Duration::from_secs(4));
         assert_eq!(recovered.resolution_percent, 100);
         assert_eq!(recovered.reason, AbrReason::Increase);
     }
@@ -703,7 +710,7 @@ mod tests {
         assert_eq!(fourth.reason, AbrReason::Decrease);
         assert_eq!(fourth.trigger, Some(AbrTrigger::Rtt));
         assert_eq!(fourth.rtt_floor_ms, 61);
-        assert_eq!(fourth.target_bitrate_bps, 34_000_000);
+        assert_eq!(fourth.target_bitrate_bps, 36_000_000);
     }
 
     #[test]
@@ -720,8 +727,27 @@ mod tests {
         };
         let held = controller.update(blip, start);
         assert_eq!(held.reason, AbrReason::Hold);
-        assert_eq!(held.trigger, Some(AbrTrigger::Loss));
+        assert_eq!(held.trigger, None, "6.8 % is repaired by NACK/FEC");
         assert_eq!(held.target_bitrate_bps, 40_000_000);
+    }
+
+    #[test]
+    fn a_few_percent_loss_keeps_resolution_and_bitrate() {
+        // The 5 GHz Wi-Fi case: 2.5 % pre-repair loss is repaired by NACK/FEC.
+        // It must not drop the visible quality, or every drag looks soft.
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            received_packets: 975,
+            lost_packets: 25,
+            nack_requests: 10,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        for index in 0..10 {
+            let decision = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(decision.resolution_percent, 100, "report {index}");
+            assert_eq!(decision.target_bitrate_bps, 40_000_000, "report {index}");
+        }
     }
 
     #[test]
@@ -815,12 +841,12 @@ mod tests {
         for second in 0..4 {
             controller.update(slow, start + Duration::from_secs(second));
         }
-        assert_eq!(controller.target_bitrate_bps(), 34_000_000);
+        assert_eq!(controller.target_bitrate_bps(), 36_000_000);
         for second in 4..12 {
             controller.update(wifi_report(), start + Duration::from_secs(second));
         }
         assert!(
-            controller.target_bitrate_bps() > 34_000_000,
+            controller.target_bitrate_bps() > 36_000_000,
             "20 ms pings count as clean"
         );
     }

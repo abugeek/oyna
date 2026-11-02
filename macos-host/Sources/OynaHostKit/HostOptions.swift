@@ -22,7 +22,10 @@ public struct HostOptions {
     public var maxHeight: Int = 0
     /// nil lets each client negotiate (HEVC when it can decode it, H.264 otherwise).
     public var codec: VideoCodec?
-    public var rateControl: RateControl = .quality
+    // VBR keeps the low-latency VideoToolbox encoder and its zero-frame-delay
+    // path; constant quality falls back to the AVE encoder, which rejects
+    // MaxFrameDelayCount and PrioritizeEncodingSpeedOverQuality on this Mac.
+    public var rateControl: RateControl = .vbr
     /// Constant-quality target used by `.quality`; 0.5 is efficient, 0.95 is
     /// visually lossless for most desktop content.
     public var qualityFactor: Double = 0.72
