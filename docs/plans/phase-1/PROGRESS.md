@@ -19,7 +19,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Spike | Record | Note |
 |---|---|---|---|
 | [~] | S1 CGVirtualDisplay | [record](../../verification/phase-1-spike-virtual-display.md) | PARTIAL: on macOS 27.2 an M4 creates a 2560x1440@2x (5120x2880) virtual display through the private SPI; `CGGetOnlineDisplayList` and `SCShareableContent` list it, an `SCStream` captured 40/40 non-black frames at 5120x2880 (meanY 132.2), 16 resizes 1024x640→3584x2016 took 146–601 ms (p95 601 ms to the first non-black frame, target ≤ 1 s), 10 create/destroy cycles leaked no displays, and the display disappears after `SIGTERM` and `kill -9`. **The plan's 3840x2160 upper clamp does not activate on this macOS** (3832x2152 and 3840x2160 never come online; 3584x2016 is the largest verified). Owed: clicks landing on it, main-display/menu-bar/Dock placement, sleep/wake/lock, login window, a truly headless Mac, and a resize from the real viewer |
-| [ ] | S2 login window agent | | |
+| [x] | S2 login window agent | [record](../../verification/phase-1-spike-login-window.md) | **PASS 2026-11-02.** Helper runs at the login window on 5902, the WinUI viewer connects, sees the login screen, and drives pointer + keyboard. The missing piece was the `__CGPreLoginApp` Mach-O section (linked on `oyna-host` in `macos-host/Package.swift`): without it every event arrived but the first `CGEvent.post` never returned. The helper exits at sign-in and the app starts on 5901. **Known gap:** the viewer's automatic resume keeps retrying 5902 and closes after 30 s; reconnecting to the discovered 5901 entry is manual. Fixing that needs the shell-level handoff (advertised `rid` → auto-connect to the signed-in entry). The in-app `SMAppService.daemon` install is still EPERM with an Apple Development identity (needs a paid Developer ID); the password-based spike installer is the working path. |
 | [ ] | S3 uniffi-bindgen-cs | | |
 | [ ] | S4 VideoToolbox keyframes | | |
 | [ ] | S5 Rust SCStream | | |
@@ -192,6 +192,17 @@ Resolved since this section was first written:
 - TCC is granted for `dev.oyna.hostapp` (Device Control and Data Access,
   Screen & System Audio Recording); the launchd-started app captures,
   advertises and listens on 5901 with no terminal.
+
+## Follow-ups
+
+- **Sign-in handoff (plan 02 S2, known gap).** When the login-window helper
+  exits at sign-in, the viewer's automatic resume retries the remembered 5902
+  endpoint for its 30 s budget and then closes; the user-session host is on
+  5901. Reconnecting to the discovered "signed in" entry works. The clean fix
+  is shell-level: expose the advertised rotating `rid` through
+  `oyna-win-ffi` discovery and, when a session to a `loginwindow` host closes,
+  reconnect to the same `rid` with `role=host`. Owner decision 2026-11-02:
+  record and defer.
 
 ## Session log
 
