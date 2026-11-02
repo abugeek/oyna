@@ -461,6 +461,7 @@ impl SessionStreams {
             context.write_tx.clone(),
             codec,
             Arc::clone(&force_keyframe),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
         ));
         self.streams.insert(
             open.stream_id,

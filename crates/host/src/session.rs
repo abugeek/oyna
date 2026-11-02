@@ -40,6 +40,7 @@ use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, refusal};
 use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
+use crate::still::{RefineStep, StillRefiner};
 use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams, Share, StreamContext, StreamSecrets};
 
 /// Plan 16 types 31 and 33. `oyna_protocol` has the `PacketType` variants but
@@ -112,6 +113,9 @@ pub(crate) struct MediaSink {
     /// Per session: concurrent viewers can run at different sizes, so their
     /// SPS/PPS/VPS and sequence headers must never be shared.
     parameter_sets: Mutex<ParameterSetCache>,
+    /// Host-clock timestamp of the newest encoded frame, for the still-screen
+    /// refinement pass (plan 07 M2).
+    last_encoded_us: Arc<AtomicU64>,
 }
 
 impl MediaSink {
@@ -120,6 +124,7 @@ impl MediaSink {
         write_tx: mpsc::Sender<Vec<u8>>,
         codec: u8,
         force_keyframe: Arc<AtomicBool>,
+        last_encoded_us: Arc<AtomicU64>,
     ) -> Self {
         Self {
             sender,
@@ -130,6 +135,7 @@ impl MediaSink {
             force_keyframe,
             last_dropped_frames: AtomicU64::new(0),
             parameter_sets: Mutex::new(HashMap::new()),
+            last_encoded_us,
         }
     }
 
@@ -153,6 +159,8 @@ impl MediaSink {
 
 impl FrameSink for MediaSink {
     fn on_encoded(&self, frame: EncodedFrame<'_>) {
+        self.last_encoded_us
+            .store(frame.send_host_us, Ordering::Relaxed);
         let augmented =
             ensure_parameter_sets(&self.parameter_sets, frame.data, frame.keyframe, self.codec);
         let data = augmented.as_deref().unwrap_or(frame.data);
@@ -442,11 +450,13 @@ where
         tracing::info!(%peer, "OYN2 media sealed with a per-session key");
     }
     let force_keyframe = Arc::new(AtomicBool::new(false));
+    let last_encoded_us = Arc::new(AtomicU64::new(0));
     let sink = Arc::new(MediaSink::new(
         sender.clone(),
         packet_tx.clone(),
         codec,
         Arc::clone(&force_keyframe),
+        Arc::clone(&last_encoded_us),
     ));
     send_ack_with_nonce(
         &packet_tx,
@@ -718,11 +728,34 @@ where
         })
     });
 
+    // Plan 07 M2: one sharp frame after the screen stops, then quiet again.
+    let mut refiner = StillRefiner::default();
     let result = loop {
         let (kind, payload) = match read_packet(&mut read_half).await {
             Ok(packet) => packet,
             Err(error) => break Err(format!("read packet: {error}")),
         };
+        match refiner.observe(
+            backends.clock.now_us(),
+            last_encoded_us.load(Ordering::Relaxed),
+        ) {
+            Some(RefineStep::Start) => {
+                if let Some(capture) = capture.as_mut() {
+                    // The capture handle caches the last complete frame, so
+                    // this re-encodes it at the session's full rate without
+                    // waiting for ScreenCaptureKit to deliver anything new.
+                    let refine_bps = target_bitrate_bps.max(encoder_target.bitrate_bps());
+                    capture.set_bitrate_bps(refine_bps);
+                    tracing::info!(%peer, bitrate_bps = refine_bps, "refining a still frame");
+                }
+            }
+            Some(RefineStep::Finish) => {
+                if let Some(capture) = capture.as_mut() {
+                    capture.set_bitrate_bps(encoder_target.bitrate_bps());
+                }
+            }
+            None => {}
+        }
         let control = access.control_allowed(Instant::now());
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");

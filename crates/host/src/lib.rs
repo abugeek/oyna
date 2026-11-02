@@ -40,6 +40,7 @@ mod parameter_sets;
 pub mod power;
 pub mod prompter;
 mod session;
+pub mod still;
 mod streams;
 
 #[cfg(test)]

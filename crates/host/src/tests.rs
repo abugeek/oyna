@@ -512,6 +512,7 @@ async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         tx.clone(),
         Codec::H264.wire_id(),
         Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicU64::new(0)),
     );
     send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
     sink.on_encoded(EncodedFrame {
