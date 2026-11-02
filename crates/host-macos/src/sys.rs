@@ -1043,6 +1043,53 @@ pub(crate) fn image_buffer(sample: &CMSampleBuffer) -> Option<CapturedBuffer> {
 
 /// Pixel size and pixel format of a captured buffer, for the one-time log.
 #[must_use]
+/// A small luma thumbnail of one captured frame, for duplicate suppression.
+///
+/// NV12's plane 0 is luma, so the capture can compare two frames without a
+/// conversion. `None` for a buffer without planes or a failed lock; the caller
+/// then encodes as before.
+pub(crate) fn pixel_buffer_signature(
+    buffer: &CVPixelBuffer,
+    width: usize,
+    height: usize,
+) -> Option<Vec<u8>> {
+    let source_width = CVPixelBufferGetWidth(buffer);
+    let source_height = CVPixelBufferGetHeight(buffer);
+    if source_width == 0 || source_height == 0 || width == 0 || height == 0 {
+        return None;
+    }
+    if CVPixelBufferGetPlaneCount(buffer) == 0 {
+        return None;
+    }
+    // SAFETY: the buffer is alive for the call; read-only locking does not
+    // invalidate the encoder's later access.
+    if unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) } != CV_OK {
+        return None;
+    }
+    // SAFETY: plane 0 exists (checked above) and the lock keeps it valid.
+    let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0).cast::<u8>();
+    // SAFETY: a locked, valid buffer reports its own stride.
+    let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+    if base.is_null() || stride == 0 {
+        // SAFETY: the buffer is locked by this function.
+        unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
+        return None;
+    }
+    let mut out = vec![0u8; width * height];
+    for y in 0..height {
+        let source_y = y * source_height / height;
+        // SAFETY: source_y < source_height and the row is `source_width` bytes.
+        let row = unsafe { std::slice::from_raw_parts(base.add(source_y * stride), source_width) };
+        let out_row = &mut out[y * width..(y + 1) * width];
+        for (x, value) in out_row.iter_mut().enumerate() {
+            *value = row[x * source_width / width];
+        }
+    }
+    // SAFETY: this function took the lock above.
+    unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
+    Some(out)
+}
+
 pub(crate) fn pixel_buffer_description(buffer: &CVPixelBuffer) -> (usize, usize, u32) {
     (
         CVPixelBufferGetWidth(buffer),

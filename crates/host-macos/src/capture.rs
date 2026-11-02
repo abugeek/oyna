@@ -213,6 +213,7 @@ impl DisplaySource for MacDisplaySource {
             logged_format: AtomicBool::new(false),
             last_frame: Mutex::new(None),
             pause: self.pause.clone(),
+            last_signature: Mutex::new(None),
         });
         let stop = Arc::clone(&config.stop);
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -286,6 +287,10 @@ struct SessionShared {
     last_frame: Mutex<Option<(sys::RetainedBuffer, u64)>>,
     /// Drops frames before the encoder while the person paused sharing.
     pause: Option<Arc<AtomicBool>>,
+    /// Luma thumbnail of the last encoded frame. ScreenCaptureKit reports
+    /// complete frames even when nothing moved; encoding them wastes the link
+    /// and hides the still period the refinement pass waits for.
+    last_signature: Mutex<Option<Vec<u8>>>,
 }
 
 /// Commands the capture thread applies between frames.
@@ -294,6 +299,25 @@ enum Command {
     Bitrate(u32),
     Fps(u32),
     Reconfigure(CaptureTarget),
+}
+
+/// Thumbnail size for duplicate suppression (luma pixels).
+const SIGNATURE_WIDTH: usize = 64;
+const SIGNATURE_HEIGHT: usize = 36;
+/// Mean luma difference at or below this counts as an unchanged frame.
+const UNCHANGED_DIFF: u32 = 2;
+
+/// Mean absolute luma difference between two same-sized thumbnails.
+fn signature_diff(previous: &[u8], current: &[u8]) -> u32 {
+    if previous.len() != current.len() || current.is_empty() {
+        return u32::MAX;
+    }
+    let total: u32 = previous
+        .iter()
+        .zip(current)
+        .map(|(a, b)| u32::from(a.abs_diff(*b)))
+        .sum();
+    total / u32::try_from(current.len()).unwrap_or(1)
 }
 
 /// Forwards capture frames from the ScreenCaptureKit queue to the encoder.
@@ -379,6 +403,25 @@ impl sys::CaptureDelegate for FrameDelegate {
         let Some(encoder) = encoder else {
             return;
         };
+        let force = self.shared.force_keyframe.load(Ordering::Relaxed);
+        let signature = sys::pixel_buffer_signature(&buffer, SIGNATURE_WIDTH, SIGNATURE_HEIGHT);
+        if !force && let Some(current) = &signature {
+            let unchanged = self.shared.last_signature.lock().is_ok_and(|previous| {
+                previous
+                    .as_ref()
+                    .is_some_and(|previous| signature_diff(previous, current) <= UNCHANGED_DIFF)
+            });
+            if unchanged {
+                // Keep the cached frame (a later keyframe re-encodes it) but
+                // do not spend a frame on identical pixels.
+                return;
+            }
+        }
+        if let Some(signature) = signature
+            && let Ok(mut previous) = self.shared.last_signature.lock()
+        {
+            *previous = Some(signature);
+        }
         let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
         encoder.encode(&buffer, pts_us, sys::monotonic_now_us(), force);
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
