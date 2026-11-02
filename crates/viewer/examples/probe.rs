@@ -38,6 +38,7 @@ options:
   --bitrate KBPS        requested bitrate ceiling (default 8000)
   --seconds N           how long to watch before closing (default 3)
   --pinned CODE         long pairing code instead of a plain connection
+  --dump PATH           write received access units (Annex-B) to PATH
   --audio               switch host audio on after connect
   --help                print this text
 ";
@@ -53,6 +54,7 @@ struct Options {
     bitrate_kbps: u32,
     seconds: u64,
     pinned: Option<String>,
+    dump: Option<String>,
     audio: bool,
 }
 
@@ -77,6 +79,7 @@ fn parse(
         bitrate_kbps: 8_000,
         seconds: 3,
         pinned: None,
+        dump: None,
         audio: false,
     };
     while let Some(arg) = args.next() {
@@ -94,6 +97,7 @@ fn parse(
             "--bitrate" => options.bitrate_kbps = next_value(&mut args, "--bitrate")?.parse()?,
             "--seconds" => options.seconds = next_value(&mut args, "--seconds")?.parse()?,
             "--pinned" => options.pinned = Some(next_value(&mut args, "--pinned")?),
+            "--dump" => options.dump = Some(next_value(&mut args, "--dump")?),
             "--codec" => {
                 let name = next_value(&mut args, "--codec")?;
                 options.codec = match name.as_str() {
@@ -136,14 +140,20 @@ struct Seen {
 struct Probe {
     seen: Mutex<Seen>,
     bytes: AtomicU64,
+    dump: Mutex<Option<std::fs::File>>,
 }
 
 impl Probe {
-    fn new() -> Self {
-        Self {
+    fn new(dump: Option<String>) -> Result<Self, Box<dyn std::error::Error>> {
+        let file = match dump {
+            Some(path) => Some(std::fs::File::create(path)?),
+            None => None,
+        };
+        Ok(Self {
             seen: Mutex::new(Seen::default()),
             bytes: AtomicU64::new(0),
-        }
+            dump: Mutex::new(file),
+        })
     }
 
     fn report(&self) -> String {
@@ -191,6 +201,12 @@ impl SessionSink for Probe {
             if seen.first_keyframe.is_none() {
                 seen.first_keyframe = Some((frame.data.len(), hex_prefix(frame.data, 12)));
             }
+        }
+        if let Ok(mut file) = self.dump.lock()
+            && let Some(file) = file.as_mut()
+        {
+            use std::io::Write as _;
+            let _ = file.write_all(frame.data);
         }
         seen.first_pts.get_or_insert(frame.pts_us);
         seen.last_pts = frame.pts_us;
@@ -279,7 +295,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         request.auth = oyna_viewer::Auth::Pinned(oyna_pairing::PairingKey::parse(code)?);
     }
 
-    let probe = Arc::new(Probe::new());
+    let probe = Arc::new(Probe::new(options.dump.clone())?);
     let runtime = ViewerRuntime::new();
     let handle = runtime
         .connect(&request, Arc::clone(&probe) as Arc<dyn SessionSink>)

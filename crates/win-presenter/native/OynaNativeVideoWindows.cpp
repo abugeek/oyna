@@ -863,7 +863,13 @@ bool EnsureDecoder(Handle *handle) {
     handle->decoder->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
     handle->decoder->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     handle->decoder->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-    handle->needs_keyframe.store(0);
+    // A new decoder has no reference frame, so nothing it is given can be
+    // decoded until an IDR arrives. The host may have sent its only IDR before
+    // the viewer was ready to receive it (the first frame of a session often
+    // races the hello ack), so ask for one explicitly instead of waiting for
+    // the host's ten-second periodic keyframe. The shell polls this flag and
+    // sends the request; deltas are dropped until the IDR lands.
+    handle->needs_keyframe.store(1);
     return true;
 }
 
