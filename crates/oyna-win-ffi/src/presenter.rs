@@ -492,6 +492,31 @@ pub unsafe extern "C" fn oyna_presenter_push(
     OYNA_OK
 }
 
+/// Plan 12 R1 prototype: shift the last picture for a wheel delta.
+///
+/// Only does anything when the viewer process runs with `OYNA_REPROJECT=1`;
+/// the next decoded frame replaces the prediction. `dx`/`dy` are Windows wheel
+/// units (120 per notch).
+///
+/// # Safety
+///
+/// `presenter` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_reproject(presenter: *mut OynaPresenter, dx: i32, dy: i32) {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(presenter) = (unsafe { presenter.as_ref() }) else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        presenter.inner.reproject(dx, dy);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (presenter, dx, dy);
+    }
+}
+
 /// Copy the presenter counters.
 ///
 /// # Safety

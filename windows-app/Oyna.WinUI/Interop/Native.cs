@@ -168,6 +168,10 @@ internal static unsafe class Native
         IntPtr presenter, int width, int height);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_presenter_reproject(
+        IntPtr presenter, int dx, int dy);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_presenter_keysym(int vk, int scanCode);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

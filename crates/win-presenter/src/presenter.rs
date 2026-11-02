@@ -56,6 +56,7 @@ unsafe extern "C" {
         fps: i32,
     );
     fn oyna_native_video_win_reset(handle: *mut c_void);
+    fn oyna_native_video_win_reproject(handle: *mut c_void, dx: i32, dy: i32);
     fn oyna_native_video_win_push(
         handle: *mut c_void,
         bytes: *const u8,
@@ -211,6 +212,16 @@ impl Presenter {
                 fps,
             );
         }
+    }
+
+    /// Shift the last presented picture for a wheel delta (plan 12 R1).
+    ///
+    /// Only has an effect when the viewer runs with `OYNA_REPROJECT=1`; the
+    /// next real frame replaces the prediction. `dx`/`dy` are Windows wheel
+    /// units (120 per notch), and the surface decides the pixel shift.
+    pub fn reproject(&self, dx: i32, dy: i32) {
+        // SAFETY: `self.handle` came from `create` and is alive until drop.
+        unsafe { oyna_native_video_win_reproject(self.handle.as_ptr(), dx, dy) };
     }
 
     /// Drop the decoder and wait for the next keyframe.

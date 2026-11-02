@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <mutex>
@@ -193,6 +194,22 @@ struct Handle {
     int dump_width = 0;
     int dump_height = 0;
     bool media_foundation_started = false;
+
+    // Plan 12 R1 prototype. When enabled (`OYNA_REPROJECT=1`), every presented
+    // frame is copied to `last_frame`; a wheel event shifts that copy
+    // immediately, and the next real frame replaces it. `pending_scroll` is
+    // wheel units (120 per notch) waiting for the render thread, and
+    // `reproject_offset` is the shift currently on screen, reset by a real
+    // frame. `reproject_gain` is pixels per notch; the default matches the
+    // host's pixel-unit scroll, so one notch predicts 120 px.
+    bool reproject_enabled = false;
+    int reproject_gain = 120;
+    std::atomic<int> pending_scroll{0};
+    std::atomic<uint64_t> reprojected{0};
+    int reproject_offset = 0;
+    ComPtr<ID3D11Texture2D> last_frame;
+    int last_frame_width = 0;
+    int last_frame_height = 0;
 };
 
 std::once_flag g_class_once;
@@ -957,6 +974,131 @@ void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer) {
     }
 }
 
+/// Reads the R1 prototype's env switches once per surface.
+void ConfigureReprojection(Handle *handle) {
+    wchar_t enabled[8] = {};
+    const DWORD length = GetEnvironmentVariableW(L"OYNA_REPROJECT", enabled, 8);
+    handle->reproject_enabled = length > 0 && enabled[0] != L'0';
+    if (!handle->reproject_enabled) {
+        return;
+    }
+    wchar_t gain[16] = {};
+    if (GetEnvironmentVariableW(L"OYNA_REPROJECT_GAIN", gain, 16) > 0) {
+        const long parsed = std::wcstol(gain, nullptr, 10);
+        if (parsed >= 0 && parsed <= 2000) {
+            handle->reproject_gain = static_cast<int>(parsed);
+        }
+    }
+    Log("reprojection enabled (gain %d px/notch)", handle->reproject_gain);
+}
+
+/// Keeps the last presented picture for the reprojection pass.
+///
+/// This runs after the video processor has filled the backbuffer and only when
+/// the frame will actually be presented, so a prediction always starts from
+/// something the person saw.
+void SaveLastFrame(Handle *handle, ID3D11Texture2D *backbuffer) {
+    D3D11_TEXTURE2D_DESC description = {};
+    backbuffer->GetDesc(&description);
+    if (handle->last_frame &&
+        (handle->last_frame_width != static_cast<int>(description.Width) ||
+         handle->last_frame_height != static_cast<int>(description.Height))) {
+        handle->last_frame.Reset();
+    }
+    if (!handle->last_frame) {
+        D3D11_TEXTURE2D_DESC copy = description;
+        copy.Usage = D3D11_USAGE_DEFAULT;
+        copy.BindFlags = 0;
+        copy.CPUAccessFlags = 0;
+        copy.MiscFlags = 0;
+        if (FAILED(handle->device->CreateTexture2D(&copy, nullptr, &handle->last_frame))) {
+            handle->reproject_enabled = false;
+            Log("reprojection disabled: the last-frame copy texture failed");
+            return;
+        }
+        handle->last_frame_width = static_cast<int>(description.Width);
+        handle->last_frame_height = static_cast<int>(description.Height);
+    }
+    handle->context->CopyResource(handle->last_frame.Get(), backbuffer);
+}
+
+/// Shifts the last picture now and presents it; the next real frame corrects.
+///
+/// `units` is accumulated wheel units (120 per notch). The frame is moved by
+/// `units * gain / 120` pixels; the uncovered strip is filled with a neutral
+/// shade rather than a guessed edge, which is enough for the prototype.
+void Reproject(Handle *handle, int units) {
+    if (!handle->reproject_enabled || !handle->last_frame || !handle->swapchain) {
+        return;
+    }
+    if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle)) {
+        return;
+    }
+    ComPtr<ID3D11Texture2D> backbuffer;
+    if (FAILED(handle->swapchain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)))) {
+        return;
+    }
+    D3D11_TEXTURE2D_DESC description = {};
+    backbuffer->GetDesc(&description);
+    const int width = static_cast<int>(description.Width);
+    const int height = static_cast<int>(description.Height);
+    if (handle->last_frame_width != width || handle->last_frame_height != height) {
+        return;
+    }
+
+    const int predicted = static_cast<int>(
+        std::lround(static_cast<double>(units) * handle->reproject_gain / 120.0));
+    const int limit = std::max(1, height / 2);
+    handle->reproject_offset =
+        std::clamp(handle->reproject_offset + predicted, -limit, limit);
+    const int total = handle->reproject_offset;
+    if (total == 0) {
+        return;
+    }
+    Log("reprojection: %d wheel units -> %d px (offset %d)", units, predicted, total);
+
+    int destination_y = 0;
+    int source_y = 0;
+    int copy_height = height;
+    if (total > 0) {
+        destination_y = total;
+        copy_height = height - total;
+    } else {
+        source_y = -total;
+        copy_height = height + total;
+    }
+    if (copy_height <= 0) {
+        return;
+    }
+
+    ComPtr<ID3D11RenderTargetView> target;
+    if (SUCCEEDED(handle->device->CreateRenderTargetView(backbuffer.Get(), nullptr, &target))) {
+        const FLOAT shade[4] = {0.07f, 0.07f, 0.09f, 1.0f};
+        handle->context->ClearRenderTargetView(target.Get(), shade);
+    }
+    const D3D11_BOX box = {0, static_cast<UINT>(source_y), 0, static_cast<UINT>(width),
+                           static_cast<UINT>(source_y + copy_height), 1};
+    handle->context->CopySubresourceRegion(backbuffer.Get(), 0, 0,
+                                           static_cast<UINT>(destination_y), 0,
+                                           handle->last_frame.Get(), 0, &box);
+
+    if (handle->mode == SurfaceMode::Composition && handle->frame_waitable != nullptr) {
+        const DWORD ready = WaitForSingleObject(handle->frame_waitable, 0);
+        if (ready != WAIT_OBJECT_0 && handle->presented.load() > 0) {
+            // The panel has not consumed the previous frame; let the next
+            // nudge or real frame try again instead of queuing behind it.
+            return;
+        }
+    }
+    const HRESULT hr = handle->mode == SurfaceMode::Composition
+                           ? handle->swapchain->Present(0, 0)
+                           : handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    if (SUCCEEDED(hr)) {
+        handle->reprojected.fetch_add(1);
+        handle->last_present_tick.store(GetTickCount64());
+    }
+}
+
 bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
     if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle)) {
         return false;
@@ -1003,6 +1145,9 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
             handle->skipped.fetch_add(1);
             return true;
         }
+    }
+    if (handle->reproject_enabled) {
+        SaveLastFrame(handle, backbuffer.Get());
     }
     hr = handle->mode == SurfaceMode::Composition
              ? handle->swapchain->Present(0, 0)
@@ -1159,7 +1304,8 @@ void RenderLoop(Handle *handle) {
             std::unique_lock<std::mutex> lock(handle->mutex);
             handle->condition.wait_for(lock, std::chrono::milliseconds(50), [handle] {
                 return handle->stop.load() || !handle->queue.empty() ||
-                       handle->reset_requested.load();
+                       handle->reset_requested.load() ||
+                       handle->pending_scroll.load() != 0;
             });
             if (handle->stop.load()) {
                 break;
@@ -1174,6 +1320,17 @@ void RenderLoop(Handle *handle) {
             } else {
                 frame = std::move(handle->queue.front());
                 handle->queue.pop_front();
+            }
+        }
+        if (!frame.data.empty()) {
+            // A real frame is the truth: drop any prediction still on screen
+            // and any nudge that arrived while it was queued.
+            handle->pending_scroll.store(0);
+            handle->reproject_offset = 0;
+        } else if (handle->reproject_enabled) {
+            const int units = handle->pending_scroll.exchange(0);
+            if (units != 0) {
+                Reproject(handle, units);
             }
         }
         if (!frame.data.empty()) {
@@ -1300,6 +1457,7 @@ void *oyna_native_video_win_create_composition(void *capture_window,
     handle->fps = fps > 0 ? fps : 120;
     handle->requested_width.store(std::max(2, width));
     handle->requested_height.store(std::max(2, height));
+    ConfigureReprojection(handle);
 
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool com_initialized = SUCCEEDED(com);
@@ -1353,6 +1511,23 @@ void *oyna_native_video_win_swap_chain(void *pointer) {
 }
 
 /// Resize the composition swap chain; the render thread applies it.
+/// Plan 12 R1 prototype: shift the last picture by a wheel delta now.
+///
+/// `units` uses the Windows wheel unit (120 per notch); the render thread owns
+/// the actual shift. Safe to call from the UI thread with a live handle.
+void oyna_native_video_win_reproject(void *pointer, int dx, int dy) {
+    auto *handle = static_cast<Handle *>(pointer);
+    if (handle == nullptr || !handle->reproject_enabled) {
+        return;
+    }
+    (void)dx;
+    if (dy == 0) {
+        return;
+    }
+    handle->pending_scroll.fetch_add(dy);
+    handle->condition.notify_one();
+}
+
 void oyna_native_video_win_resize(void *pointer, int width, int height) {
     auto *handle = static_cast<Handle *>(pointer);
     if (handle == nullptr || handle->mode != SurfaceMode::Composition) {
@@ -1386,6 +1561,7 @@ void *oyna_native_video_win_create(void *parent_window,
     handle->stream_width = stream_width > 0 ? stream_width : 1920;
     handle->stream_height = stream_height > 0 ? stream_height : 1080;
     handle->fps = fps > 0 ? fps : 120;
+    ConfigureReprojection(handle);
     WCHAR dump_value[8] = {};
     handle->dump_requested =
         GetEnvironmentVariableW(L"OYNA_NATIVE_WIN_DUMP", dump_value, 8) > 0;

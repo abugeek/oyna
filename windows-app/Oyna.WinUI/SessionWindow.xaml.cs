@@ -624,6 +624,19 @@ public sealed partial class SessionWindow : Window
             }
         }
 
+        if (action == Native.MouseScroll && scrollY != 0)
+        {
+            // Plan 12 R1 prototype: shift the last decoded frame now, then
+            // let the real frame for this input replace it (opt-in).
+            lock (_presenterGate)
+            {
+                if (_presenter != IntPtr.Zero)
+                {
+                    Native.oyna_presenter_reproject(_presenter, scrollX, scrollY);
+                }
+            }
+        }
+
         // A button or wheel event carries its own position, so a queued move
         // would only arrive after it and rewind the cursor.
         _moveTimer.Stop();

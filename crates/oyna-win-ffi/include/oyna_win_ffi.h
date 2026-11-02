@@ -280,6 +280,9 @@ void *oyna_presenter_create_composition(void *capture_window,
 void *oyna_presenter_swap_chain(void *presenter);
 /* Composition surface size, in physical pixels. */
 int32_t oyna_presenter_resize(void *presenter, int32_t width, int32_t height);
+/* Plan 12 R1 prototype: shift the last picture for a wheel delta. No effect
+ * unless the viewer runs with OYNA_REPROJECT=1. */
+void oyna_presenter_reproject(void *presenter, int32_t dx, int32_t dy);
 /* Win32 virtual key + scan code -> X11 keysym; 0 when unmapped. */
 uint32_t oyna_presenter_keysym(int32_t vk, int32_t scan_code);
 void oyna_presenter_destroy(void *presenter);
