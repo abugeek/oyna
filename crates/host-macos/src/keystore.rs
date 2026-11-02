@@ -116,6 +116,24 @@ impl MacKeyStore {
     /// A message when neither store can provide a 32-byte key.
     pub fn open(device_dir: &Path, choice: KeyStoreChoice) -> Result<Self, String> {
         if choice == KeyStoreChoice::File {
+            let key_file = device_dir.join(KEY_FILE);
+            if !key_file.exists() && sealed_identity_exists(device_dir) {
+                // The identity was sealed under the login Keychain. Copy that
+                // key once, so the person at the Mac answers the Keychain
+                // prompt a single time and every later start uses the file.
+                if let Ok(Some(key)) = keychain_key() {
+                    ensure_dir(device_dir)?;
+                    write_key_file(&key_file, &key)?;
+                    tracing::warn!(
+                        path = %key_file.display(),
+                        "migrated the wrapping key out of the Keychain; later starts use the file"
+                    );
+                    return Ok(Self {
+                        key,
+                        source: KeySource::File,
+                    });
+                }
+            }
             return Self::open_file(device_dir);
         }
         let key_file = device_dir.join(KEY_FILE);

@@ -71,6 +71,13 @@ public final class RustEngine: HostEngine {
             logInput: false
         )
 
+        // Developer rigs can avoid the login-Keychain prompt entirely
+        // (`defaults write dev.oyna.hostapp oyna.fileKeystore -bool YES`).
+        // The first start migrates the wrapping key out of the Keychain once.
+        if UserDefaults.standard.bool(forKey: "oyna.fileKeystore") {
+            setenv("OYNA_FILE_KEYSTORE", "1", 1)
+        }
+
         // Opening the identity can touch the Keychain, which may show a prompt.
         // The main thread must stay free to run that prompt (and the menu bar),
         // so the FFI start runs off-main, like the Swift engine's server thread.

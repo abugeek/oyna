@@ -307,20 +307,50 @@ enum Command {
 /// Thumbnail size for duplicate suppression (luma pixels).
 const SIGNATURE_WIDTH: usize = 64;
 const SIGNATURE_HEIGHT: usize = 36;
-/// Mean luma difference at or below this counts as an unchanged frame.
-const UNCHANGED_DIFF: u32 = 2;
+/// Side of one comparison block in the 64x36 thumbnail.
+const SIGNATURE_BLOCK: usize = 8;
+/// Largest block mean at or below this counts as an unchanged frame.
+///
+/// A whole-frame mean (the first implementation, threshold 2) hid the cursor:
+/// a small pointer covers a handful of thumbnail pixels, so moving it changed
+/// the mean by less than 2 and the host dropped the frame. Pointer motion then
+/// looked like lag on an otherwise static screen. Blocks make a local change
+/// loud (a cursor block differs by ~15-100) while identical idle frames stay 0.
+const UNCHANGED_DIFF: u32 = 4;
 
-/// Mean absolute luma difference between two same-sized thumbnails.
+/// Largest mean absolute luma difference over any [`SIGNATURE_BLOCK`] square.
 fn signature_diff(previous: &[u8], current: &[u8]) -> u32 {
     if previous.len() != current.len() || current.is_empty() {
         return u32::MAX;
     }
-    let total: u32 = previous
-        .iter()
-        .zip(current)
-        .map(|(a, b)| u32::from(a.abs_diff(*b)))
-        .sum();
-    total / u32::try_from(current.len()).unwrap_or(1)
+    let width = SIGNATURE_WIDTH;
+    let height = current.len() / width;
+    if width == 0 || height == 0 {
+        return u32::MAX;
+    }
+    let mut worst = 0u32;
+    for block_y in (0..height).step_by(SIGNATURE_BLOCK) {
+        let rows = SIGNATURE_BLOCK.min(height - block_y);
+        for block_x in (0..width).step_by(SIGNATURE_BLOCK) {
+            let columns = SIGNATURE_BLOCK.min(width - block_x);
+            let mut total = 0u32;
+            for y in block_y..block_y + rows {
+                let row = y * width;
+                for x in block_x..block_x + columns {
+                    let Some(a) = previous.get(row + x) else {
+                        return u32::MAX;
+                    };
+                    let Some(b) = current.get(row + x) else {
+                        return u32::MAX;
+                    };
+                    total += u32::from(a.abs_diff(*b));
+                }
+            }
+            let pixels = u32::try_from(rows * columns).unwrap_or(1);
+            worst = worst.max(total / pixels);
+        }
+    }
+    worst
 }
 
 /// Forwards capture frames from the ScreenCaptureKit queue to the encoder.
@@ -706,5 +736,55 @@ impl CaptureHandle for MacCaptureHandle {
 impl Drop for MacCaptureHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIGNATURE_HEIGHT, SIGNATURE_WIDTH, UNCHANGED_DIFF, signature_diff};
+
+    fn blank() -> Vec<u8> {
+        vec![0u8; SIGNATURE_WIDTH * SIGNATURE_HEIGHT]
+    }
+
+    #[test]
+    fn identical_thumbnails_are_unchanged() {
+        let frame = blank();
+        assert_eq!(signature_diff(&frame, &frame), 0);
+    }
+
+    #[test]
+    fn a_moving_cursor_is_not_unchanged() {
+        let mut after = blank();
+        // A 2x2 bright footprint in one block: the whole-frame mean would be
+        // 0, the block mean is 4 * 255 / 64 = 15, above the threshold.
+        for y in 10..12 {
+            for x in 10..12 {
+                after[y * SIGNATURE_WIDTH + x] = 255;
+            }
+        }
+        assert!(signature_diff(&blank(), &after) > UNCHANGED_DIFF);
+    }
+
+    #[test]
+    fn uniform_noise_is_still_unchanged() {
+        let mut before = blank();
+        let mut after = blank();
+        for index in 0..before.len() {
+            before[index] = 100;
+            after[index] = 101;
+        }
+        assert_eq!(signature_diff(&before, &after), 1);
+    }
+
+    #[test]
+    fn a_full_block_change_is_loud() {
+        let mut after = blank();
+        for y in 0..8 {
+            for x in 0..8 {
+                after[y * SIGNATURE_WIDTH + x] = 120;
+            }
+        }
+        assert_eq!(signature_diff(&blank(), &after), 120);
     }
 }

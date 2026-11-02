@@ -350,12 +350,19 @@ impl HostEngine {
             return Err(HostError::AlreadyRunning);
         }
 
-        let (runtime, _source) = keystore::open_runtime(
-            Path::new(&config.device_dir),
-            &config.instance_name,
-            KeyStoreChoice::Auto,
-        )
-        .map_err(HostError::Device)?;
+        // Development rigs set OYNA_FILE_KEYSTORE=1 (or the app default
+        // `oyna.fileKeystore`) so reopening the identity does not ask for the
+        // login Keychain password on every rebuild. Production keeps the
+        // Keychain; the first start in file mode migrates the key once.
+        let choice = if std::env::var_os("OYNA_FILE_KEYSTORE").is_some() {
+            KeyStoreChoice::File
+        } else {
+            KeyStoreChoice::Auto
+        };
+        let (runtime, source) =
+            keystore::open_runtime(Path::new(&config.device_dir), &config.instance_name, choice)
+                .map_err(HostError::Device)?;
+        tracing::info!(store = source.name(), "opened the device identity");
         let runtime = Arc::new(runtime);
         let acceptor = Arc::new(HostAcceptor::new(
             Arc::clone(&runtime),

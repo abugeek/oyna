@@ -748,30 +748,23 @@ where
             motion_frames,
         ) {
             Some(RefineStep::Start) => {
-                // Only a session that the link scaled down has anything to
-                // sharpen: at the full target the last frame is already at the
-                // session's best rate, and a keyframe would just be idle
-                // traffic.
-                let current_bps = encoder_target.bitrate_bps();
-                if current_bps < target_bitrate_bps
-                    && let Some(capture) = capture.as_mut()
-                {
-                    // The capture handle caches the last complete frame, so
-                    // this re-encodes it at the session's full rate without
-                    // waiting for ScreenCaptureKit to deliver anything new.
-                    capture.set_bitrate_bps(target_bitrate_bps);
+                // A keyframe at the *current* rate is sharper than the
+                // P-frame it replaces, and it does not restart the encoder.
+                // Changing the bitrate here (the first implementation) yanked
+                // ABR's 16.2 Mbit/s back to 20 for ~100 ms, forced two
+                // reconfigure frames and an IDR burst, then dropped again —
+                // measured 2026-11-03 as a visible quality/latency regression.
+                if let Some(capture) = capture.as_mut() {
+                    capture.request_keyframe();
                     tracing::info!(
                         %peer,
-                        bitrate_bps = target_bitrate_bps,
-                        from_bps = current_bps,
+                        bitrate_bps = encoder_target.bitrate_bps(),
                         "refining a still frame"
                     );
                 }
             }
             Some(RefineStep::Finish) => {
-                if let Some(capture) = capture.as_mut() {
-                    capture.set_bitrate_bps(encoder_target.bitrate_bps());
-                }
+                // Nothing was changed, so there is nothing to restore.
             }
             None => {}
         }
