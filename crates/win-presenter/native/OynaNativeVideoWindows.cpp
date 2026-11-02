@@ -34,6 +34,7 @@
 #include <cmath>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdint>
@@ -203,6 +204,7 @@ struct Handle {
     // frame. `reproject_gain` is pixels per notch; the default matches the
     // host's pixel-unit scroll, so one notch predicts 120 px.
     bool reproject_enabled = false;
+    /// Learned scroll gain in stream pixels per notch (120 wheel units).
     int reproject_gain = 120;
     std::atomic<int> pending_scroll{0};
     std::atomic<uint64_t> reprojected{0};
@@ -210,6 +212,13 @@ struct Handle {
     ComPtr<ID3D11Texture2D> last_frame;
     int last_frame_width = 0;
     int last_frame_height = 0;
+    // Gain learning (plan 12 R1): a downscaled luma signature of the frame a
+    // scroll burst started from, matched against the first real frame after
+    // it. Rate-limited so continuous scrolling does not read back every frame.
+    std::vector<uint8_t> base_signature;
+    bool signature_pending = false;
+    int signature_units = 0;
+    uint64_t last_learn_tick = 0;
 };
 
 std::once_flag g_class_once;
@@ -1007,9 +1016,11 @@ void SaveLastFrame(Handle *handle, ID3D11Texture2D *backbuffer) {
     }
     if (!handle->last_frame) {
         D3D11_TEXTURE2D_DESC copy = description;
-        copy.Usage = D3D11_USAGE_DEFAULT;
+        // Staging: the renderer reads it back only to learn the gain, and a
+        // staging resource is still a legal copy source for the prediction.
+        copy.Usage = D3D11_USAGE_STAGING;
         copy.BindFlags = 0;
-        copy.CPUAccessFlags = 0;
+        copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         copy.MiscFlags = 0;
         if (FAILED(handle->device->CreateTexture2D(&copy, nullptr, &handle->last_frame))) {
             handle->reproject_enabled = false;
@@ -1020,6 +1031,120 @@ void SaveLastFrame(Handle *handle, ID3D11Texture2D *backbuffer) {
         handle->last_frame_height = static_cast<int>(description.Height);
     }
     handle->context->CopyResource(handle->last_frame.Get(), backbuffer);
+}
+
+constexpr int kSignatureWidth = 320;
+constexpr int kSignatureHeight = 180;
+
+/// Downscaled luma of `last_frame`, for motion matching.
+///
+/// The full BGRA readback is ~14 MB; it is only taken when a scroll burst
+/// starts and after its first real frame, never on every presented frame.
+bool CaptureSignature(Handle *handle, std::vector<uint8_t> *out) {
+    if (!handle->last_frame || handle->last_frame_width <= 0 ||
+        handle->last_frame_height <= 0) {
+        return false;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(handle->context->Map(handle->last_frame.Get(), 0, D3D11_MAP_READ, 0,
+                                     &mapped))) {
+        return false;
+    }
+    out->resize(static_cast<size_t>(kSignatureWidth) * kSignatureHeight);
+    const auto *source = static_cast<const uint8_t *>(mapped.pData);
+    for (int y = 0; y < kSignatureHeight; y++) {
+        const int source_y = y * handle->last_frame_height / kSignatureHeight;
+        const uint8_t *row = source + static_cast<size_t>(source_y) * mapped.RowPitch;
+        for (int x = 0; x < kSignatureWidth; x++) {
+            const int source_x = x * handle->last_frame_width / kSignatureWidth;
+            const uint8_t *pixel = row + static_cast<size_t>(source_x) * 4;
+            // BGRA -> luma (ITU-R BT.601 weights, fixed point).
+            (*out)[static_cast<size_t>(y) * kSignatureWidth + x] =
+                static_cast<uint8_t>((pixel[2] * 77 + pixel[1] * 150 + pixel[0] * 29) >> 8);
+        }
+    }
+    handle->context->Unmap(handle->last_frame.Get(), 0);
+    return true;
+}
+
+/// Mean absolute luma difference of the central band with `shift` rows.
+///
+/// Positive `shift` means the new frame moved down: `current[y]` matches
+/// `base[y - shift]`, the same sign as a positive wheel delta.
+int SignatureSad(const std::vector<uint8_t> &base, const std::vector<uint8_t> &current,
+                 int shift) {
+    int sum = 0;
+    int count = 0;
+    for (int y = 24; y < kSignatureHeight - 24; y++) {
+        const int base_y = y - shift;
+        if (base_y < 0 || base_y >= kSignatureHeight) {
+            continue;
+        }
+        const uint8_t *base_row = &base[static_cast<size_t>(base_y) * kSignatureWidth];
+        const uint8_t *current_row = &current[static_cast<size_t>(y) * kSignatureWidth];
+        for (int x = 64; x < kSignatureWidth - 64; x += 2) {
+            sum += std::abs(static_cast<int>(base_row[x]) - static_cast<int>(current_row[x]));
+            count++;
+        }
+    }
+    return count > 200 ? sum / count : INT_MAX;
+}
+
+/// Learns the scroll gain from the real frame that followed a scroll burst.
+///
+/// `units` is the accumulated wheel units since the base signature. The match
+/// is accepted only when it is strong and unambiguous, and the gain is
+/// smoothed so one odd frame cannot skew it.
+void LearnGain(Handle *handle, const std::vector<uint8_t> &base,
+               const std::vector<uint8_t> &current, int units) {
+    if (units == 0 || handle->stream_height <= 0) {
+        return;
+    }
+    const int width = handle->last_frame_width;
+    const int height = handle->last_frame_height;
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    const double expected_stream =
+        static_cast<double>(units) * handle->reproject_gain / 120.0;
+    const int expected =
+        static_cast<int>(std::lround(expected_stream * height / handle->stream_height));
+    // A very large burst has too little overlap to match confidently.
+    if (std::abs(expected) > 40) {
+        return;
+    }
+    int best = INT_MAX;
+    int second = INT_MAX;
+    int best_shift = 0;
+    for (int shift = expected - 6; shift <= expected + 6; shift++) {
+        const int sad = SignatureSad(base, current, shift);
+        if (sad < best) {
+            second = best;
+            best = sad;
+            best_shift = shift;
+        } else if (sad < second) {
+            second = sad;
+        }
+    }
+    if (best == INT_MAX || best > 18) {
+        return;
+    }
+    // Require a clear winner: a flat or ambiguous screen must not teach us.
+    if (second != INT_MAX && best * 100 > second * 85) {
+        return;
+    }
+    const double measured_backbuffer =
+        static_cast<double>(best_shift) * height / kSignatureHeight;
+    const double measured_stream =
+        measured_backbuffer * handle->stream_height / height;
+    const double measured_gain = measured_stream * 120.0 / units;
+    if (measured_gain < 40.0 || measured_gain > 400.0) {
+        return;
+    }
+    handle->reproject_gain = static_cast<int>(
+        std::lround(handle->reproject_gain * 0.75 + measured_gain * 0.25));
+    Log("reprojection gain learned: %d units -> %.0f px -> %d px/notch", units,
+        measured_stream, handle->reproject_gain);
 }
 
 /// Shifts the last picture now and presents it; the next real frame corrects.
@@ -1046,8 +1171,12 @@ void Reproject(Handle *handle, int units) {
         return;
     }
 
+    // The gain is in stream pixels; scale it into the backbuffer so a resized
+    // window predicts the same host scroll.
+    const double stream_shift =
+        static_cast<double>(units) * handle->reproject_gain / 120.0;
     const int predicted = static_cast<int>(
-        std::lround(static_cast<double>(units) * handle->reproject_gain / 120.0));
+        std::lround(stream_shift * height / std::max(1, handle->stream_height)));
     const int limit = std::max(1, height / 2);
     handle->reproject_offset =
         std::clamp(handle->reproject_offset + predicted, -limit, limit);
@@ -1166,6 +1295,14 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
     }
     handle->presented.fetch_add(1);
     handle->last_present_tick.store(GetTickCount64());
+    if (handle->reproject_enabled && handle->signature_pending) {
+        std::vector<uint8_t> current;
+        if (CaptureSignature(handle, &current)) {
+            LearnGain(handle, handle->base_signature, current, handle->signature_units);
+        }
+        handle->signature_pending = false;
+        handle->last_learn_tick = GetTickCount64();
+    }
     return true;
 }
 
@@ -1322,16 +1459,30 @@ void RenderLoop(Handle *handle) {
                 handle->queue.pop_front();
             }
         }
+        const int scroll_units = handle->pending_scroll.exchange(0);
         if (!frame.data.empty()) {
-            // A real frame is the truth: drop any prediction still on screen
-            // and any nudge that arrived while it was queued.
-            handle->pending_scroll.store(0);
-            handle->reproject_offset = 0;
-        } else if (handle->reproject_enabled) {
-            const int units = handle->pending_scroll.exchange(0);
-            if (units != 0) {
-                Reproject(handle, units);
+            // A real frame is the truth: drop any prediction still on screen.
+            // Units sent while it was queued still belong to the burst that is
+            // being measured, so count them before dropping them.
+            if (handle->signature_pending) {
+                handle->signature_units += scroll_units;
             }
+            handle->reproject_offset = 0;
+        } else if (handle->reproject_enabled && scroll_units != 0) {
+            const uint64_t now = GetTickCount64();
+            if (!handle->signature_pending && now - handle->last_learn_tick >= 500) {
+                // Capture the frame the person is looking at before the
+                // prediction replaces it; a failed readback only skips
+                // learning, not prediction.
+                if (CaptureSignature(handle, &handle->base_signature)) {
+                    handle->signature_pending = true;
+                    handle->signature_units = 0;
+                }
+            }
+            if (handle->signature_pending) {
+                handle->signature_units += scroll_units;
+            }
+            Reproject(handle, scroll_units);
         }
         if (!frame.data.empty()) {
             const bool decoded_ok = DecodeFrame(handle, frame);
@@ -1524,6 +1675,8 @@ void oyna_native_video_win_reproject(void *pointer, int dx, int dy) {
     if (dy == 0) {
         return;
     }
+    // Only the render thread touches the D3D context, so the readback that
+    // starts a learning burst happens there, not on this UI thread.
     handle->pending_scroll.fetch_add(dy);
     handle->condition.notify_one();
 }
