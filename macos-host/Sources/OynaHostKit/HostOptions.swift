@@ -89,6 +89,11 @@ public struct HostOptions {
     public var requireConsent: Bool = false
     /// Every viewer can watch but not control, whatever the prompt says.
     public var viewOnly: Bool = false
+    /// Diagnostics for remote input. Logs that an event arrived and whether it
+    /// could be posted, never the key itself: a session may be typing a
+    /// password, and plan 13 rule 8 keeps anything that identifies a person out
+    /// of a log. Off by default; the login-window spike turns it on.
+    public var logInput: Bool = false
     public var mockStream: String?
     /// Directory for debug frames written when capture goes still. Measurement
     /// harness only (07-M0); the frames are what SSIM is scored against.
@@ -152,6 +157,7 @@ public struct HostOptions {
       --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
+      --log-input         log remote-input arrival and posting (never key content)
       --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
       --virtual-display WxH  create a private CGVirtualDisplay at WxH logical points
                              and hold it for the process lifetime (plan 05 S1; Developer ID only)
@@ -331,6 +337,8 @@ public struct HostOptions {
                 options.requireConsent = true
             case "--view-only":
                 options.viewOnly = true
+            case "--log-input":
+                options.logInput = true
             case "--mock-stream":
                 options.mockStream = try nextValue(argument)
             case "--virtual-display":

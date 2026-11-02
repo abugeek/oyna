@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ApplicationServices
+import Carbon.HIToolbox
 import OynaStreamCore
 
 /// Injects remote mouse and keyboard events into the local session.
@@ -13,18 +14,32 @@ public final class InputInjector {
     private let pointSize: CGSize
     private let frameSize: CGSize
     private let origin: CGPoint
+    /// `--log-input`: say an event arrived and whether CoreGraphics accepted it.
+    /// Never the key, never the character. The login window can be typing a
+    /// password while this is on.
+    private let verbose: Bool
 
     private var pressedButtons: UInt8 = 0
     private var modifiers: Set<CGKeyCode> = []
     private var pressedKeys: Set<CGKeyCode> = []
     private var lastPoint: CGPoint = .zero
 
-    init(pointSize: CGSize, frameSize: CGSize, origin: CGPoint = .zero) {
+    init(pointSize: CGSize, frameSize: CGSize, origin: CGPoint = .zero, verbose: Bool = false) {
         self.pointSize = pointSize
         self.frameSize = frameSize
         self.origin = origin
+        self.verbose = verbose
         log("input injector: \(Int(frameSize.width))x\(Int(frameSize.height)) px -> \(Int(pointSize.width))x\(Int(pointSize.height)) pt")
     }
+
+    /// True while a secure text field (a password prompt, or the login
+    /// window's password field) owns the keyboard. Synthetic events posted from
+    /// another process are discarded in that state, which is why input can be
+    /// authorised and still do nothing.
+    public static func secureEventInputEnabled() -> Bool {
+        IsSecureEventInputEnabled()
+    }
+
 
     public static func ensureAccessibility() -> Bool {
         if CGPreflightPostEventAccess() {
@@ -176,10 +191,12 @@ public final class InputInjector {
                                     virtualKey: code,
                                     keyDown: down)
         else {
+            if verbose { log("input: key down=\(down) could not create a CGEvent") }
             return
         }
         cgEvent.flags = flags
         cgEvent.post(tap: .cghidEventTap)
+        if verbose { log("input: posted key down=\(down) secure=\(Self.secureEventInputEnabled())") }
     }
 
     private func postUnicode(_ scalar: Unicode.Scalar, down: Bool) {
@@ -187,6 +204,7 @@ public final class InputInjector {
                                     virtualKey: 0,
                                     keyDown: down)
         else {
+            if verbose { log("input: unicode down=\(down) could not create a CGEvent") }
             return
         }
         var units = Array(String(scalar).utf16)
@@ -195,6 +213,7 @@ public final class InputInjector {
         }
         cgEvent.flags = currentFlags()
         cgEvent.post(tap: .cghidEventTap)
+        if verbose { log("input: posted unicode down=\(down) secure=\(Self.secureEventInputEnabled())") }
     }
 
     private func currentFlags() -> CGEventFlags {
@@ -212,12 +231,14 @@ public final class InputInjector {
                                     mouseCursorPosition: point,
                                     mouseButton: button)
         else {
+            if verbose { log("input: mouse type=\(type.rawValue) could not create a CGEvent") }
             return
         }
         if type == .otherMouseDown || type == .otherMouseUp || type == .otherMouseDragged {
             cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
         }
         cgEvent.post(tap: .cghidEventTap)
+        if verbose { log("input: posted mouse type=\(type.rawValue) at \(Int(point.x)),\(Int(point.y))") }
     }
 
     private func postScroll(dx: Int16, dy: Int16, point: CGPoint) {

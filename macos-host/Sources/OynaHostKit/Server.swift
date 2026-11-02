@@ -3,6 +3,7 @@ import Dispatch
 import Darwin
 import CryptoKit
 import CoreGraphics
+import ApplicationServices
 import CoreMedia
 import CoreVideo
 import COYN2
@@ -835,9 +836,13 @@ final class ClientSession {
         let injector = InputInjector(
             pointSize: pointBounds.size,
             frameSize: inputFrameSize == .zero ? negotiatedInputSize : inputFrameSize,
-            origin: pointBounds.origin
+            origin: pointBounds.origin,
+            verbose: options.logInput
         )
         self.injector = injector
+        if options.logInput {
+            log("input: preflightPostEvent=\(CGPreflightPostEventAccess()) trusted=\(AXIsProcessTrusted()) secure=\(InputInjector.secureEventInputEnabled())")
+        }
 
         // A resolution restart keeps the existing connected UDP socket: the
         // client keeps sending to the port advertised in the original ACK.
@@ -1059,11 +1064,15 @@ final class ClientSession {
             switch header.type {
             case .mouse:
                 if canControl, let event = MouseEvent.parse(payload) {
+                    if options.logInput { log("input: mouse arrived action=\(event.action.rawValue) buttons=\(event.buttons) x=\(event.x) y=\(event.y)") }
                     enqueueInput(.mouse(event))
                     if options.mockStream != nil { log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.action.rawValue) scroll=\(event.scrollX),\(event.scrollY)") }
                 }
             case .key:
                 if canControl, let event = KeyEvent.parse(payload) {
+                    // Presence only (plan 13 rule 8): the key may be a character
+                    // of a password typed at the login window.
+                    if options.logInput { log("input: key arrived down=\(event.down)") }
                     enqueueInput(.key(event))
                     // Explicit mock-stream diagnostics are the one place input
                     // may be logged (plan 13 rule 8). // log-ok: mock stream only
@@ -1643,10 +1652,17 @@ final class ClientSession {
     private func drainInput() {
         while true {
             inputLock.lock()
-            guard !inputBacklog.isEmpty, let injector else {
+            guard !inputBacklog.isEmpty else {
+                inputScheduled = false
+                inputLock.unlock()
+                return
+            }
+            guard let injector else {
+                let dropped = inputBacklog.count
                 inputBacklog.removeAll(keepingCapacity: true)
                 inputScheduled = false
                 inputLock.unlock()
+                if options.logInput { log("input: dropped \(dropped) event(s); no injector yet") }
                 return
             }
             let action = inputBacklog.removeFirst()

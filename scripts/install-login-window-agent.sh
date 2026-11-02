@@ -41,6 +41,7 @@ cat > "$PLIST" <<PLIST
   <array>
     <string>$BINARY</string>
     <string>--login-window</string>
+    <string>--log-input</string>
     <string>--device-dir</string>
     <string>$IDENTITY_DIR</string>
   </array>

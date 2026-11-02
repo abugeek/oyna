@@ -479,6 +479,9 @@ if options.mockStream == nil, !CGPreflightScreenCaptureAccess() {
 if options.mockStream == nil, !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
+if options.loginWindow || options.logInput {
+    log("input: tcc postEvent=\(CGPreflightPostEventAccess()) trusted=\(AXIsProcessTrusted()) secure=\(InputInjector.secureEventInputEnabled())")
+}
 
 let advertiser = HostAdvertiser(
     port: options.port,

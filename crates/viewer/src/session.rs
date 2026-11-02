@@ -477,6 +477,9 @@ impl SessionHandle {
         if self.shared.is_closed() {
             return;
         }
+        if event.action != MouseAction::Move {
+            tracing::debug!(action = ?event.action, buttons = event.buttons, "viewer: sending a pointer event");
+        }
         let link = self.shared.link();
         let sequenced = event.action != MouseAction::Relative && link.udp_input_ready();
         if sequenced && link.try_send_input(InputRequest::Pointer(event)) {
@@ -498,6 +501,8 @@ impl SessionHandle {
         if self.shared.is_closed() {
             return;
         }
+        // Presence only: the key itself may be a password character.
+        tracing::debug!(down, "viewer: sending a key event");
         let link = self.shared.link();
         if link.udp_input_ready() && link.try_send_input(InputRequest::Key { down, keysym }) {
             return;
