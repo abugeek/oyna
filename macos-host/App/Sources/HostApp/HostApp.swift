@@ -90,6 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         probe.stopPolling()
         onboardingWindow?.close()
         onboardingWindow = nil
+        // Done means "set up", not "set up and remember to relaunch". Starting
+        // only from applicationDidFinishLaunching left a menu-bar app that
+        // looked healthy and served nothing until the next launch (measured
+        // 2026-11-02: permissions granted, window closed, port 5901 silent).
+        if PermissionState.probe().isReady, !model.isRunning {
+            model.start()
+        }
     }
 
     func pairDevice() {

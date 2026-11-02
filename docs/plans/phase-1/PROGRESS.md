@@ -163,6 +163,56 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (typing lag is a Windows decoder that keeps one frame)
+
+**Diagnosed, not fixed.** Typing through the session showed the previous
+character: at a fast rate the glass is one keystroke behind. The network side is
+clean the whole time (`encode 9-10 ms`, `transit 1-2 ms`, `age 10-11 ms`,
+`pongs` steady), so the delay is not the control link.
+
+Measured pieces of the chain:
+
+- host input to the next captured frame: 1-37 ms, usually under 10 (temporary
+  host clock probes, removed);
+- ScreenCaptureKit hands a frame over 0 ms after its presentation time
+  (`display->delivery` -4..+6 ms), and delivers ~30 fps on a still desktop
+  (the exact 1/60 interval made no difference; it is a static-screen
+  cadence, not the requested interval);
+- the Windows presenter now logs `lag` (newest received frame vs last
+  presented): **29-31 ms average, 50-58 ms worst**. The Media Foundation HEVC
+  decoder keeps exactly one frame inside the MFT — `frames - decoded = 1`
+  with `queue=0` after the stream goes quiet. A continuous stream pays one
+  frame; typing pays until the next frame, which is what the person feels.
+- The two standard ways to turn that off do nothing on this decoder:
+  `MF_LOW_LATENCY` is now set on the activate object *before* activation
+  (and still on the decoder's attributes), and `ICodecAPI::
+  AVLowLatencyMode` returns `E_NOINTERFACE` (`decoder low-latency mode:
+  0x80004002`) — the Microsoft HEVC MFT does not implement ICodecAPI.
+- The presenter stats line keeps `lag`/`worst` so this stays visible.
+
+Next candidate: flush the decoder on input. The host already has
+`ScreenCapturer.requestFrame()` (it forwards one idle frame). Sending one extra
+frame right after a keystroke or click would make the MFT emit the frame it is
+holding, at the cost of one extra encode per input burst. That should remove
+~25-30 ms of typing latency; it needs an A/B before it ships.
+
+### 2026-11-02 (setup Done now starts the host, and a soak gate that watches for it)
+
+- `OnboardingView`'s Done called `closeOnboarding`, which only closed the
+  window. A first-time setup (or a permission re-grant) ended with a menu-bar
+  icon, no listener and no log line until the next launch. Reproduced by
+  clearing `dev.oyna.hostapp.onboarded`: Done closed the window, `lsof :5901`
+  stayed empty. `closeOnboarding` now starts the host when the grants are in
+  (verified: listener up on the same click).
+- `scripts/soak-session.sh` alternates a host restart (the viewer has to
+  resume) with a steady-state cycle, samples the viewer's per-second metrics,
+  and fails on a flat `pongs` counter for 5 samples, `accepted` to `streaming`
+  over 1 s, a session left behind, any `control link failed`, stalled metrics,
+  or host RSS above 140 % of its post-warm-up minimum. A 3-minute smoke run
+  passed (3 cycles, pongs 234 -> 474 -> 721, 0 stalls, 0 zombies). The
+  40-minute run was stopped after five minutes to chase the typing lag below;
+  it still has to be completed before it counts as the stability gate.
+
 ### 2026-11-02 (a dead control link was a Keychain prompt on the session thread)
 
 **Fixed.** A session could come up with video flowing over UDP while the

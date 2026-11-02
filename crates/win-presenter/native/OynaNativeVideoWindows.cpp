@@ -24,6 +24,9 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mftransform.h>
+// ICodecAPI (the interface behind CODECAPI_AVLowLatencyMode) is declared in
+// strmif.h, not codecapi.h, which only carries the property GUIDs.
+#include <strmif.h>
 #include <codecapi.h>
 #include <wrl/client.h>
 
@@ -109,6 +112,15 @@ struct Frame {
     uint64_t pts_us = 0;
     bool keyframe = false;
 };
+
+// How far behind the newest received frame the last presented frame is, in
+// milliseconds. This is the part of the glass-to-glass delay that belongs to
+// the decoder and the present loop.
+std::atomic<uint64_t> g_newest_pts_us{0};
+std::atomic<uint64_t> g_presented_pts_us{0};
+std::atomic<uint64_t> g_lag_sum_us{0};
+std::atomic<uint64_t> g_lag_samples{0};
+std::atomic<uint64_t> g_lag_max_us{0};
 
 enum class SurfaceMode { Popup, Composition };
 
@@ -783,6 +795,12 @@ bool EnsureDecoder(Handle *handle) {
 
     bool activated = false;
     for (UINT32 index = 0; index < count && !activated; index++) {
+        // MF_LOW_LATENCY is an activation attribute: the decoder picks its
+        // pipeline depth when it is activated, and setting the decoder's own
+        // attribute store afterwards is too late (measured: the HEVC MFT keeps
+        // one frame, so the glass runs a frame behind -> lag=28ms in the stats
+        // line). Set it on the activate object as well.
+        activates[index]->SetUINT32(MF_LOW_LATENCY, TRUE);
         hr = activates[index]->ActivateObject(IID_PPV_ARGS(&handle->decoder));
         if (FAILED(hr) || !handle->decoder) {
             continue;
@@ -819,6 +837,24 @@ bool EnsureDecoder(Handle *handle) {
         return false;
     }
     Log("decoder MFT activated: %s", CodecName(handle->codec));
+    {
+        // Without this the HEVC decoder keeps exactly one frame inside the
+        // MFT: after the stream goes quiet `decoded` stays one behind `frames`
+        // (measured: frames=2086 decoded=2085 queue=0). A continuous stream
+        // pays one frame; typing pays until the next keystroke, which reads as
+        // "I see 'a' only when I type 'b'". Low-latency mode makes the decoder
+        // emit the frame it was given instead of holding it for the next one.
+        ComPtr<ICodecAPI> codec_api;
+        HRESULT hr_api = handle->decoder.As(&codec_api);
+        VARIANT low_latency = {};
+        low_latency.vt = VT_BOOL;
+        low_latency.boolVal = VARIANT_TRUE;
+        HRESULT hr_low = hr_api;
+        if (SUCCEEDED(hr_api) && codec_api) {
+            hr_low = codec_api->SetValue(&CODECAPI_AVLowLatencyMode, &low_latency);
+        }
+        Log("decoder low-latency mode: 0x%08lx", static_cast<unsigned long>(hr_low));
+    }
     if (!ConfigureOutputType(handle)) {
         ResetDecoder(handle);
         return false;
@@ -1135,6 +1171,9 @@ void RenderLoop(Handle *handle) {
         }
         if (!frame.data.empty()) {
             const bool decoded_ok = DecodeFrame(handle, frame);
+            if (decoded_ok) {
+                g_presented_pts_us.store(frame.pts_us);
+            }
             if (decoded_ok && frame.keyframe) {
                 // A successfully decoded IDR satisfies the keyframe request.
                 // Without this, one decoder failure makes the client drop every
@@ -1156,13 +1195,20 @@ void RenderLoop(Handle *handle) {
         if (now - last_log >= std::chrono::seconds(2)) {
             const uint64_t decoded = handle->decoded.load();
             const uint64_t presented = handle->presented.load();
-            Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu",
+            const uint64_t samples = g_lag_samples.exchange(0);
+            const uint64_t sum = g_lag_sum_us.exchange(0);
+            const uint64_t worst = g_lag_max_us.exchange(0);
+            const long long lag_ms = samples > 0
+                ? static_cast<long long>((sum / samples) / 1000)
+                : 0;
+            const long long worst_ms = static_cast<long long>(worst / 1000);
+            Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu lag=%lldms worst=%lldms",
                 static_cast<unsigned long long>(handle->frames.load()),
                 static_cast<unsigned long long>(decoded),
                 static_cast<unsigned long long>(presented),
                 static_cast<unsigned long long>(handle->skipped.load()),
                 static_cast<unsigned long long>(handle->failures.load()),
-                handle->status.load(), handle->queue.size());
+                handle->status.load(), handle->queue.size(), lag_ms, worst_ms);
             logged_decoded = decoded;
             logged_presented = presented;
             (void)logged_decoded;
@@ -1494,6 +1540,16 @@ void oyna_native_video_win_push(void *pointer,
             handle->queue.pop_front();
             handle->failures.fetch_add(1);
             handle->needs_keyframe.store(1);
+        }
+        g_newest_pts_us.store(frame.pts_us);
+        const uint64_t shown = g_presented_pts_us.load();
+        if (shown != 0 && frame.pts_us > shown) {
+            const uint64_t lag = frame.pts_us - shown;
+            g_lag_sum_us.fetch_add(lag);
+            g_lag_samples.fetch_add(1);
+            uint64_t previous = g_lag_max_us.load();
+            while (lag > previous && !g_lag_max_us.compare_exchange_weak(previous, lag)) {
+            }
         }
         handle->queue.push_back(std::move(frame));
     }
