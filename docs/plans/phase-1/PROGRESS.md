@@ -248,6 +248,32 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-03 (quality regression: refinement vs ABR, cursor dedupe, no more prompts)
+
+- **Regression found and fixed.** The still refinement changed the encoder
+  bitrate to the session target when ABR had lowered it: logs showed
+  `refining a still frame … from_bps=16200000`, then two
+  `encoder bitrate changed` lines 100 ms apart, an IDR burst, and ABR dropping
+  again. On an animated screen it fired every 1.7 s. Refinement now requests a
+  keyframe at the *current* rate (no reconfigure), only when ABR is below the
+  target, and at most once per 3 s. Measured at full rate: 0 refinements.
+- **Duplicate suppression was too coarse.** The 64x36 whole-frame mean (either
+  threshold 2 or an exact hash) either hid the pointer or encoded the slowly
+  drifting macOS wallpaper at ~22 fps. Now a 160x90 luma thumbnail with 8x8
+  block means: a pointer block differs by ~15, uniform wallpaper drift by 1.
+  Rig: `capture 30 s: encoded=3 unchanged=94` with the apps hidden (was
+  960 encoded), while a 40-page scroll delivered 132 frames.
+- **Measured after the fix (scrolling, 2560x1440 HEVC, 20 Mbit/s):** rtt
+  2.9-5.6 ms (p95 5.3), encode 9.1 ms (p95 10.5), transit 12.8 ms (p95 52.9),
+  frame age 21.9 ms (p95 64.2), loss 0.1 %, 0 failures. The regressed build
+  showed rtt p95 12.9, encode p95 25.2 and age 68.4 in the same workload.
+- **No more Keychain prompts on the rig.** `OYNA_FILE_KEYSTORE=1` (or the app
+  default `oyna.fileKeystore`) opens the identity from the 0600
+  `wrapping.key`; the first start migrates the key out of the login Keychain
+  once. Verified: `opened the device identity store="wrapping.key (0600)"`,
+  trusted connects need no prompt. Production still defaults to the Keychain.
+
+
 ### 2026-11-02 (Batch A/B: security and accessibility close-out)
 
 - **SEC3** centralised the permission decision in `crates/host/src/permissions.rs`
