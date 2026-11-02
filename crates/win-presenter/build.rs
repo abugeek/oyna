@@ -1,5 +1,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/OynaNativeVideoWindows.cpp");
+    // The rig-capturable define changes the compiled surface, so a changed
+    // value must rebuild the C++ (Cargo does not track env reads itself).
+    println!("cargo:rerun-if-env-changed=OYNA_RIG_CAPTURABLE");
 
     #[cfg(target_os = "windows")]
     {
