@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
 
@@ -36,6 +37,17 @@ public sealed partial class MainWindow : Window
 
         TrayIcon.Install(ShowFromTray, Quit);
         Log.Write("app", "main window created");
+    }
+
+    /// Gives each row one spoken label instead of the view-model type name.
+    private void HostsList_ContainerContentChanging(
+        ListViewBase sender,
+        ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue && args.ItemContainer is ListViewItem row && args.Item is HostItem host)
+        {
+            AutomationProperties.SetName(row, host.AccessibleName);
+        }
     }
 
     internal void ShowFromTray()
