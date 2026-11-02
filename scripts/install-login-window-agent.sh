@@ -10,7 +10,9 @@
 set -euo pipefail
 
 APP="${OYNA_APP:-/Applications/Oyna Host.app}"
-BINARY="$APP/Contents/MacOS/Oyna Host"
+# The login-window helper is the CLI, not the SwiftUI app: only the CLI
+# understands --login-window and --print-public-key (plan 02 M2).
+BINARY="$APP/Contents/MacOS/oyna-host"
 LABEL="dev.oyna.hostapp.loginwindow"
 PLIST="/Library/LaunchAgents/$LABEL.plist"
 IDENTITY_DIR="/Library/Application Support/Oyna/loginwindow"
@@ -64,7 +66,7 @@ echo "identity directory: $IDENTITY_DIR"
 
 # Create the helper identity now, as root, so the installer can print the key
 # and the user-session app can pair it as a sibling before anyone signs out.
-KEY="$("$BINARY" --print-public-key --device-dir "$IDENTITY_DIR" 2>/dev/null | tail -1)"
+KEY="$("$BINARY" --print-public-key --device-dir "$IDENTITY_DIR" --file-keystore 2>/dev/null | tail -1)"
 if [ -n "$KEY" ]; then
   echo "helper public key: $KEY"
   echo "record it: the app adds this key as a paired sibling (plan 02 trust bootstrap)."
