@@ -78,7 +78,10 @@ final class CoreListener {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        guard bound == 0, listen(fd, 8) == 0 else {
+        // A reconnect storm fills a small backlog and the kernel then answers
+        // new attempts with RST, which the client reports as "actively
+        // refused" while this listener is perfectly healthy. Absorb the burst.
+        guard bound == 0, listen(fd, 64) == 0 else {
             log("device listener bind/listen failed: \(String(cString: strerror(errno)))")
             close(fd)
             listenFD = -1
@@ -294,7 +297,10 @@ final class CoreListener {
                     try CoreTls.writeAll(backend, data)
                 }
             } catch {
-                // Either side closed.
+                // Either side closed. Say which direction: a bridge that dies
+                // while the backend keeps streaming over UDP leaves a session
+                // with video and no control at all.
+                log("bridge closed (client to backend): \(error)")
             }
             state.stop()
         }
@@ -304,7 +310,7 @@ final class CoreListener {
                 try gate.writeBackend(data)
             }
         } catch {
-            // Either side closed.
+            log("bridge closed (backend to client): \(error)")
         }
         state.stop()
         group.wait()

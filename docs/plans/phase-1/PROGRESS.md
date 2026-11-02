@@ -179,10 +179,16 @@ state recovers only by reconnecting again.
   the trusted-device bridge handing the backend a connection the client has
   already abandoned (the client also logs `no device session; trying the plain
   protocol` around the same time).
-- Temporary mitigation in place: the failure is logged instead of silently
-  closed, and the session is left running so video is not interrupted. The
-  proper fix is to make the bridge and the resume path agree on which connection
-  owns the session; that is the next task.
+- Now logged from both bridge directions, which narrowed it to the **backend**
+  closing first (`bridge closed (backend to client): closed`), after which the
+  next control write fails. The client is also refused (`ECONNREFUSED`,
+  os error 10061) while reconnecting, which is what a full accept backlog looks
+  like from Windows, so both listeners now accept a backlog of 64 instead of
+  4 and 8. That removes the refusal during a reconnect burst but not the
+  backend close.
+- Mitigation in place: a failed control write now ends the session so the viewer
+  reconnects instead of sitting on a picture it cannot repair. The proper fix is
+  in the trusted-device bridge/backend session handoff; that is the next task.
 
 ### 2026-11-02 (zombie sessions, and input injection off the read loop)
 

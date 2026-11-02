@@ -91,7 +91,7 @@ private func makeListener(port: UInt16, loopback: Bool = false) throws -> Int32 
         throw HostError.network("bind(:\(port)) failed (errno \(code))")
     }
 
-    guard listen(fd, 4) == 0 else {
+    guard listen(fd, 64) == 0 else {
         let code = errno
         close(fd)
         throw HostError.network("listen() failed (errno \(code))")
@@ -1572,11 +1572,14 @@ final class ClientSession {
         seq &+= 1
         let packet = encodePacket(type: type, flags: flags, seq: seq, payload: payload)
         if !writeAll(fd, packet) {
-            // Video keeps flowing over UDP when this fails, so say it once: a
-            // silent failure looks like a healthy session that cannot recover
-            // from a lost reference frame.
-            log("write failed for \(type) (errno \(errno)); control link closed")
+            // Video keeps flowing over UDP when this fails, so a session that
+            // stayed up would look healthy while pings, keyframe requests and
+            // feedback were all silently dropped — and it could never recover
+            // from a lost reference frame. End it so the viewer reconnects onto
+            // a connection whose control link actually works.
+            log("write failed for \(type) (errno \(errno)); ending the session")
             closed = true
+            shutdown(fd, SHUT_RDWR)
         }
     }
 
