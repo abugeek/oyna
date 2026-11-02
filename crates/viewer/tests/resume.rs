@@ -231,13 +231,17 @@ async fn a_silent_link_is_a_drop_after_the_stall_window() {
         .await;
     let detected = froze.elapsed();
     assert!(
-        detected >= Duration::from_millis(450),
-        "detection waited for the 500 ms stall window, not an I/O error: {detected:?}"
+        detected >= Duration::from_millis(1400),
+        "detection waited for the 1.5 s stall window, not an I/O error: {detected:?}"
+    );
+    assert!(
+        detected < Duration::from_secs(4),
+        "detection must not wait much longer than the stall window: {detected:?}"
     );
     assert_eq!(
         resuming(&during).first().copied(),
         Some((1, 250)),
-        "the 500 ms window is followed by plan 18's first retry"
+        "the 1.5 s window is followed by plan 18's first retry"
     );
     assert_eq!(
         during.video.len(),

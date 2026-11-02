@@ -7,7 +7,7 @@
 //!                            clock  ─► ping every 250 ms
 //!              socket ─► reader ─► SessionSink (video/audio/text/capabilities)
 //!                      └─► udp    ─► OYN2 reassembly, NACK, feedback
-//!                     stall       ─► CloseReason::Stalled after 500 ms of silence
+//!                     stall       ─► CloseReason::Stalled after 1.5 s of silence
 //!                                        │
 //!                              resumer ──┴─► a new link, or the end
 //! ```
@@ -58,7 +58,14 @@ const WRITE_QUEUE: usize = 64;
 /// packet, and the watchdog counts every packet of every kind.
 const PING_INTERVAL: Duration = Duration::from_millis(250);
 /// How long a session may go without a single packet before it is a drop.
-const STALL_TIMEOUT: Duration = Duration::from_millis(500);
+///
+/// A host that has to restart capture and the encoder on a resume blocks its
+/// control reader for around 600 ms, and a static desktop sends no video at all,
+/// so pings are the only traffic keeping the link alive. A 500 ms window made a
+/// restart look like a dead link and the client resumed again immediately:
+/// measured as a one-second resume loop on a still screen, which the person saw
+/// as a freeze that only ended when they moved something.
+const STALL_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How often the stall watchdog looks at the clock.
 const STALL_TICK: Duration = Duration::from_millis(50);
 

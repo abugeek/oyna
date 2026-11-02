@@ -984,6 +984,7 @@ final class ClientSession {
                         log("OYN2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards), resolution \(decision.resolution_percent)%")
                         if decision.reason == 1 {
                             encoder?.requestKeyframe()
+                            capturer?.requestFrame()
                         }
                         let targetResolution = Int(decision.resolution_percent)
                         if (50...100).contains(targetResolution),
@@ -1025,6 +1026,7 @@ final class ClientSession {
         switch event.command {
         case .requestKeyframe:
             encoder?.requestKeyframe()
+            capturer?.requestFrame()
         case .setBitrate:
             let requested = max(1000, Int(event.value))
             let cap = max(1000, options.bitrateKbps)
@@ -1325,11 +1327,13 @@ final class ClientSession {
             try startStream(hello: hello, resolutionPercent: target,
                             bitrateOverride: activeBitrateKbps, restart: true)
             encoder?.requestKeyframe()
+            capturer?.requestFrame()
         } catch {
             log("resolution restart failed: \(error); restoring \(previous)%")
             try? startStream(hello: hello, resolutionPercent: previous,
                              bitrateOverride: activeBitrateKbps, restart: true)
             encoder?.requestKeyframe()
+            capturer?.requestFrame()
             throw error
         }
     }

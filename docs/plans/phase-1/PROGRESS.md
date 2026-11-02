@@ -163,6 +163,29 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (the freeze was a resume loop on a still screen)
+
+Root cause found in the viewer log: `no packet for the stall window; reconnecting
+silent_ms=514`, then `the session resumed attempt=1 downtime_ms=406`, again every
+second. That is the freeze — the picture was not a stalled decoder, it was a
+session that never lived long enough to show a frame.
+
+- **The stall window was shorter than the host's restart.** The viewer pings
+  every 250 ms and treats 500 ms of silence as a dead link. When it resumes, the
+  host tears down and restarts capture and the encoder, which blocks its control
+  reader for about 600 ms — so the fresh session was already "silent" before its
+  first pong, and resumed again. On a static desktop no video flows at all, so
+  pings are the only traffic and the loop could not break until something moved.
+- **Fixed by raising the window to 1.5 s** (`STALL_TIMEOUT`), well above a
+  restart and still a prompt detection for a real drop. The resume test now
+  asserts detection at `≥ 1.4 s` **and** `< 4 s` instead of only a floor.
+  Measured after: `stall count total=0` and one stream start per session.
+- **A keyframe request now forces a capture frame.** ScreenCaptureKit only calls
+  back when the screen changes, so a keyframe request on a still desktop waited
+  for the next mouse move. `ScreenCapturer.requestFrame()` lets exactly one idle
+  frame through, so the encoder can produce an IDR immediately.
+- **Owed:** the person's own drag test on 0.1.6.
+
 ### 2026-11-02 (capture no longer waits for the encoder)
 
 Measured on the person's own stress run, the host log showed the signature of the

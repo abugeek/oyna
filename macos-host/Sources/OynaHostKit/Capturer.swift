@@ -23,6 +23,12 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// one failure the client cannot see from its own side.
     private var lastCompleteNs: UInt64 = 0
     private var nonCompleteFrames = 0
+    /// ScreenCaptureKit only calls back when the screen changes. A keyframe
+    /// request on a still desktop would therefore wait for the next mouse move,
+    /// which is exactly the "frozen until I touch it" report. Ask for one idle
+    /// frame to be forwarded so the encoder can produce an IDR immediately.
+    private let forceLock = NSLock()
+    private var forwardOneIdleFrame = false
 
     public func configure(display: SCDisplay) {
         self.display = display
@@ -97,6 +103,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         log("capture stopped")
     }
 
+    /// Lets one otherwise-idle frame through, so a pending keyframe request can
+    /// be encoded without waiting for the desktop to change.
+    public func requestFrame() {
+        forceLock.lock()
+        forwardOneIdleFrame = true
+        forceLock.unlock()
+    }
+
     public func setFrameRate(_ fps: Int) async throws {
         guard let stream, let configuration else { return }
         configuration.minimumFrameInterval = captureInterval(fps: fps)
@@ -135,6 +149,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // Idle/blank frames are normal on a static desktop; they are only
             // reported when they sit inside a visible capture gap.
             nonCompleteFrames += 1
+            forceLock.lock()
+            let forced = forwardOneIdleFrame
+            forwardOneIdleFrame = false
+            forceLock.unlock()
+            guard forced, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                return
+            }
+            // A pending keyframe request needs a frame to encode. This one may
+            // be stale, which is fine: the encoder turns it into an IDR and the
+            // next real change overwrites it.
+            lastCompleteNs = DispatchTime.now().uptimeNanoseconds
+            onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
             return
         }
 
