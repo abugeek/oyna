@@ -948,9 +948,10 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
     // the decoder. Popup: present without waiting for vsync; a fullscreen or
     // minimized overlay could otherwise block Present(1, 0) indefinitely.
     if (handle->mode == SurfaceMode::Composition && handle->frame_waitable != nullptr) {
-        const DWORD ready = WaitForSingleObject(handle->frame_waitable, 16);
-        // The first frame may arrive before the compositor has signaled the
-        // object; after that, a timeout means the panel is not ready.
+        // Never block the decode thread waiting for the compositor: a busy
+        // panel should drop this frame, not add its wait to the glass-to-glass
+        // delay. The first frame may arrive before the object is signaled.
+        const DWORD ready = WaitForSingleObject(handle->frame_waitable, 0);
         if (ready != WAIT_OBJECT_0 && handle->presented.load() > 0) {
             handle->skipped.fetch_add(1);
             return true;

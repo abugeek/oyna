@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
@@ -36,6 +37,14 @@ public sealed partial class SessionWindow : Window
     private ulong _lastPresented;
     private bool _composition;
     private ISwapChainPanelNative? _panelNative;
+    private readonly Stopwatch _inputClock = Stopwatch.StartNew();
+    private readonly DispatcherTimer _moveTimer;
+    private TimeSpan _lastMoveSent;
+    private bool _moveScheduled;
+    private ushort _pendingMoveX;
+    private ushort _pendingMoveY;
+    private byte _pendingMoveButtons;
+    private byte _pointerButtons;
 
 
     // WinUI 3's SwapChainPanel uses the Microsoft.UI.Xaml.Media IID, not the
@@ -70,6 +79,17 @@ public sealed partial class SessionWindow : Window
 
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _metricsTimer.Tick += (_, _) => UpdateMetrics();
+
+        // Pointer moves arrive far faster than a 60/120 Hz display. Keep only
+        // the newest one and send at most one per 4 ms; buttons and wheel
+        // events still go immediately.
+        _moveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(4) };
+        _moveTimer.Tick += (_, _) =>
+        {
+            _moveTimer.Stop();
+            _moveScheduled = false;
+            FlushPointerMove();
+        };
     }
 
     internal unsafe void Start()
@@ -478,19 +498,35 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        SendPointer(e, 0);
+        if (_session == IntPtr.Zero || !_hasInfo)
+        {
+            return;
+        }
+        var point = e.GetCurrentPoint(VideoPanel);
+        var (x, y) = MapPointer(point.Position);
+        QueuePointerMove(x, y, _pointerButtons);
     }
 
     private void InputLayer_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         _ = KeySink.Focus(FocusState.Pointer);
+        var properties = e.GetCurrentPoint(VideoPanel).Properties;
+        var bit = ButtonBit(properties.PointerUpdateKind);
+        _pointerButtons = bit == 0 ? PointerButtons(properties) : (byte)(_pointerButtons | bit);
+        InputLayer.CapturePointer(e.Pointer);
         SendPointer(e, 1);
         e.Handled = true;
     }
 
     private void InputLayer_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        var properties = e.GetCurrentPoint(VideoPanel).Properties;
+        var bit = ButtonBit(properties.PointerUpdateKind);
+        _pointerButtons = bit == 0
+            ? PointerButtons(properties)
+            : (byte)(_pointerButtons & ~bit);
         SendPointer(e, 2);
+        InputLayer.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
 
@@ -500,6 +536,11 @@ public sealed partial class SessionWindow : Window
         e.Handled = true;
     }
 
+    private void InputLayer_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerButtons = 0;
+    }
+
     private void SendPointer(PointerRoutedEventArgs e, int action)
     {
         if (_session == IntPtr.Zero || !_hasInfo)
@@ -507,26 +548,8 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var point = e.GetCurrentPoint(VideoPanel);
-        var width = Math.Max(1.0, VideoPanel.ActualWidth);
-        var height = Math.Max(1.0, VideoPanel.ActualHeight);
-        var x = (int)Math.Round(point.Position.X / width * _info.Width);
-        var y = (int)Math.Round(point.Position.Y / height * _info.Height);
-        x = Math.Clamp(x, 0, Math.Max(0, _info.Width - 1));
-        y = Math.Clamp(y, 0, Math.Max(0, _info.Height - 1));
-
-        byte buttons = 0;
-        if (point.Properties.IsLeftButtonPressed)
-        {
-            buttons |= 1;
-        }
-        if (point.Properties.IsRightButtonPressed)
-        {
-            buttons |= 2;
-        }
-        if (point.Properties.IsMiddleButtonPressed)
-        {
-            buttons |= 4;
-        }
+        var (x, y) = MapPointer(point.Position);
+        var buttons = _pointerButtons;
 
         short scrollX = 0;
         short scrollY = 0;
@@ -543,10 +566,105 @@ public sealed partial class SessionWindow : Window
             }
         }
 
+        // A button or wheel event carries its own position, so a queued move
+        // would only arrive after it and rewind the cursor.
+        _moveTimer.Stop();
+        _moveScheduled = false;
+        _lastMoveSent = _inputClock.Elapsed;
+        SendPointerPacket((ushort)x, (ushort)y, buttons, action, scrollX, scrollY);
+    }
+
+    private (int X, int Y) MapPointer(Windows.Foundation.Point position)
+    {
+        var width = Math.Max(1.0, VideoPanel.ActualWidth);
+        var height = Math.Max(1.0, VideoPanel.ActualHeight);
+        var x = (int)Math.Round(position.X / width * _info.Width);
+        var y = (int)Math.Round(position.Y / height * _info.Height);
+        x = Math.Clamp(x, 0, Math.Max(0, _info.Width - 1));
+        y = Math.Clamp(y, 0, Math.Max(0, _info.Height - 1));
+        return (x, y);
+    }
+
+    private static byte ButtonBit(Microsoft.UI.Input.PointerUpdateKind kind) => kind switch
+    {
+        Microsoft.UI.Input.PointerUpdateKind.LeftButtonPressed or
+            Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased => 1,
+        Microsoft.UI.Input.PointerUpdateKind.RightButtonPressed or
+            Microsoft.UI.Input.PointerUpdateKind.RightButtonReleased => 2,
+        Microsoft.UI.Input.PointerUpdateKind.MiddleButtonPressed or
+            Microsoft.UI.Input.PointerUpdateKind.MiddleButtonReleased => 4,
+        _ => 0,
+    };
+
+    private static byte PointerButtons(Microsoft.UI.Input.PointerPointProperties properties)
+    {
+        byte buttons = 0;
+        if (properties.IsLeftButtonPressed)
+        {
+            buttons |= 1;
+        }
+        if (properties.IsRightButtonPressed)
+        {
+            buttons |= 2;
+        }
+        if (properties.IsMiddleButtonPressed)
+        {
+            buttons |= 4;
+        }
+        return buttons;
+    }
+
+    private void QueuePointerMove(int x, int y, byte buttons)
+    {
+        _pendingMoveX = (ushort)x;
+        _pendingMoveY = (ushort)y;
+        _pendingMoveButtons = buttons;
+        var due = _lastMoveSent + TimeSpan.FromMilliseconds(4);
+        var now = _inputClock.Elapsed;
+        if (now >= due)
+        {
+            FlushPointerMove();
+            return;
+        }
+        if (_moveScheduled)
+        {
+            return;
+        }
+        _moveScheduled = true;
+        _moveTimer.Interval = due - now;
+        _moveTimer.Start();
+    }
+
+    private void FlushPointerMove()
+    {
+        _moveTimer.Stop();
+        _moveScheduled = false;
+        _lastMoveSent = _inputClock.Elapsed;
+        SendPointerPacket(
+            _pendingMoveX,
+            _pendingMoveY,
+            _pendingMoveButtons,
+            Native.MouseMove,
+            0,
+            0);
+    }
+
+    private void SendPointerPacket(
+        ushort x,
+        ushort y,
+        byte buttons,
+        int action,
+        short scrollX,
+        short scrollY)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
         var result = Native.oyna_session_send_pointer(
             _session,
-            (ushort)x,
-            (ushort)y,
+            x,
+            y,
             buttons,
             (byte)action,
             scrollX,
@@ -586,6 +704,8 @@ public sealed partial class SessionWindow : Window
     {
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
+        _moveTimer.Stop();
+        _moveScheduled = false;
         if (_session != IntPtr.Zero)
         {
             Native.oyna_session_free(_session);
@@ -621,6 +741,8 @@ public sealed partial class SessionWindow : Window
     {
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
+        _moveTimer.Stop();
+        _moveScheduled = false;
         if (_session != IntPtr.Zero)
         {
             _ = Native.oyna_session_disconnect(_session);

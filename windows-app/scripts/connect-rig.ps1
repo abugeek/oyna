@@ -2,6 +2,8 @@ param(
     [ValidateSet('device', 'oneoff')]
     [string]$AuthMode = 'device',
     [string]$TargetAddress = '192.168.1.3:5903',
+    [ValidateSet('Automatic', 'H.264', 'HEVC', 'AV1')]
+    [string]$Codec = 'HEVC',
     [switch]$KeepExisting
 )
 
@@ -78,19 +80,19 @@ try {
         Write-Log "$AuthMode auth selected"
     }
 
-    $codec = Find-ById $main 'CodecBox'
-    if ($null -ne $codec) {
-        $expand = $codec.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $codecBox = Find-ById $main 'CodecBox'
+    if ($null -ne $codecBox) {
+        $expand = $codecBox.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $expand.Expand()
         Start-Sleep -Milliseconds 300
         $itemCondition = New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty, 'H.264')
-        $item = $codec.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
+            [System.Windows.Automation.AutomationElement]::NameProperty, $Codec)
+        $item = $codecBox.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
         if ($null -ne $item) {
             $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         }
         $expand.Collapse()
-        Write-Log 'H.264 selected'
+        Write-Log "$Codec selected"
     }
 
     $connect = Find-ById $main 'ConnectButton'

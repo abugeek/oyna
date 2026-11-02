@@ -45,7 +45,8 @@
                 PointerMoved="InputLayer_PointerMoved"
                 PointerPressed="InputLayer_PointerPressed"
                 PointerReleased="InputLayer_PointerReleased"
-                PointerWheelChanged="InputLayer_PointerWheelChanged">
+                PointerWheelChanged="InputLayer_PointerWheelChanged"
+                PointerCaptureLost="InputLayer_PointerCaptureLost">
                 <Button
                     x:Name="KeySink"
                     Width="1"

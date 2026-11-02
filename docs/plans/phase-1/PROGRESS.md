@@ -163,6 +163,32 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (first latency pass: input, present and codec)
+
+The first real-use feedback was "laggy, especially when dragging a window".
+Three measured changes went into 0.1.3.
+
+- **Pointer moves are coalesced.** The shell keeps only the newest pointer
+  position and sends at most one move per 4 ms; buttons, wheel and keys still
+  go immediately. It also tracks the button mask from `PointerUpdateKind` and
+  captures the pointer for the duration of a drag, so a drag that leaves the
+  panel still produces `leftMouseDragged` on the Mac instead of a hover move.
+- **Present never waits for the compositor.** The composition path now waits
+  `0 ms` on the frame-latency object and drops the frame if the panel is busy,
+  instead of blocking the decode thread for up to 16 ms.
+- **HEVC and a 12 Mbit/s request are the defaults.** On this link H.264 ran at
+  `2.5%` loss and the ABR cut to 50% resolution; HEVC ran at `0.0%` loss for
+  the same desktop. The viewer now asks for 12 Mbit/s (the host's ceiling stays
+  20), which keeps a 1440p60 HEVC stream inside the Wi-Fi budget.
+- **Measured during a rig drag:** the host moved from ~31 fps idle to
+  `58–60 fps` at `12–15 Mbit/s` for the first second of motion, then the ABR
+  settled; the presenter had `skipped ≤ 14` and `queue=0`. The remaining drop
+  to ~40 fps under sustained motion is the Wi-Fi/ABR path, not the viewer.
+- **Owed:** the person's own drag test on 0.1.3, native Opus audio (PCM still
+  costs ~1.5 Mbit/s), and porting UDP input to the Mac host: the Swift host
+  sends input over OYN1 TCP, while the Rust engine's sequenced `udpInput` path
+  is the one designed for this.
+
 ### 2026-11-02 (WinUI composition surface, and a data-loss bug in updates)
 
 The WinUI session window no longer floats a popup HWND over itself. Video is a

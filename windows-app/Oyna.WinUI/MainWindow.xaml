@@ -58,7 +58,7 @@
                 <ComboBoxItem Content="Pairing code" />
                 <ComboBoxItem Content="One-off guest (view only)" />
             </ComboBox>
-            <ComboBox x:Name="CodecBox" Header="Video codec" SelectedIndex="0">
+            <ComboBox x:Name="CodecBox" Header="Video codec" SelectedIndex="2">
                 <ComboBoxItem Content="Automatic" />
                 <ComboBoxItem Content="H.264" />
                 <ComboBoxItem Content="HEVC" />
