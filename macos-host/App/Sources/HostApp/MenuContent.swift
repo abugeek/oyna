@@ -69,8 +69,9 @@ struct MenuContent: View {
 
         Divider()
 
-        // Plan 09-M6: the engine swap is opt-in until a week of daily use.
-        Toggle("Use Rust engine (experimental)", isOn: Binding(
+        // Plan 09-M6: Rust is the default; the Swift engine stays selectable
+        // until 09-M7 deletes it.
+        Toggle("Use Rust engine", isOn: Binding(
             get: { model.useRustEngine },
             set: { model.useRustEngine = $0 }
         ))

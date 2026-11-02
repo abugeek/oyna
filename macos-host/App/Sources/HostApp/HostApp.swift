@@ -168,7 +168,8 @@ final class HostModel: ObservableObject {
 
     private static let rustEngineKey = "oyna.engine.rust"
 
-    /// Whether the experimental Rust engine is selected. The toggle persists,
+    /// Whether the Rust engine is selected. Rust is the default; the Swift
+    /// engine stays selectable until 09-M7 deletes it. The toggle persists,
     /// and switching restarts sharing with the other engine.
     @Published var useRustEngine: Bool {
         didSet {
@@ -179,7 +180,9 @@ final class HostModel: ObservableObject {
     }
 
     init() {
-        let rust = UserDefaults.standard.bool(forKey: Self.rustEngineKey)
+        // Plan 09-M6: default to the Rust engine on a fresh install. A
+        // persisted choice (either way) always wins.
+        let rust = UserDefaults.standard.object(forKey: Self.rustEngineKey) as? Bool ?? true
         useRustEngine = rust
         engine = rust ? RustEngine() : SwiftKitEngine()
         storeLock = DeviceStoreLock(deviceDirectory: HostIdentity.defaultDeviceDirectory())
