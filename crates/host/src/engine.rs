@@ -422,6 +422,12 @@ async fn handle_connection(
             }
             Ok(Accepted::OneOff(one)) => {
                 tracing::info!(%peer, "one-off access request from an unknown device");
+                // A one-off prompt can wait 25 s for the person (or two
+                // minutes on a headless host). Do not hold a viewer slot for
+                // that wait: a few killed clients would otherwise exhaust the
+                // cap and make a later trusted session look busy.
+                drop(slot);
+                let slots = crate::admission::AdmissionPolicy::from_config(config).slots();
                 // A one-off visitor's connection has an exporter too, so its
                 // extra streams can be sealed the same way. It still needs
                 // control to open one, and that is checked per request.
@@ -482,6 +488,7 @@ async fn handle_connection(
                         tracing::warn!("no device store to remember this visitor");
                     }
                 }
+                let slot = ViewerSlot::acquire(&active_viewers, slots);
                 tokio::time::timeout(
                     Duration::from_secs(3_600),
                     admit_and_serve(
