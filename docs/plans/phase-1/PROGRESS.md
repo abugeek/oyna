@@ -135,7 +135,7 @@ capability- and flag-gated, so video alone stays a complete path.
 | Status | Milestone | Note |
 |---|---|---|
 | [ ] | R1-S0 move-rect coverage probe | log move rects vs dirty rects while scrolling in Edge/Chrome, VS Code, Word, Explorer, Settings, Notepad; decide whether the Mac needs a block-matcher |
-| [ ] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min |
+| [~] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min. **Prototype 2026-11-02 (viewer-only):** `crates/win-presenter` copies each presented frame to a `last_frame` texture and, on a wheel event (`oyna_presenter_reproject`), shifts that copy immediately — accumulated notches, reverse-to-zero repaint, replaced by the next real frame. Opt-in `OYNA_REPROJECT=1`, gain `OYNA_REPROJECT_GAIN` default 120 px/notch (the host posts wheel units as pixels, so one notch scrolls 120 px). Verified on the rig with the host paused: +2 notches shifted the frozen 2560x1440 frame down 240 px with a strip at the top, −2 returned it to the unshifted frame, and resume replaced it with the real frame (`reprojection: 120 wheel units -> 120 px`). **Next:** learned gain and region limiting, a real flag/setting instead of the env var, the host `MotionHint` (type 15) and block matcher, and the photodiode/SSIM measurement. Whole-frame prediction is the current limitation (fixed headers move too) |
 | [ ] | R2-S0 PresentMon flip-mode probe | measure the viewer's flip mode and vblank reporting before phase-lock work. **Code read 2026-11-02:** the WinUI session surface is `CreateSwapChainForComposition` (composed flip by definition), so `DXGI_PRESENT_ALLOW_TEARING` can never tear in the `SwapChainPanel`; only the native HWND popup path (`CreateSwapChainForHwnd`) could reach independent flip and full-screen tearing. Consequence: R2-M3 applies to the popup/full-screen path only; phase lock (R2-M1/M2) is unaffected. PresentMon on the rig still owed |
 | [ ] | R2 beam racing + phase lock | spike → 2-week prototype; gate: median glass-to-glass at 60 Hz fixed refresh improves, tear lines below the stated threshold |
 | [ ] | R3 GPU-only lossless text layer | 3-week prototype; gate: pixel-exact text on change, total bitrate ≤ 1.3× video-only, no added latency |
@@ -205,6 +205,28 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-02 (plan 12 R1: viewer-side scroll reprojection prototype)
+
+- The WinUI presenter keeps the last presented frame in a `last_frame` texture
+  (copying it only when a frame is actually presented) and exposes
+  `oyna_presenter_reproject(dx, dy)`. On a wheel event the shell calls it before
+  sending input; the render thread shifts the last picture and presents it at
+  once. Notches accumulate, a reverse scroll that reaches zero repaints the
+  unshifted frame, and any real frame clears the prediction.
+- The gain defaults to 120 px/notch because the Mac host posts wheel units as
+  `CGScrollEventUnit::Pixel`; `OYNA_REPROJECT_GAIN` tunes it. The whole feature
+  is behind `OYNA_REPROJECT=1`, so daily use is unchanged.
+- Verified on the rig with the host paused (no real frames): +2 notches shifted
+  the frozen frame down 240 px with a neutral strip at the top, −2 returned it,
+  and resume replaced it with the true frame. The presenter logged
+  `reprojection: 120 wheel units -> 120 px (offset 120/240)` each time.
+- Also fixed: `crates/win-presenter/build.rs` now emits
+  `rerun-if-env-changed=OYNA_RIG_CAPTURABLE`, so a changed rig-capture define
+  actually rebuilds the C++ (a stale object had kept the surface visible).
+- Next: learned gain and region-limited prediction, a proper setting, the host
+  `MotionHint` type and Mac block matcher, then the input-to-photon/SSIM gate.
+
 
 ### 2026-11-02 (encoder teardown + R2-S0 code read)
 
