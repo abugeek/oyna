@@ -135,7 +135,7 @@ capability- and flag-gated, so video alone stays a complete path.
 | Status | Milestone | Note |
 |---|---|---|
 | [ ] | R1-S0 move-rect coverage probe | log move rects vs dirty rects while scrolling in Edge/Chrome, VS Code, Word, Explorer, Settings, Notepad; decide whether the Mac needs a block-matcher |
-| [~] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min. **Prototype 2026-11-02 (viewer-only):** `crates/win-presenter` copies each presented frame to a `last_frame` texture and, on a wheel event (`oyna_presenter_reproject`), shifts that copy immediately — accumulated notches, reverse-to-zero repaint, replaced by the next real frame. Opt-in `OYNA_REPROJECT=1`, gain `OYNA_REPROJECT_GAIN` default 120 px/notch (the host posts wheel units as pixels, so one notch scrolls 120 px). Verified on the rig with the host paused: +2 notches shifted the frozen 2560x1440 frame down 240 px with a strip at the top, −2 returned it to the unshifted frame, and resume replaced it with the real frame (`reprojection: 120 wheel units -> 120 px`). **Next:** learned gain and region limiting, a real flag/setting instead of the env var, the host `MotionHint` (type 15) and block matcher, and the photodiode/SSIM measurement. Whole-frame prediction is the current limitation (fixed headers move too) |
+| [~] | R1 scroll/drag reprojection | spike → 2-week prototype; gate: scroll input-to-photon drops ≥ 1 RTT at 20 ms+ RTT, region SSIM ≥ 0.92 for ≥ 90 % of predictions, < 1 visible correction/min. **Prototype 2026-11-02 (viewer-only):** `crates/win-presenter` copies each presented frame to a `last_frame` texture and, on a wheel event (`oyna_presenter_reproject`), shifts that copy immediately — accumulated notches, reverse-to-zero repaint, replaced by the next real frame. Opt-in `OYNA_REPROJECT=1`, gain `OYNA_REPROJECT_GAIN` default 120 px/notch (the host posts wheel units as pixels, so one notch scrolls 120 px). Verified on the rig with the host paused: +2 notches shifted the frozen 2560x1440 frame down 240 px with a strip at the top, −2 returned it to the unshifted frame, and resume replaced it with the real frame (`reprojection: 120 wheel units -> 120 px`). **Learned gain tried 2026-11-02 and reverted:** matching the decoded frame before/after a burst (640x360 luma signature, edge-weighted SAD, 120 ms input-trip delay) found a plausible shift but no clear winner on real content — repeated text and static background make several shifts tie (best 34 at 48 rows, second 34), so it refused to update. The constant 120 px/notch stays; region-accurate motion needs the planned host `MotionHint` (type 15) and Mac block matcher. **Next:** host hints + region limiting, a real flag/setting instead of the env var, and the photodiode/SSIM measurement. Whole-frame prediction is the current limitation (fixed headers move too) |
 | [ ] | R2-S0 PresentMon flip-mode probe | measure the viewer's flip mode and vblank reporting before phase-lock work. **Code read 2026-11-02:** the WinUI session surface is `CreateSwapChainForComposition` (composed flip by definition), so `DXGI_PRESENT_ALLOW_TEARING` can never tear in the `SwapChainPanel`; only the native HWND popup path (`CreateSwapChainForHwnd`) could reach independent flip and full-screen tearing. Consequence: R2-M3 applies to the popup/full-screen path only; phase lock (R2-M1/M2) is unaffected. PresentMon on the rig still owed |
 | [ ] | R2 beam racing + phase lock | spike → 2-week prototype; gate: median glass-to-glass at 60 Hz fixed refresh improves, tear lines below the stated threshold |
 | [ ] | R3 GPU-only lossless text layer | 3-week prototype; gate: pixel-exact text on change, total bitrate ≤ 1.3× video-only, no added latency |
@@ -205,6 +205,22 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-02 (plan 12 R1: learned gain, reverted)
+
+- Tried viewer-side gain learning: keep a 640x360 luma signature of the frame a
+  scroll burst starts from, wait 120 ms for the input round trip, then match it
+  against the frame the host sent. The search is edge-weighted and scaled to the
+  predicted shift.
+- Result: a plausible shift was found but never unambiguous on real content
+  (Terminal/Safari: best 34 at 48 rows, second 34; another run best 17 at 9,
+  second 17). The repeated text and static desktop make several shifts equally
+  good, so the code correctly refused to update. Reverted that experiment;
+  `crates/win-presenter` keeps the constant 120 px/notch prototype.
+- Conclusion: accurate per-app gain needs the host's dirty rects and a real
+  block matcher (`MotionHint` type 15), not viewer-side guessing. This matches
+  the plan's design and its stated hard part.
+
 
 ### 2026-11-02 (plan 12 R1: viewer-side scroll reprojection prototype)
 
