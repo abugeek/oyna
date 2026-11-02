@@ -190,9 +190,15 @@ bitrate down. The cause was the ABR: a normal 2 % Wi-Fi loss was above its
   gap and recovery tests were rewritten for the four-report rule, and
   `one_repaired_loss_burst_does_not_lower_the_bitrate` now asserts that 6.8 %
   is repaired rather than penalized. 19 ABR tests pass.
-- **Owed:** the installed build's own drag test, and the same measurement
-  against Apple Screen Sharing (`nettop` / `screensharingd` on the Mac mini) so
-  the next step is chosen from numbers instead of feel.
+- **Measured on 0.1.4 against the VBR host (HEVC, 20 Mbit/s, `0.1 %` loss):**
+  an eight-second drag of a Finder window held the host at `44–56 fps` with a
+  presenter rate of `55–57 fps`, `queue=0`, no decode failures and `skipped ≤ 5`
+  for the whole run. The ABR made no decision during the drag: it stayed at
+  `18 000 kbps / 100 %` from session start. The old build dropped to
+  `14 450 kbps` and then `0.5 Mbps` for the same motion.
+- **Owed:** the same measurement against Apple Screen Sharing (`nettop` /
+  `screensharingd` on the Mac mini) so the next step is chosen from numbers
+  instead of feel.
 
 ### 2026-11-02 (first latency pass: input, present and codec)
 
