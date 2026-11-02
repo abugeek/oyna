@@ -187,6 +187,7 @@ public final class InputInjector {
     }
 
     private func postKeyEvent(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
+        if verbose { log("input: posting key down=\(down)") }
         guard let cgEvent = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
                                     virtualKey: code,
                                     keyDown: down)
@@ -226,6 +227,7 @@ public final class InputInjector {
     }
 
     private func postMouseEvent(type: CGEventType, point: CGPoint, button: CGMouseButton) {
+        if verbose { log("input: posting mouse type=\(type.rawValue)") }
         guard let cgEvent = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState),
                                     mouseType: type,
                                     mouseCursorPosition: point,

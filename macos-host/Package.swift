@@ -23,6 +23,20 @@ let hostLinkerSettings: [LinkerSetting] = [
     .linkedFramework("AppKit")
 ]
 
+// The login-window helper (`oyna-host --login-window`) posts input while
+// `loginwindow` owns the session. CoreGraphics will not deliver synthetic
+// events from a process that has not declared itself a pre-login app, and the
+// call can hang instead of failing. The marker is a Mach-O section, the same
+// one Apple's IOHIDFamily sample and OSXvnc use. It is inert in a user session.
+let loginWindowLinkerSettings: [LinkerSetting] = [
+    .unsafeFlags([
+        "-Xlinker", "-sectcreate",
+        "-Xlinker", "__CGPreLoginApp",
+        "-Xlinker", "__cgpreloginapp",
+        "-Xlinker", "/dev/null"
+    ])
+]
+
 let package = Package(
     name: "OynaHost",
     platforms: [
@@ -48,7 +62,7 @@ let package = Package(
             name: "OynaHost",
             dependencies: ["OynaHostKit"],
             path: "Sources/OynaHost",
-            linkerSettings: hostLinkerSettings
+            linkerSettings: hostLinkerSettings + loginWindowLinkerSettings
         ),
         .testTarget(
             name: "OynaHostKitTests",
