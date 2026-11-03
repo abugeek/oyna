@@ -189,6 +189,11 @@ struct Handle {
     POINT relative_last = {0, 0};
     std::atomic<uint64_t> last_presented_pts{0};
     bool dump_requested = false;
+    /// `OYNA_NATIVE_WIN_DUMP=series`: dump every second presented frame after
+    /// the sentinel file appears, while the sharpness harness runs.
+    bool dump_series = false;
+    bool dumping = false;
+    int dump_written = 0;
     bool dumped = false;
     ComPtr<ID3D11Texture2D> dump_staging;
     int dump_width = 0;
@@ -890,11 +895,33 @@ bool EnsureDecoder(Handle *handle) {
     return true;
 }
 
-void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer) {
-    if (!handle->dump_requested || handle->dumped ||
-        handle->presented.load() < 60 || backbuffer == nullptr) {
+void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer, uint64_t pts_us) {
+    if (!handle->dump_requested || backbuffer == nullptr) {
         return;
     }
+    // One-shot mode keeps the old behaviour: the 60th presented frame.
+    // Series mode watches for the sentinel the sharpness harness writes, then
+    // saves every second frame with its presentation PTS in the name.
+    if (!handle->dump_series) {
+        if (handle->dumped || handle->presented.load() < 60) {
+            return;
+        }
+    } else {
+        if (!handle->dumping) {
+            WCHAR temp[MAX_PATH] = {};
+            GetTempPathW(MAX_PATH, temp);
+            const std::wstring sentinel = std::wstring(temp) + L"oyna-dump-start";
+            if (GetFileAttributesW(sentinel.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                return;
+            }
+            handle->dumping = true;
+            Log("frame series: sentinel seen, dumping to %TEMP%\\oyna-frames");
+        }
+        if (handle->dump_written >= 300 || (handle->presented.load() % 2) != 0) {
+            return;
+        }
+    }
+
     D3D11_TEXTURE2D_DESC description = {};
     backbuffer->GetDesc(&description);
     if (handle->dump_staging == nullptr || handle->dump_width != static_cast<int>(description.Width) ||
@@ -960,17 +987,29 @@ void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer) {
         }
     }
     handle->context->Unmap(handle->dump_staging.Get(), 0);
-    handle->dumped = true;
+
     WCHAR temp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, temp);
-    const std::wstring path = std::wstring(temp) + L"oyna-native-windows-frame.bmp";
+    std::wstring path;
+    if (handle->dump_series) {
+        const std::wstring directory = std::wstring(temp) + L"oyna-frames";
+        CreateDirectoryW(directory.c_str(), nullptr);
+        WCHAR name[128] = {};
+        swprintf_s(name, L"frame-pts=%llums.bmp",
+                   static_cast<unsigned long long>(pts_us / 1000));
+        path = directory + L"\\" + name;
+        handle->dump_written++;
+    } else {
+        path = std::wstring(temp) + L"oyna-native-windows-frame.bmp";
+        handle->dumped = true;
+    }
     std::ofstream file(path, std::ios::binary);
     if (file) {
         file.write(reinterpret_cast<const char *>(bmp.data()),
                    static_cast<std::streamsize>(bmp.size()));
         Log("frame dump written: %ls", path.c_str());
     } else {
-        Log("frame dump write failed");
+        Log("frame dump write failed: %ls", path.c_str());
     }
 }
 
@@ -1099,7 +1138,8 @@ void Reproject(Handle *handle, int units) {
     }
 }
 
-bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
+bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource,
+                   uint64_t pts_us) {
     if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle)) {
         return false;
     }
@@ -1131,7 +1171,7 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
         Log("VideoProcessorBlt failed: 0x%08lx", static_cast<unsigned long>(hr));
         return false;
     }
-    SaveBackbuffer(handle, backbuffer.Get());
+    SaveBackbuffer(handle, backbuffer.Get(), pts_us);
     // Composition: the waitable object is the pacing gate. If the panel has
     // not consumed the previous frame yet, drop this one instead of blocking
     // the decoder. Popup: present without waiting for vsync; a fullscreen or
@@ -1210,12 +1250,14 @@ void DrainOutputs(Handle *handle) {
                     SUCCEEDED(dxgi_buffer->GetSubresourceIndex(&subresource)) &&
                     texture) {
                     handle->decoded.fetch_add(1);
-                    if (RenderTexture(handle, texture.Get(), subresource)) {
-                        LONGLONG sample_time = 0;
-                        if (SUCCEEDED(output.pSample->GetSampleTime(&sample_time)) &&
-                            sample_time >= 0) {
-                            const auto pts_us =
-                                static_cast<uint64_t>(sample_time / 10);
+                    LONGLONG sample_time = 0;
+                    uint64_t pts_us = 0;
+                    if (SUCCEEDED(output.pSample->GetSampleTime(&sample_time)) &&
+                        sample_time >= 0) {
+                        pts_us = static_cast<uint64_t>(sample_time / 10);
+                    }
+                    if (RenderTexture(handle, texture.Get(), subresource, pts_us)) {
+                        if (pts_us != 0) {
                             handle->last_presented_pts.store(pts_us);
                             if (g_present_fn != nullptr) {
                                 g_present_fn(pts_us);
@@ -1562,9 +1604,10 @@ void *oyna_native_video_win_create(void *parent_window,
     handle->stream_height = stream_height > 0 ? stream_height : 1080;
     handle->fps = fps > 0 ? fps : 120;
     ConfigureReprojection(handle);
-    WCHAR dump_value[8] = {};
+    WCHAR dump_value[16] = {};
     handle->dump_requested =
-        GetEnvironmentVariableW(L"OYNA_NATIVE_WIN_DUMP", dump_value, 8) > 0;
+        GetEnvironmentVariableW(L"OYNA_NATIVE_WIN_DUMP", dump_value, 16) > 0;
+    handle->dump_series = handle->dump_requested && wcscmp(dump_value, L"series") == 0;
 
     // The JS rect is relative to the webview's client area. The native child is
     // parented to the top-level window, so account for the WebView2 child's
