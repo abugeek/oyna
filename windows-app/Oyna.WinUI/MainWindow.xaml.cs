@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -236,6 +238,47 @@ public sealed partial class MainWindow : Window
         var window = new SessionWindow(options);
         window.Activate();
         window.Start();
+    }
+
+    /// Pilot diagnostics: version, OS, state, log paths and the last few
+    /// error lines. Copied to the clipboard; nothing is uploaded.
+    private void Diagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"Oyna {typeof(MainWindow).Assembly.GetName().Version}");
+        text.AppendLine($"Windows {Environment.OSVersion.VersionString}");
+        text.AppendLine($"ffi ABI {Native.oyna_win_ffi_abi_version()}");
+        text.AppendLine($"status: {StatusText.Text}");
+        text.AppendLine($"computers listed: {_hosts.Count}");
+        text.AppendLine($"logs: {Log.DirectoryPath} (winui.log)");
+        try
+        {
+            if (Log.FilePath.Length > 0 && File.Exists(Log.FilePath))
+            {
+                var recent = File.ReadLines(Log.FilePath)
+                    .Where(line => line.Contains("failed", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("error", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("[WARN]", StringComparison.OrdinalIgnoreCase))
+                    .TakeLast(20);
+                var errors = string.Join(Environment.NewLine, recent);
+                if (errors.Length > 0)
+                {
+                    text.AppendLine();
+                    text.AppendLine("--- recent problems ---");
+                    text.AppendLine(errors);
+                }
+            }
+        }
+        catch (IOException)
+        {
+            // Diagnostics must never be the reason a click fails.
+        }
+        var package = new DataPackage();
+        package.SetText(text.ToString());
+        Clipboard.SetContent(package);
+        Clipboard.Flush();
+        StatusText.Text = "Diagnostics copied to the clipboard.";
+        Log.Write("app", "diagnostics copied");
     }
 
     private void Pair_Click(object sender, RoutedEventArgs e)

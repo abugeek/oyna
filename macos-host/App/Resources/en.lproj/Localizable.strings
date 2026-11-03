@@ -31,6 +31,7 @@
 "menu.setup" = "Setup…";
 "menu.what_oyna_stores" = "What Oyna Stores…";
 "menu.open_identity_folder" = "Open Identity Folder";
+"menu.copy_diagnostics" = "Copy Diagnostics…";
 "menu.quit" = "Quit Oyna Host";
 
 /* MARK: - Consent prompt (one-off viewer request, plan 06) */

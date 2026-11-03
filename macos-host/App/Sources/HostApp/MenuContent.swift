@@ -90,6 +90,7 @@ struct MenuContent: View {
         Button(L("menu.open_identity_folder", "Open Identity Folder")) {
             NSWorkspace.shared.activateFileViewerSelecting([HostIdentity.defaultDeviceDirectory()])
         }
+        Button(L("menu.copy_diagnostics", "Copy Diagnostics…")) { delegate.copyDiagnostics() }
 
         Divider()
 

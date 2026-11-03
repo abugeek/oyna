@@ -107,6 +107,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         model.showTrustedDevices()
     }
 
+    /// Pilot diagnostics: state, permissions, log paths and the host log tail.
+    func copyDiagnostics() {
+        let text = Diagnostics.text(
+            status: model.status.label,
+            port: model.port,
+            viewers: model.viewers,
+            paused: model.isPaused,
+            screenRecording: model.screenRecordingGranted,
+            accessibility: model.accessibilityGranted,
+            loginWindow: model.loginWindowInstalled,
+            startAtLogin: loginItem.enabled
+        )
+        Diagnostics.copy(text)
+    }
+
     /// Plan 14 D: what is on disk, and the erase button.
     func showStoredData() {
         StoredDataWindowController.shared.show()

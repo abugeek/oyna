@@ -13,6 +13,13 @@ internal static unsafe class Log
     private static readonly object Gate = new();
     private static string _path = string.Empty;
 
+    /// The diagnostics folder, or empty before `Init` (a failed start).
+    internal static string DirectoryPath =>
+        _path.Length == 0 ? string.Empty : Path.GetDirectoryName(_path) ?? string.Empty;
+
+    /// The log file path, for the diagnostics text.
+    internal static string FilePath => _path;
+
     internal static void Init()
     {
         var directory = Path.Combine(

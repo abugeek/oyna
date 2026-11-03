@@ -27,6 +27,23 @@
                 TextWrapping="Wrap"
                 AutomationProperties.Name="Discovery status"
                 AutomationProperties.LiveSetting="Polite" />
+            <Expander
+                x:Name="FirstRunHelp"
+                Header="First time? Set up the Mac first"
+                HorizontalAlignment="Stretch"
+                IsExpanded="True"
+                AutomationProperties.Name="First-time setup">
+                <StackPanel Spacing="6" Padding="0,4,0,6">
+                    <TextBlock TextWrapping="Wrap" Text="1. Install Oyna Host on the Mac, then allow Screen Recording and Accessibility." />
+                    <TextBlock TextWrapping="Wrap" Text="2. On the Mac, choose “Pair a Device…” from the Oyna menu." />
+                    <TextBlock TextWrapping="Wrap" Text="3. Select the Mac here, press Pair…, and compare the six digits and four shapes on both screens." />
+                    <TextBlock
+                        TextWrapping="Wrap"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="Full guide: docs/first-users.md in the release folder." />
+                </StackPanel>
+            </Expander>
         </StackPanel>
 
         <ListView
@@ -106,6 +123,12 @@
                     Click="Connect_Click"
                     AutomationProperties.Name="Connect to the selected computer"
                     AutomationProperties.AutomationId="ConnectButton" />
+                <Button
+                    x:Name="DiagnosticsButton"
+                    Content="Copy diagnostics"
+                    Click="Diagnostics_Click"
+                    AutomationProperties.Name="Copy diagnostics to the clipboard"
+                    AutomationProperties.AutomationId="DiagnosticsButton" />
             </StackPanel>
         </StackPanel>
     </Grid>
