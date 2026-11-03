@@ -302,6 +302,41 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-03 (Phase 1.5: one app per platform, 0.3.1)
+
+- **Windows host FFI (ABI 4):** `oyna_host_start/stop/status/allow_pairing/
+  close_pairing/trusted/error` around `oyna-windows-host`; the engine runs on
+  its own thread with an observer, and the WinUI app grew a **Share this PC**
+  panel (start/stop, port, viewers, trusted devices, allow a new device).
+  Consent and pairing stay in the existing native dialogs.
+- **Mac viewer:** `oyna-host-ffi` now wraps `oyna-viewer` with `RemoteSession`,
+  `ViewerEvents`, `ViewerPairing` and mDNS discovery. The menu bar has
+  **Devices…**: list/address, pair with six digits and four emblems, connect,
+  session window, pointer/wheel/keyboard. Host and viewer share one
+  `DeviceRuntime`, so a pairing in one direction is seen by the other.
+- **Capture:** DXGI Desktop Duplication returned black on the rig (RTX 5070,
+  driver 621.01); WGC returned the desktop. WGC is now the default in a worker
+  process (`oyna-win-host.exe` ships beside the WinUI app), with DXGI as the
+  fallback (`OYNA_DXGI_CAPTURE=1`). A frame dump (raw BGRA) proved the
+  duplication texture itself was black, not the encoder.
+- **Identity:** the Windows host initially used `%LOCALAPPDATA%\Oyna\device`
+  inside the Velopack root, and the 0.3.0 update wiped it. Both roles now use
+  `%LOCALAPPDATA%\OynaData\device`, the viewer's existing path. The Mac
+  renderer initially pushed into a second renderer with no view; one renderer,
+  one view, explicit `VTDecompressionSession` + `CGImage` (the
+  `AVSampleBufferDisplayLayer` path reported rendering while black on 27.2).
+- **Trust:** `records_for` introduced this device to itself and re-sent the
+  same records every process, so every host restart asked for Windows Hello.
+  Self is filtered out and the per-peer fingerprint is persisted with the trust
+  file.
+- **Verified:** Mac viewer → Windows host 0.3.1 authenticated as the paired
+  device, presented 2560x1440 HEVC at 60 fps over TLS + OYN2/UDP, and a remote
+  click closed Task Manager on the PC. Windows viewer → Mac host unchanged.
+  0.3.0→0.3.1 install kept `OynaData\device`. Core tests 104, FFI layout 15.
+- **Package:** `dist/pilot` 0.3.1 (Mac DMG, Windows Setup/Portable, guide,
+  README, sums, unsigned note). Mac viewer audio and file drop, AV1 in the Mac
+  viewer, the app name and the first Hello approval remain open.
+
 ### 2026-11-03 (pilot readiness: 0.2.2, diagnostics, first-run guide)
 
 - **One version on both platforms: 0.2.2** (`VERSION`, `hostVersion`,
