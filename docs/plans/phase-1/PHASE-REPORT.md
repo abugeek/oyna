@@ -1,0 +1,106 @@
+# Phase 1 report (draft, 2026-11-03)
+
+Status: **engineering complete for the Core + Quality scope; the daily-use week
+(finishes 2026-11-09) and code signing are the only gates left.** The ledger in
+[`PROGRESS.md`](PROGRESS.md) is the source of truth for every row cited here;
+this file records the numbers and the story a reader needs.
+
+## What Phase 1 ships
+
+A Mac mini used from a Windows PC as if it were the local desktop:
+
+- **Host:** the Rust engine (`crates/host` + `crates/host-macos`) inside the
+  menu-bar app, ScreenCaptureKit capture, VideoToolbox H.264/HEVC (Opus audio),
+  1440p60, OYN1 control + OYN2 UDP media with per-session keys.
+- **Viewer:** the WinUI 3 app (`windows-app/Oyna.WinUI`) with the native D3D11
+  presenter, Opus/PCM audio, UDP input, file drop, resume, and a trust store.
+- **Pairing:** a comparison code (six digits + four emblems) on both sides;
+  trusted devices connect without a prompt; one-off visitors get a consent
+  prompt, ten-second control delay and a per-transfer file prompt.
+- **Security:** central permission table, fuzzed parsers, risky-file prompts,
+  threat model and audit scope (SEC3/4/6/9).
+- **Accessibility:** automation names/IDs, live regions, text scaling, AX1
+  string tables, and a VoiceOver-only pass.
+
+## Measured against the roadmap targets
+
+| Target | Measured | Status |
+|---|---|---|
+| Trusted device to first frame ≤ 1 s on LAN | viewer `resumed after 4693 ms` after a **host restart** (not a cold connect); cold first frame not re-timed this batch | partial |
+| DesK mode latency ≤ 35 ms glass to glass | host-side `rtt p95 5.3–8 ms`, `encode p95 10.2–12.1 ms`, `transit p95 34–43 ms`, frame age p95 46–59 ms; the photodiode run was not repeated | not re-measured |
+| Text sharp within 0.5 s | stopped frame at the viewer **60 ms** after the stop; refinement keyframe **441 ms**; SSIM **0.857** (see caveat) | caveat |
+| Traffic with no change < 100 kbps | a 60 s sample of the sender stats was **flat (0 bytes)**; earlier idle `encoded=3 unchanged=94` per 30 s | pass |
+| Freezes > 200 ms: none | 8 s scroll: 127 sampled frames, worst gap **70 ms**, zero freezes | pass |
+| Recovery after a 1 s drop ≤ 300 ms | not re-run this batch (clumsy absent) | not measured |
+| File throughput / input during transfer | 200 MB ≈ 5–6 s (~35–40 MB/s), 2 GB ≈ 60 s (~34 MB/s); viewer rtt p95 **20–24 ms** during the bulk | pass |
+| Host CPU < 5 % at 1440p60 | not re-measured this batch (`scripts/mac-host-cpu.sh` exists) | owed |
+| WK1 power assertion | held **1 h 16 min**, no sleep events, released on session end | pass |
+| Soak (40 min, restarts) | running — this row is filled when it finishes | running |
+
+**Sharpness caveat.** The 0.98 target assumes one CSS pixel per frame pixel.
+The viewer presents a 2560×1440 stream at 2283×1284, and a *lossless* resample
+of the same crop scores 0.935, so 0.98 is unreachable on this panel; the codec
+and scaler account for the remaining 0.08 (0.857). The pipeline itself delivers
+the final stopped frame in ~60 ms and the refinement in 441 ms.
+
+## Defects found and fixed by the close-out
+
+These were not in the plans; measuring and using the product surfaced them.
+
+1. **The last frame of a scroll could be missing for 1.9 s.** The still pass
+   was gated on ABR being below target, ScreenCaptureKit's idle callbacks are
+   over a second apart, and the detector only ran when a packet ticked the
+   session loop. Now the pass is unconditional, a forced keyframe is encoded on
+   the capture's 50 ms poll, and the detector runs on its own 100 ms timer with
+   the capture's motion counter.
+2. **The viewer asked for an IDR after every quiet period** (a false stall),
+   which keyframed an idle desktop every couple of seconds and kept re-arming
+   the host's still detector. The stall check now requires a frame that
+   produced no output.
+3. **The WinUI window stretched the stream** (a 2560×1440 picture in a
+   2480×1284 client: 3 % wider, 11 % shorter than life). One scale drives both
+   axes, and the presenter letterboxes other aspects.
+4. **A declined file transfer was reported as `noPermission`**, telling the
+   viewer the device may never send files; it now answers `declined`.
+5. **The login-window toggle hid its failures and could wedge on a stale
+   helper identity.** The daemon's reason is surfaced, and an identity that is
+   a copy of the app's own key is forgotten and recreated once.
+6. **The soak harness still parsed the Swift host's log lines**, so the first
+   restart always failed. It reads the Rust engine log now.
+
+## Blocked or residual
+
+- **09-M3 live system audio:** macOS 27.2 stops the audio tap after 62 buffers
+  (~1.3 s) while screen output continues. Encoder and wire path are proven;
+  needs an OS fix or an Apple report.
+- **Code signing / distribution:** no Windows certificate, no Developer ID, no
+  notary profile. `dist/OynaHost-0.1.0.dmg` and `SHA256SUMS` are built and
+  verified but unsigned beyond the Apple Development identity.
+- **R1 privilege split:** the login-window helper is one root-context binary,
+  not the planned media/net split (documented in the threat model).
+- **Revoke race (minor):** a reconnect that lands while the revoke's password
+  prompt is still open succeeds; the store updates when the prompt returns.
+- **Sharpness metric:** the 0.98 definition needs a 1:1 presentation to be
+  meaningful; the phase report should change the target or the rig, not the
+  codec.
+- **Clumsy runs** (3 % loss typing, 1 s drop recovery) were waived from the
+  close-out; the deterministic relay tests cover loss and reordering.
+
+## Deferred to Phase 2 (owner ruling)
+
+Plan 05 (virtual display), plan 20 (shared Mac use), R2–R4, plan 11, 04-M5..M7,
+SC2–SC4, MD3, the Tauri retirement, spikes and mobile clients, and R1's host
+`MotionHint`/region limiting (the opt-in whole-frame prototype ships).
+
+## How the numbers were produced
+
+- Sharpness/freezes: `scripts/text-sharpness/workload.html` + `ssim.py`,
+  `scripts/present-gap.py`, and the WinUI presenter's frame series
+  (`OYNA_NATIVE_WIN_DUMP=series`, PTS in the file names, every fourth frame
+  plus the first after an idle gap).
+- Idle/power: `pmset -g assertions`, `pmset -g log`, the sender stats.
+- Files: `crates/viewer/examples/visitor_send.rs` from the PC over Wi-Fi.
+- Soak: `scripts/soak-session.sh --minutes 40 --cycle 8`, output under
+  `docs/verification/data/phase-1/soak-2026-11-03/`.
+- Every run left its logs in `~/Library/Logs/Oyna Host/` (Mac) and
+  `%LOCALAPPDATA%\Oyna\logs\` (PC).
