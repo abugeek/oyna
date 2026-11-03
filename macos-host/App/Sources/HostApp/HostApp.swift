@@ -420,17 +420,49 @@ final class HostModel: ObservableObject {
             do {
                 if enabled {
                     try LoginWindowService.register()
-                    let reply = try PrivilegedClient().installLoginWindow(
-                        hostPublicKey: hostKey,
-                        advertisingKey: advertisingKey
-                    )
-                    guard case .installed(let helperKey, _) = reply else {
+                    func install() throws -> PrivilegedReply {
+                        try PrivilegedClient().installLoginWindow(
+                            hostPublicKey: hostKey,
+                            advertisingKey: advertisingKey
+                        )
+                    }
+                    // A helper identity left over from an earlier rig run was
+                    // a copy of this app's identity, and the device store
+                    // refuses to trust the app's own key as a sibling (the
+                    // daemon refuses to install it). Forget that identity and
+                    // let the installer create a fresh one, once.
+                    func staleHelper(_ reply: PrivilegedReply) -> Bool {
+                        switch reply {
+                        case .installed(let helperKey, _):
+                            return helperKey == hostKey
+                        case .failed(let message):
+                            return message.localizedCaseInsensitiveContains("own key")
+                        default:
+                            return false
+                        }
+                    }
+                    var reply = try install()
+                    if staleHelper(reply) {
+                        log("app: stale login-window identity; forgetting it")
+                        _ = try PrivilegedClient().removeLoginWindow(forgetIdentity: true)
+                        reply = try install()
+                    }
+                    switch reply {
+                    case .installed(let helperKey, _):
+                        try engine.addLocalSibling(peerKey: helperKey, name: "Oyna at login window")
+                        outcome = .success(true)
+                    case .failed(let message):
+                        // Keep the daemon's reason: "unexpected reply" hid a
+                        // real installation failure from the person.
+                        throw PrivilegedClientError.daemon(message)
+                    default:
                         throw LoginWindowChangeError.unexpectedReply
                     }
-                    try engine.addLocalSibling(peerKey: helperKey, name: "Oyna at login window")
-                    outcome = .success(true)
                 } else {
                     let reply = try PrivilegedClient().removeLoginWindow(forgetIdentity: false)
+                    if case .failed(let message) = reply {
+                        throw PrivilegedClientError.daemon(message)
+                    }
                     guard case .removed = reply else {
                         throw LoginWindowChangeError.unexpectedReply
                     }
