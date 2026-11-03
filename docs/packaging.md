@@ -190,6 +190,13 @@ The script:
    `Get-AuthenticodeSignature` to be `Valid`;
 7. writes `dist/windows/SHA256SUMS` and prints the publish and promote steps.
 
+The script also builds `oyna-windows-host --release --bin oyna-win-host` and
+copies `oyna-win-host.exe` beside `Oyna.WinUI.exe` before packing. The app uses
+that sibling as its Windows Graphics Capture worker (WinUI cannot run the
+capture loop itself); a package that loses the file falls back to DXGI, which
+returns a black desktop on some NVIDIA drivers. Velopack updates replace the
+whole payload, so the worker ships with every version.
+
 Publishing is a file upload, not an API call: every file in `dist/windows/`
 (`Setup.exe`, the `*-full.nupkg` and `*-delta.nupkg` files, and the channel's
 `releases.*.json` manifest) goes to `https://downloads.oyna.dev/windows/<channel>/`
