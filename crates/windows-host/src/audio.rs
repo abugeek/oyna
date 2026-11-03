@@ -27,14 +27,19 @@ use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
 use oyna_transport::AudioFormat;
 
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
-    IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, DEVICE_STATE_ACTIVE,
+    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eConsole, eMultimedia, eRender,
 };
+use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::PropVariantToStringAlloc;
 use windows::core::IUnknown;
+use windows::core::PWSTR;
 
 use crate::protocol;
 
@@ -234,14 +239,94 @@ struct MixFormat {
     is_float: bool,
 }
 
+/// Names that mean a routing layer rather than the endpoint that renders.
+fn looks_virtual(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "sonar",
+        "virtual",
+        "broadcast",
+        "voicemeeter",
+        "vb-audio",
+        "steam streaming",
+        "nvidia broadcast",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+/// Friendly name from the endpoint's property store, or `None`.
+fn endpoint_name(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let value = store.GetValue(&raw const PKEY_Device_FriendlyName).ok()?;
+        let mut buffer = PWSTR::null();
+        if PropVariantToStringAlloc(&value, &raw mut buffer).is_err() {
+            return None;
+        }
+        let name = buffer.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(buffer.0.cast()));
+        name
+    }
+}
+
+/// The endpoint that actually renders the mix.
+///
+/// `eMultimedia` is what music, video and games use, but on a machine with a
+/// virtual mixer (SteelSeries Sonar, NVIDIA Broadcast, VoiceMeeter) that
+/// endpoint is the mixer's input, and WASAPI loopback on it can stay empty.
+/// Prefer the multimedia default; when it looks virtual, use the first active
+/// non-virtual render endpoint, which is where the mixer writes.
+fn open_render_device(enumerator: &IMMDeviceEnumerator) -> Result<IMMDevice, String> {
+    let fallback = || -> Result<IMMDevice, String> {
+        unsafe {
+            enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
+                .map_err(|error| format!("open default render endpoint: {error}"))
+        }
+    };
+    let default = fallback()?;
+    let default_name = endpoint_name(&default).unwrap_or_default();
+    tracing::info!(endpoint = %default_name, "audio render endpoint");
+    if !looks_virtual(&default_name) {
+        return Ok(default);
+    }
+    unsafe {
+        let collection = enumerator
+            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+            .map_err(|error| format!("enumerate render endpoints: {error}"))?;
+        let count = collection
+            .GetCount()
+            .map_err(|error| format!("count render endpoints: {error}"))?;
+        for index in 0..count {
+            let device = collection
+                .Item(index)
+                .map_err(|error| format!("render endpoint {index}: {error}"))?;
+            let name = endpoint_name(&device).unwrap_or_default();
+            if !looks_virtual(&name) {
+                tracing::info!(
+                    endpoint = %name,
+                    default = %default_name,
+                    "audio: using the physical endpoint behind the virtual default"
+                );
+                return Ok(device);
+            }
+        }
+    }
+    tracing::warn!(
+        endpoint = %default_name,
+        "audio: every render endpoint looks virtual; loopback may be silent"
+    );
+    Ok(default)
+}
+
 fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), String> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None::<&IUnknown>, CLSCTX_ALL)
                 .map_err(|error| format!("create audio device enumerator: {error}"))?;
-        let device = enumerator
-            .GetDefaultAudioEndpoint(eRender, eConsole)
-            .map_err(|error| format!("open default render endpoint: {error}"))?;
+        let device = open_render_device(&enumerator)?;
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
             .map_err(|error| format!("activate audio client: {error}"))?;

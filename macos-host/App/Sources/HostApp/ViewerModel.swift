@@ -183,7 +183,12 @@ final class ViewerModel: ObservableObject {
         }
         window = controller
         controller.show()
-        let bridge = ViewerEventsBridge(renderer: controller.renderer, model: self, window: controller)
+        let bridge = ViewerEventsBridge(
+            renderer: controller.renderer,
+            audio: controller.audio,
+            model: self,
+            window: controller
+        )
         isConnecting = true
         status = "Connecting to \(target.host)…"
         Task.detached { [weak self] in
@@ -240,11 +245,18 @@ final class ViewerModel: ObservableObject {
 /// renderer's queue; everything else is UI state.
 final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     private let renderer: ViewerRenderer
+    private let audio: ViewerAudioPlayer
     private weak var model: ViewerModel?
     private weak var window: ViewerWindowController?
 
-    init(renderer: ViewerRenderer, model: ViewerModel, window: ViewerWindowController) {
+    init(
+        renderer: ViewerRenderer,
+        audio: ViewerAudioPlayer,
+        model: ViewerModel,
+        window: ViewerWindowController
+    ) {
         self.renderer = renderer
+        self.audio = audio
         self.model = model
         self.window = window
     }
@@ -282,6 +294,8 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
         Self.dumped += data.count
     }
 
+    private var audioPackets: UInt64 = 0
+
     func onAudio(
         data: Data,
         ptsUs: UInt64,
@@ -290,9 +304,14 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
         encoding: UInt8,
         samplesPerFrame: UInt16
     ) {
-        // Audio arrives once the Mac viewer has an Opus decoder wired in.
-        // Dropping the packets is honest: the session does not stall, and the
-        // window says audio is not on rather than playing silence.
+        audioPackets += 1
+        if audioPackets <= 3 || audioPackets.isMultiple(of: 500) {
+            log("viewer: onAudio #\(audioPackets) bytes=\(data.count) encoding=\(encoding) rate=\(sampleRate) ch=\(channels)")
+        }
+        // 1 is PCM: the FFI decoded the host's Opus packet. 2 would be raw
+        // Opus, which only reaches a shell that asked for it.
+        guard encoding == 1 else { return }
+        audio.play(data, sampleRate: sampleRate, channels: channels)
     }
 
     func onClipboard(text: String) {
@@ -315,6 +334,7 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     }
 
     func onClosed(reason: String) {
+        audio.stop()
         Task { @MainActor [weak self] in
             self?.window?.showClosed(reason)
             self?.model?.sessionEnded()

@@ -27,6 +27,7 @@ oyna-viewer = { path = "../viewer" }
 oyna-bonjour-discovery = { path = "../bonjour-discovery" }
 oyna-transport = { path = "../oyna-transport" }
 oyna-pairing = { path = "../pairing" }
+opus-decoder = "0.1.1"
 uniffi = "0.32"
 thiserror.workspace = true
 tokio.workspace = true

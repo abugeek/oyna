@@ -234,8 +234,35 @@ pub trait ViewerEvents: Send + Sync {
     fn on_closed(&self, reason: String);
 }
 
+/// Decodes one Opus packet into interleaved little-endian `i16` PCM.
+fn decode_opus(
+    decoder: &Mutex<Option<opus_decoder::OpusDecoder>>,
+    packet: &[u8],
+    sample_rate: u32,
+    channels: u8,
+) -> Option<Vec<u8>> {
+    let mut slot = decoder.lock().unwrap_or_else(PoisonError::into_inner);
+    if slot.is_none() {
+        *slot = opus_decoder::OpusDecoder::new(sample_rate, usize::from(channels)).ok();
+    }
+    let decoder = slot.as_mut()?;
+    let mut pcm = vec![0i16; decoder.max_frame_size_per_channel() * usize::from(channels)];
+    let samples = decoder.decode(packet, &mut pcm, false).ok()?;
+    pcm.truncate(samples * usize::from(channels));
+    let mut bytes = Vec::with_capacity(pcm.len() * 2);
+    for sample in pcm {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    Some(bytes)
+}
+
 struct SinkBridge {
     events: Arc<dyn ViewerEvents>,
+    /// Opus decoder for the Mac viewer. The host sends 20 ms Opus packets;
+    /// decoding here keeps AVFoundation out of the protocol path and gives
+    /// Swift plain interleaved PCM to schedule.
+    audio: Mutex<Option<opus_decoder::OpusDecoder>>,
+    audio_packets: std::sync::atomic::AtomicU64,
 }
 
 impl SessionSink for SinkBridge {
@@ -249,12 +276,25 @@ impl SessionSink for SinkBridge {
     }
 
     fn on_audio(&self, packet: AudioPacket<'_>) {
+        let (data, encoding) = if packet.encoding.wire_id() == 2 {
+            match decode_opus(
+                &self.audio,
+                packet.data,
+                packet.sample_rate,
+                packet.channels,
+            ) {
+                Some(pcm) => (pcm, 1),
+                None => return,
+            }
+        } else {
+            (packet.data.to_vec(), packet.encoding.wire_id())
+        };
         self.events.on_audio(
-            packet.data.to_vec(),
+            data,
             packet.pts_us,
             packet.sample_rate,
             packet.channels,
-            packet.encoding.wire_id(),
+            encoding,
             packet.samples_per_frame,
         );
     }
@@ -313,7 +353,11 @@ impl RemoteSession {
                 ViewerRuntime::with_device(device)
             }
         };
-        let sink = Arc::new(SinkBridge { events });
+        let sink = Arc::new(SinkBridge {
+            events,
+            audio: Mutex::new(None),
+            audio_packets: std::sync::atomic::AtomicU64::new(0),
+        });
         let handle = runtime
             .block_on(viewer.connect(&request, sink))
             .map_err(|error| ViewerFailure::Connect {

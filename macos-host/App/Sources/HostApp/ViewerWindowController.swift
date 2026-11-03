@@ -13,6 +13,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// The renderer attached to the video view. The bridge must push here,
     /// not to a second renderer with no window.
     var renderer: ViewerRenderer { video.renderer }
+    let audio = ViewerAudioPlayer()
     private let window: NSWindow
     private let video: ViewerVideoView
     private let statusLabel = NSTextField(labelWithString: "Connecting…")
@@ -74,6 +75,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         video.onKey = { down, keysym in
             session.sendKey(down: down, keysym: keysym)
         }
+        session.setAudio(enabled: true)
         window.makeFirstResponder(video)
         log("viewer: input bound (first responder=\(String(describing: window.firstResponder)))")
     }
@@ -110,6 +112,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        audio.stop()
         let callback = onClose
         onClose = nil
         if !closingFromModel {
