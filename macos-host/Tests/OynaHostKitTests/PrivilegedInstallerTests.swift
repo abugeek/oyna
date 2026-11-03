@@ -28,7 +28,7 @@ final class PrivilegedInstallerTests: XCTestCase {
     }
 
     private func fakeBinary(in root: URL) throws -> URL {
-        let binary = root.appendingPathComponent("Applications/Oyna Host.app/Contents/MacOS/Oyna Host")
+        let binary = root.appendingPathComponent("Applications/Oyna.app/Contents/MacOS/Oyna")
         try FileManager.default.createDirectory(
             at: binary.deletingLastPathComponent(),
             withIntermediateDirectories: true

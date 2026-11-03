@@ -86,14 +86,14 @@ This mode supports both paired TCP and legacy OYN2 for repeatable iOS tests.
 
 ## Menu-bar app
 
-`App/build.sh` builds `Oyna Host.app`, the daily-use wrapper around the same
+`App/build.sh` builds `Oyna.app`, the daily-use wrapper around the same
 kit: it starts and stops the host in-process, so the CLI flags below and the app
 serve identical streams.
 
 ```bash
 cd macos-host/App
 OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh
-cp -R ".build/Build/Products/Release/Oyna Host.app" /Applications/
+cp -R ".build/Build/Products/Release/Oyna.app" /Applications/
 ```
 
 For a versioned, drag-to-Applications `.dmg` (and `dist/SHA256SUMS`), use the
@@ -101,7 +101,7 @@ packaging script instead of copying the app:
 
 ```bash
 bash scripts/make-macos-installer.sh
-# output: dist/OynaHost-<version>.dmg, version from the repository-root VERSION
+# output: dist/Oyna-<version>.dmg, version from the repository-root VERSION
 ```
 
 It signs ad-hoc locally, and takes `OYNA_CODESIGN_IDENTITY` and
@@ -120,7 +120,7 @@ which also says how a release bumps the version.
   `notice`, so the viewer keeps the last picture instead of freezing silently.
 - **One host per identity.** `device.lock` (`flock`) stops the app and the CLI
   from serving the same identity at once.
-- **Logs** go to `~/Library/Logs/Oyna Host/host.log` (one previous generation
+- **Logs** go to `~/Library/Logs/Oyna/host.log` (one previous generation
   kept), because a host started by `launchd` has no terminal.
 
 The app and the CLI share `~/Library/Application Support/dev.oyna.hostapp/device`,

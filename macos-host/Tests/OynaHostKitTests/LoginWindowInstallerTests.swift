@@ -14,7 +14,7 @@ final class LoginWindowInstallerTests: XCTestCase {
     }
 
     private func fakeBinary(in root: URL) throws -> URL {
-        let binary = root.appendingPathComponent("Applications/Oyna Host.app/Contents/MacOS/Oyna Host")
+        let binary = root.appendingPathComponent("Applications/Oyna.app/Contents/MacOS/Oyna")
         try FileManager.default.createDirectory(
             at: binary.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -26,7 +26,7 @@ final class LoginWindowInstallerTests: XCTestCase {
 
     func testPropertyListHasTheKeysLaunchdNeeds() throws {
         let data = LoginWindowInstaller.plist(
-            binary: URL(fileURLWithPath: "/Applications/Oyna Host.app/Contents/MacOS/Oyna Host"),
+            binary: URL(fileURLWithPath: "/Applications/Oyna.app/Contents/MacOS/Oyna"),
             identityDirectory: URL(fileURLWithPath: "/Library/Application Support/Oyna/loginwindow"),
             logDirectory: URL(fileURLWithPath: "/Library/Logs/Oyna")
         )
@@ -40,7 +40,7 @@ final class LoginWindowInstallerTests: XCTestCase {
         XCTAssertEqual(
             plist["ProgramArguments"] as? [String],
             [
-                "/Applications/Oyna Host.app/Contents/MacOS/Oyna Host",
+                "/Applications/Oyna.app/Contents/MacOS/Oyna",
                 "--login-window",
                 "--device-dir",
                 "/Library/Application Support/Oyna/loginwindow",
