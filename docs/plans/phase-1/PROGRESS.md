@@ -223,8 +223,13 @@ request).
 
 ### D. Last (moved to the end on 2026-11-03)
 
-- **40-minute soak** (`scripts/soak-session.sh`): steady state, forced host
-  restart, Wi-Fi blip, memory/thread/frame-age curves, idle traffic.
+- **[x] 40-minute soak** (2026-11-03, `scripts/soak-session.sh --minutes 40
+  --cycle 8`): 5 cycles (3 forced host restarts, 2 steady), 0 control-link
+  failures, 0 pong stalls, 0 zombie sessions, 0.1 % loss, `pongs` 1914 → 9607
+  (~4/s), host RSS 109,488 → 112,800 kB (no growth). The harness needed a fix
+  first: it still parsed the Swift host's `Oyna host listening` / `s#N
+  streaming` lines, so every restart was reported as a failed start; it reads
+  the Rust engine log now. The Wi-Fi blip phase was not part of this run.
 - **Code signing and distribution:** SEC7 Windows certificate, Mac Developer ID
   + notarization, feed host and Velopack upload (19). All external.
 

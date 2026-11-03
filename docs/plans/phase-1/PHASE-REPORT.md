@@ -35,7 +35,7 @@ A Mac mini used from a Windows PC as if it were the local desktop:
 | File throughput / input during transfer | 200 MB ≈ 5–6 s (~35–40 MB/s), 2 GB ≈ 60 s (~34 MB/s); viewer rtt p95 **20–24 ms** during the bulk | pass |
 | Host CPU < 5 % at 1440p60 | not re-measured this batch (`scripts/mac-host-cpu.sh` exists) | owed |
 | WK1 power assertion | held **1 h 16 min**, no sleep events, released on session end | pass |
-| Soak (40 min, restarts) | running — this row is filled when it finishes | running |
+| Soak (40 min, restarts) | **5 cycles (3 host restarts, 2 steady)**: 0 control-link failures, 0 pong stalls, 0 zombie sessions, loss 0.1 %, `pongs` 1914 → 9607 (~4/s), host RSS 109.5 → 112.8 MB with no growth | pass |
 
 **Sharpness caveat.** The 0.98 target assumes one CSS pixel per frame pixel.
 The viewer presents a 2560×1440 stream at 2283×1284, and a *lossless* resample
