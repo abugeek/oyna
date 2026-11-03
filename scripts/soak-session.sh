@@ -23,6 +23,9 @@ set -uo pipefail
 
 HOST_APP="/Applications/Oyna Host.app"
 HOST_LOG="$HOME/Library/Logs/Oyna Host/host.log"
+# The Rust engine (default since 09-M6) writes its session lines here; the
+# host.log only carries app start/announce lines.
+ENGINE_LOG="$HOME/Library/Logs/Oyna Host/engine.log"
 CLIENT="${OYNA_CLIENT_HOST:-abupc-lan}"
 TOTAL_MIN=40
 CYCLE_MIN=8
@@ -88,7 +91,8 @@ host_rss_kb() {
 wait_for_host_listening() {
     local mark="$1" i
     for i in $(seq 1 30); do
-        if tail -n +$((mark + 1)) "$HOST_LOG" 2>/dev/null | grep -q "Oyna host listening"; then
+        if tail -n +$((mark + 1)) "$HOST_LOG" 2>/dev/null |
+            grep -qE "Oyna host listening|rust engine: started on port"; then
             return 0
         fi
         if tail -n +$((mark + 1)) "$HOST_LOG" 2>/dev/null | grep -q "app: not starting"; then
@@ -102,7 +106,7 @@ wait_for_host_listening() {
 restart_host() {
     local mark
     mark="$(wc -l < "$HOST_LOG" | tr -d ' ')"
-    osascript -e 'tell application id "dev.oyna.hostapp" to quit' >/dev/null 2>&1
+    timeout 5 osascript -e 'tell application id "dev.oyna.hostapp" to quit' >/dev/null 2>&1
     sleep 2
     pkill -f "Oyna Host.app/Contents/MacOS/Oyna Host" 2>/dev/null
     local i
@@ -124,7 +128,8 @@ restart_client() {
 wait_for_session() {
     local mark="$1" i
     for i in $(seq 1 30); do
-        if tail -n +$((mark + 1)) "$HOST_LOG" 2>/dev/null | grep -q "s#[0-9][0-9]* streaming"; then
+        if tail -n +$((mark + 1)) "$ENGINE_LOG" 2>/dev/null |
+            grep -qE "streaming source_width|s#[0-9][0-9]* streaming"; then
             return 0
         fi
         sleep 1
@@ -171,6 +176,7 @@ while :; do
         restart=1
     fi
     mark="$(wc -l < "$HOST_LOG" | tr -d ' ')"
+    engine_mark="$(wc -l < "$ENGINE_LOG" 2>/dev/null | tr -d ' ' || echo 0)"
     cycle_start_local="$(date +%Y-%m-%dT%H:%M:%S)"
     say ""
     say "--- cycle $CYCLES ($([ "$restart" -eq 1 ] && echo 'host restart' || echo 'steady state')) ---"
@@ -191,7 +197,7 @@ while :; do
         if [ "$CYCLES" -eq 1 ]; then
             restart_client
         fi
-        if wait_for_session "$mark"; then
+        if wait_for_session "$engine_mark"; then
             say "viewer connected"
         else
             fail "no viewer session within 30 s of the host restart"
@@ -203,11 +209,15 @@ while :; do
 
     slice_host="$OUT_DIR/host-cycle-$CYCLES.log"
     tail -n +$((mark + 1)) "$HOST_LOG" > "$slice_host" 2>/dev/null
+    slice_engine="$OUT_DIR/engine-cycle-$CYCLES.log"
+    tail -n +$((engine_mark + 1)) "$ENGINE_LOG" > "$slice_engine" 2>/dev/null
     fetch_metrics $((cycle_seconds * 3 + 120)) "$cycle_start_local" > "$OUT_DIR/metrics-cycle-$CYCLES.log"
 
-    accepted=$(grep -c "s#[0-9][0-9]* accepted" "$slice_host" 2>/dev/null || true)
-    disconnected=$(grep -c "s#[0-9][0-9]* client disconnected" "$slice_host" 2>/dev/null || true)
-    late_stream=$(awk '/s#[0-9]+ accepted/ { t=$1 } /s#[0-9]+ streaming/ { if (t != "") { print t, $1; t="" } }' "$slice_host" | awk '{ split($1, a, ":"); split($2, b, ":"); d=(b[1]*3600+b[2]*60+b[3])-(a[1]*3600+a[2]*60+a[3]); if (d > 1) print d }')
+    accepted=$(grep -c "client connected" "$slice_engine" 2>/dev/null || true)
+    accepted="$((accepted + $(grep -c "s#[0-9][0-9]* accepted" "$slice_host" 2>/dev/null || true)))"
+    disconnected=$(grep -c "client disconnected" "$slice_engine" 2>/dev/null || true)
+    disconnected="$((disconnected + $(grep -c "s#[0-9][0-9]* client disconnected" "$slice_host" 2>/dev/null || true)))"
+    late_stream=$(awk '/client connected/ { t=$1 } /streaming source_width/ { if (t != "") { print t, $1; t="" } }' "$slice_engine" | awk '{ sub(/^.*T/, "", $1); sub(/^.*T/, "", $2); split($1, a, ":"); split($2, b, ":"); d=(b[1]*3600+b[2]*60+b[3])-(a[1]*3600+a[2]*60+a[3]); if (d > 1) print d }')
     failures=$(grep -cE "control link failed|control reader ended \(closed=true\)" "$slice_host" 2>/dev/null || true)
     CONTROL_FAILURES=$((CONTROL_FAILURES + failures))
     if [ "${failures:-0}" -ne 0 ]; then
