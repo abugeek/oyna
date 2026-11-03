@@ -553,7 +553,11 @@ impl TrustStore {
         let subjects: Vec<&Key> = self
             .devices
             .values()
-            .filter(|d| d.kind == DeviceKind::Personal && d.public_key != *peer)
+            .filter(|d| {
+                d.kind == DeviceKind::Personal
+                    && d.public_key != *peer
+                    && d.public_key != self.own_key
+            })
             .map(|d| &d.public_key)
             .collect();
         if subjects.is_empty() && self.revocations.is_empty() {
@@ -593,7 +597,11 @@ impl TrustStore {
         let subjects: Vec<TrustedDevice> = self
             .devices
             .values()
-            .filter(|d| d.kind == DeviceKind::Personal && d.public_key != *peer)
+            .filter(|d| {
+                d.kind == DeviceKind::Personal
+                    && d.public_key != *peer
+                    && d.public_key != self.own_key
+            })
             .cloned()
             .collect();
         if subjects.is_empty() && self.revocations.is_empty() {
