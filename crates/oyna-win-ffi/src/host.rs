@@ -266,7 +266,7 @@ mod engine {
     };
 
     /// The engine owns the session; this is the shell-visible projection.
-    pub struct Inner {
+    pub(super) struct Inner {
         shared: Arc<Shared>,
         thread: Mutex<Option<JoinHandle<()>>>,
     }
@@ -305,12 +305,20 @@ mod engine {
         }
 
         fn session_ended(&self, peer: std::net::SocketAddr) {
-            let _ = self
-                .0
-                .viewers
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |viewers| {
-                    Some(viewers.saturating_sub(1))
-                });
+            // Two ends cannot race past zero: each start increments before its
+            // matching end, and the count is display-only.
+            let mut current = self.0.viewers.load(Ordering::SeqCst);
+            while current > 0 {
+                match self.0.viewers.compare_exchange_weak(
+                    current,
+                    current - 1,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => break,
+                    Err(observed) => current = observed,
+                }
+            }
             tracing::info!(%peer, "winui host: viewer left");
         }
 
