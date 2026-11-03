@@ -174,7 +174,8 @@ group so the real remaining work is visible. Details are in each plan.
 |---|---|---|
 | [x] | 04-M4 native audio | **Done 2026-11-02.** The WinUI viewer requests Opus, decodes with Concentus 2.2.2 (managed, .NET 8), conceals up to five reported lost packets per packet, and feeds the existing 48 kHz stereo 16-bit `AudioGraph`; PCM from an older host still plays. Rig: `client audio: opus over OYN2 UDP value=2`, `system audio mode="opus"`, `Opus decoder started at 48000 Hz`, surviving a host restart/resume. M5-M7 (WASAPI/jitter player, bitstream parsers, D3D11VA, `MediaPathStats`) are deferred by the 2026-11-02 ruling. |
 | [-] | 05-M1..M5 virtual display | No `CGVirtualDisplay` code; S1 proved the SPI works. Only needed for a truly headless Mac. **Deferred to Phase 2 by owner ruling 2026-11-02 (Core + Quality).** The Mac mini runs with its physical display. |
-| [~] | 07-M1..M5 still refinement + LTR | **M2 still refinement (updated 2026-11-03):** `crates/host/src/still.rs` refines after 400 ms of unchanged content, at most once per 3 s, by requesting a keyframe at the *current* bitrate (the first version changed the bitrate to the target, which fought ABR: 16.2 → 20 → 16.2 Mbit/s in 100 ms and a refinement every 1.7 s). `crates/host-macos/src/capture.rs` drops unchanged frames using a 160x90 luma thumbnail and 8x8 block means, so the cursor is visible while uniform wallpaper drift is suppressed. **Live 2026-11-03:** the capture publishes a motion count, so the refiner re-arms only on real content and never on its own keyframe; it also skips the pass at the session's full bitrate. Measurements: idle `encoded=3 unchanged=94` per 30 s with apps hidden (the previous hash version encoded the drifting wallpaper at 22 fps), a 40-page scroll delivered 132 frames, and the scrolled session measured rtt p95 5.3 ms / encode p95 10.5 ms (the regressed build: 12.9 / 25.2). SSIM/time-to-sharp numbers, audio silence suppression and LTR/`LTR_ACK` are still owed. |
+| [~] | 07-M1..M5 still refinement + LTR | **M2 still refinement (updated 2026-11-03):** `crates/host/src/still.rs` refines after 400 ms of unchanged content, at most once per 3 s, by requesting a keyframe at the *current* bitrate (the first version changed the bitrate to the target, which fought ABR: 16.2 → 20 → 16.2 Mbit/s in 100 ms and a refinement every 1.7 s). `crates/host-macos/src/capture.rs` drops unchanged frames using a 160x90 luma thumbnail and 8x8 block means, so the cursor is visible while uniform wallpaper drift is suppressed. **Live 2026-11-03:** the capture publishes a motion count, so the refiner re-arms only on real content and never on its own keyframe. Measurements: idle `encoded=3 unchanged=94` per 30 s with apps hidden (the previous hash version encoded the drifting wallpaper at 22 fps), a 40-page scroll delivered 132 frames, and the scrolled session measured rtt p95 5.3 ms / encode p95 10.5 ms (the regressed build: 12.9 / 25.2).
+**Measured 2026-11-03 (WinUI viewer, 2560x1440 H.264, 8 s text workload):** the stopped frame reached the viewer 60 ms after the stop; the refinement fired 441 ms after the stop (host engine log) instead of waiting for the viewer's stall timeout (1.9 s on the previous build). SSIM on the 760x440 text crop peaked at **0.857**. The 0.98 target assumes one pixel per frame pixel: the viewer presents a 2560x1440 stream at 2283x1284, and a lossless resample of the same crop scores 0.935, so 0.98 is unreachable on this panel; the codec and scaler account for the remaining 0.08. Present gap over the 8 s scroll: 127 sampled frames (every fourth), worst 70 ms, no freeze over 200 ms. **Corrections:** the refinement is now unconditional (the ABR gate left the last scroll frame missing until the viewer's stall request), a forced keyframe no longer waits for the next ScreenCaptureKit sample (its idle callbacks are over a second apart), the still detector runs on its own 100 ms timer (a still screen sends no packets to tick the session loop), and the viewer's stall detector only fires when a frame produces no output (it asked for an IDR on the first frame after every quiet period). Audio silence suppression and LTR/`LTR_ACK` are still owed. |
 | [-] | 11-M1..M8 pipeline/encoder hints | Slice output, dirty/move rects, size cap, VRR, 4:4:4, refresh matching through `VIEWPORT`; P1/P3 spikes unrowed. **Deferred to Phase 2 by owner ruling 2026-11-02 (Core + Quality).** |
 | [-] | 12-R3-M0 text-layer probe | Missing from the ledger; R3 needs it before the 3-week prototype. **Deferred with R3 by the 2026-11-02 ruling.** |
 | [-] | 20 + L1 local input/privacy curtain | Entire plan unstarted; needs the local-input arbitration spike. **Deferred to Phase 2 by owner ruling 2026-11-02 (Core + Quality).** |
@@ -288,7 +289,33 @@ Resolved since this section was first written:
 
 ## Session log
 
-### 2026-11-03 (real SCK audio: stack crash fixed, macOS 27 tap limit found)
+### 2026-11-03 (A1: sharpness harness on the rig, final-frame delivery)
+
+- **A1 measured** with a posed `workload.html` on the Mac and the WinUI viewer
+  on the PC: 8 s scroll, host screenshot at the stop, the presenter's
+  frame series (PTS in the names, every fourth frame plus the first after an
+  idle gap). SSIM 0.857 on the text crop, stopped frame at the viewer 60 ms
+  after the stop, refinement requested 441 ms after it, no freeze over 200 ms
+  (worst sampled gap 70 ms). The 0.98 target needs a 1:1 pixel grid; details in
+  the 07-M2 row.
+- **Last-frame delivery fixed.** The previous build left the viewer on the last
+  scrolling frame for 1.9 s: the still pass was gated on ABR being below target,
+  ScreenCaptureKit's idle callbacks are over a second apart, and the detector
+  itself only ran when a packet ticked the session loop. Now the pass is
+  unconditional, `force_keyframe` is honoured on the capture's 50 ms poll (the
+  cached frame is encoded without waiting for a sample), and the detector runs
+  on a 100 ms timer with the capture's motion counter shared through
+  `CaptureConfig`.
+- **Viewer stall detector fixed.** It asked for an IDR on the first frame after
+  every quiet period (`now - last_present >= 500 ms`), which on an idle desktop
+  meant a keyframe every couple of seconds and kept re-arming the host's still
+  detector. It now only fires when a frame produces no output.
+- **WinUI aspect fix.** `ResizeToStream` clamped width and height independently,
+  so a 2560x1440 stream filled a 2480x1284 client: 3 % wider and 11 % shorter
+  than life. One scale now drives both axes, and the presenter letterboxes (and
+  clears the bars) if the window is resized to another aspect.
+
+### 2026-11-03 (real SCK audio: stack crash fixed, macOS 27 tap limit found): stack crash fixed, macOS 27 tap limit found)
 
 - `--audiotest` used to exit 132 with `EXC_BAD_ACCESS` at the stack guard in
   `opus_rs::MdctLookup::new`: the lazy encoder was built on ScreenCaptureKit's
