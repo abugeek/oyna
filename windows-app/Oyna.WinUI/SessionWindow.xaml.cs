@@ -340,8 +340,15 @@ public sealed partial class SessionWindow : Window
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
             var maxWidth = Math.Max(480, area.Width - 80);
             var maxHeight = Math.Max(280, area.Height - 120 - TopBarHeight);
-            var width = Math.Clamp((int)info.Width, 320, maxWidth);
-            var height = Math.Clamp((int)info.Height, 200, maxHeight);
+            // One scale for both axes: the presenter fills the surface with the
+            // stream, so a window whose client is wider or taller than the
+            // stream aspect would stretch the picture (a 2560x1440 stream in a
+            // 2480x1284 client is 3% wider and 11% shorter than life).
+            var scale = Math.Min(
+                1.0,
+                Math.Min((double)maxWidth / info.Width, (double)maxHeight / info.Height));
+            var width = Math.Max(320, (int)Math.Round(info.Width * scale));
+            var height = Math.Max(200, (int)Math.Round(info.Height * scale));
             AppWindow.ResizeClient(new SizeInt32(width, height + TopBarHeight));
         }
         catch (Exception error)

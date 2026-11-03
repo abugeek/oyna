@@ -207,6 +207,10 @@ struct Handle {
     // `reproject_offset` is the shift currently on screen, reset by a real
     // frame. `reproject_gain` is pixels per notch; the default matches the
     // host's pixel-unit scroll, so one notch predicts 120 px.
+    /// True while the last frame did not fill the surface (the surface aspect
+    /// differs from the stream's); the bars stay black and the shift prototype
+    /// stays off, because it copies the frame one-to-one.
+    bool letterboxed = false;
     bool reproject_enabled = false;
     int reproject_gain = 120;
     std::atomic<int> pending_scroll{0};
@@ -1081,7 +1085,8 @@ void SaveLastFrame(Handle *handle, ID3D11Texture2D *backbuffer) {
 /// `units * gain / 120` pixels; the uncovered strip is filled with a neutral
 /// shade rather than a guessed edge, which is enough for the prototype.
 void Reproject(Handle *handle, int units) {
-    if (!handle->reproject_enabled || !handle->last_frame || !handle->swapchain) {
+    if (!handle->reproject_enabled || handle->letterboxed || !handle->last_frame ||
+        !handle->swapchain) {
         return;
     }
     if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle)) {
@@ -1159,6 +1164,43 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource,
     }
     ComPtr<ID3D11Texture2D> backbuffer;
     CHECK_HR(handle->swapchain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)));
+
+    // Fit the frame into the surface with one scale for both axes. A window
+    // resized to an arbitrary aspect would otherwise stretch the desktop: the
+    // 2560x1440 stream in a 2480x1284 client was 3% wider and 11% shorter than
+    // life. A fitting rect leaves bars, which are cleared to black.
+    D3D11_TEXTURE2D_DESC surface_description = {};
+    backbuffer->GetDesc(&surface_description);
+    D3D11_TEXTURE2D_DESC frame_description = {};
+    texture->GetDesc(&frame_description);
+    const int surface_width = static_cast<int>(surface_description.Width);
+    const int surface_height = static_cast<int>(surface_description.Height);
+    const int frame_width = static_cast<int>(frame_description.Width);
+    const int frame_height = static_cast<int>(frame_description.Height);
+    RECT destination = {0, 0, surface_width, surface_height};
+    bool letterboxed = false;
+    if (frame_width > 0 && frame_height > 0) {
+        const double scale = std::min(static_cast<double>(surface_width) / frame_width,
+                                      static_cast<double>(surface_height) / frame_height);
+        const int width = std::clamp(static_cast<int>(std::lround(frame_width * scale)), 1,
+                                     surface_width);
+        const int height = std::clamp(static_cast<int>(std::lround(frame_height * scale)), 1,
+                                      surface_height);
+        const int left = (surface_width - width) / 2;
+        const int top = (surface_height - height) / 2;
+        destination = {left, top, left + width, top + height};
+        letterboxed = width != surface_width || height != surface_height;
+    }
+    handle->letterboxed = letterboxed;
+    if (letterboxed) {
+        ComPtr<ID3D11RenderTargetView> target;
+        if (SUCCEEDED(handle->device->CreateRenderTargetView(backbuffer.Get(), nullptr, &target))) {
+            const FLOAT black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            handle->context->ClearRenderTargetView(target.Get(), black);
+        }
+    }
+    handle->video_context->VideoProcessorSetStreamDestRect(handle->processor.Get(), 0, TRUE,
+                                                           &destination);
 
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC output_description = {};
     output_description.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
