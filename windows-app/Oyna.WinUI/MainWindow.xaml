@@ -137,7 +137,8 @@
             x:Name="SharePanel"
             Grid.Row="3"
             HorizontalAlignment="Stretch"
-            AutomationProperties.Name="Share this PC">
+            AutomationProperties.Name="Sharing options"
+            AutomationProperties.AutomationId="SharePanel">
             <Expander.Header>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE7F4;" FontSize="14" />
