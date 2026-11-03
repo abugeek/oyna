@@ -449,7 +449,10 @@ fn run_capture(
     while !stop.load(Ordering::Relaxed) {
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
-            Err(_) => break,
+            Err(error) => {
+                tracing::warn!(%error, "audio: GetNextPacketSize failed");
+                break;
+            }
         };
         if packet_frames == 0 {
             thread::sleep(Duration::from_millis(5));
@@ -460,7 +463,7 @@ fn run_capture(
             let mut frames = 0u32;
             let mut flags = 0u32;
             let mut capture_qpc = 0u64;
-            if unsafe {
+            if let Err(error) = unsafe {
                 capture.GetBuffer(
                     &raw mut data,
                     &raw mut frames,
@@ -468,9 +471,8 @@ fn run_capture(
                     None,
                     Some(&raw mut capture_qpc),
                 )
-            }
-            .is_err()
-            {
+            } {
+                tracing::warn!(%error, "audio: GetBuffer failed");
                 break;
             }
             let current = AudioMode::from_u8(mode.load(Ordering::Relaxed));
@@ -589,6 +591,7 @@ fn run_capture(
     if let Err(error) = unsafe { client.Stop() } {
         tracing::warn!(?error, "client.Stop failed");
     }
+    tracing::info!("audio: capture thread ended");
 }
 
 /// 32-bit xorshift generator for TPDF (triangular) dither.
