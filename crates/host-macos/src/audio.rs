@@ -261,6 +261,12 @@ fn audio_thread(
         std::thread::sleep(STOP_POLL);
         if last_log.elapsed() >= LOG_INTERVAL {
             last_log = Instant::now();
+            tracing::info!(
+                buffers = stats.queued.load(Ordering::Relaxed),
+                dropped = stats.buffers_dropped.load(Ordering::Relaxed),
+                rejected = stats.rejected.load(Ordering::Relaxed),
+                "audio buffers from ScreenCaptureKit"
+            );
             if let Ok(mut pipeline) = pipeline.lock() {
                 pipeline.log_summary();
             }
@@ -290,6 +296,10 @@ struct AudioStats {
     sample_rate: AtomicU32,
     /// Set once a sample buffer's PTS had to be replaced with delivery time.
     pts_fallback: AtomicBool,
+    /// Buffers queued for the audio thread.
+    queued: AtomicU64,
+    /// Buffers dropped because the queue was full.
+    buffers_dropped: AtomicU64,
 }
 
 /// Receives ScreenCaptureKit's audio buffers and queues them for the audio
