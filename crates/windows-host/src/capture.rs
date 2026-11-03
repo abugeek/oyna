@@ -352,6 +352,9 @@ struct CaptureHub {
     pending: Mutex<Vec<(Arc<CaptureFlags>, Arc<AtomicBool>)>>,
 }
 
+/// Rig diagnostic: the first duplication frame is written only once.
+static ACQUIRED_DUMPED: AtomicBool = AtomicBool::new(false);
+
 static HUB: Mutex<Option<Arc<CaptureHub>>> = Mutex::new(None);
 
 fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
@@ -1459,6 +1462,9 @@ fn capture_loop(
         }
 
         if let Some(frame) = acquired.as_ref() {
+            if !ACQUIRED_DUMPED.swap(true, Ordering::Relaxed) {
+                dump_texture_once(frame.texture(), frame.device_context(), "acquired", 0);
+            }
             if source_device.is_none() {
                 source_device = Some(frame.device().clone());
                 source_desc = Some(*frame.texture_desc());
