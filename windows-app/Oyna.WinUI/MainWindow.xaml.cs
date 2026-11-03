@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Reflection;
 using System.Text;
 using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Xaml;
@@ -245,7 +246,10 @@ public sealed partial class MainWindow : Window
     private void Diagnostics_Click(object sender, RoutedEventArgs e)
     {
         var text = new StringBuilder();
-        text.AppendLine($"Oyna {typeof(MainWindow).Assembly.GetName().Version}");
+        var assembly = typeof(MainWindow).Assembly;
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion ?? assembly.GetName().Version?.ToString() ?? "unknown";
+        text.AppendLine($"Oyna {version}");
         text.AppendLine($"Windows {Environment.OSVersion.VersionString}");
         text.AppendLine($"ffi ABI {Native.oyna_win_ffi_abi_version()}");
         text.AppendLine($"status: {StatusText.Text}");
