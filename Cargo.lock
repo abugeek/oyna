@@ -3353,6 +3353,7 @@ name = "oyna-host-ffi"
 version = "1.0.0"
 dependencies = [
  "opus-decoder",
+ "opus-rs",
  "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",

@@ -37,3 +37,6 @@ tracing-appender = "0.2"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+opus-rs = "0.1.39"

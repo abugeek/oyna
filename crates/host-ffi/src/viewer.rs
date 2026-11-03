@@ -736,3 +736,24 @@ impl ViewerPairing {
         self.shared.answer(PairingChoice::Reject);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opus_packets_become_interleaved_pcm() {
+        let mut encoder = oyna_host_macos::opus::OpusFrameEncoder::new(64_000).expect("encoder");
+        let samples: Vec<i16> = (0..960)
+            .flat_map(|i| {
+                let value = ((i as f32 * 0.05).sin() * 8_000.0) as i16;
+                [value, value]
+            })
+            .collect();
+        let packet = encoder.encode(&samples).expect("encode");
+        let decoder = Mutex::new(None);
+        let pcm = decode_opus(&decoder, &packet, 48_000, 2).expect("decode");
+        assert_eq!(pcm.len(), 960 * 2 * 2);
+        assert!(pcm.chunks_exact(2).any(|pair| pair != [0, 0]));
+    }
+}

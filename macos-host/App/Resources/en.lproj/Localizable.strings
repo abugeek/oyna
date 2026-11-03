@@ -27,7 +27,6 @@
 "menu.energy_unavailable" = "Energy settings unavailable";
 "menu.energy_turning_on" = "Turning on…";
 "menu.energy_allow_wake" = "Allow waking from the network";
-"menu.use_rust_engine" = "Use Rust engine";
 "menu.start_at_login" = "Start when I sign in";
 "menu.setup" = "Setup…";
 "menu.what_oyna_stores" = "What Oyna Stores…";

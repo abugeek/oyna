@@ -1,4 +1,4 @@
-# Oyna — first-user guide (internal pilot, 0.3.2)
+# Oyna — first-user guide (internal pilot, 0.3.4)
 
 This pilot has **one app per platform**, and each app can both **share its own
 screen** and **view another computer**. Install Oyna on the Mac and on the PC;
@@ -9,22 +9,22 @@ time. That is expected; the steps below say how to get past the warning.
 
 ## 1. Install on the Mac
 
-1. Open `OynaHost-0.3.2.dmg` and drag **Oyna Host** onto **Applications**.
+1. Open `Oyna-0.3.4.dmg` and drag **Oyna** onto **Applications**.
 2. The first launch is blocked by Gatekeeper:
-   - Right-click **Oyna Host** in Applications → **Open** → **Open** again, or
+   - Right-click **Oyna** in Applications → **Open** → **Open** again, or
    - System Settings → **Privacy & Security** → scroll down → **Open Anyway**.
-   - If macOS still refuses: `xattr -dr com.apple.quarantine "/Applications/Oyna Host.app"`
+   - If macOS still refuses: `xattr -dr com.apple.quarantine "/Applications/Oyna.app"`
      in Terminal, then open it.
 3. The welcome window explains the two permissions. Grant both:
    - **Screen Recording** — needed only when this Mac shares its screen.
    - **Accessibility** — needed only when someone controls this Mac.
-4. Leave **Start Oyna Host when I sign in** on.
+4. Leave **Start Oyna when I sign in** on.
 5. **FileVault:** after a power loss or restart, FileVault asks for the password
    at the Mac before Oyna can start. That cannot be done remotely.
 
 ## 2. Install on the Windows PC
 
-1. Run `Oyna-beta-Setup.exe`.
+1. Run `Oyna-Setup.exe`.
 2. SmartScreen says *Windows protected your PC*: **More info** → **Run anyway**.
 3. The installer adds Start Menu and Desktop shortcuts. Start **Oyna**.
    It does not add itself to Windows startup yet, so start it after signing in.
@@ -103,7 +103,7 @@ Paste the text into a message when something goes wrong. Nothing is uploaded.
 
 Logs live at:
 
-- Mac: `~/Library/Logs/Oyna Host/host.log` and `engine.log`
+- Mac: `~/Library/Logs/Oyna/host.log` and `engine.log`
 - PC: `%LOCALAPPDATA%\Oyna\logs\winui.log` and `ffi.log`
 
 ## Known pilot limitations

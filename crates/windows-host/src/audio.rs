@@ -937,3 +937,22 @@ mod tests {
         assert_eq!(clock.stamp(2_000_000, CHUNK_FRAMES), 2_000_000);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::looks_virtual;
+
+    #[test]
+    fn virtual_mixers_are_not_mistaken_for_speakers() {
+        assert!(looks_virtual(
+            "SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device)"
+        ));
+        assert!(looks_virtual(
+            "NVIDIA Broadcast (NVIDIA Virtual Audio Device)"
+        ));
+        assert!(!looks_virtual("Speakers (fifine Microphone)"));
+        assert!(!looks_virtual(
+            "MAG 275QF X30 (NVIDIA High Definition Audio)"
+        ));
+    }
+}

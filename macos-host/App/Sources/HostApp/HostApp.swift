@@ -180,31 +180,12 @@ final class HostModel: ObservableObject {
     /// banner; kept out of `Published` because the banner is AppKit.
     var onViewersChanged: (() -> Void)?
 
-    /// The engine behind the menu bar. Part A is the Swift host; Part B (plan
-    /// 09-M6) is the Rust engine, opt-in until daily use proves it.
-    private var engine: HostEngine
+    /// The one engine behind the menu bar (plan 09-M6).
+    private let engine: HostEngine = RustEngine()
     private var configuration = EngineConfiguration(deviceDirectory: HostIdentity.defaultDeviceDirectory())
     private let storeLock: DeviceStoreLock
 
-    private static let rustEngineKey = "oyna.engine.rust"
-
-    /// Whether the Rust engine is selected. Rust is the default; the Swift
-    /// engine stays selectable until 09-M7 deletes it. The toggle persists,
-    /// and switching restarts sharing with the other engine.
-    @Published var useRustEngine: Bool {
-        didSet {
-            guard oldValue != useRustEngine else { return }
-            UserDefaults.standard.set(useRustEngine, forKey: Self.rustEngineKey)
-            switchEngine()
-        }
-    }
-
     init() {
-        // Plan 09-M6: default to the Rust engine on a fresh install. A
-        // persisted choice (either way) always wins.
-        let rust = UserDefaults.standard.object(forKey: Self.rustEngineKey) as? Bool ?? true
-        useRustEngine = rust
-        engine = rust ? RustEngine() : SwiftKitEngine()
         storeLock = DeviceStoreLock(deviceDirectory: HostIdentity.defaultDeviceDirectory())
         configureEngine()
     }
@@ -244,24 +225,6 @@ final class HostModel: ObservableObject {
             let urls = names.map { directory.appendingPathComponent($0) }
             let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
             NSWorkspace.shared.activateFileViewerSelecting(existing.isEmpty ? [directory] : existing)
-        }
-    }
-
-    /// Stops the current engine, selects the other one, and restores sharing
-    /// if it was on, so the toggle is a restart rather than a silent swap.
-    private func switchEngine() {
-        let wasRunning = isRunning
-        if wasRunning {
-            stop()
-        }
-        engine = useRustEngine ? RustEngine() : SwiftKitEngine()
-        configureEngine()
-        status = .stopped
-        isPaused = false
-        viewers = []
-        onViewersChanged?()
-        if wasRunning {
-            start()
         }
     }
 

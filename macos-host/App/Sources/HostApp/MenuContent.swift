@@ -77,13 +77,6 @@ struct MenuContent: View {
 
         Divider()
 
-        // Plan 09-M6: Rust is the default; the Swift engine stays selectable
-        // until 09-M7 deletes it.
-        Toggle(L("menu.use_rust_engine", "Use Rust engine"), isOn: Binding(
-            get: { model.useRustEngine },
-            set: { model.useRustEngine = $0 }
-        ))
-
         Toggle(L("menu.start_at_login", "Start when I sign in"), isOn: Binding(
             get: { delegate.loginItem.enabled },
             set: { delegate.loginItem.setEnabled($0) }
