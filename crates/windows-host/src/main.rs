@@ -194,7 +194,7 @@ fn parse_args() -> HostArgs {
 
 /// The identity directory used when `--device-dir` is not given.
 ///
-/// `%LOCALAPPDATA%\OynaData\host-identity` is per-user and writable without
+/// `%LOCALAPPDATA%\OynaData\device` is per-user and writable without
 /// elevation; `DeviceRuntime::open_windows` seals it with DPAPI.
 #[cfg(target_os = "windows")]
 fn default_device_dir() -> std::path::PathBuf {
