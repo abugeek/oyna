@@ -566,9 +566,11 @@ mod engine {
     }
 
     fn default_device_dir() -> PathBuf {
+        // The viewer's identity lives here too (App.xaml.cs), and the path is
+        // outside the Velopack install root: an update must not wipe trust.
         std::env::var_os("LOCALAPPDATA").map_or_else(
-            || Path::new(".").join("Oyna").join("device"),
-            |base| PathBuf::from(base).join("Oyna").join("device"),
+            || Path::new(".").join("OynaData").join("device"),
+            |base| PathBuf::from(base).join("OynaData").join("device"),
         )
     }
 
