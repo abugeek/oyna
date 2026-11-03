@@ -1498,26 +1498,43 @@ fn copy_texture_to_encoder(
             context.CopyResource(&state.converter.encoder_texture, texture);
         } else {
             context.CopyResource(&state.converter.source, texture);
+            dump_texture_once(
+                &state.converter.source,
+                context,
+                "source",
+                state.frame_count,
+            );
             render_converter(&state.converter, context);
         }
         sync_encoder_texture(&state.converter, context);
     }
-    dump_encoder_texture_once(state, context);
+    dump_texture_once(
+        &state.converter.encoder_texture,
+        context,
+        "encoder",
+        state.frame_count,
+    );
 }
 
-/// Rig diagnostic: `OYNA_DUMP_FRAME=<path>` writes the first encoder texture
-/// as raw BGRA so capture and NVENC can be checked separately.
-fn dump_encoder_texture_once(state: &EncoderState, context: &ID3D11DeviceContext) {
-    if state.frame_count != 0 {
+/// Rig diagnostic: `OYNA_DUMP_FRAME=<path>` writes the first source and
+/// encoder textures as raw BGRA so capture and NVENC can be checked separately.
+fn dump_texture_once(
+    texture: &ID3D11Texture2D,
+    context: &ID3D11DeviceContext,
+    tag: &str,
+    frame_count: u64,
+) {
+    if frame_count != 0 {
         return;
     }
     let Some(path) = std::env::var_os("OYNA_DUMP_FRAME") else {
         return;
     };
+    let path = std::path::PathBuf::from(path).with_extension(tag);
     unsafe {
-        let mut texture = std::mem::zeroed::<D3D11_TEXTURE2D_DESC>();
-        state.converter.encoder_texture.GetDesc(&raw mut texture);
-        let mut staging_desc = texture;
+        let mut desc = std::mem::zeroed::<D3D11_TEXTURE2D_DESC>();
+        texture.GetDesc(&raw mut desc);
+        let mut staging_desc = desc;
         staging_desc.Usage = D3D11_USAGE_STAGING;
         staging_desc.BindFlags = 0;
         staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
@@ -1533,7 +1550,7 @@ fn dump_encoder_texture_once(state: &EncoderState, context: &ID3D11DeviceContext
             return;
         }
         let Some(staging) = staging else { return };
-        context.CopyResource(&staging, &state.converter.encoder_texture);
+        context.CopyResource(&staging, texture);
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         if context
             .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
@@ -1542,8 +1559,8 @@ fn dump_encoder_texture_once(state: &EncoderState, context: &ID3D11DeviceContext
             return;
         }
         let row_pitch = mapped.RowPitch as usize;
-        let height = texture.Height as usize;
-        let width = texture.Width as usize;
+        let height = desc.Height as usize;
+        let width = desc.Width as usize;
         let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
         let mut out = Vec::with_capacity(width * height * 4);
         for row in 0..height {
@@ -1553,7 +1570,7 @@ fn dump_encoder_texture_once(state: &EncoderState, context: &ID3D11DeviceContext
         if let Err(error) = std::fs::write(&path, &out) {
             tracing::warn!(?error, ?path, "could not write the frame dump");
         } else {
-            tracing::info!(?path, width, height, "wrote the first encoder texture");
+            tracing::info!(?path, width, height, "wrote the first capture texture");
         }
     }
 }
