@@ -16,6 +16,7 @@
 "menu.resume_sharing" = "Resume Sharing";
 "menu.pause_sharing" = "Pause Sharing";
 "menu.pair_device" = "Pair a Device…";
+"menu.devices" = "Devices…";
 "menu.trusted_devices" = "Trusted Devices…";
 "menu.allow_login_window" = "Allow access at the login window";
 "menu.working" = "Working…";
