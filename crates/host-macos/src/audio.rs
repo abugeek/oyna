@@ -201,11 +201,13 @@ fn audio_thread(
     )));
     let (first_tx, first_rx) = mpsc::channel();
     let stats = Arc::new(AudioStats::default());
+    let (sample_tx, sample_rx) = mpsc::sync_channel::<(Vec<f32>, u64)>(64);
     let delegate = Arc::new(SampleDelegate {
-        pipeline: Arc::clone(&pipeline),
+        samples: sample_tx,
         first: Mutex::new(Some(first_tx)),
         stats: Arc::clone(&stats),
         stop: Arc::clone(&config.stop),
+        dropped: AtomicU64::new(0),
     });
     let stream = match sys::AudioStream::start(display_id, delegate) {
         Ok(stream) => stream,
@@ -251,6 +253,11 @@ fn audio_thread(
     }
     let mut last_log = Instant::now();
     while !config.stop.load(Ordering::Relaxed) {
+        while let Ok((samples, pts_us)) = sample_rx.try_recv() {
+            if let Ok(mut pipeline) = pipeline.lock() {
+                pipeline.push(&samples, pts_us);
+            }
+        }
         std::thread::sleep(STOP_POLL);
         if last_log.elapsed() >= LOG_INTERVAL {
             last_log = Instant::now();
@@ -285,15 +292,25 @@ struct AudioStats {
     pts_fallback: AtomicBool,
 }
 
-/// Receives ScreenCaptureKit's audio buffers and feeds the pipeline.
+/// Receives ScreenCaptureKit's audio buffers and queues them for the audio
+/// thread.
+///
+/// Nothing here encodes: ScreenCaptureKit calls this on its own dispatch queue
+/// with a small stack, and the first `opus-rs` encoder build overflowed it
+/// (`EXC_BAD_ACCESS` in `MdctLookup::new`, crash report 2026-11-03). The
+/// dedicated audio thread owns a normal 2 MiB stack and does the chunking and
+/// encoding.
 struct SampleDelegate {
-    pipeline: Arc<Mutex<AudioPipeline>>,
+    /// Captured buffers, newest last; a full queue drops (counted).
+    samples: mpsc::SyncSender<(Vec<f32>, u64)>,
     /// Signalled once, when the first usable sample arrives.
     first: Mutex<Option<mpsc::Sender<()>>>,
     stats: Arc<AudioStats>,
     /// The session's stop flag. A delegate that outlives a failed start (the
     /// engine gave up waiting) must not keep feeding a closed session.
     stop: Arc<AtomicBool>,
+    /// Buffers dropped because the audio thread was not keeping up.
+    dropped: AtomicU64,
 }
 
 impl sys::CaptureDelegate for SampleDelegate {
@@ -342,8 +359,14 @@ impl sys::CaptureDelegate for SampleDelegate {
                 "first-sample signal dropped: the audio thread is gone"
             );
         }
-        if let Ok(mut pipeline) = self.pipeline.lock() {
-            pipeline.push(&audio.interleaved, pts_us);
+        if self.samples.try_send((audio.interleaved, pts_us)).is_err() {
+            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed);
+            if dropped == 0 || dropped.is_multiple_of(500) {
+                tracing::warn!(
+                    dropped = dropped + 1,
+                    "audio buffer dropped: the audio thread is behind"
+                );
+            }
         }
     }
 
