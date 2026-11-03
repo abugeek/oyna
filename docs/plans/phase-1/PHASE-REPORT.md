@@ -126,3 +126,43 @@ the Gatekeeper and SmartScreen steps.
 
 Still true for a public release: signing/notarization, an update feed, and a
 download page. Those are outside the internal pilot.
+
+## Phase 1.5 — one app per platform (0.3.1)
+
+Owner decision on 2026-11-03: unify both desktop platforms before the
+daily-use week. `docs/plans/phase-1.5-one-app.md` is the record. Both halves
+shipped in one batch; the week starts from `dist/pilot` 0.3.1.
+
+- **Windows:** the WinUI app now hosts as well as views. `oyna-win-ffi` ABI 4
+  starts the engine in-process with a caller observer; the **Share this PC**
+  panel shows port, viewers, trusted devices and **Allow a new device…**.
+- **macOS:** the menu-bar app now views as well as hosts. **Devices…** discovers
+  hosts, pairs with the same six digits and emblems, opens a session window,
+  decodes HEVC/H.264 with VideoToolbox and forwards pointer and keyboard.
+- **One identity per device:** Windows host and viewer both use
+  `%LOCALAPPDATA%\OynaData\device`; Mac host and viewer both use the same
+  Keychain identity and trust directory. A pairing in one direction is visible
+  to the other, which removed the second code comparison.
+- **Bugs found and fixed while proving the reverse direction:**
+  - DXGI Desktop Duplication returned a black desktop on this rig (RTX 5070,
+    driver 621.01). Capture now defaults to **Windows Graphics Capture** in a
+    worker process; the package ships `oyna-win-host.exe` for it.
+  - The first WinUI host identity was inside the Velopack install root; the
+    0.3.0 update wiped it. Both roles now use `OynaData`, with the viewer.
+  - The Mac viewer's first renderer pushed frames into a second renderer that
+    no view owned (black window). One renderer, one view; explicit
+    `VTDecompressionSession` decode and `CGImage` presentation.
+  - `AVSampleBufferDisplayLayer` reported `.rendering` while staying black on
+    macOS 27; the explicit decode path is both visible and screenshot-testable.
+  - The trust store asked for Windows Hello/Keychain on every restart to send
+    the same "Introduce your devices" records. It now excludes this device
+    from its own introductions and persists what each peer already received.
+- **Verified:** Mac viewer → Windows host 0.3.1 authenticated as the paired
+  device; 2560×1440 HEVC 60 fps over TLS + OYN2/UDP presented; a remote click
+  closed Task Manager on the PC. Windows viewer → Mac host is unchanged.
+  `cargo test -p oyna-core` (104) and the FFI layout tests (15) pass.
+  0.3.0 → 0.3.1 installs left `OynaData\device` timestamps unchanged.
+- **Still open:** Mac viewer audio and file drop, AV1 in the Mac viewer, the
+  `Oyna Host` app name, and the first Windows Hello approval when a new
+  trusted device is introduced or revoked. Public release still needs
+  signing/notarization, an update feed and a download page.

@@ -1,92 +1,92 @@
 # Phase 1.5 — one app per platform (host + view)
 
-Status: **in progress**. Owner decision on 2026-11-03: unify both desktop
-platforms before the daily-use week starts. The week is paused until 0.3.0.
+Status: **shipped as pilot 0.3.1 on 2026-11-03.** One install per desktop
+platform; each app both shares its own screen and views/controls another
+computer.
 
 ## Target
 
 One install per platform. Each app can both **share its own screen** and
 **view/control another computer**, with the same identity, trust store,
-pairing and session code as today. No per-role downloads.
+pairing and session code as before. No per-role downloads.
 
 | | Share this Mac/PC | View another computer | Notes |
 |---|---|---|---|
-| macOS (`Oyna`) | yes (existing menu-bar host) | **new** Devices/Connect window | one Keychain identity for both roles |
-| Windows (`Oyna`) | **new** Share section in WinUI | yes (existing viewer) | one DPAPI identity for both roles |
+| macOS (`Oyna Host`) | yes (existing menu-bar host) | yes — **Devices…** window | one Keychain identity for both roles |
+| Windows (`Oyna`) | yes — **Share this PC** panel | yes (existing viewer) | one DPAPI identity for both roles |
 | iOS | never (platform limitation, documented) | Phase 2 | — |
 | Android | Phase 2 | Phase 2 | — |
 
-The Rust split is already right: `oyna-host-engine` (host), `oyna-viewer`
+The Rust split stayed right: `oyna-host-engine` (host), `oyna-viewer`
 (viewer), `oyna-device` (identity/trust/TLS) and `oyna-pairing` are shared.
-The role split exists only in the two shells and their FFI seams.
+Only the two shells and their FFI seams changed.
 
-## What exists today
+## What shipped
 
-| Seam | macOS | Windows |
-|---|---|---|
-| Host engine | `crates/host-ffi` (UniFFI) → `oyna-host-engine` + `oyna-host-macos` | `crates/windows-host` (`oyna-windows-host`), in-process from `src-tauri/src/host.rs` only |
-| Viewer engine | **none packaged**; `macos-client/` spike uses `oyna-core-ffi` TLS + hand-rolled OYN1 | `crates/oyna-win-ffi` (C ABI v3) → `oyna-viewer` |
-| Shell | SwiftUI menu bar, host-only | WinUI 3, viewer-only |
-| Identity | login Keychain via `oyna-host-macos::keystore` | DPAPI via `oyna-device::open_windows` |
+### Windows: share this PC
 
-## Slices (each one shippable and testable on the rig)
+- `crates/windows-host` runs with a caller-supplied observer, and
+  `oyna-win-ffi` **ABI 4** exposes `oyna_host_start/stop/status/allow_pairing/
+  close_pairing/trusted/error`.
+- The WinUI window has a **Share this PC** panel: start/stop, port, viewers,
+  trusted devices, **Allow a new device…**, and the existing system consent
+  dialogs. Discovery and the viewer keep working while hosting.
+- Capture defaults to **Windows Graphics Capture** in a worker process:
+  DXGI Desktop Duplication returned a black desktop on this rig (RTX 5070,
+  driver 621.01) while WGC returned the real one. The package ships
+  `oyna-win-host.exe` beside the app for the worker.
+- Both roles use `%LOCALAPPDATA%\OynaData\device`, outside the Velopack
+  install root, so an update cannot wipe the identity or the trust store.
 
-### M1 — Windows: Share this PC
+### macOS: view another computer
 
-1. `crates/windows-host`: run with an observer chosen by the caller and expose
-   live host state (viewer count, last event) so a shell can render it.
-2. `crates/oyna-win-ffi` **ABI 4**: `oyna_host_start/stop/status/answer_pairing/
-   allow_pairing/trusted_devices/free` around the engine. The engine keeps
-   using the system consent/pairing dialogs (already implemented in
-   `windows-host/src/consent.rs`), so no new prompt UI is required.
-3. WinUI: a **Share this PC** section on the main window (start/stop, this PC's
-   name, port, viewers, trusted devices, "Allow a new device…", and a
-   diagnostics line). Discovery keeps running while sharing so the same app can
-   connect out at the same time.
-4. Verify on the rig: Windows shares → Mac host's viewer (the Tauri app during
-   M1, the new Mac viewer after M2) connects, pairs, controls, stops.
+- `crates/host-ffi` now also wraps `oyna-viewer`: `RemoteSession`,
+  `ViewerEvents`, pairing (`ViewerPairing`), discovery (`discover_hosts`) and
+  session metrics. The host and viewer share one `DeviceRuntime`, so a device
+  paired in either role is seen by the other and the trust file has one writer.
+- The menu bar has **Devices…**: mDNS list, address fallback, Pair/Connect,
+  the six digits and four emblems, and a session window.
+- The session window decodes HEVC/H.264 with `VTDecompressionSession` and
+  presents each picture as a `CGImage` in the view's layer, and forwards
+  pointer, wheel and keyboard (X11 keysyms).
+- The viewer's identity is the host's identity (same Keychain item and
+  directory), so **a pairing made in one direction lets the other direction
+  connect** without another code comparison.
 
-### M2 — macOS: view another computer
+### Verification on the rig
 
-1. New `crates/viewer-ffi` (UniFFI, macOS-only): `ViewerSession` over
-   `oyna-viewer`, sink callbacks (info/video/audio/clipboard/notice/resume/
-   closed), input/clipboard/files/bitrate/keyframe, `_oyna._tcp` discovery, and
-   viewer-side pairing using the same `oyna-device` runtime as the host
-   (`oyna-host-macos::keystore::open_runtime`) so both roles share one identity.
-2. Mac app: **Devices…** in the menu bar opens a window with discovered hosts,
-   direct address, Pair/Connect, and the trust list; connecting opens a session
-   window that presents VideoToolbox/`AVSampleBufferDisplayLayer`, forwards
-   mouse/keyboard, plays Opus audio, and accepts file drops.
-3. Verify: Mac app → Windows host (M1) and Mac app → Mac host (existing).
+- Mac viewer → Windows host 0.3.1: authenticated as the paired device;
+  2560×1440 HEVC at 60 fps over TLS + OYN2/UDP presented in the session
+  window; a remote click closed Task Manager on the PC, so input injection
+  was exercised.
+- Windows viewer → Mac host has been the pilot path all along and still works.
+- Both directions can run at once; the Windows app keeps discovery and the
+  viewer available while sharing.
+- `cargo test -p oyna-core` (104) and the FFI header/layout tests (15) pass.
+- The 0.3.1 installers keep the identity (`%LOCALAPPDATA%\OynaData\device`
+  timestamps unchanged across the 0.3.0 → 0.3.1 install).
 
-### M3 — parity, packaging, cross-test
+### Residuals carried to the pilot / later
 
-- Both apps expose both roles without a restart; menus/status say which role is
-  active and which viewers are connected.
-- Cross-test matrix: Mac→PC, PC→Mac, Mac→Mac, PC→PC; pause/resume/stop,
-  disconnect/reconnect, revoke, restart.
-- Version 0.3.0 (one `VERSION`), rebuild `OynaHost-0.3.0.dmg`/`Oyna-0.3.0`
-  installers into `dist/pilot`, update `docs/first-users.md`, and only then
-  start the week.
+- **Mac viewer audio** and **file drop from the Mac viewer** are not wired
+  yet; video, input and clipboard-in work. The Windows viewer's audio and file
+  send are unchanged.
+- **AV1 in the Mac viewer** is not wired; HEVC/H.264 are.
+- **Windows Hello once per new trusted-device introduction/revocation**: the
+  trust store now persists which records a peer received, so an unchanged set
+  does not prompt again after a restart. The first approval is the PC user's.
+- The Mac app is still named **Oyna Host** even though it now views too; a
+  rename would touch the bundle, Keychain, launchd and permission grants, so it
+  is a separate packaging change.
+- Public release still needs signing/notarization, an update feed and a
+  download page.
 
-## Constraints carried forward
+## Original risks, resolved
 
-- No signing/notarization/update feed in the pilot (owner decision); installers
-  stay unsigned with documented bypasses.
-- No `unsafe` outside FFI crates; strict typed IPC rules do not apply to these
-  native shells, but logging and string handling match the existing code.
-- Every platform keeps one identity across both roles; pairing survives
-  upgrades.
-- The macOS Keychain identity prompt is password-based on this Mac mini (no
-  Touch ID); avoid prompting during normal startup.
-- Tests: the existing loopback viewer/host tests stay green; new FFI code gets
-  layout/pin tests and a manual rig check per slice.
-
-## Risks
-
-| Risk | Mitigation |
+| Risk | Outcome |
 |---|---|
-| Windows host FFI adds NVENC/WGC dependencies to the WinUI DLL | gate behind `cfg(windows)`; the viewer DLL already ships beside the app; build/test on the PC before packaging |
-| Two roles in one process fight for capture (host captures the viewer window) | exclude the viewer/session window from capture where the backend allows; document the loopback case |
-| Mac viewer needs a second TLS/trust path | reuse `oyna-device` and the host's keystore directory; no new wire code |
-| Scope blows past the week | M1 and M2 are independent; if one slips, the other still ships and the pair remains usable in the existing direction |
+| Windows capture goes black in the WinUI process | WGC in a worker process; DXGI is the fallback |
+| Two roles fight for one trust store | one `DeviceRuntime` per directory; host and viewer share it |
+| Identity lost on update | identity moved to `OynaData`, outside the install root |
+| Mac viewer needs a second TLS/trust path | reuses `oyna-device` and the host's keystore |
+| Scope blows past the week | both halves shipped in one batch; audio/files deferred |
