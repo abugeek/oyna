@@ -127,11 +127,11 @@ the Gatekeeper and SmartScreen steps.
 Still true for a public release: signing/notarization, an update feed, and a
 download page. Those are outside the internal pilot.
 
-## Phase 1.5 — one app per platform (0.3.1)
+## Phase 1.5 — one app per platform (0.3.2)
 
 Owner decision on 2026-11-03: unify both desktop platforms before the
 daily-use week. `docs/plans/phase-1.5-one-app.md` is the record. Both halves
-shipped in one batch; the week starts from `dist/pilot` 0.3.1.
+shipped in one batch; the week starts from `dist/pilot` 0.3.2.
 
 - **Windows:** the WinUI app now hosts as well as views. `oyna-win-ffi` ABI 4
   starts the engine in-process with a caller observer; the **Share this PC**
@@ -157,11 +157,17 @@ shipped in one batch; the week starts from `dist/pilot` 0.3.1.
   - The trust store asked for Windows Hello/Keychain on every restart to send
     the same "Introduce your devices" records. It now excludes this device
     from its own introductions and persists what each peer already received.
-- **Verified:** Mac viewer → Windows host 0.3.1 authenticated as the paired
+    A first-user Mac + PC store has nothing to introduce (covered by a test);
+    the rig's older revocation records needed one approval, and the next
+    restart + reconnect completed with no prompt.
+  - A second Connect on the Mac opened a second session, leaving the first
+    window orphaned and the PC showing two viewers. One session at a time now:
+    a repeat Connect brings the open window forward.
+- **Verified:** Mac viewer → Windows host 0.3.2 authenticated as the paired
   device; 2560×1440 HEVC 60 fps over TLS + OYN2/UDP presented; a remote click
   closed Task Manager on the PC. Windows viewer → Mac host is unchanged.
-  `cargo test -p oyna-core` (104) and the FFI layout tests (15) pass.
-  0.3.0 → 0.3.1 installs left `OynaData\device` timestamps unchanged.
+  `cargo test -p oyna-core` (106) and the FFI layout tests (15) pass.
+  0.3.0 → 0.3.1 and 0.3.1 → 0.3.2 installs left `OynaData\device` timestamps unchanged.
 - **Still open:** Mac viewer audio and file drop, AV1 in the Mac viewer, the
   `Oyna Host` app name, and the first Windows Hello approval when a new
   trusted device is introduced or revoked. Public release still needs

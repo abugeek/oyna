@@ -302,6 +302,25 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-03 (pilot close-out: 0.3.2)
+
+- **Trust prompts:** the persisted per-peer introduction fingerprint was
+  exercised on the rig: the PC approved one Windows Hello prompt at 18:05 for
+  the older revocation records, then the host restarted and the Mac reconnected
+  at 18:10 as `dev#b3431b` with **no prompt**. Tests cover the first-user case
+  (a Mac + PC store has nothing to introduce) and the reload case (106 core
+  tests).
+- **One session at a time:** a repeat Connect (Return twice or a double click)
+  opened a second session and left the first window orphaned, so the PC showed
+  two viewers. The Mac model now brings the open window forward.
+- **Diagnostics:** pointer/key logging is behind `OYNA_VIEWER_INPUT_LOG`, off
+  by default; the Windows CLI host defaults to `%LOCALAPPDATA%\OynaData\device`
+  so it shares the app's identity; `docs/packaging.md` records that every
+  Windows package carries `oyna-win-host.exe` for WGC.
+- **Package:** 0.3.2 on both sides, `dist/pilot` refreshed (DMG, Setup,
+  Portable, guide, README, sums). The 0.3.1 → 0.3.2 install kept the device
+  identity and trust store.
+
 ### 2026-11-03 (Phase 1.5: one app per platform, 0.3.1)
 
 - **Windows host FFI (ABI 4):** `oyna_host_start/stop/status/allow_pairing/

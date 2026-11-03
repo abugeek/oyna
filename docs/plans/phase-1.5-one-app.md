@@ -1,6 +1,6 @@
 # Phase 1.5 — one app per platform (host + view)
 
-Status: **shipped as pilot 0.3.1 on 2026-11-03.** One install per desktop
+Status: **shipped as pilot 0.3.2 on 2026-11-03.** One install per desktop
 platform; each app both shares its own screen and views/controls another
 computer.
 
@@ -55,15 +55,15 @@ Only the two shells and their FFI seams changed.
 
 ### Verification on the rig
 
-- Mac viewer → Windows host 0.3.1: authenticated as the paired device;
+- Mac viewer → Windows host 0.3.2: authenticated as the paired device;
   2560×1440 HEVC at 60 fps over TLS + OYN2/UDP presented in the session
   window; a remote click closed Task Manager on the PC, so input injection
   was exercised.
 - Windows viewer → Mac host has been the pilot path all along and still works.
 - Both directions can run at once; the Windows app keeps discovery and the
   viewer available while sharing.
-- `cargo test -p oyna-core` (104) and the FFI header/layout tests (15) pass.
-- The 0.3.1 installers keep the identity (`%LOCALAPPDATA%\OynaData\device`
+- `cargo test -p oyna-core` (106) and the FFI header/layout tests (15) pass.
+- The 0.3.2 installers keep the identity (`%LOCALAPPDATA%\OynaData\device`
   timestamps unchanged across the 0.3.0 → 0.3.1 install).
 
 ### Residuals carried to the pilot / later
@@ -72,9 +72,11 @@ Only the two shells and their FFI seams changed.
   yet; video, input and clipboard-in work. The Windows viewer's audio and file
   send are unchanged.
 - **AV1 in the Mac viewer** is not wired; HEVC/H.264 are.
-- **Windows Hello once per new trusted-device introduction/revocation**: the
-  trust store now persists which records a peer received, so an unchanged set
-  does not prompt again after a restart. The first approval is the PC user's.
+- **Windows Hello only when a set of records actually changes**: a first-user
+  Mac + PC store has nothing to introduce, so connecting asks nothing (covered
+  by a test). The rig store also carries old revocations, so its first send
+  asked once; the fingerprint is now persisted with the trust file, and a
+  restart + reconnect at 18:10 completed with no prompt.
 - The Mac app is still named **Oyna Host** even though it now views too; a
   rename would touch the bundle, Keychain, launchd and permission grants, so it
   is a separate packaging change.
