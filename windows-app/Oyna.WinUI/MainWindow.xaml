@@ -30,19 +30,19 @@
                 AutomationProperties.LiveSetting="Polite" />
             <Expander
                 x:Name="FirstRunHelp"
-                Header="First time? Set up the Mac first"
+                Header="First time? Pick a direction"
                 HorizontalAlignment="Stretch"
                 IsExpanded="True"
                 AutomationProperties.Name="First-time setup">
                 <StackPanel Spacing="6" Padding="0,4,0,6">
-                    <TextBlock TextWrapping="Wrap" Text="1. Install Oyna Host on the Mac, then allow Screen Recording and Accessibility." />
-                    <TextBlock TextWrapping="Wrap" Text="2. On the Mac, choose “Pair a Device…” from the Oyna menu." />
-                    <TextBlock TextWrapping="Wrap" Text="3. Select the Mac here, press Pair…, and compare the six digits and four shapes on both screens." />
+                    <TextBlock TextWrapping="Wrap" Text="To watch the Mac from here: install Oyna Host on the Mac, then select it below, press Pair…, and compare the six digits and four shapes." />
+                    <TextBlock TextWrapping="Wrap" Text="To watch this PC from the Mac: turn on “Share this PC” below, press “Allow a new device…”, then pair from the Mac's Oyna menu → Devices…" />
+                    <TextBlock TextWrapping="Wrap" Text="Both apps can share and view. The Mac needs Screen Recording to share and Accessibility to be controlled." />
                     <TextBlock
                         TextWrapping="Wrap"
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="Full guide: docs/first-users.md in the release folder." />
+                        Text="Full guide: first-users.md in the release folder." />
                 </StackPanel>
             </Expander>
         </StackPanel>
