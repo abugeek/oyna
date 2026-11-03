@@ -236,6 +236,42 @@ fn a_reconnecting_viewer_is_not_asked_to_unlock_again() {
     );
 }
 
+/// The first-user case: a Mac and a PC, nothing else. There is nothing to
+/// introduce, so a personal store must never ask for an unlock just to connect.
+#[test]
+fn a_device_is_never_introduced_to_itself() {
+    let mut a = Node::personal();
+    let mut b = Node::personal();
+    pair(&mut a, "Mac mini", &mut b, "Phone");
+
+    let before = a.keystore.unlock_count();
+    let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(records.is_empty(), "no third device to introduce");
+    assert_eq!(a.keystore.unlock_count(), before, "and no unlock prompt");
+}
+
+/// An unchanged introduction set must not ask again after a host restart: the
+/// Windows host called `records_for` on every session and asked for Windows
+/// Hello each time because the fingerprint lived only in memory.
+#[test]
+fn a_restarted_host_does_not_ask_to_unlock_again() {
+    let (mut a, b, _c) = trio();
+    let before = a.keystore.unlock_count();
+    let first = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(a.keystore.unlock_count(), before + 1);
+
+    let mut reloaded = a.reload();
+    assert!(!reloaded.has_pending_introductions(&b.key()).unwrap());
+    let again = reloaded.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(again.is_empty(), "the peer already had this set");
+    assert_eq!(
+        a.keystore.unlock_count(),
+        before + 1,
+        "the reload did not ask for the unlock"
+    );
+}
+
 #[test]
 fn introduced_device_inherits_the_introducers_permissions_with_a_notice() {
     let (mut a, mut b, c) = trio();
