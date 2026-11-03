@@ -204,22 +204,12 @@ fn capture_thread(
     if com.is_err() {
         tracing::warn!(?com, "CoInitializeEx failed for the audio capture thread");
     }
-    let initialized = initialize_capture();
-    match initialized {
-        Ok((client, capture, format)) => {
+    match capture_pipelines(bitrate_bps) {
+        Ok(pipelines) => {
             if let Err(error) = ready.send(Ok(())) {
                 tracing::debug!(?error, "ready.send failed");
             }
-            run_capture(
-                client,
-                capture,
-                format,
-                &output,
-                &mode,
-                &stop,
-                &epoch_us,
-                bitrate_bps,
-            );
+            run_capture(pipelines, &output, &mode, &stop, &epoch_us);
         }
         Err(error) => {
             if let Err(error) = ready.send(Err(error)) {
@@ -238,225 +228,143 @@ struct MixFormat {
     is_float: bool,
 }
 
-/// Names that mean a routing layer rather than the endpoint that renders.
-fn looks_virtual(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    [
-        "sonar",
-        "virtual",
-        "broadcast",
-        "voicemeeter",
-        "vb-audio",
-        "steam streaming",
-        "nvidia broadcast",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
-}
-
-/// Friendly name from the endpoint's property store, or `None`.
-fn endpoint_name(device: &IMMDevice) -> Option<String> {
-    unsafe {
-        let store = device.OpenPropertyStore(STGM_READ).ok()?;
-        let key = PKEY_Device_FriendlyName;
-        let value = store.GetValue(&raw const key).ok()?;
-        let buffer = PropVariantToStringAlloc(&raw const value).ok()?;
-        let name = buffer.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(buffer.0.cast()));
-        name
-    }
-}
-
-/// The endpoint that actually renders the mix.
-///
-/// `eMultimedia` is what music, video and games use, but on a machine with a
-/// virtual mixer (SteelSeries Sonar, NVIDIA Broadcast, VoiceMeeter) that
-/// endpoint is the mixer's input, and WASAPI loopback on it can stay empty.
-/// Prefer the multimedia default; when it looks virtual, use the first active
-/// non-virtual render endpoint, which is where the mixer writes.
-fn open_render_device(enumerator: &IMMDeviceEnumerator) -> Result<IMMDevice, String> {
-    let fallback = || -> Result<IMMDevice, String> {
-        unsafe {
-            enumerator
-                .GetDefaultAudioEndpoint(eRender, eMultimedia)
-                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
-                .map_err(|error| format!("open default render endpoint: {error}"))
-        }
-    };
-    let default = fallback()?;
-    let default_name = endpoint_name(&default).unwrap_or_default();
-    tracing::info!(endpoint = %default_name, "audio render endpoint");
-    if !looks_virtual(&default_name) {
-        return Ok(default);
-    }
-    unsafe {
-        let collection = enumerator
-            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-            .map_err(|error| format!("enumerate render endpoints: {error}"))?;
-        let count = collection
-            .GetCount()
-            .map_err(|error| format!("count render endpoints: {error}"))?;
-        for index in 0..count {
-            let device = collection
-                .Item(index)
-                .map_err(|error| format!("render endpoint {index}: {error}"))?;
-            let name = endpoint_name(&device).unwrap_or_default();
-            if !looks_virtual(&name) {
-                tracing::info!(
-                    endpoint = %name,
-                    default = %default_name,
-                    "audio: using the physical endpoint behind the virtual default"
-                );
-                return Ok(device);
-            }
-        }
-    }
-    tracing::warn!(
-        endpoint = %default_name,
-        "audio: every render endpoint looks virtual; loopback may be silent"
-    );
-    Ok(default)
-}
-
-fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), String> {
+fn capture_pipelines(bitrate_bps: i32) -> Result<Vec<CapturePipeline>, String> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None::<&IUnknown>, CLSCTX_ALL)
                 .map_err(|error| format!("create audio device enumerator: {error}"))?;
-        let device = open_render_device(&enumerator)?;
-        let client: IAudioClient = device
-            .Activate(CLSCTX_ALL, None)
-            .map_err(|error| format!("activate audio client: {error}"))?;
-        let format_ptr = client
-            .GetMixFormat()
-            .map_err(|error| format!("get audio mix format: {error}"))?;
-        if format_ptr.is_null() {
-            return Err("audio mix format is null".to_string());
-        }
-        let format = &*format_ptr;
-        let format_tag = format.wFormatTag;
-        let bits_per_sample = format.wBitsPerSample;
-        let channels = format.nChannels;
-        let sample_rate = format.nSamplesPerSec;
-        let block_align = format.nBlockAlign;
-        if channels == 0 || sample_rate == 0 || bits_per_sample < 8 || block_align == 0 {
-            return Err(format!(
-                "unsupported audio mix format tag={} rate={} channels={} bits={} block={}",
-                format_tag, sample_rate, channels, bits_per_sample, block_align
-            ));
-        }
-        let is_float =
-            format_tag == 3 || (format_tag == 0xFFFE && matches!(bits_per_sample, 32 | 64));
-        let mix = MixFormat {
-            sample_rate,
-            channels,
-            bits_per_sample,
-            block_align: usize::from(block_align),
-            is_float,
-        };
-        client
-            .Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
-                1_000_000,
-                0,
-                format_ptr,
-                None,
-            )
-            .map_err(|error| format!("initialize loopback capture: {error}"))?;
-        let capture: IAudioCaptureClient = client
-            .GetService()
-            .map_err(|error| format!("get audio capture service: {error}"))?;
-        client
-            .Start()
-            .map_err(|error| format!("start audio capture: {error}"))?;
-        Ok((client, capture, mix))
-    }
-}
-
-/// Per-stream Opus state on the capture thread.
-#[derive(Debug)]
-struct OpusStream {
-    encoder: Option<OpusFrameEncoder>,
-    /// Encoder creation failed; fall back to PCM for this session.
-    failed: bool,
-    samples: Vec<i16>,
-    bitrate_bps: i32,
-}
-
-impl OpusStream {
-    fn new(bitrate_bps: i32) -> Self {
-        Self {
-            encoder: None,
-            failed: false,
-            samples: Vec::new(),
-            bitrate_bps,
-        }
-    }
-
-    /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
-    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
-        if self.failed {
-            return None;
-        }
-        if self.encoder.is_none() {
-            match OpusFrameEncoder::new(self.bitrate_bps) {
-                Ok(encoder) => self.encoder = Some(encoder),
-                Err(error) => {
-                    tracing::error!(%error, "Opus encoder failed; sending PCM");
-                    self.failed = true;
-                    return None;
-                }
+        let devices = render_devices(&enumerator)?;
+        let mut pipelines = Vec::new();
+        let mut errors = Vec::new();
+        for device in devices {
+            match CapturePipeline::new(device, bitrate_bps) {
+                Ok(pipeline) => pipelines.push(pipeline),
+                Err(error) => errors.push(error),
             }
         }
-        self.samples.clear();
-        let (pairs, _) = pcm.as_chunks::<2>();
-        self.samples
-            .extend(pairs.iter().map(|bytes| i16::from_le_bytes(*bytes)));
-        self.encoder
-            .as_mut()
-            .map(|encoder| encoder.encode(&self.samples))
-    }
-
-    /// A new stream starts from fresh encoder state.
-    fn reset(&mut self) {
-        self.encoder = None;
+        if pipelines.is_empty() {
+            return Err(format!(
+                "no render endpoint could be captured: {}",
+                errors.join("; ")
+            ));
+        }
+        Ok(pipelines)
     }
 }
 
-fn run_capture(
+/// One endpoint's loopback client and the state of its 20 ms chunking.
+struct CapturePipeline {
+    name: String,
     client: IAudioClient,
     capture: IAudioCaptureClient,
     mix: MixFormat,
-    output: &AudioOutput,
-    mode: &AtomicU8,
-    stop: &AtomicBool,
-    epoch_us: &AtomicU64,
-    bitrate_bps: i32,
-) {
-    let mut pending: Vec<u8> = Vec::with_capacity(CHUNK_BYTES * 2);
-    let mut clock = AudioPtsClock::default();
-    let mut dropped = 0u64;
-    let mut opus_stream = OpusStream::new(bitrate_bps);
-    let mut resampler = AudioResampler::default();
-    let mut opus_errors = 0u64;
-    let mut last_mode = AudioMode::Off;
-    let mut last_log_us = 0u64;
-    // QPC render time of the first frame currently in `pending`.
-    let mut pending_anchor_us: Option<u64> = None;
-    let mut last_qpc_ok = false;
-    let mut epoch_seen = 0u64;
-    while !stop.load(Ordering::Relaxed) {
-        let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
+    pending: Vec<u8>,
+    clock: AudioPtsClock,
+    resampler: AudioResampler,
+    opus: OpusStream,
+    epoch_seen: u64,
+    last_mode: AudioMode,
+    pending_anchor_us: Option<u64>,
+    last_qpc_ok: bool,
+    dropped: u64,
+    opus_errors: u64,
+    last_log_us: u64,
+    streak: u32,
+    owns_audio: bool,
+}
+
+impl CapturePipeline {
+    fn new(device: IMMDevice, bitrate_bps: i32) -> Result<Self, String> {
+        let name = endpoint_name(&device).unwrap_or_default();
+        unsafe {
+            let client: IAudioClient = device
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|error| format!("{name}: activate audio client: {error}"))?;
+            let format_ptr = client
+                .GetMixFormat()
+                .map_err(|error| format!("{name}: get audio mix format: {error}"))?;
+            if format_ptr.is_null() {
+                return Err(format!("{name}: audio mix format is null"));
+            }
+            let format = &*format_ptr;
+            let format_tag = format.wFormatTag;
+            let bits_per_sample = format.wBitsPerSample;
+            let channels = format.nChannels;
+            let sample_rate = format.nSamplesPerSec;
+            let block_align = format.nBlockAlign;
+            if channels == 0 || sample_rate == 0 || bits_per_sample < 8 || block_align == 0 {
+                return Err(format!(
+                    "{name}: unsupported mix tag={} rate={} channels={} bits={} block={}",
+                    format_tag, sample_rate, channels, bits_per_sample, block_align
+                ));
+            }
+            let is_float =
+                format_tag == 3 || (format_tag == 0xFFFE && matches!(bits_per_sample, 32 | 64));
+            let mix = MixFormat {
+                sample_rate,
+                channels,
+                bits_per_sample,
+                block_align: usize::from(block_align),
+                is_float,
+            };
+            client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK,
+                    1_000_000,
+                    0,
+                    format_ptr,
+                    None,
+                )
+                .map_err(|error| format!("{name}: initialize loopback capture: {error}"))?;
+            let capture: IAudioCaptureClient = client
+                .GetService()
+                .map_err(|error| format!("{name}: get audio capture service: {error}"))?;
+            client
+                .Start()
+                .map_err(|error| format!("{name}: start audio capture: {error}"))?;
+            Ok(Self {
+                name,
+                client,
+                capture,
+                mix,
+                pending: Vec::with_capacity(CHUNK_BYTES * 2),
+                clock: AudioPtsClock::default(),
+                resampler: AudioResampler::default(),
+                opus: OpusStream::new(bitrate_bps),
+                epoch_seen: 0,
+                last_mode: AudioMode::Off,
+                pending_anchor_us: None,
+                last_qpc_ok: false,
+                dropped: 0,
+                opus_errors: 0,
+                last_log_us: 0,
+                streak: 0,
+                owns_audio: false,
+            })
+        }
+    }
+
+    /// Drains this endpoint. Returns true when it saw any packet, so the caller
+    /// can skip the idle sleep.
+    #[allow(clippy::too_many_lines)]
+    fn poll(
+        &mut self,
+        output: &AudioOutput,
+        mode: &AtomicU8,
+        stop: &AtomicBool,
+        epoch_us: &AtomicU64,
+        claim: &AtomicBool,
+    ) -> bool {
+        let mut packet_frames = match unsafe { self.capture.GetNextPacketSize() } {
             Ok(frames) => frames,
             Err(error) => {
-                tracing::warn!(%error, "audio: GetNextPacketSize failed");
-                break;
+                tracing::warn!(endpoint = %self.name, %error, "audio: GetNextPacketSize failed");
+                return false;
             }
         };
         if packet_frames == 0 {
-            thread::sleep(Duration::from_millis(5));
-            continue;
+            return false;
         }
         while packet_frames > 0 && !stop.load(Ordering::Relaxed) {
             let mut data: *mut u8 = std::ptr::null_mut();
@@ -464,7 +372,7 @@ fn run_capture(
             let mut flags = 0u32;
             let mut capture_qpc = 0u64;
             if let Err(error) = unsafe {
-                capture.GetBuffer(
+                self.capture.GetBuffer(
                     &raw mut data,
                     &raw mut frames,
                     &raw mut flags,
@@ -472,76 +380,90 @@ fn run_capture(
                     Some(&raw mut capture_qpc),
                 )
             } {
-                tracing::warn!(%error, "audio: GetBuffer failed");
+                tracing::warn!(endpoint = %self.name, %error, "audio: GetBuffer failed");
                 break;
             }
             let current = AudioMode::from_u8(mode.load(Ordering::Relaxed));
             let session_epoch = epoch_us.load(Ordering::Relaxed);
-            if session_epoch != epoch_seen {
-                // A reconnect reuses this capture thread with a new session
-                // epoch. Audio queued against the previous epoch must not be
-                // sent: the client would place it hundreds of seconds late.
-                clock.reset();
-                pending.clear();
-                pending_anchor_us = None;
-                epoch_seen = session_epoch;
+            if session_epoch != self.epoch_seen {
+                self.clock.reset();
+                self.pending.clear();
+                self.pending_anchor_us = None;
+                self.epoch_seen = session_epoch;
             }
-            if current != last_mode {
-                opus_stream.reset();
-                resampler.reset();
-                last_mode = current;
+            if current != self.last_mode {
+                self.opus.reset();
+                self.resampler.reset();
+                self.last_mode = current;
             }
             if current == AudioMode::Off {
-                // Muting discards audio; re-anchor so the first chunk after
-                // unmuting is scheduled at the live edge instead of replaying
-                // timestamps from the muted interval.
-                clock.reset();
-                pending.clear();
-                pending_anchor_us = None;
-                resampler.reset();
+                self.clock.reset();
+                self.pending.clear();
+                self.pending_anchor_us = None;
+                self.resampler.reset();
             } else if frames > 0 {
-                // SAFETY: GetBuffer returns `frames * block_align` readable
-                // bytes valid until ReleaseBuffer.
                 let bytes = if data.is_null() {
                     &[][..]
                 } else {
-                    unsafe { std::slice::from_raw_parts(data, frames as usize * mix.block_align) }
+                    unsafe {
+                        std::slice::from_raw_parts(data, frames as usize * self.mix.block_align)
+                    }
                 };
-                let was_empty = pending.is_empty();
-                resampler.append_resampled(&mut pending, bytes, frames as usize, mix);
+                let was_empty = self.pending.is_empty();
+                self.resampler.append_resampled(
+                    &mut self.pending,
+                    bytes,
+                    frames as usize,
+                    self.mix,
+                );
                 if was_empty {
                     let now_abs = host_monotonic_us();
-                    // GetBuffer returns the performance counter at which the
-                    // endpoint rendered this packet. Reject values that are not
-                    // on the same clock (some drivers leave it zero or report
-                    // 100 ns units) so a bad driver cannot poison the timeline.
                     let render_abs = qpc_us(capture_qpc);
                     let sane = capture_qpc != 0 && render_abs.abs_diff(now_abs) <= 250_000;
-                    last_qpc_ok = sane;
+                    self.last_qpc_ok = sane;
                     let anchor_abs = if sane { render_abs } else { now_abs };
                     let epoch = epoch_us.load(Ordering::Relaxed);
-                    pending_anchor_us = Some(anchor_abs.saturating_sub(epoch));
+                    self.pending_anchor_us = Some(anchor_abs.saturating_sub(epoch));
                 }
-                while pending.len() >= CHUNK_BYTES {
-                    let pcm: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
+                while self.pending.len() >= CHUNK_BYTES {
+                    let pcm: Vec<u8> = self.pending.drain(..CHUNK_BYTES).collect();
+                    if !self.owns_audio {
+                        if claim.load(Ordering::Relaxed) {
+                            self.streak = 0;
+                            continue;
+                        }
+                        self.streak = self.streak.saturating_add(1);
+                        if self.streak < 5 {
+                            continue;
+                        }
+                        if claim
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_err()
+                        {
+                            self.streak = 0;
+                            continue;
+                        }
+                        self.owns_audio = true;
+                        tracing::info!(endpoint = %self.name, "audio: endpoint is producing the mix");
+                    }
                     let epoch = epoch_us.load(Ordering::Relaxed);
                     let now = host_monotonic_us().saturating_sub(epoch);
-                    let anchor = pending_anchor_us.unwrap_or(now);
-                    let pts = clock.stamp(anchor, CHUNK_FRAMES);
-                    pending_anchor_us = Some(anchor.saturating_add(CHUNK_DURATION_US));
+                    let anchor = self.pending_anchor_us.unwrap_or(now);
+                    let pts = self.clock.stamp(anchor, CHUNK_FRAMES);
+                    self.pending_anchor_us = Some(anchor.saturating_add(CHUNK_DURATION_US));
                     let encoded = if current == AudioMode::Opus {
-                        opus_stream.encode(&pcm)
+                        self.opus.encode(&pcm)
                     } else {
                         None
                     };
                     let sent = match encoded {
                         Some(Ok(packet)) => send_opus(output, pts, &packet),
                         Some(Err(error)) => {
-                            opus_errors = opus_errors.saturating_add(1);
-                            if opus_errors == 1 || opus_errors.is_multiple_of(100) {
-                                tracing::warn!(%error, opus_errors, "Opus frame dropped");
+                            self.opus_errors = self.opus_errors.saturating_add(1);
+                            if self.opus_errors == 1 || self.opus_errors.is_multiple_of(100) {
+                                tracing::warn!(%error, opus_errors = self.opus_errors, "Opus frame dropped");
                             }
-                            opus_stream.reset();
+                            self.opus.reset();
                             true
                         }
                         None => output
@@ -555,41 +477,64 @@ fn run_capture(
                             .is_ok(),
                     };
                     if !sent {
-                        dropped = dropped.saturating_add(1);
-                        if dropped == 1 || dropped.is_multiple_of(100) {
-                            tracing::warn!(dropped, "audio packets dropped by writer queue");
+                        self.dropped = self.dropped.saturating_add(1);
+                        if self.dropped == 1 || self.dropped.is_multiple_of(100) {
+                            tracing::warn!(endpoint = %self.name, dropped = self.dropped, "audio packets dropped by writer queue");
                         }
                     }
-                    if now.saturating_sub(last_log_us) >= 1_000_000 {
-                        last_log_us = now;
+                    if now.saturating_sub(self.last_log_us) >= 1_000_000 {
+                        self.last_log_us = now;
                         let lead_us = i64::try_from(pts)
                             .unwrap_or(i64::MAX)
                             .saturating_sub(i64::try_from(now).unwrap_or(i64::MAX));
                         tracing::info!(
+                            endpoint = %self.name,
                             audio_pts_us = pts,
                             audio_now_us = now,
                             audio_lead_us = lead_us,
                             audio_anchor_us = anchor,
                             audio_qpc_us = qpc_us(capture_qpc).saturating_sub(epoch),
-                            qpc_ok = last_qpc_ok,
-                            audio_pending_bytes = pending.len(),
-                            audio_dropped = dropped,
-                            opus_errors,
-                            resampler_phase = resampler.phase_sub,
+                            qpc_ok = self.last_qpc_ok,
+                            audio_pending_bytes = self.pending.len(),
+                            audio_dropped = self.dropped,
+                            opus_errors = self.opus_errors,
+                            resampler_phase = self.resampler.phase_sub,
                             mode = ?current,
                             "audio sync"
                         );
                     }
                 }
             }
-            if let Err(error) = unsafe { capture.ReleaseBuffer(frames) } {
-                tracing::warn!(?error, "capture.ReleaseBuffer failed");
+            if let Err(error) = unsafe { self.capture.ReleaseBuffer(frames) } {
+                tracing::warn!(endpoint = %self.name, ?error, "capture.ReleaseBuffer failed");
             }
-            packet_frames = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
+            packet_frames = unsafe { self.capture.GetNextPacketSize() }.unwrap_or(0);
+        }
+        true
+    }
+}
+
+fn run_capture(
+    mut pipelines: Vec<CapturePipeline>,
+    output: &AudioOutput,
+    mode: &AtomicU8,
+    stop: &AtomicBool,
+    epoch_us: &AtomicU64,
+) {
+    let claim = AtomicBool::new(false);
+    while !stop.load(Ordering::Relaxed) {
+        let mut saw = false;
+        for pipeline in &mut pipelines {
+            saw |= pipeline.poll(output, mode, stop, epoch_us, &claim);
+        }
+        if !saw {
+            thread::sleep(Duration::from_millis(5));
         }
     }
-    if let Err(error) = unsafe { client.Stop() } {
-        tracing::warn!(?error, "client.Stop failed");
+    for pipeline in &pipelines {
+        if let Err(error) = unsafe { pipeline.client.Stop() } {
+            tracing::warn!(endpoint = %pipeline.name, ?error, "client.Stop failed");
+        }
     }
     tracing::info!("audio: capture thread ended");
 }
