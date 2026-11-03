@@ -640,19 +640,18 @@ impl AudioStream {
         // thread until the stream retains it; every setter accepts its
         // documented value range.
         let configuration = unsafe { SCStreamConfiguration::new() };
-        // SAFETY: Every setter operates on the live configuration object above,
-        // accepts its documented value range, and runs on the thread that owns
-        // it. Screen output is not registered on this stream, so the size and
-        // frame interval only bound work ScreenCaptureKit would otherwise do
-        // for nobody.
-        // An audio-only stream stopped delivering after ~1.3 s on macOS 27
-        // (62 buffers for a 15 s tone, 2026-11-03) even with a real display
-        // size. ScreenCaptureKit wants a video consumer; the screen output is
-        // registered below and the delegate discards it. Keep the frames tiny.
         // SAFETY: `display` is a live SCDisplay from the array above.
         let (width, height) = unsafe { (display.width(), display.height()) };
         let width = usize::try_from(width).unwrap_or(2).max(2);
         let height = usize::try_from(height).unwrap_or(2).max(2);
+        // An audio-only stream stopped delivering after ~1.3 s on macOS 27
+        // (62 buffers for a 15 s tone, 2026-11-03). ScreenCaptureKit wants a
+        // video consumer, so the screen output is registered below and the
+        // delegate discards it. Keep the frames at the display's size and a
+        // normal interval, matching the Swift host's combined stream.
+        // SAFETY: Every setter operates on the live configuration object above,
+        // accepts its documented value range, and runs on the thread that owns
+        // it.
         unsafe {
             configuration.setWidth(width);
             configuration.setHeight(height);
