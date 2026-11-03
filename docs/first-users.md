@@ -27,6 +27,7 @@ time. That is expected; the steps below say how to get past the warning.
 1. Run `Oyna-beta-Setup.exe`.
 2. SmartScreen says *Windows protected your PC*: **More info** → **Run anyway**.
 3. The installer adds Start Menu and Desktop shortcuts. Start **Oyna**.
+   It does not add itself to Windows startup yet, so start it after signing in.
 4. The app keeps `oyna-win-host.exe` beside itself. That helper is the screen
    capture worker; do not delete or move it.
 
@@ -110,6 +111,8 @@ Logs live at:
 - Unsigned builds (SmartScreen/Gatekeeper warnings).
 - No automatic updates: install a newer DMG or `Setup.exe` over the old one.
   Pairing and the device identity survive.
+- Windows does not start Oyna automatically yet; the Mac app does (menu bar →
+  **Start when I sign in**).
 - **Mac viewer audio is not wired yet**: the video and input work, but sound
   from the remote computer does not play on the Mac. The Windows viewer audio
   path is unchanged.
