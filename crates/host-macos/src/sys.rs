@@ -649,6 +649,7 @@ impl AudioStream {
         // (62 buffers for a 15 s tone, 2026-11-03) even with a real display
         // size. ScreenCaptureKit wants a video consumer; the screen output is
         // registered below and the delegate discards it. Keep the frames tiny.
+        // SAFETY: `display` is a live SCDisplay from the array above.
         let (width, height) = unsafe { (display.width(), display.height()) };
         let width = usize::try_from(width).unwrap_or(2).max(2);
         let height = usize::try_from(height).unwrap_or(2).max(2);
