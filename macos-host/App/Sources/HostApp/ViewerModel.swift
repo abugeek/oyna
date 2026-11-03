@@ -145,6 +145,13 @@ final class ViewerModel: ObservableObject {
 
     func connect() {
         guard !isConnecting else { return }
+        // One person watches one screen. A second Connect (Return twice, or a
+        // double click) must bring the open session forward rather than open a
+        // second one the model would immediately forget.
+        if session != nil {
+            window?.show()
+            return
+        }
         guard let target = resolveAddress() else {
             status = "Pick a computer or type its address first."
             return
