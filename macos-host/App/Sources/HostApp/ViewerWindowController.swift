@@ -75,6 +75,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             session.sendKey(down: down, keysym: keysym)
         }
         window.makeFirstResponder(video)
+        log("viewer: input bound (first responder=\(String(describing: window.firstResponder)))")
     }
 
     func update(_ info: ViewerStreamInfo) {

@@ -1,4 +1,4 @@
-# Oyna — first-user guide (internal pilot, 0.3.1)
+# Oyna — first-user guide (internal pilot, 0.3.2)
 
 This pilot has **one app per platform**, and each app can both **share its own
 screen** and **view another computer**. Install Oyna on the Mac and on the PC;
@@ -9,7 +9,7 @@ time. That is expected; the steps below say how to get past the warning.
 
 ## 1. Install on the Mac
 
-1. Open `OynaHost-0.3.1.dmg` and drag **Oyna Host** onto **Applications**.
+1. Open `OynaHost-0.3.2.dmg` and drag **Oyna Host** onto **Applications**.
 2. The first launch is blocked by Gatekeeper:
    - Right-click **Oyna Host** in Applications → **Open** → **Open** again, or
    - System Settings → **Privacy & Security** → scroll down → **Open Anyway**.

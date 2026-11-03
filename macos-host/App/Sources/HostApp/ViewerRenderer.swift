@@ -308,8 +308,28 @@ final class ViewerVideoView: NSView {
     }
 
     private func send(_ event: NSEvent, action: UInt8) {
-        guard let (x, y) = remotePoint(for: event) else { return }
+        guard let (x, y) = remotePoint(for: event) else {
+            Self.noteInput("pointer outside the picture (\(event.type.rawValue))")
+            return
+        }
+        Self.noteInput("pointer x=\(x) y=\(y) buttons=\(buttons) action=\(action)")
         onPointer?(x, y, buttons, action, 0, 0)
+    }
+
+    /// Rate-limited input logging, enabled with `OYNA_VIEWER_INPUT_LOG=1`
+    /// when a session's pointer or keyboard needs diagnosing. Off by default:
+    /// a normal session would otherwise write a line every couple of seconds.
+    private static var inputCount = 0
+    private static var lastInput = Date.distantPast
+    static func noteInput(_ text: String) {
+        guard ProcessInfo.processInfo.environment["OYNA_VIEWER_INPUT_LOG"] != nil else {
+            return
+        }
+        inputCount += 1
+        let now = Date()
+        guard inputCount <= 5 || now.timeIntervalSince(lastInput) >= 2 else { return }
+        lastInput = now
+        log("viewer: \(text)")
     }
 
     private func buttonBit(for event: NSEvent) -> UInt8 {
@@ -364,12 +384,17 @@ final class ViewerVideoView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard let keysym = event.keysym else { return }
+        guard let keysym = event.keysym else {
+            Self.noteInput("key \(event.keyCode) has no keysym")
+            return
+        }
+        Self.noteInput("key down \(event.keyCode) keysym=\(keysym)")
         onKey?(true, keysym)
     }
 
     override func keyUp(with event: NSEvent) {
         guard let keysym = event.keysym else { return }
+        Self.noteInput("key up \(event.keyCode) keysym=\(keysym)")
         onKey?(false, keysym)
     }
 
