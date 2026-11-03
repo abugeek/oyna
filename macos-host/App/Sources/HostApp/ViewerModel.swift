@@ -229,6 +229,26 @@ final class ViewerModel: ObservableObject {
         window = nil
     }
 
+    /// Pick files to send to the connected computer.
+    ///
+    /// The same path as dropping them on the session window, for people who
+    /// would rather use a menu than drag.
+    func chooseAndSendFiles() {
+        guard let session, let window else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Send files to \(connectedHost ?? "the remote computer")"
+        panel.prompt = "Send"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.begin { response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            Task { @MainActor in
+                window.send(panel.urls, over: session)
+            }
+        }
+    }
+
     private func resolveAddress() -> (host: String, port: UInt16)? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

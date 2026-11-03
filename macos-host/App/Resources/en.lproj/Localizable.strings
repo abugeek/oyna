@@ -138,3 +138,4 @@
 "stored.forgotten_title" = "Everything forgotten";
 "stored.forgotten_message" = "Quit and open Oyna again to set it up from scratch.";
 "stored.ok" = "OK";
+"menu.send_files" = "Send Files…";

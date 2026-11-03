@@ -61,6 +61,10 @@ pub struct TrustStore {
     /// Mac, a modal password prompt in the middle of a session.
     sent: BTreeMap<Key, u64>,
     pending: Vec<PendingApproval>,
+    /// `1` once personal devices that predate the file-transfer grant have
+    /// been upgraded. It is persisted so an explicit later downgrade is not
+    /// undone on the next launch.
+    files_version: u8,
 }
 
 impl std::fmt::Debug for TrustStore {
@@ -89,6 +93,10 @@ struct Stored {
     /// Older stores omit it and read as empty.
     #[serde(default)]
     sent: Vec<StoredSent>,
+    /// `0` in stores written before the file-transfer grant was part of a
+    /// personal device. Missing and old stores read as `0`.
+    #[serde(default)]
+    files_version: u8,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -182,6 +190,7 @@ impl TrustStore {
             revocations: Vec::new(),
             sent: BTreeMap::new(),
             pending: Vec::new(),
+            files_version: 1,
         };
         if store.path.exists() {
             store.read_file()?;
@@ -222,10 +231,24 @@ impl TrustStore {
 
     fn load_stored(&mut self, stored: &Stored) -> Result<(), TrustError> {
         self.own_counter = stored.own_counter;
+        let upgrade_files = stored.files_version == 0;
         for d in &stored.devices {
             let key = dec_key(&d.public_key)?;
-            let permissions = Permissions::from_bits(d.permissions)
+            let mut permissions = Permissions::from_bits(d.permissions)
                 .ok_or_else(|| TrustError::Format("permissions".into()))?;
+            // A personal device that could already control this screen could
+            // always run anything on it; file drop is an intended part of that
+            // grant. Older approval records stored only view/control/clipboard,
+            // so add the missing bit once instead of asking every existing
+            // pair to pair again. Room devices and watch-only records keep the
+            // permissions they were given.
+            if upgrade_files
+                && !d.room
+                && permissions.contains(Permissions::CONTROL)
+                && !permissions.contains(Permissions::FILES)
+            {
+                permissions = permissions.union(Permissions::FILES);
+            }
             let introduced_by = d.introduced_by.as_deref().map(dec_key).transpose()?;
             let adv_key = d
                 .adv_key
@@ -263,6 +286,13 @@ impl TrustStore {
                 .decode(r)
                 .map_err(|_| TrustError::Format("bad record encoding".into()))?;
             self.revocations.push(SignedRecord::decode(&bytes)?);
+        }
+        self.files_version = 1;
+        // Persist the one-time upgrade so a later explicit permission change
+        // is not reverted on every launch. A read-only store still works for
+        // this session, and the next launch tries the upgrade again.
+        if upgrade_files && let Err(error) = self.persist() {
+            tracing::warn!(%error, "could not persist the file-grant upgrade");
         }
         for sent in &stored.sent {
             if let Ok(peer) = dec_key(&sent.peer) {
@@ -312,6 +342,7 @@ impl TrustStore {
                     fingerprint: *fingerprint,
                 })
                 .collect(),
+            files_version: self.files_version,
         };
         let json =
             serde_json::to_vec(&stored).map_err(|error| TrustError::Format(error.to_string()))?;

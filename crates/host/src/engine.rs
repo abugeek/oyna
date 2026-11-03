@@ -352,7 +352,12 @@ async fn handle_connection(
                     tracing::warn!(%peer, device = %device_tag(&session.peer.public_key), "trusted device may not view this screen");
                     return Err("the device lacks the view permission".to_string());
                 }
-                tracing::info!(%peer, device = %device_tag(&session.peer.public_key), "trusted device authenticated");
+                tracing::info!(
+                    %peer,
+                    device = %device_tag(&session.peer.public_key),
+                    ?permissions,
+                    "trusted device authenticated"
+                );
                 let view_only = !permissions.contains(Permissions::CONTROL);
                 // File sending is its own permission, and only a mutually
                 // authenticated device session can ask for it. A device without

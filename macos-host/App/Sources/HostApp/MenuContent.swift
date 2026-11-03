@@ -16,6 +16,7 @@ struct MenuContent: View {
         Divider()
 
         Button(L("menu.devices", "Devices…")) { delegate.showDevices() }
+        Button(L("menu.send_files", "Send Files…")) { delegate.sendFilesToViewer() }
 
         Divider()
 

@@ -108,6 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         DevicesWindowController.shared.show()
     }
 
+    func sendFilesToViewer() {
+        DevicesWindowController.shared.sendFiles()
+    }
+
     func showTrustedDevices() {
         model.showTrustedDevices()
     }

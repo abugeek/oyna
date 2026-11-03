@@ -1035,3 +1035,43 @@ fn advertising_keys_round_trip_and_resolve_rids() {
     assert_eq!(a.store.advertising_key_for(&host), None);
     assert!(a.store.device_for_rid(&today.bytes, now).is_none());
 }
+
+#[test]
+fn a_legacy_control_grant_gains_files_once() {
+    let mut a = Node::personal();
+    let mut b = Node::personal();
+    pair(&mut a, "a", &mut b, "b");
+    let b_key = b.key();
+    a.store
+        .set_permissions(
+            &b_key,
+            Permissions::VIEW
+                .union(Permissions::CONTROL)
+                .union(Permissions::CLIPBOARD),
+        )
+        .unwrap();
+
+    // Simulate a store written before the grant existed: the field is absent,
+    // so serde reads the version as zero.
+    let path = a.dir.path().join("trust.sealed");
+    let sealed = std::fs::read(&path).unwrap();
+    let json = a.keystore.unseal(&sealed).unwrap();
+    let legacy = String::from_utf8(json)
+        .unwrap()
+        .replace("\"files_version\":1", "\"files_version\":0");
+    let sealed = a.keystore.seal(legacy.as_bytes()).unwrap();
+    std::fs::write(&path, sealed).unwrap();
+
+    let mut upgraded = a.reload();
+    assert!(
+        upgraded.allows(&b_key, Permissions::FILES),
+        "a personal device that can control this screen keeps its file drop"
+    );
+
+    // The upgrade is recorded on disk, so an explicit downgrade after it is
+    // not silently undone by the next launch.
+    upgraded
+        .set_permissions(&b_key, Permissions::VIEW.union(Permissions::CONTROL))
+        .unwrap();
+    assert!(!a.reload().allows(&b_key, Permissions::FILES));
+}

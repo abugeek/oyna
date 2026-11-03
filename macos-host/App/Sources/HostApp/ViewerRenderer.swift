@@ -248,12 +248,15 @@ final class ViewerVideoView: NSView {
     var inputHeight: CGFloat = 1440
     var onPointer: ((UInt16, UInt16, UInt8, UInt8, Int16, Int16) -> Void)?
     var onKey: ((Bool, UInt32) -> Void)?
+    /// Files dropped on the picture are offered to the remote computer.
+    var onFiles: (([URL]) -> Void)?
     private var buttons: UInt8 = 0
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         renderer.attach(to: self)
+        registerForDraggedTypes([.fileURL])
     }
 
     required init?(coder: NSCoder) {
@@ -280,6 +283,37 @@ final class ViewerVideoView: NSView {
     override func layout() {
         super.layout()
         renderer.layout(in: self)
+    }
+
+    // MARK: - File drop
+
+    private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let items = info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: options
+        )
+        return (items as? [URL]) ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = fileURLs(sender)
+        return urls.isEmpty ? [] : .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(sender).isEmpty ? [] : .copy
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        !fileURLs(sender).isEmpty
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = fileURLs(sender)
+        guard !urls.isEmpty, let onFiles else { return false }
+        onFiles(urls)
+        return true
     }
 
     override func viewDidMoveToWindow() {

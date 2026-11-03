@@ -140,6 +140,15 @@ final class DevicesWindowController {
     private var window: NSWindow?
     private let model = ViewerModel()
 
+    func sendFiles() {
+        guard model.session != nil else {
+            show()
+            model.status = "Connect to a computer first, then choose Send Files…"
+            return
+        }
+        model.chooseAndSendFiles()
+    }
+
     func show() {
         if let window {
             window.makeKeyAndOrderFront(nil)

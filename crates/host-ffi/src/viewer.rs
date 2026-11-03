@@ -24,8 +24,9 @@ use oyna_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
 use oyna_host_macos::keystore::{self, KeySource, KeyStoreChoice};
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
-    AccessUnit, AudioPacket, CloseReason, CodecRequest, ConnectRequest, MediaTransport,
-    PointerAction, PointerEvent, ResumeProgress, SessionHandle, SessionSink, StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, CodecRequest, ConnectRequest, FileTransfer,
+    FileTransferListener, MediaTransport, PointerAction, PointerEvent, ResumeProgress,
+    SessionHandle, SessionSink, StreamInfo, TransferOutcome, TransferState, ViewerError,
     ViewerRuntime,
 };
 use tokio::net::TcpStream;
@@ -106,6 +107,9 @@ pub enum ViewerFailure {
     /// The host refused or the network failed.
     #[error("{message}")]
     Connect { message: String },
+    /// The file transfer was refused or failed.
+    #[error("{message}")]
+    Transfer { message: String },
 }
 
 /// How the viewer authenticates the host.
@@ -276,6 +280,17 @@ impl SessionSink for SinkBridge {
     }
 
     fn on_audio(&self, packet: AudioPacket<'_>) {
+        let count = self.audio_packets.fetch_add(1, Ordering::Relaxed) + 1;
+        if count <= 3 || count.is_multiple_of(500) {
+            tracing::info!(
+                packets = count,
+                bytes = packet.data.len(),
+                encoding = packet.encoding.wire_id(),
+                rate = packet.sample_rate,
+                channels = packet.channels,
+                "viewer audio packet"
+            );
+        }
         let (data, encoding) = if packet.encoding.wire_id() == 2 {
             match decode_opus(
                 &self.audio,
@@ -328,6 +343,8 @@ impl SessionSink for SinkBridge {
 #[derive(Debug, uniffi::Object)]
 pub struct RemoteSession {
     handle: SessionHandle,
+    /// The one file drop this session may have running, polled by the shell.
+    files: Mutex<Option<FileTransfer>>,
 }
 
 #[uniffi::export]
@@ -368,7 +385,10 @@ impl RemoteSession {
             port = config.port,
             "viewer session opened"
         );
-        Ok(Arc::new(Self { handle }))
+        Ok(Arc::new(Self {
+            handle,
+            files: Mutex::new(None),
+        }))
     }
 
     /// Pointer motion, buttons, wheel or relative motion.
@@ -448,11 +468,154 @@ impl RemoteSession {
         }
     }
 
+    /// Send files to the host, which asks its person before accepting.
+    ///
+    /// The transfer runs in the background; poll [`Self::file_progress`] for
+    /// the percentage and the outcome. One drop at a time per session.
+    pub fn send_files(&self, paths: Vec<String>) -> Result<(), ViewerFailure> {
+        if paths.is_empty() {
+            return Err(ViewerFailure::Transfer {
+                message: "no files were given".to_owned(),
+            });
+        }
+        let mut slot = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = slot.as_ref()
+            && existing.progress().state != TransferState::Finished
+        {
+            return Err(ViewerFailure::Transfer {
+                message: "another file transfer is already running".to_owned(),
+            });
+        }
+        // Starting a transfer spawns its writer on the viewer runtime; the
+        // Swift caller is not inside it, so enter it explicitly.
+        let runtime = runtime()?;
+        let _entered = runtime.enter();
+        let transfer = self
+            .handle
+            .send_files(paths, Arc::new(SilentFileListener))
+            .map_err(file_failure)?;
+        *slot = Some(transfer);
+        Ok(())
+    }
+
+    /// How the running file drop is doing, or `None` before the first one.
+    pub fn file_progress(&self) -> Option<ViewerFileProgress> {
+        let slot = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let transfer = slot.as_ref()?;
+        Some(ViewerFileProgress::from(&transfer.progress()))
+    }
+
+    /// Stop the running drop; the host deletes its partial file.
+    pub fn cancel_files(&self) {
+        let slot = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(transfer) = slot.as_ref()
+            && transfer.progress().state != TransferState::Finished
+        {
+            transfer.cancel();
+        }
+    }
+
     /// Close the link. `on_closed` fires once.
     pub fn close(&self) {
         self.handle.close();
     }
 }
+
+/// One file drop's progress, as the session window shows it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ViewerFileProgress {
+    /// `0` offering, `1` sending, `2` finished.
+    pub state: u8,
+    /// `0` none, `1` complete, `2` cancelled, `3` host cancelled,
+    /// `4` disconnected, `5` failed.
+    pub outcome: u8,
+    /// Files offered.
+    pub files: u32,
+    /// Sum of the offered sizes.
+    pub total_bytes: u64,
+    /// Bytes handed to the connection.
+    pub sent_bytes: u64,
+    /// Bytes the host has acknowledged writing.
+    pub written_bytes: u64,
+    /// A sentence for the status line.
+    pub detail: String,
+}
+
+impl From<&oyna_viewer::FileTransferSnapshot> for ViewerFileProgress {
+    fn from(snapshot: &oyna_viewer::FileTransferSnapshot) -> Self {
+        let state = match snapshot.state {
+            TransferState::Offering => 0,
+            TransferState::Sending => 1,
+            TransferState::Finished => 2,
+        };
+        let (outcome, detail) = match snapshot.outcome.as_ref() {
+            None => (0, describe_transfer(snapshot, None)),
+            Some(result) => {
+                let code = match result {
+                    TransferOutcome::Complete { .. } => 1,
+                    TransferOutcome::Cancelled => 2,
+                    TransferOutcome::HostCancelled { .. } => 3,
+                    TransferOutcome::Disconnected => 4,
+                    _ => 5,
+                };
+                (code, describe_transfer(snapshot, Some(result)))
+            }
+        };
+        Self {
+            state,
+            outcome,
+            files: u32::try_from(snapshot.files.len()).unwrap_or(u32::MAX),
+            total_bytes: snapshot.total_bytes,
+            sent_bytes: snapshot.sent_bytes,
+            written_bytes: snapshot.written_bytes,
+            detail,
+        }
+    }
+}
+
+fn describe_transfer(
+    snapshot: &oyna_viewer::FileTransferSnapshot,
+    outcome: Option<&TransferOutcome>,
+) -> String {
+    let noun = if snapshot.files.len() == 1 {
+        "file"
+    } else {
+        "files"
+    };
+    match outcome {
+        None => {
+            let percent = if snapshot.total_bytes == 0 {
+                0
+            } else {
+                snapshot.written_bytes.saturating_mul(100) / snapshot.total_bytes
+            };
+            format!("Sending {} {noun}… {percent}%", snapshot.files.len())
+        }
+        Some(TransferOutcome::Complete { saved }) => {
+            format!("Sent {saved} {noun} to the remote computer")
+        }
+        Some(TransferOutcome::Cancelled) => "File transfer cancelled".to_owned(),
+        Some(TransferOutcome::HostCancelled { .. }) => {
+            "The other computer cancelled the transfer".to_owned()
+        }
+        Some(TransferOutcome::Disconnected) => {
+            "The session ended during the file transfer".to_owned()
+        }
+        Some(TransferOutcome::Failed { error }) => format!("File transfer failed: {error}"),
+        Some(_) => "File transfer ended".to_owned(),
+    }
+}
+
+fn file_failure(error: ViewerError) -> ViewerFailure {
+    ViewerFailure::Transfer {
+        message: error.to_string(),
+    }
+}
+
+/// Progress is polled, so the engine's listener is intentionally empty.
+struct SilentFileListener;
+
+impl FileTransferListener for SilentFileListener {}
 
 fn request_from(config: &ViewerConfig) -> Result<ConnectRequest, ViewerFailure> {
     if config.host.trim().is_empty() {

@@ -20,6 +20,9 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private let label: String
     private var onClose: (() -> Void)?
     private var closingFromModel = false
+    private var streamStatus = "Connecting…"
+    private var fileTimer: Timer?
+    private var fileStatusUntil: Date?
 
     init(label: String, onClose: @escaping () -> Void) {
         self.label = label
@@ -75,7 +78,11 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         video.onKey = { down, keysym in
             session.sendKey(down: down, keysym: keysym)
         }
+        video.onFiles = { [weak self] urls in
+            self?.send(urls, over: session)
+        }
         session.setAudio(enabled: true)
+        startFilePolling(session)
         window.makeFirstResponder(video)
         log("viewer: input bound (first responder=\(String(describing: window.firstResponder)))")
     }
@@ -85,8 +92,76 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         video.inputHeight = CGFloat(info.inputHeight)
         let transport = info.udp ? "UDP" : "TCP"
         let security = info.encrypted ? "TLS" : "plain"
-        statusLabel.stringValue =
+        streamStatus =
             "\(info.width)×\(info.height) @ \(info.fps) · codec \(info.codec) · \(transport) · \(security)"
+        if fileStatusUntil == nil {
+            statusLabel.stringValue = streamStatus
+        }
+    }
+
+    /// Send files dropped on the session, then show their progress.
+    func send(_ urls: [URL], over session: RemoteSession) {
+        guard !urls.isEmpty else { return }
+        do {
+            try session.sendFiles(paths: urls.map(\.path))
+            statusLabel.textColor = .secondaryLabelColor
+            statusLabel.stringValue = "Offering \(urls.count) file\(urls.count == 1 ? "" : "s")…"
+            fileStatusUntil = Date().addingTimeInterval(30)
+        } catch {
+            showTransient("Could not send files: \(error.localizedDescription)")
+        }
+    }
+
+    private func startFilePolling(_ session: RemoteSession) {
+        fileTimer?.invalidate()
+        fileTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollFiles(session)
+            }
+        }
+    }
+
+    private func pollFiles(_ session: RemoteSession) {
+        guard let progress = session.fileProgress() else { return }
+        statusLabel.stringValue = progress.detail
+        if progress.state == 2 {
+            let deadline = Date().addingTimeInterval(4)
+            fileStatusUntil = deadline
+            fileTimer?.invalidate()
+            fileTimer = nil
+            log("viewer: \(progress.detail)")
+            if progress.outcome == 5 {
+                statusLabel.textColor = .systemRed
+            }
+            // The poll timer is done, so put the stream line back on a one-shot
+            // timer. A transfer started inside these four seconds moves the
+            // deadline forward and this check leaves its status alone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, let until = self.fileStatusUntil, Date() >= until else { return }
+                    self.fileStatusUntil = nil
+                    self.statusLabel.textColor = .secondaryLabelColor
+                    self.statusLabel.stringValue = self.streamStatus
+                }
+            }
+        } else {
+            fileStatusUntil = Date().addingTimeInterval(30)
+        }
+    }
+
+    private func showTransient(_ message: String) {
+        log("viewer: \(message)")
+        statusLabel.textColor = .systemRed
+        statusLabel.stringValue = message
+        fileStatusUntil = Date().addingTimeInterval(4)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let deadline = self.fileStatusUntil, Date() >= deadline else { return }
+                self.fileStatusUntil = nil
+                self.statusLabel.textColor = .secondaryLabelColor
+                self.statusLabel.stringValue = self.streamStatus
+            }
+        }
     }
 
     func setStatus(_ text: String) {
@@ -112,6 +187,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        fileTimer?.invalidate()
+        fileTimer = nil
         audio.stop()
         let callback = onClose
         onClose = nil
