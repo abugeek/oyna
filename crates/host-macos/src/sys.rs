@@ -447,10 +447,12 @@ impl CaptureStream {
             configuration.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             configuration.setQueueDepth(3);
             configuration.setShowsCursor(show_cursor);
-            configuration.setCapturesAudio(true);
-            configuration.setSampleRate(48_000);
-            configuration.setChannelCount(2);
-            configuration.setExcludesCurrentProcessAudio(true);
+            // Audio has its own stream (the engine starts it before capture and
+            // keeps it across capture restarts). Asking this stream for audio
+            // too made the audio-only stream stop after ~1 s on macOS 27
+            // (2026-11-03): the display's audio tap went to the video stream,
+            // whose delegate discards it.
+            configuration.setCapturesAudio(false);
         }
         // Ask WindowServer for the native backing resolution before scaling
         // instead of letting it pick a reduced capture size. The selector only
@@ -516,6 +518,17 @@ impl CaptureStream {
                     Some(&queue),
                 )
                 .map_err(|error| format!("add audio output: {}", nserror_text(&error)))?;
+            // A screen output keeps the stream alive; the delegate ignores its
+            // samples (it filters on the output type).
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*output),
+                    SCStreamOutputType::Screen,
+                    Some(&queue),
+                )
+                .map_err(|error| {
+                    format!("add audio stream screen output: {}", nserror_text(&error))
+                })?;
         }
 
         start_capture(&stream)?;
@@ -632,10 +645,19 @@ impl AudioStream {
         // it. Screen output is not registered on this stream, so the size and
         // frame interval only bound work ScreenCaptureKit would otherwise do
         // for nobody.
+        // An audio-only stream stopped delivering after ~1.3 s on macOS 27
+        // (62 buffers for a 15 s tone, 2026-11-03) even with a real display
+        // size. ScreenCaptureKit wants a video consumer; the screen output is
+        // registered below and the delegate discards it. Keep the frames tiny.
+        let (width, height) = unsafe { (display.width(), display.height()) };
+        let width = usize::try_from(width).unwrap_or(2).max(2);
+        let height = usize::try_from(height).unwrap_or(2).max(2);
         unsafe {
-            configuration.setWidth(2);
-            configuration.setHeight(2);
-            configuration.setMinimumFrameInterval(CMTime::new(1, 1));
+            configuration.setWidth(width);
+            configuration.setHeight(height);
+            configuration.setScalesToFit(true);
+            configuration.setMinimumFrameInterval(CMTime::new(1, 60));
+            configuration.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             configuration.setShowsCursor(false);
             configuration.setCapturesAudio(true);
             configuration.setSampleRate(48_000);
@@ -683,6 +705,17 @@ impl AudioStream {
                     Some(&queue),
                 )
                 .map_err(|error| format!("add audio output: {}", nserror_text(&error)))?;
+            // A screen output keeps the stream alive; the delegate ignores its
+            // samples (it filters on the output type).
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*output),
+                    SCStreamOutputType::Screen,
+                    Some(&queue),
+                )
+                .map_err(|error| {
+                    format!("add audio stream screen output: {}", nserror_text(&error))
+                })?;
         }
 
         start_capture(&stream)?;

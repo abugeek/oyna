@@ -261,11 +261,12 @@ fn audio_thread(
         std::thread::sleep(STOP_POLL);
         if last_log.elapsed() >= LOG_INTERVAL {
             last_log = Instant::now();
-            tracing::info!(
-                buffers = stats.queued.load(Ordering::Relaxed),
+            tracing::debug!(
+                audio = stats.queued.load(Ordering::Relaxed),
+                screen = stats.screen_buffers.load(Ordering::Relaxed),
                 dropped = stats.buffers_dropped.load(Ordering::Relaxed),
                 rejected = stats.rejected.load(Ordering::Relaxed),
-                "audio buffers from ScreenCaptureKit"
+                "buffers from ScreenCaptureKit"
             );
             if let Ok(mut pipeline) = pipeline.lock() {
                 pipeline.log_summary();
@@ -300,6 +301,8 @@ struct AudioStats {
     queued: AtomicU64,
     /// Buffers dropped because the queue was full.
     buffers_dropped: AtomicU64,
+    /// Screen samples the keep-alive output delivered (diagnostic).
+    screen_buffers: AtomicU64,
 }
 
 /// Receives ScreenCaptureKit's audio buffers and queues them for the audio
@@ -325,7 +328,11 @@ struct SampleDelegate {
 
 impl sys::CaptureDelegate for SampleDelegate {
     fn sample(&self, kind: sys::SCStreamOutputType, sample: &sys::CMSampleBuffer) {
-        if kind != sys::SCStreamOutputType::Audio || self.stop.load(Ordering::Relaxed) {
+        if kind != sys::SCStreamOutputType::Audio {
+            self.stats.screen_buffers.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if self.stop.load(Ordering::Relaxed) {
             return;
         }
         let Some(audio) = ffi_audio::audio_sample(sample) else {
@@ -370,6 +377,7 @@ impl sys::CaptureDelegate for SampleDelegate {
             );
         }
         if self.samples.try_send((audio.interleaved, pts_us)).is_err() {
+            self.stats.buffers_dropped.fetch_add(1, Ordering::Relaxed);
             let dropped = self.dropped.fetch_add(1, Ordering::Relaxed);
             if dropped == 0 || dropped.is_multiple_of(500) {
                 tracing::warn!(
@@ -377,6 +385,8 @@ impl sys::CaptureDelegate for SampleDelegate {
                     "audio buffer dropped: the audio thread is behind"
                 );
             }
+        } else {
+            self.stats.queued.fetch_add(1, Ordering::Relaxed);
         }
     }
 
