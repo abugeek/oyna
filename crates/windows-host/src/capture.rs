@@ -1515,19 +1515,16 @@ fn dump_encoder_texture_once(state: &EncoderState, context: &ID3D11DeviceContext
         return;
     };
     unsafe {
-        let Ok(texture) = state.converter.encoder_texture.GetDesc() else {
-            return;
-        };
+        let mut texture = std::mem::zeroed::<D3D11_TEXTURE2D_DESC>();
+        state.converter.encoder_texture.GetDesc(&raw mut texture);
         let mut staging_desc = texture;
         staging_desc.Usage = D3D11_USAGE_STAGING;
         staging_desc.BindFlags = 0;
         staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
         staging_desc.MiscFlags = 0;
-        let mut device = None;
-        if context.GetDevice(Some(&raw mut device)).is_err() {
+        let Ok(device) = context.GetDevice() else {
             return;
-        }
-        let Some(device) = device else { return };
+        };
         let mut staging = None;
         if device
             .CreateTexture2D(&raw const staging_desc, None, Some(&raw mut staging))
