@@ -302,6 +302,29 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-03 (pilot readiness: 0.2.2, diagnostics, first-run guide)
+
+- **One version on both platforms: 0.2.2** (`VERSION`, `hostVersion`,
+  `MARKETING_VERSION`). The Windows package on disk was two days old (0.2.1)
+  and PowerShell 7 is no longer installed on the PC, so the release script ran
+  under Windows PowerShell 5.1 (`powershell.exe -File ... -Unsigned`) and
+  produced a fresh `Oyna-beta-Setup.exe` / nupkg / portable zip. Installing it
+  silently over the previous build kept the device identity and the pairing
+  (`trusted device authenticated device=dev#2de371`); the installed app reports
+  `0.2.2+64534ada…`.
+- **Copy Diagnostics** in both apps: Mac menu → Copy Diagnostics… (state,
+  permissions, login-window/start-at-login, log paths and the host log tail);
+  WinUI button under the list (version, Windows, FFI ABI, state, log path,
+  recent error lines). Verified on both: `Oyna Host 0.2.2` / `Oyna 0.2.2+…`.
+- **First-run guide** on Windows: a three-step expander above the computer list
+  (install the Mac app, pair from the Mac menu, compare code and emblems).
+- **First-user guide:** `docs/first-users.md` covers Gatekeeper/SmartScreen,
+  permissions, pairing, sessions, troubleshooting, diagnostics, known limits
+  and what to report; `dist/pilot/README.md` is the folder index.
+- **Pilot folder:** `dist/pilot/` (DMG, Setup.exe, portable zip, guide,
+  README, SHA256SUMS, UNSIGNED-BUILD.txt). The DMG mounts and its app reports
+  0.2.2. Signing, an update feed and a download page remain outside the pilot.
+
 ### 2026-11-03 (A1: sharpness harness on the rig, final-frame delivery)
 
 - **A1 measured** with a posed `workload.html` on the Mac and the WinUI viewer
