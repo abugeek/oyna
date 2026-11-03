@@ -64,6 +64,25 @@ public sealed partial class MainWindow : Window
         Activate();
     }
 
+    /// <summary>
+    /// Resumes sharing after sign-in. The autostart Run entry starts Oyna
+    /// hidden, then this takes the normal toggle path so the status text,
+    /// error handling and autostart bookkeeping stay in one place.
+    /// </summary>
+    internal void StartSharingOnLaunch()
+    {
+        if (_host != IntPtr.Zero)
+        {
+            return;
+        }
+        ShareToggle.IsOn = true;
+        if (_host == IntPtr.Zero && !_shareBusy)
+        {
+            // The toggle was already on, so Toggled did not run.
+            _ = StartSharingAsync();
+        }
+    }
+
     private async Task RefreshHostsAsync()
     {
         if (_refreshing)
@@ -346,6 +365,7 @@ public sealed partial class MainWindow : Window
             }
             _host = handle;
             _hostTimer.Start();
+            Autostart.Enable();
             ShareStatusText.Text = "Sharing this PC. Approve each viewer when this PC asks.";
             Log.Write("host", "sharing started");
             RefreshShareStatus();
@@ -364,6 +384,7 @@ public sealed partial class MainWindow : Window
 
     private async Task StopSharingAsync()
     {
+        Autostart.Disable();
         _hostTimer.Stop();
         var handle = _host;
         _host = IntPtr.Zero;

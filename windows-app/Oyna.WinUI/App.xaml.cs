@@ -49,7 +49,18 @@ public partial class App : Application
             Identity = identity;
 
             _window = new MainWindow();
-            _window.Activate();
+            // The Run entry starts Oyna with --tray at sign-in. It shares this
+            // PC again without showing a window; the tray icon is the way back.
+            if (Environment.GetCommandLineArgs().Any(
+                    arg => string.Equals(arg, "--tray", StringComparison.OrdinalIgnoreCase)))
+            {
+                Log.Write("app", "started hidden for autostart");
+                _window.StartSharingOnLaunch();
+            }
+            else
+            {
+                _window.Activate();
+            }
             SingleInstance.Activated += OnSecondInstance;
         }
         catch (DllNotFoundException error)
