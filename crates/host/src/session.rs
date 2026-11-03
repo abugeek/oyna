@@ -38,7 +38,7 @@ use crate::backend::{
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 use crate::engine::EngineConfig;
-use crate::files::{SessionFiles, refusal};
+use crate::files::{SessionFiles, decline, refusal};
 use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 use crate::permissions::HostAction;
@@ -1011,6 +1011,7 @@ where
             TYPE_FILE_OFFER | TYPE_FILE_DATA | TYPE_FILE_CANCEL => {
                 let now = Instant::now();
                 let mut allowed = access.allows(HostAction::FileTransfer, now);
+                let mut declined_by_person = false;
                 // Plan 13 rule 7: a visitor's first offer asks the person,
                 // once per transfer. The table says "may ask"; this is the
                 // human gate that names every file and marks risky types.
@@ -1030,6 +1031,7 @@ where
                         })
                         .collect();
                     allowed = backends.prompter.confirm_files(peer, &prompts).await;
+                    declined_by_person = !allowed;
                     visitor_files_ok = allowed;
                     tracing::info!(
                         %peer,
@@ -1038,9 +1040,15 @@ where
                         "visitor file transfer"
                     );
                 }
-                let packets = match files.as_mut() {
-                    Some(session) => session.handle(kind, &payload, allowed),
-                    None => refusal(kind, &payload),
+                let packets = if declined_by_person {
+                    // The person said no to this transfer (not to the device):
+                    // answer `declined`, which the viewer reports as such.
+                    decline(kind, &payload)
+                } else {
+                    match files.as_mut() {
+                        Some(session) => session.handle(kind, &payload, allowed),
+                        None => refusal(kind, &payload),
+                    }
                 };
                 if kind == TYPE_FILE_CANCEL
                     || packets

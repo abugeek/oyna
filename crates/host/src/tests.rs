@@ -1559,7 +1559,7 @@ async fn a_one_off_visitor_is_asked_before_every_file_transfer() {
 }
 
 #[tokio::test]
-async fn a_refused_visitor_transfer_gets_no_permission() {
+async fn a_declined_visitor_transfer_is_declined() {
     let state = Arc::new(FakeState::default());
     let files = Arc::new(FakeFiles::default());
     let prompts = Arc::new(Mutex::new(Vec::new()));
@@ -1585,7 +1585,8 @@ async fn a_refused_visitor_transfer_gets_no_permission() {
     assert_eq!(kind, TYPE_FILE_REPLY);
     let reply = FileReply::decode(&payload).expect("reply");
     assert_eq!(reply.transfer_id, 0x0A0D);
-    assert_eq!(reply.status, ReplyStatus::NoPermission.wire_id());
+    // The device may send files; the person said no to this transfer.
+    assert_eq!(reply.status, ReplyStatus::Declined.wire_id());
     assert_eq!(prompts.lock().expect("prompts").len(), 1);
     assert!(files.files.lock().expect("files").is_empty());
 

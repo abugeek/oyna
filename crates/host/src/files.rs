@@ -80,6 +80,28 @@ impl SessionFiles {
     }
 }
 
+/// The answer to an offer the person at the host declined.
+///
+/// Distinct from [`refusal`]: the viewer may send files in general, this
+/// transfer was turned down, so the client can say "declined at the Mac"
+/// instead of "this device has no file permission".
+#[must_use]
+pub fn decline(kind: u8, payload: &[u8]) -> Vec<OutPacket> {
+    if kind != TYPE_FILE_OFFER {
+        return Vec::new();
+    }
+    let transfer_id = oyna_protocol::files::codec::peek_transfer_id(payload).unwrap_or(0);
+    vec![OutPacket {
+        kind: PacketType::FileReply,
+        payload: oyna_protocol::FileReply {
+            transfer_id,
+            status: ReplyStatus::Declined.wire_id(),
+            credit: 0,
+        }
+        .encode(),
+    }]
+}
+
 /// The answer to an offer from a viewer that may not send files.
 ///
 /// Only an offer is answered: data and cancel packets from such a viewer are
@@ -151,6 +173,16 @@ mod tests {
         assert_eq!(reply.status, ReplyStatus::NoPermission.wire_id());
         assert_eq!(reply.credit, 0);
         assert!(!files.receiver.is_receiving());
+    }
+
+    #[test]
+    fn a_declined_offer_is_answered_as_declined() {
+        let out = decline(TYPE_FILE_OFFER, &offer(0x0102_0405));
+        assert_eq!(out.len(), 1);
+        let reply = FileReply::decode(&out[0].payload).expect("reply");
+        assert_eq!(reply.transfer_id, 0x0102_0405);
+        assert_eq!(reply.status, ReplyStatus::Declined.wire_id());
+        assert_eq!(decline(TYPE_FILE_OFFER + 1, &[0; 8]).len(), 0);
     }
 
     #[test]
