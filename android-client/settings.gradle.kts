@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OynaMobile"
+rootProject.name = "Oyna"
 include(":app")

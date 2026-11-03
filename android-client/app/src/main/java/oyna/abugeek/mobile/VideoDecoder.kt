@@ -392,7 +392,7 @@ class VideoDecoder(
     }
 
     companion object {
-        private const val TAG = "OynaMobile"
+        private const val TAG = "Oyna"
         /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */
         private const val INPUT_TIMEOUT_US = 150_000L
         private const val OUTPUT_TIMEOUT_US = 20_000L

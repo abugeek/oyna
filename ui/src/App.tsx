@@ -158,7 +158,7 @@ export function App() {
             } else {
               nextList.push({
                 id,
-                name: h.name || `Oyna Host (${h.ip})`,
+                name: h.name || `Oyna (${h.ip})`,
                 host: h.ip,
                 port: h.port,
                 width: 1920,

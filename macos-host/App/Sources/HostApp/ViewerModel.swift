@@ -108,7 +108,7 @@ final class ViewerModel: ObservableObject {
                     host: target.host,
                     port: target.port,
                     deviceDir: deviceDirectory,
-                    instanceName: "Oyna Host"
+                    instanceName: "Oyna"
                 ),
                 events: bridge
             )
@@ -166,7 +166,7 @@ final class ViewerModel: ObservableObject {
             host: target.host,
             port: target.port,
             deviceDir: deviceDirectory,
-            instanceName: "Oyna Host",
+            instanceName: "Oyna",
             auth: auth,
             width: 2560,
             height: 1440,

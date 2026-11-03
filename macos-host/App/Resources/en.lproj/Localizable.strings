@@ -1,5 +1,5 @@
 /*
- * Oyna Host — user-facing strings (plan 15 AX1).
+ * Oyna — user-facing strings (plan 15 AX1).
  *
  * Grouped by surface. English lives here so the app can be translated without
  * touching code; `Strings.swift` passes the same English as the lookup's
@@ -33,7 +33,7 @@
 "menu.what_oyna_stores" = "What Oyna Stores…";
 "menu.open_identity_folder" = "Open Identity Folder";
 "menu.copy_diagnostics" = "Copy Diagnostics…";
-"menu.quit" = "Quit Oyna Host";
+"menu.quit" = "Quit Oyna";
 
 /* MARK: - Consent prompt (one-off viewer request, plan 06) */
 
@@ -104,13 +104,13 @@
 
 /* MARK: - Onboarding */
 
-"onboarding.title" = "Oyna Host";
+"onboarding.title" = "Oyna";
 "onboarding.subtitle" = "This Mac will be reachable from your other devices. Two permissions are needed.";
 "onboarding.sleep_title" = "Sleeping and the login window";
-"onboarding.sleep_body" = "After setup, open the Oyna Host menu and turn on “Allow access at the login window” so this Mac can still be reached after a restart or when nobody is signed in.";
+"onboarding.sleep_body" = "After setup, open the Oyna menu and turn on “Allow access at the login window” so this Mac can still be reached after a restart or when nobody is signed in.";
 "onboarding.filevault_body" = "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”.";
 "onboarding.wake_body" = "To wake this Mac from another device, “Wake for network access” must stay on; the menu shows whether it is.";
-"onboarding.start_at_login" = "Start Oyna Host when I sign in";
+"onboarding.start_at_login" = "Start Oyna when I sign in";
 "onboarding.recheck" = "Recheck";
 "onboarding.done" = "Done";
 
@@ -137,5 +137,5 @@
 "stored.forget_confirm" = "Forget Everything";
 "stored.cancel" = "Cancel";
 "stored.forgotten_title" = "Everything forgotten";
-"stored.forgotten_message" = "Quit and open Oyna Host again to set it up from scratch.";
+"stored.forgotten_message" = "Quit and open Oyna again to set it up from scratch.";
 "stored.ok" = "OK";

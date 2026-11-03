@@ -21,11 +21,7 @@ struct StoredItem: Identifiable {
 enum StoredData {
     static var identityDirectory: URL { HostIdentity.defaultDeviceDirectory() }
 
-    static var logDirectory: URL {
-        let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        return base.appendingPathComponent("Logs/Oyna Host", isDirectory: true)
-    }
+    static var logDirectory: URL { OynaPaths.logDirectory }
 
     static var preferencesDomain: String { "dev.oyna.hostapp" }
 

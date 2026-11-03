@@ -111,7 +111,7 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
     private external fun nativeFree(handle: Long)
 
     companion object {
-        private const val TAG = "OynaMobile"
+        private const val TAG = "Oyna"
 
         val available: Boolean by lazy {
             runCatching {

@@ -1,4 +1,4 @@
-# Oyna Mobile (Android)
+# Oyna (Android)
 
 A full-screen Android presenter for Oyna. It decodes with `MediaCodec`
 into a `SurfaceView` (or an optional `TextureView` for A/B testing), and
@@ -258,7 +258,7 @@ of silence:
    UDP again.
 
 For the Wi-Fi and access-point tests, run with logcat filtered to
-`OynaMobile` and watch for `UDP stalled`, `renegotiating`, and
+`Oyna` and watch for `UDP stalled`, `renegotiating`, and
 `fallback=true`. Older hosts that do not advertise a heartbeat keep the
 previous three-second "no datagram at all" probe and never trip this timeout
 while video is flowing.
@@ -336,7 +336,7 @@ cargo run -p oyna-policy --example replay -- \
 ```
 
 The traces live under `crates/stream-policy/traces/`. `scripts/android-policy-trace.py`
-turns an `adb logcat -v time -s OynaStats OynaMobile` capture into the
+turns an `adb logcat -v time -s OynaStats Oyna` capture into the
 same JSON format, so a new loss run can be replayed without hand editing.
 
 The 2.4 GHz loss trace starts at 1080p60, steps to 1080p30 within the first

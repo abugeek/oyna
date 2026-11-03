@@ -21,14 +21,14 @@ impl PermissionSource for MacPermissions {
         let mut missing = Vec::with_capacity(2);
         if !crate::sys::preflight_screen_recording() {
             missing.push(
-                "Screen Recording permission is missing: enable Oyna Host in System Settings > \
+                "Screen Recording permission is missing: enable Oyna in System Settings > \
                  Privacy & Security > Screen Recording."
                     .to_owned(),
             );
         }
         if !crate::sys::accessibility_trusted() {
             missing.push(
-                "Accessibility permission is missing: enable Oyna Host in System Settings > \
+                "Accessibility permission is missing: enable Oyna in System Settings > \
                  Privacy & Security > Accessibility."
                     .to_owned(),
             );

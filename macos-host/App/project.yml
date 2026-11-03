@@ -11,7 +11,7 @@ packages:
 
 settings:
   base:
-    MARKETING_VERSION: "0.3.2"
+    MARKETING_VERSION: "0.3.3"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -78,7 +78,7 @@ targets:
           - LaunchDaemons
     settings:
       base:
-        PRODUCT_NAME: Oyna Host
+        PRODUCT_NAME: Oyna
         PRODUCT_BUNDLE_IDENTIFIER: dev.oyna.hostapp
         INFOPLIST_FILE: Resources/Info.plist
         ENABLE_APP_SANDBOX: NO

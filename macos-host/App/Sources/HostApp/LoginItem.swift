@@ -38,6 +38,6 @@ public final class LoginItem: ObservableObject {
     /// person can always turn the login item off again in System Settings.
     public var statusText: String {
         if let lastError { return "Could not change login item: \(lastError)" }
-        return enabled ? "Oyna Host starts when you sign in" : "Oyna Host starts manually"
+        return enabled ? "Oyna starts when you sign in" : "Oyna starts manually"
     }
 }

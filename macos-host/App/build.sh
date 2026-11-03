@@ -29,7 +29,7 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   build
 
-APP="$DERIVED/Build/Products/$CONFIGURATION/Oyna Host.app"
+APP="$DERIVED/Build/Products/$CONFIGURATION/Oyna.app"
 if [ ! -d "$APP" ]; then
   echo "expected app at $APP" >&2
   exit 1

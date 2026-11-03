@@ -1703,7 +1703,7 @@ class StreamClient(
         ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
 
     companion object {
-        private const val TAG = "OynaMobile"
+        private const val TAG = "Oyna"
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())

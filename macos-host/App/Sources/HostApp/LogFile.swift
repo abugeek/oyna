@@ -10,9 +10,7 @@ import OynaHostKit
 /// case debuggable without threading a logger through every call site.
 enum LogFile {
     static func redirect() {
-        let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        let directory = base.appendingPathComponent("Logs/Oyna Host", isDirectory: true)
+        let directory = OynaPaths.logDirectory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -37,6 +35,6 @@ enum LogFile {
                                                ofItemAtPath: file.path)
         setvbuf(stdout, nil, _IOLBF, 0)
         print("")
-        print("--- Oyna Host \(hostVersion) started \(Date()) ---")
+        print("--- Oyna \(hostVersion) started \(Date()) ---")
     }
 }

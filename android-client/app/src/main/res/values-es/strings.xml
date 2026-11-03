@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Oyna Mobile</string>
-    <string name="status_connecting">Oyna Mobile\nconectando a %1$s:%2$d</string>
-    <string name="status_generic">Oyna Mobile\n%1$s</string>
-    <string name="status_stream">Oyna Mobile\n%1$s %2$dx%3$d@%4$d %5$s</string>
+    <string name="app_name">Oyna</string>
+    <string name="status_connecting">Oyna\nconectando a %1$s:%2$d</string>
+    <string name="status_generic">Oyna\n%1$s</string>
+    <string name="status_stream">Oyna\n%1$s %2$dx%3$d@%4$d %5$s</string>
     <string name="relative_mode">REL</string>
     <string name="relative_mode_on">REL ACT</string>
     <string name="keyboard_symbol">⌨</string>

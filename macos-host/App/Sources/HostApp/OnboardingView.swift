@@ -10,7 +10,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(L("onboarding.title", "Oyna Host"))
+            Text(L("onboarding.title", "Oyna"))
                 .font(.title2.bold())
             Text(L("onboarding.subtitle",
                    "This Mac will be reachable from your other devices. Two permissions are needed."))
@@ -35,7 +35,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("onboarding.sleep_title", "Sleeping and the login window"))
                     .font(.headline)
-                Text(L("onboarding.sleep_body", "After setup, open the Oyna Host menu and turn on “Allow access at the login window” so this Mac can still be reached after a restart or when nobody is signed in."))
+                Text(L("onboarding.sleep_body", "After setup, open the Oyna menu and turn on “Allow access at the login window” so this Mac can still be reached after a restart or when nobody is signed in."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -49,7 +49,7 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Toggle(L("onboarding.start_at_login", "Start Oyna Host when I sign in"), isOn: Binding(
+            Toggle(L("onboarding.start_at_login", "Start Oyna when I sign in"), isOn: Binding(
                 get: { loginItem.enabled },
                 set: { loginItem.setEnabled($0) }
             ))

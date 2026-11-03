@@ -15,7 +15,7 @@ public struct PrivilegedInstaller {
 
     /// - Parameters:
     ///   - root: filesystem root; `/` in the daemon, a temporary tree in tests.
-    ///   - binary: the `Oyna Host` executable inside the app bundle.
+    ///   - binary: the `Oyna` executable inside the app bundle.
     ///   - runner: runs the binary to create the helper identity.
     public init(root: URL = URL(fileURLWithPath: "/"), binary: URL, runner: any CommandRunning = ProcessCommandRunner()) {
         self.root = root

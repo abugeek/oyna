@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages a built "Oyna Host.app" into a versioned, drag-to-Applications .dmg
+# Packages a built "Oyna.app" into a versioned, drag-to-Applications .dmg
 # and writes dist/SHA256SUMS next to it.
 #
 #   bash scripts/make-macos-installer.sh                 # local, ad-hoc signed
@@ -35,7 +35,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION_FILE="$ROOT/VERSION"
-APP="$ROOT/macos-host/App/.build/Build/Products/Release/Oyna Host.app"
+APP="$ROOT/macos-host/App/.build/Build/Products/Release/Oyna.app"
 OUTPUT="$ROOT/dist"
 IDENTITY="${OYNA_CODESIGN_IDENTITY:-}"
 NOTARY_PROFILE="${OYNA_NOTARY_PROFILE:-}"
@@ -91,7 +91,7 @@ DRIFT=0
 [ -n "$PROJECT_VERSION" ] && [ "$PROJECT_VERSION" != "$VERSION" ] && DRIFT=1
 [ -n "$APP_PLIST_VERSION" ] && [ "$APP_PLIST_VERSION" != "$VERSION" ] && DRIFT=1
 
-say "Oyna Host installer"
+say "Oyna installer"
 say "  VERSION file      $VERSION"
 say "  hostVersion       ${SWIFT_VERSION:-<not found>}   (macos-host/Sources/OynaHostKit/Log.swift)"
 say "  MARKETING_VERSION ${PROJECT_VERSION:-<not found>}   (macos-host/App/project.yml)"
@@ -117,7 +117,7 @@ if [ "$DRIFT" -eq 1 ] && [ "$STRICT" -eq 1 ]; then
 fi
 
 [ -d "$APP" ] || die "no app at $APP — run macos-host/App/build.sh first, or pass the app path"
-[ -x "$APP/Contents/MacOS/Oyna Host" ] || die "$APP has no Contents/MacOS/Oyna Host"
+[ -x "$APP/Contents/MacOS/Oyna" ] || die "$APP has no Contents/MacOS/Oyna"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 [ "$BUNDLE_ID" = "dev.oyna.hostapp" ] || say "warning: unexpected bundle id '$BUNDLE_ID'"
 
@@ -151,11 +151,11 @@ trap cleanup EXIT
 
 STAGE="$WORK/root"
 mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/Oyna Host.app"
+ditto "$APP" "$STAGE/Oyna.app"
 # The one UI element that makes the image drag-to-Applications.
 ln -s /Applications "$STAGE/Applications"
 
-STAGED="$STAGE/Oyna Host.app"
+STAGED="$STAGE/Oyna.app"
 PLIST="$STAGED/Contents/Info.plist"
 STAMPED=""
 if [ "$APP_PLIST_VERSION" != "$VERSION" ]; then
@@ -185,7 +185,7 @@ codesign --verify --deep --strict "$STAGED"
 if [ -n "$NOTARY_PROFILE" ]; then
   say ""
   say "notarizing the app (profile: $NOTARY_PROFILE)"
-  APP_ZIP="$WORK/OynaHost-$VERSION.zip"
+  APP_ZIP="$WORK/Oyna-$VERSION.zip"
   ditto -c -k --keepParent "$STAGED" "$APP_ZIP"
   xcrun notarytool submit "$APP_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait \
     || die "notarytool rejected the app; see: xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE"
@@ -197,8 +197,8 @@ else
 fi
 
 mkdir -p "$OUTPUT"
-DMG="$OUTPUT/OynaHost-$VERSION.dmg"
-VOLNAME="Oyna Host $VERSION"
+DMG="$OUTPUT/Oyna-$VERSION.dmg"
+VOLNAME="Oyna $VERSION"
 say ""
 say "creating $DMG"
 hdiutil create \
@@ -240,4 +240,4 @@ say "sums     $OUTPUT/SHA256SUMS"
 say ""
 say "check:   (cd \"$OUTPUT\" && shasum -a 256 -c SHA256SUMS)"
 say "mount:   hdiutil attach \"$DMG\""
-say "install: drag 'Oyna Host' onto the Applications link"
+say "install: drag 'Oyna' onto the Applications link"

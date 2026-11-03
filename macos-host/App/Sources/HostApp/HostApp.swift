@@ -13,7 +13,7 @@ struct HostApp: App {
             MenuContent(model: delegate.model, delegate: delegate)
         } label: {
             Image(systemName: delegate.model.statusSymbol)
-                .accessibilityLabel("Oyna Host, \(delegate.model.status.label)")
+                .accessibilityLabel("Oyna, \(delegate.model.status.label)")
         }
         .menuBarExtraStyle(.menu)
     }
@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.closeOnboarding()
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Welcome to Oyna Host"
+        window.title = "Welcome to Oyna"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()
@@ -517,7 +517,7 @@ final class HostModel: ObservableObject {
         alert.messageText = "Could not change login-window access"
         if LoginWindowService.status == .requiresApproval {
             alert.informativeText = """
-                Approve “Oyna Host” in System Settings > General > Login Items, \
+                Approve “Oyna” in System Settings > General > Login Items, \
                 then turn the switch on again.
 
                 \(error)

@@ -2,7 +2,7 @@ import Foundation
 
 /// Installs and removes the login-window helper (plan 02).
 ///
-/// The helper is the same Oyna Host binary in `--login-window` mode, started by
+/// The helper is the same Oyna binary in `--login-window` mode, started by
 /// launchd in the `LoginWindow` session while nobody is signed in. This type
 /// owns the two things that must be exactly right: the launchd property list
 /// and a root-owned identity directory the signed-in user cannot read.
@@ -51,7 +51,7 @@ public struct LoginWindowInstaller {
 
     /// Installs the agent and prepares its identity directory.
     ///
-    /// - Parameter binary: the Oyna Host executable inside the app bundle.
+    /// - Parameter binary: the Oyna executable inside the app bundle.
     /// - Returns: the plist it wrote.
     /// - Throws: when the binary is missing, not executable, or a write fails.
     public func install(binary: URL) throws -> URL {

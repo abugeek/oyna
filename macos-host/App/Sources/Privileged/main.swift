@@ -10,7 +10,7 @@ import os
 /// agent, remove it, answer a ping, and report why a request was refused.
 ///
 /// Every connection is checked with `setCodeSigningRequirement` against the
-/// app's designated requirement, so only a validly signed Oyna Host app can
+/// app's designated requirement, so only a validly signed Oyna app can
 /// call in; the requirement is applied to every message, not just the first.
 
 private let log = Logger(subsystem: "dev.oyna.hostapp.privileged", category: "daemon")

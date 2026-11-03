@@ -446,7 +446,7 @@ func trustLocalSiblingIfPresent(_ options: HostOptions) {
             dataDir: URL(fileURLWithPath: directory),
             forceFileKeyStore: true
         )
-        let event = try device.addLocalSibling(peerKey: key, name: "Oyna Host (this Mac)")
+        let event = try device.addLocalSibling(peerKey: key, name: "Oyna (this Mac)")
         log("login-window helper: trusted the user-session app (\(event))")
     } catch {
         log("login-window helper: could not trust the user-session app: \(error)")

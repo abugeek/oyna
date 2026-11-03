@@ -46,7 +46,7 @@ pub use viewer::{
 static LOG_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
 
 /// Sends the engine's `tracing` output to
-/// `~/Library/Logs/Oyna Host/engine.log`, beside the app's own log.
+/// `~/Library/Logs/Oyna/engine.log`, beside the app's own log.
 ///
 /// The app is a GUI process with no terminal, so without this the Rust
 /// engine's session, capture and trust lines are invisible. A separate file
@@ -54,9 +54,13 @@ static LOG_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLo
 /// together when diagnosing a session.
 fn init_logging() {
     LOG_GUARD.get_or_init(|| {
-        let directory = std::env::var("HOME")
-            .map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from)
-            .join("Library/Logs/Oyna Host");
+        let home = std::env::var("HOME").map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from);
+        let logs = home.join("Library/Logs");
+        let directory = logs.join("Oyna");
+        let legacy = logs.join("Oyna Host");
+        if !directory.exists() && legacy.exists() {
+            let _ = std::fs::rename(&legacy, &directory);
+        }
         let _ = std::fs::create_dir_all(&directory);
         let appender = tracing_appender::rolling::never(&directory, "engine.log");
         let (writer, guard) = tracing_appender::non_blocking(appender);

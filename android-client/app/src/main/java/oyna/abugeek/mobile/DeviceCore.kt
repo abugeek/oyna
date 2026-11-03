@@ -168,7 +168,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     private companion object {
         /** How long one successful unlock is reused, in milliseconds. */
         const val UNLOCK_GRACE_MS = 5 * 60 * 1000L
-        const val TAG = "OynaMobile"
+        const val TAG = "Oyna"
         const val KEY_STORE = "AndroidKeyStore"
         const val ALIAS = "oyna-device-wrap-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -182,7 +182,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
  * the Android screen host.
  */
 object DeviceCore {
-    private const val TAG = "OynaMobile"
+    private const val TAG = "Oyna"
 
     @Volatile
     private var core: Core? = null

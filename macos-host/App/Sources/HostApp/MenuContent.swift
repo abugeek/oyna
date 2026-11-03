@@ -98,7 +98,7 @@ struct MenuContent: View {
 
         Divider()
 
-        Button(L("menu.quit", "Quit Oyna Host")) { NSApplication.shared.terminate(nil) }
+        Button(L("menu.quit", "Quit Oyna")) { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

@@ -5,11 +5,9 @@ import OynaHostKit
 /// granted, where the logs are, and the tail of the host log. The person
 /// chooses to paste it into a message; nothing is uploaded.
 enum Diagnostics {
-    /// `~/Library/Logs/Oyna Host`, the folder `LogFile.redirect` writes.
+    /// `~/Library/Logs/Oyna`, the folder `LogFile.redirect` writes.
     static func logDirectory() -> URL {
-        let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        return base.appendingPathComponent("Logs/Oyna Host", isDirectory: true)
+        OynaPaths.logDirectory
     }
 
     /// The text copied to the clipboard. Deterministic and safe to read aloud.
@@ -25,7 +23,7 @@ enum Diagnostics {
     ) -> String {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         var lines: [String] = [
-            "Oyna Host \(hostVersion)",
+            "Oyna \(hostVersion)",
             "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
             "status: \(status)",
             "port: \(port)",

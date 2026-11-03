@@ -459,7 +459,7 @@ class AudioPlayer(
     }
 
     companion object {
-        private const val TAG = "OynaMobile"
+        private const val TAG = "Oyna"
         private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
         /** A target this far from now is a new/corrupt timeline, not jitter. */

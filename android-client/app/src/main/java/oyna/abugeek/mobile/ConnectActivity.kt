@@ -171,7 +171,7 @@ class ConnectActivity : Activity() {
                     override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                         val hostAddress = serviceInfo.host?.hostAddress ?: return
                         val port = serviceInfo.port
-                        val name = serviceInfo.serviceName ?: "Oyna Host"
+                        val name = serviceInfo.serviceName ?: "Oyna"
                         val key = "$hostAddress:$port"
                         val discovered = DiscoveredHost(name, hostAddress, port)
 

@@ -64,7 +64,7 @@ public enum EngineStatus: Equatable {
 /// means a restart is just `stop()` followed by `start(newConfiguration)`.
 public struct EngineConfiguration: Equatable {
     public var port: UInt16 = 5901
-    public var serviceName: String = "Oyna Host"
+    public var serviceName: String = "Oyna"
     public var maxViewers: Int = 4
     public var requireConsent: Bool = true
     /// Where the device identity and trusted devices live. Shared with the CLI

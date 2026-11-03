@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity() {
         // UDP is blocked or collapses. `--ez udp false` forces TCP.
         udp = intent.getBooleanExtra("udp", !emulator)
         if (is24GhzWifi()) {
-            Log.i("OynaMobile", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
+            Log.i("Oyna", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
         }
         // H.264 is the default on Android: many phone HEVC decoders cannot
         // sustain 1080p60 and fall behind the live stream. HEVC remains
@@ -259,7 +259,7 @@ class MainActivity : ComponentActivity() {
         }
         // The status line and the toolbar share one top bar. Before this they
         // were two children of the FrameLayout with overlapping bounds, so
-        // "Oyna Mobile / H.264 …" sat underneath the buttons.
+        // "Oyna / H.264 …" sat underneath the buttons.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
@@ -481,7 +481,7 @@ class MainActivity : ComponentActivity() {
             getSystemService(ConnectivityManager::class.java)
                 .registerDefaultNetworkCallback(networkCallback)
         }.onFailure {
-            Log.w("OynaMobile", "default network callback unavailable", it)
+            Log.w("Oyna", "default network callback unavailable", it)
         }
     }
 
@@ -526,7 +526,7 @@ class MainActivity : ComponentActivity() {
         } else {
             getString(R.string.notice_wifi_stalls)
         }
-        Log.w("OynaMobile", "repeated radio stalls; bluetooth=$bluetoothOn 2.4GHz=${is24GhzWifi()}")
+        Log.w("Oyna", "repeated radio stalls; bluetooth=$bluetoothOn 2.4GHz=${is24GhzWifi()}")
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
@@ -556,9 +556,9 @@ class MainActivity : ComponentActivity() {
                 setReferenceCounted(false)
                 acquire()
             }
-            Log.i("OynaMobile", "low-latency Wi-Fi lock acquired")
+            Log.i("Oyna", "low-latency Wi-Fi lock acquired")
         }.onFailure {
-            Log.w("OynaMobile", "could not acquire Wi-Fi lock", it)
+            Log.w("Oyna", "could not acquire Wi-Fi lock", it)
         }
     }
 
@@ -702,7 +702,7 @@ class MainActivity : ComponentActivity() {
                         // Android 13 and older vendor stacks.
                         runCatching {
                             surfaceView.requestedFrameRate = size.fps.toFloat()
-                        }.onFailure { Log.w("OynaMobile", "requestedFrameRate failed", it) }
+                        }.onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
                     }
                     if (activeSurface != null && surfaceView is SurfaceView) {
                         // Tell SurfaceFlinger the content cadence so a 60/90 Hz
@@ -713,7 +713,7 @@ class MainActivity : ComponentActivity() {
                                 size.fps.toFloat(),
                                 Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                             )
-                        }.onFailure { Log.w("OynaMobile", "setFrameRate failed", it) }
+                        }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
                     }
                     if (activeSurface != null) {
                         videoDecoder.start(
@@ -777,7 +777,7 @@ class MainActivity : ComponentActivity() {
                     val target = if (constrained && quality.fps > 30) 30 else quality.fps
                     if (target != currentHostFps && client?.setHostFrameRate(target) == true) {
                         Log.i(
-                            "OynaMobile",
+                            "Oyna",
                             "adaptive fps $target (powerSave=${power?.isPowerSaveMode}, " +
                                 "thermal=$thermal, networkPressure=$networkPressure)",
                         )
@@ -861,7 +861,7 @@ class MainActivity : ComponentActivity() {
         if (next == null) {
             policy?.close()
             policy = null
-            Log.w("OynaMobile", "stream policy unavailable; keeping manual quality")
+            Log.w("Oyna", "stream policy unavailable; keeping manual quality")
             return
         }
         policy?.close()
@@ -883,7 +883,7 @@ class MainActivity : ComponentActivity() {
         // patch permanent — the next launch started at 540p30 and took minutes
         // to climb back (rig, 2026-11-01).
         updateQualityButton()
-        Log.i("OynaMobile", "policy start ${mode.summary}")
+        Log.i("Oyna", "policy start ${mode.summary}")
     }
 
     private fun updatePolicy(report: StreamTelemetry.Report) {
@@ -926,7 +926,7 @@ class MainActivity : ComponentActivity() {
         if (!decision.changed) {
             return
         }
-        Log.i("OynaMobile", "policy ${decision.reason} ${decision.mode.summary}")
+        Log.i("Oyna", "policy ${decision.reason} ${decision.mode.summary}")
         val geometryChanged = decision.mode.width != quality.width ||
             decision.mode.height != quality.height ||
             decision.mode.codec != quality.codec
@@ -1118,7 +1118,7 @@ class MainActivity : ComponentActivity() {
     private fun applySurfaceCadence(fps: Int) {
         if (Build.VERSION.SDK_INT >= 35) {
             runCatching { surfaceView.requestedFrameRate = fps.toFloat() }
-                .onFailure { Log.w("OynaMobile", "requestedFrameRate failed", it) }
+                .onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
         }
         val active = surface
         if (active != null && surfaceView is SurfaceView) {
@@ -1127,7 +1127,7 @@ class MainActivity : ComponentActivity() {
                     fps.toFloat(),
                     Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                 )
-            }.onFailure { Log.w("OynaMobile", "setFrameRate failed", it) }
+            }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
         }
     }
 
@@ -1526,7 +1526,7 @@ class MainActivity : ComponentActivity() {
                 pairingCode = code
                 updatePairingButton()
                 created.dismiss()
-                Log.i("OynaMobile", "pinned TLS pairing enabled")
+                Log.i("Oyna", "pinned TLS pairing enabled")
                 restartSession()
             }
             if (pairingCode == null) {
@@ -1536,7 +1536,7 @@ class MainActivity : ComponentActivity() {
                     pairingCode = null
                     updatePairingButton()
                     created.dismiss()
-                    Log.i("OynaMobile", "pinned TLS pairing cleared")
+                    Log.i("Oyna", "pinned TLS pairing cleared")
                     restartSession()
                 }
             }
@@ -1569,7 +1569,7 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this@MainActivity, "Pairing cancelled", Toast.LENGTH_SHORT).show()
                 }
             } catch (error: Exception) {
-                Log.e("OynaMobile", "device pairing failed", error)
+                Log.e("Oyna", "device pairing failed", error)
                 Toast.makeText(
                     this@MainActivity,
                     "Pairing failed: ${error.message ?: error.javaClass.simpleName}",
@@ -2200,7 +2200,7 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(ClipboardManager::class.java)
         manager?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
         clipboardFetchPending = false
-        Log.i("OynaMobile", "clipboard copied to device chars=${text.length}")
+        Log.i("Oyna", "clipboard copied to device chars=${text.length}")
         Toast.makeText(this, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
     }
 

@@ -50,7 +50,7 @@ and complete concurrency checking. Simulator signing is required for Keychain.
 Final complete harness run: all nine UI cases passed (zero failures), followed
 by a passing wire check for click/drag/release, `hello`, Tab, Escape, Control+A,
 and key releases. The result bundle is
-`.build/Logs/Test/Test-OynaMobile-2026.10.23_05-12-16-+0500.xcresult`.
+`.build/Logs/Test/Test-Oyna-2026.10.23_05-12-16-+0500.xcresult`.
 
 The harness creates real VideoToolbox H.264/HEVC clips at 1280×720/30 fps.
 Legacy replays split TCP writes into 257/251-byte chunks. Credentials are temporary,
