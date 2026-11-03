@@ -84,6 +84,17 @@ struct Stored {
     revoked: Vec<String>,
     seen: Vec<StoredSeen>,
     revocations: Vec<String>,
+    /// Per peer, the introduction fingerprint last delivered. Persisted so a
+    /// restart does not ask the person to unlock again for an unchanged set.
+    /// Older stores omit it and read as empty.
+    #[serde(default)]
+    sent: Vec<StoredSent>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredSent {
+    peer: String,
+    fingerprint: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,6 +264,11 @@ impl TrustStore {
                 .map_err(|_| TrustError::Format("bad record encoding".into()))?;
             self.revocations.push(SignedRecord::decode(&bytes)?);
         }
+        for sent in &stored.sent {
+            if let Ok(peer) = dec_key(&sent.peer) {
+                self.sent.insert(peer, sent.fingerprint);
+            }
+        }
         Ok(())
     }
 
@@ -288,6 +304,14 @@ impl TrustStore {
                 })
                 .collect(),
             revocations: self.revocations.iter().map(|r| enc(&r.encode())).collect(),
+            sent: self
+                .sent
+                .iter()
+                .map(|(peer, fingerprint)| StoredSent {
+                    peer: enc(peer),
+                    fingerprint: *fingerprint,
+                })
+                .collect(),
         };
         let json =
             serde_json::to_vec(&stored).map_err(|error| TrustError::Format(error.to_string()))?;
@@ -623,10 +647,10 @@ impl TrustStore {
             ));
         }
         records.extend(self.revocations.iter().cloned());
-        self.persist()?;
         if let Some(fingerprint) = fingerprint {
             self.sent.insert(*peer, fingerprint);
         }
+        self.persist()?;
         Ok(records)
     }
 
