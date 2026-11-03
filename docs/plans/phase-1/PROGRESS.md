@@ -182,22 +182,30 @@ group so the real remaining work is visible. Details are in each plan.
 
 ## Remaining close-out order (updated 2026-11-03)
 
-The scope ruling above deferred the long tail, but the ledger still had 39 open
-rows: 24 partial, 15 not started. They are not all engineering. This is the
-order, with **code signing and long-running testing last** (owner request).
+The ledger has **81 rows: 41 done, 17 partial, 4 not started, 19 deferred**
+(after the 2026-11-03 batch below). The remainder is not all engineering.
+This is the order, with **code signing and long-running testing last** (owner
+request).
 
-### A. Engineering now (no owner, no certificate)
+### A. Engineering now (no owner, no certificate) — done 2026-11-03
 
-1. **Quality numbers:** SSIM/time-to-sharp (07-M0/M1), present-gap and idle
-   (09-M5), using `scripts/text-sharpness`, `scripts/present-gap.py`,
-   `scripts/idle-traffic.ps1`.
-2. **File transfer rig:** 1 KB / 200 MB / 2 GB drops and the refusal path
-   (06-M5); add the `files` parser fuzz target (06-M3).
-3. **AX1** string resources for the Mac app (AX3/AX5 are done).
-4. **Plan 10 M2** typing run over the real Wi-Fi link (both halves).
-5. **Release artifacts:** rebuild the unsigned DMG + `SHA256SUMS`; verify the
-   Windows identity survives update-over-install (03-M8).
-6. **Ledger closure and the phase report draft.**
+1. **[x] Quality numbers:** SSIM 0.857 / stopped frame 60 ms / refinement
+   441 ms / no freeze over 200 ms (07-M2 row); idle `encoded=3 unchanged=94`
+   per 30 s; the 0.98 target needs a 1:1 pixel grid. The presenter also no
+   longer stretches the picture 3 % x 11 %.
+2. **[x] File transfer rig:** 1 KB / 200 MB / 2 GB drops with matching
+   SHA-256 and quarantine, ~34 MB/s on the 2 GB file, the one-off prompt and
+   the decline path (now `declined`, not `noPermission`); rtt p95 20-24 ms
+   during the bulk transfer. `fuzz/fuzz_targets/files.rs` added (3.2M runs,
+   no panic).
+3. **[x] AX1** string resources for the Mac app: 93 keys and `L`/`LF`.
+4. **[x] Plan 10 M2** typing run over the real Wi-Fi link: exact string in
+   TextEdit, no lost or stuck keys (the clumsy 3 % run stays out of scope).
+5. **[x] Release artifacts:** `dist/OynaHost-0.1.0.dmg` + `SHA256SUMS`
+   rebuilt and verified; the Windows app has been installed over itself
+   repeatedly and reconnects promptless, so the device identity survives.
+6. **[~] Ledger closure and the phase report draft** — rows closed; the phase
+   report still needs the final numbers after the week.
 
 ### B. One owner-at-the-Mac sitting
 
