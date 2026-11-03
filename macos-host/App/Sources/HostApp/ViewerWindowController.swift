@@ -10,7 +10,9 @@ import OynaStreamCore
 /// without a dialog interrupting the session.
 @MainActor
 final class ViewerWindowController: NSObject, NSWindowDelegate {
-    let renderer = ViewerRenderer()
+    /// The renderer attached to the video view. The bridge must push here,
+    /// not to a second renderer with no window.
+    var renderer: ViewerRenderer { video.renderer }
     private let window: NSWindow
     private let video: ViewerVideoView
     private let statusLabel = NSTextField(labelWithString: "Connecting…")

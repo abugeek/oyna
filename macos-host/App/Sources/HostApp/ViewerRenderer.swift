@@ -1,52 +1,54 @@
 import AVFoundation
 import AppKit
 import CoreMedia
+import CoreVideo
 import OynaHostKit
 import OynaStreamCore
+import VideoToolbox
 
-/// Presents encoded access units through VideoToolbox and forwards local input.
+/// Decodes encoded access units with VideoToolbox and presents each picture as
+/// a `CGImage` in the view's layer.
 ///
-/// The Rust side owns the session and hands over Annex-B access units; this
-/// file owns the only decoder. It is deliberately the same shape the Windows
-/// presenter has (encoded in, decoded by the platform), so a decode bug is
-/// never mistaken for a protocol bug.
+/// The first version used `AVSampleBufferDisplayLayer`; on macOS 27 that layer
+/// reports `.rendering` and `isReadyForDisplay`, but the window captures (and
+/// so the person sees) black. Decoding explicitly keeps the picture in this
+/// process and makes it both visible and testable from a screenshot.
 final class ViewerRenderer: @unchecked Sendable {
-    let displayLayer = AVSampleBufferDisplayLayer()
+    let contentLayer = CALayer()
     private let queue = DispatchQueue(label: "dev.oyna.viewer.video")
+    private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
     private var codec: OynaStreamCore.VideoCodec = .hevc
     private var fps = 60
     private var frames: UInt64 = 0
     private var keyframes: UInt64 = 0
     private var lastLog = Date()
+    private var lastFailure = Date.distantPast
 
     init() {
-        displayLayer.videoGravity = .resizeAspect
-        displayLayer.backgroundColor = NSColor.black.cgColor
-        displayLayer.isOpaque = true
+        contentLayer.backgroundColor = NSColor.black.cgColor
+        contentLayer.contentsGravity = .resizeAspect
+        contentLayer.magnificationFilter = .linear
+        contentLayer.minificationFilter = .linear
     }
 
     func attach(to view: NSView) {
         view.wantsLayer = true
-        view.layer = CALayer()
-        view.layer?.backgroundColor = NSColor.black.cgColor
-        displayLayer.frame = view.bounds
-        view.layer?.addSublayer(displayLayer)
+        contentLayer.frame = view.bounds
+        view.layer = contentLayer
     }
 
     func layout(in view: NSView) {
-        displayLayer.frame = view.bounds
-        log("viewer: video layer frame=\(view.bounds) display=\(displayLayer.bounds)")
+        contentLayer.frame = view.bounds
     }
 
     func configure(codec: OynaStreamCore.VideoCodec, fps: Int) {
         queue.async { [weak self] in
             guard let self else { return }
             if self.codec != codec {
-                self.format = nil
-                self.frames = 0
+                self.resetDecoder()
+                self.codec = codec
             }
-            self.codec = codec
             self.fps = max(1, fps)
             log("viewer: renderer configured \(codec.name) @\(fps)")
         }
@@ -56,16 +58,18 @@ final class ViewerRenderer: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             let nals = AnnexB.split(data)
-            if keyframe || self.format == nil {
-                guard !nals.isEmpty else { return }
-                if self.format == nil {
-                    self.format = self.buildFormat(from: nals, codec: self.codec)
+            if self.format == nil {
+                guard keyframe || self.frames == 0, !nals.isEmpty else { return }
+                guard let format = self.buildFormat(from: nals, codec: self.codec) else {
+                    return
                 }
-                if keyframe { self.keyframes += 1 }
+                self.format = format
+                self.makeSession(format)
+                log("viewer: \(self.codec.name) decoder ready")
             }
-            guard let format = self.format else { return }
+            guard let format = self.format, let session = self.session else { return }
             guard let (blockBuffer, encodedSize) = try? AnnexB.makeAVCCBlockBuffer(data, codec: self.codec) else {
-                self.logFailure("AVCC block buffer conversion failed")
+                self.noteFailure("AVCC block buffer conversion failed")
                 return
             }
             var timing = CMSampleTimingInfo(
@@ -87,42 +91,94 @@ final class ViewerRenderer: @unchecked Sendable {
                 sampleBufferOut: &sampleBuffer
             )
             guard status == noErr, let sampleBuffer else {
-                self.logFailure("CMSampleBufferCreateReady failed: \(status)")
+                self.noteFailure("CMSampleBufferCreateReady failed: \(status)")
                 return
             }
-            CMSetAttachment(
-                sampleBuffer,
-                key: kCMSampleAttachmentKey_DisplayImmediately as CFString,
-                value: kCFBooleanTrue,
-                attachmentMode: 1
-            )
-            if self.frames == 0 {
-                log("viewer: first frame encoded=\(encodedSize) pts=\(ptsUs) key=\(keyframe)")
+            let output = CVImageBox()
+            let decodeStatus = VTDecompressionSessionDecodeFrame(
+                session,
+                sampleBuffer: sampleBuffer,
+                flags: [],
+                infoFlagsOut: nil
+            ) { status, _, imageBuffer, _, _ in
+                output.status = status
+                output.image = imageBuffer
             }
-            self.displayLayer.enqueue(sampleBuffer)
+            if decodeStatus != noErr {
+                self.noteFailure("VTDecompressionSessionDecodeFrame failed: \(decodeStatus)")
+                return
+            }
+            VTDecompressionSessionWaitForAsynchronousFrames(session)
+            guard output.status == noErr, let imageBuffer = output.image else {
+                self.noteFailure("decode produced no picture (\(output.status))")
+                return
+            }
+            var image: CGImage?
+            let imageStatus = VTCreateCGImageFromCVPixelBuffer(
+                imageBuffer,
+                options: nil,
+                imageOut: &image
+            )
+            guard imageStatus == noErr, let image else {
+                self.noteFailure("VTCreateCGImageFromCVPixelBuffer failed: \(imageStatus)")
+                return
+            }
+            if self.frames == 0 {
+                log("viewer: first picture \(image.width)x\(image.height) pts=\(ptsUs) key=\(keyframe)")
+            }
             self.frames += 1
-            if self.displayLayer.status == .failed {
-                self.logFailure("display layer failed: \(String(describing: self.displayLayer.error))")
-                self.displayLayer.flushAndRemoveImage()
+            if keyframe { self.keyframes += 1 }
+            DispatchQueue.main.async { [weak self] in
+                self?.contentLayer.contents = image
             }
             let now = Date()
             if now.timeIntervalSince(self.lastLog) >= 2 {
-                log("viewer: frames=\(self.frames) keyframes=\(self.keyframes) layer=\(self.displayLayer.status.rawValue)")
+                log("viewer: frames=\(self.frames) keyframes=\(self.keyframes)")
                 self.lastLog = now
             }
         }
     }
 
+    private func makeSession(_ format: CMVideoFormatDescription) {
+        if let session {
+            VTDecompressionSessionInvalidate(session)
+        }
+        session = nil
+        var created: VTDecompressionSession?
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: format,
+            decoderSpecification: nil,
+            imageBufferAttributes: nil,
+            outputCallback: nil,
+            decompressionSessionOut: &created
+        )
+        if status != noErr {
+            noteFailure("VTDecompressionSessionCreate failed: \(status)")
+            return
+        }
+        session = created
+    }
+
+    private func resetDecoder() {
+        if let session {
+            VTDecompressionSessionInvalidate(session)
+        }
+        session = nil
+        format = nil
+        frames = 0
+    }
+
     private func buildFormat(from nals: [Data], codec: OynaStreamCore.VideoCodec) -> CMVideoFormatDescription? {
         guard codec != .av1 else {
-            logFailure("AV1 is not wired into the Mac viewer yet")
+            noteFailure("AV1 is not wired into the Mac viewer yet")
             return nil
         }
         let parameterSets = codec.parameterSetTypes.compactMap { type in
             nals.first { $0.first.map(codec.nalType) == type }
         }
         guard parameterSets.count == codec.parameterSetTypes.count else {
-            logFailure("keyframe has no complete \(codec.name) parameter sets")
+            noteFailure("keyframe has no complete \(codec.name) parameter sets")
             return nil
         }
         var allocations: [UnsafeMutablePointer<UInt8>] = []
@@ -165,26 +221,27 @@ final class ViewerRenderer: @unchecked Sendable {
             }
         }
         guard status == noErr, let description else {
-            logFailure("format description failed: \(status)")
+            noteFailure("format description failed: \(status)")
             return nil
         }
-        log("viewer: \(codec.name) format description created")
         return description
     }
 
-    private func logFailure(_ message: String) {
+    private func noteFailure(_ message: String) {
         let now = Date()
-        if now.timeIntervalSince(lastLog) >= 2 {
-            log("viewer: \(message)")
-            lastLog = now
-        }
+        guard now.timeIntervalSince(lastFailure) >= 2 else { return }
+        lastFailure = now
+        log("viewer: \(message)")
     }
 }
 
+/// Carries one decode result out of VideoToolbox's output block.
+private final class CVImageBox: @unchecked Sendable {
+    var status: OSStatus = noErr
+    var image: CVImageBuffer?
+}
+
 /// The session window's content: decoded video plus pointer and key input.
-///
-/// Coordinates are mapped from the letterboxed video rect to the host's input
-/// space, the same calculation the Windows presenter does with its scale.
 final class ViewerVideoView: NSView {
     let renderer = ViewerRenderer()
     var inputWidth: CGFloat = 2560
