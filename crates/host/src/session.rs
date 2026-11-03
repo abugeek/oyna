@@ -454,6 +454,9 @@ where
     }
     let force_keyframe = Arc::new(AtomicBool::new(false));
     let last_encoded_us = Arc::new(AtomicU64::new(0));
+    // The capture increments this for every frame whose content changed; the
+    // still detector runs on its own timer (see below) and reads it.
+    let motion_frames = Arc::new(AtomicU64::new(0));
     let sink = Arc::new(MediaSink::new(
         sender.clone(),
         packet_tx.clone(),
@@ -629,7 +632,8 @@ where
             encode_quality: config.encode_quality,
             epoch_us: Arc::clone(&epoch_us),
             stop: Arc::new(AtomicBool::new(false)),
-            force_keyframe,
+            force_keyframe: Arc::clone(&force_keyframe),
+            motion_frames: Arc::clone(&motion_frames),
         },
         sink,
     ) {
@@ -735,45 +739,46 @@ where
     });
 
     // Plan 07 M2: one sharp frame after the screen stops, then quiet again.
-    let mut refiner = StillRefiner::default();
+    //
+    // The detector runs on its own timer, not in the packet loop: a still
+    // screen sends no packets at all, so a loop-driven detector only ever ran
+    // while something else (the viewer's keyframe requests) produced traffic.
+    // On a genuinely quiet desktop the last scrolling frame then never reached
+    // the viewer (measured 2026-11-03). `force_keyframe` is the same atomic the
+    // capture polls, which now also encodes the cached frame on demand.
+    let refiner_task = {
+        let clock = Arc::clone(&backends.clock);
+        let force = Arc::clone(&force_keyframe);
+        let encoded = Arc::clone(&last_encoded_us);
+        let motion = Arc::clone(&motion_frames);
+        tokio::spawn(async move {
+            let mut refiner = StillRefiner::default();
+            let mut ticker = tokio::time::interval(Duration::from_millis(100));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                match refiner.observe(
+                    clock.now_us(),
+                    encoded.load(Ordering::Relaxed),
+                    motion.load(Ordering::Relaxed),
+                ) {
+                    Some(RefineStep::Start) => {
+                        // A keyframe at the *current* rate: the bitrate is
+                        // deliberately not touched (the first implementation
+                        // changed it and fought ABR, a measured regression).
+                        force.store(true, Ordering::Relaxed);
+                        tracing::info!(%peer, "refining a still frame");
+                    }
+                    Some(RefineStep::Finish) | None => {}
+                }
+            }
+        })
+    };
     let result = loop {
         let (kind, payload) = match read_packet(&mut read_half).await {
             Ok(packet) => packet,
             Err(error) => break Err(format!("read packet: {error}")),
         };
-        let motion_frames = capture.as_ref().map_or(0, |handle| handle.motion_frames());
-        match refiner.observe(
-            backends.clock.now_us(),
-            last_encoded_us.load(Ordering::Relaxed),
-            motion_frames,
-        ) {
-            Some(RefineStep::Start) => {
-                // Re-encode the cached frame as a keyframe at the *current*
-                // rate. This is not only sharpening: the last frame of a
-                // scroll is regularly absent from the stream (ScreenCaptureKit
-                // marks it idle, or the unchanged-signature filter drops it),
-                // so without this pass the viewer keeps showing the previous
-                // scroll position until a viewer stall request seconds later
-                // (measured 1.9 s on 2026-11-03).
-                //
-                // The bitrate is deliberately not touched: the first
-                // implementation changed it (ABR's 16.2 Mbit/s back to 20 for
-                // ~100 ms) and forced reconfigure frames, measured as a
-                // visible quality/latency regression. The still detector's
-                // 400 ms threshold and 3 s cooldown bound the traffic to one
-                // keyframe per still period.
-                if let Some(capture) = capture.as_mut() {
-                    capture.request_keyframe();
-                    tracing::info!(
-                        %peer,
-                        bitrate_bps = encoder_target.bitrate_bps(),
-                        "refining a still frame"
-                    );
-                }
-            }
-            // Nothing was changed, so there is nothing to restore.
-            Some(RefineStep::Finish) | None => {}
-        }
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
         }
@@ -1291,6 +1296,7 @@ where
         }
     };
 
+    refiner_task.abort();
     if let Some(task) = stats_task {
         task.abort();
     }

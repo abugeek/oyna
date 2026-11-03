@@ -46,6 +46,10 @@ pub struct StillRefiner {
     last_motion_seen: u64,
     refining_since_us: Option<u64>,
     refined: bool,
+    /// When the last refinement was served. A backend that cannot report
+    /// motion frames still re-arms on the next real frame after this (an
+    /// encoded frame inside the window is the refinement itself).
+    refined_at_us: u64,
 }
 
 impl Default for StillRefiner {
@@ -67,6 +71,7 @@ impl StillRefiner {
             last_motion_seen: 0,
             refining_since_us: None,
             refined: false,
+            refined_at_us: 0,
         }
     }
 
@@ -97,8 +102,17 @@ impl StillRefiner {
             // The refinement frame reached the encoder. Treat the still period
             // as served; new content will re-arm it.
             self.refined = true;
+            self.refined_at_us = now_us;
             self.next_allowed_us = now_us.saturating_add(self.cooldown_us);
             return Some(RefineStep::Finish);
+        }
+
+        // A backend that cannot count motion frames (the capture interface
+        // allows it) still re-arms: an encoded frame well after the
+        // refinement's own frame is new content.
+        if new_frame && self.refined && now_us.saturating_sub(self.refined_at_us) >= self.window_us
+        {
+            self.refined = false;
         }
 
         if let Some(since) = self.refining_since_us {
@@ -144,6 +158,29 @@ mod tests {
             // Every frame is new content.
             assert_eq!(refiner.observe(now, now, tick + 1), None);
         }
+    }
+
+    #[test]
+    fn a_new_frame_rearms_without_motion_counts() {
+        // Backends that cannot count motion frames report a constant here.
+        let mut refiner = refiner();
+        let last = 1_000 * MS;
+        assert_eq!(
+            refiner.observe(last + 251 * MS, last, 0),
+            Some(RefineStep::Start)
+        );
+        assert_eq!(
+            refiner.observe(last + 300 * MS, last + 290 * MS, 0),
+            Some(RefineStep::Finish)
+        );
+        // New content an encoded frame later re-arms the still period.
+        assert_eq!(refiner.observe(last + 1_000 * MS, last + 900 * MS, 0), None);
+        // The cooldown still applies.
+        assert_eq!(refiner.observe(last + 2_000 * MS, last + 900 * MS, 0), None);
+        assert_eq!(
+            refiner.observe(last + 3_400 * MS, last + 900 * MS, 0),
+            Some(RefineStep::Start)
+        );
     }
 
     #[test]

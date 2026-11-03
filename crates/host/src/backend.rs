@@ -70,6 +70,11 @@ pub struct CaptureConfig {
     pub stop: Arc<AtomicBool>,
     /// Set to request an IDR on the next frame.
     pub force_keyframe: Arc<AtomicBool>,
+    /// Frames the capture emitted whose content actually changed. The session's
+    /// still detector runs on its own timer (a still screen sends no packets to
+    /// tick the session loop) and reads this to know that new content re-armed
+    /// a still period (plan 07 M2).
+    pub motion_frames: Arc<AtomicU64>,
 }
 
 impl CaptureConfig {

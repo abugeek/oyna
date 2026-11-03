@@ -502,6 +502,7 @@ impl SessionStreams {
             epoch_us: Arc::clone(&context.epoch_us),
             stop,
             force_keyframe,
+            motion_frames: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         };
         match context.display.open(capture_config, sink) {
             Ok(handle) => {

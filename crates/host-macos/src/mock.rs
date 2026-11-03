@@ -462,6 +462,7 @@ mod tests {
                     epoch_us: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     stop: Arc::clone(&stop),
                     force_keyframe: Arc::new(AtomicBool::new(false)),
+                    motion_frames: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 },
                 sink.clone(),
             )

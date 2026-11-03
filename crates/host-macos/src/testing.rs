@@ -346,6 +346,7 @@ pub fn run_self_test(
         epoch_us: Arc::new(AtomicU64::new(0)),
         stop: Arc::new(AtomicBool::new(false)),
         force_keyframe: Arc::new(AtomicBool::new(false)),
+        motion_frames: Arc::new(AtomicU64::new(0)),
     };
     let mut handle = source.open(config, counting.clone())?;
     std::thread::sleep(Duration::from_secs_f64(options.seconds.max(0.1)));

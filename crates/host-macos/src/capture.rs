@@ -214,6 +214,7 @@ impl DisplaySource for MacDisplaySource {
             force_keyframe: Arc::clone(&config.force_keyframe),
             epoch_us: Arc::clone(&config.epoch_us),
             stats: Arc::clone(&self.stats),
+            motion_frames: Arc::clone(&config.motion_frames),
             logged_format: AtomicBool::new(false),
             last_frame: Mutex::new(None),
             pause: self.pause.clone(),
@@ -284,6 +285,9 @@ struct SessionShared {
     /// left it at zero.
     epoch_us: Arc<AtomicU64>,
     stats: Arc<CaptureStats>,
+    /// Shared with the session's still detector (plan 07 M2): counts frames
+    /// whose content changed.
+    motion_frames: Arc<AtomicU64>,
     /// Whether the one-time capture format log line was written.
     logged_format: AtomicBool,
     /// The newest complete frame and its PTS (`us`). Idle samples carry no
@@ -452,6 +456,7 @@ impl sys::CaptureDelegate for FrameDelegate {
                 .stats
                 .motion_frames
                 .fetch_add(1, Ordering::Relaxed);
+            self.shared.motion_frames.fetch_add(1, Ordering::Relaxed);
         }
         if !force && unchanged {
             // Keep the cached frame (a later keyframe re-encodes it) but do not
