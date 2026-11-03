@@ -355,6 +355,9 @@ struct CaptureHub {
 /// Rig diagnostic: the first duplication frame is written only once.
 static ACQUIRED_DUMPED: AtomicBool = AtomicBool::new(false);
 
+/// Rig diagnostic: the first copied frame texture is written only once.
+static LAST_FRAME_DUMPED: AtomicBool = AtomicBool::new(false);
+
 static HUB: Mutex<Option<Arc<CaptureHub>>> = Mutex::new(None);
 
 fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
@@ -1473,6 +1476,9 @@ fn capture_loop(
             if let Some(last) = last_frame.as_ref() {
                 unsafe {
                     frame.device_context().CopyResource(last, frame.texture());
+                }
+                if !LAST_FRAME_DUMPED.swap(true, Ordering::Relaxed) {
+                    dump_texture_once(last, frame.device_context(), "last", 0);
                 }
             }
         }
