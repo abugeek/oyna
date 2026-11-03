@@ -10,6 +10,7 @@
 		01CDBE94C529080FF75004B3 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7E48D66CE1C5241FD615DA76 /* OynaHostKit */; };
 		05E98507D9E74E9B7A4127D2 /* SessionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72A645918D076818CB699BB8 /* SessionBanner.swift */; };
 		06C514D6D03D23D1A28ED9AD /* TrustedDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */; };
+		0BE0AE39692897C7C20F67F7 /* Strings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06087861A5FE6B0081F5B2CB /* Strings.swift */; };
 		139AF72F284A6A88E5427BA9 /* OynaPrivileged in Resources */ = {isa = PBXBuildFile; fileRef = D5B55ED0D98E9802DF805594 /* OynaPrivileged */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2701137EDA4A99F6A118B08F /* FileBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9952106E691F1E1A77656D1 /* FileBanner.swift */; };
 		32980B12BEFECCFDD3BB207F /* RustEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 266C5B35D082562779E71865 /* RustEngine.swift */; };
@@ -26,6 +27,7 @@
 		962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 75B7F3499A3CF3A495D56DCC /* OynaHostKit */; };
 		9AB57F0B9FFCB57D08F8F656 /* LogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D0EC69AA4493728CDC1011 /* LogFile.swift */; };
 		9B88C943651D2DE82F59DF93 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151039DB19B65DEFC8D6306F /* main.swift */; };
+		A11B0EAE3EB3AA86155967D2 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 98E81099069E9B70D8BEA219 /* Localizable.strings */; };
 		A728434C5BA3BD5DFA9E0E23 /* PairingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7EE0FFB49DC3DC395A71A67 /* PairingWindow.swift */; };
 		CAD0F1C8E8B5AB515AFADEE5 /* SwiftKitEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E976979ED0AAEF5D86138B /* SwiftKitEngine.swift */; };
 		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
@@ -46,6 +48,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		06087861A5FE6B0081F5B2CB /* Strings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Strings.swift; sourceTree = "<group>"; };
 		0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedDevices.swift; sourceTree = "<group>"; };
 		1075E702BECC7CDF36648715 /* PermissionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionProbe.swift; sourceTree = "<group>"; };
 		13376C399D677EEE366EC95D /* ForgetEverything.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForgetEverything.swift; sourceTree = "<group>"; };
@@ -61,6 +64,7 @@
 		72A645918D076818CB699BB8 /* SessionBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionBanner.swift; sourceTree = "<group>"; };
 		746B7EABD32A636DBCB50FA1 /* AppPrompter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPrompter.swift; sourceTree = "<group>"; };
 		7F2D206E9995F434741784A6 /* MenuContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuContent.swift; sourceTree = "<group>"; };
+		844086DED386B1E77011E5A8 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OynaHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		92D0EC69AA4493728CDC1011 /* LogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFile.swift; sourceTree = "<group>"; };
 		985008D7340EAE30A8D53B5F /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
@@ -120,6 +124,7 @@
 				1075E702BECC7CDF36648715 /* PermissionProbe.swift */,
 				72A645918D076818CB699BB8 /* SessionBanner.swift */,
 				44E277CD5331E46FAE08DDEF /* StoredDataView.swift */,
+				06087861A5FE6B0081F5B2CB /* Strings.swift */,
 				0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */,
 				142E4F8693141D8FDF6810BB /* TrustedDevicesView.swift */,
 				E47F849F9169BA445D623D7B /* WindowControllers.swift */,
@@ -135,6 +140,14 @@
 				D5B55ED0D98E9802DF805594 /* OynaPrivileged */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		49DD3C65C0963FC0D3D45D47 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				98E81099069E9B70D8BEA219 /* Localizable.strings */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		5EE74ECBDA50535E706CACC6 /* Sources */ = {
@@ -168,6 +181,7 @@
 			isa = PBXGroup;
 			children = (
 				03FC3E9F7A6FD314565FE15A /* Packages */,
+				49DD3C65C0963FC0D3D45D47 /* Resources */,
 				5EE74ECBDA50535E706CACC6 /* Sources */,
 				435373C209BDDD23B4CF71EC /* Products */,
 			);
@@ -257,6 +271,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A11B0EAE3EB3AA86155967D2 /* Localizable.strings in Resources */,
 				139AF72F284A6A88E5427BA9 /* OynaPrivileged in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -315,6 +330,7 @@
 				32980B12BEFECCFDD3BB207F /* RustEngine.swift in Sources */,
 				05E98507D9E74E9B7A4127D2 /* SessionBanner.swift in Sources */,
 				66AEE74F0662EC459F8E1EF0 /* StoredDataView.swift in Sources */,
+				0BE0AE39692897C7C20F67F7 /* Strings.swift in Sources */,
 				CAD0F1C8E8B5AB515AFADEE5 /* SwiftKitEngine.swift in Sources */,
 				06C514D6D03D23D1A28ED9AD /* TrustedDevices.swift in Sources */,
 				6DD7B42BAC07849AB2EE0639 /* TrustedDevicesView.swift in Sources */,
@@ -331,6 +347,17 @@
 			targetProxy = DB9F0BF46F79FD756FD43F4C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		98E81099069E9B70D8BEA219 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				844086DED386B1E77011E5A8 /* en */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		19D428F1951DDC03D80DFCD0 /* Debug */ = {

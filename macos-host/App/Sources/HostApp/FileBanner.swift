@@ -25,27 +25,28 @@ struct FileBannerContent: View {
                 Text(title)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                Text("Saved in Downloads/Oyna")
+                Text(L("files_banner.saved_in", "Saved in Downloads/Oyna"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
 
-            Button("Show in Finder", action: onShow)
-            Button("Dismiss", action: onDismiss)
+            Button(L("files_banner.show_in_finder", "Show in Finder"), action: onShow)
+            Button(L("files_banner.dismiss", "Dismiss"), action: onDismiss)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(width: Self.size.width, height: Self.size.height)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
-        .accessibilityValue("Saved in Downloads/Oyna")
+        .accessibilityValue(L("files_banner.saved_in", "Saved in Downloads/Oyna"))
     }
 
     private var title: String {
-        let noun = saved == 1 ? "file" : "files"
-        return "Received \(saved) \(noun) from \(peerLabel)"
+        saved == 1
+            ? LF("files_banner.title_one", "Received %d file from %@", Int(saved), peerLabel)
+            : LF("files_banner.title_many", "Received %d files from %@", Int(saved), peerLabel)
     }
 
     /// `SocketAddr` is `ip:port`; the port adds nothing to a human notice.

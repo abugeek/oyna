@@ -16,40 +16,42 @@ struct MenuContent: View {
         Divider()
 
         if !model.screenRecordingGranted {
-            Button("Grant Screen Recording…") { model.openScreenRecordingSettings() }
+            Button(L("menu.grant_screen_recording", "Grant Screen Recording…")) { model.openScreenRecordingSettings() }
         }
         if !model.accessibilityGranted {
-            Button("Grant Accessibility…") { model.openAccessibilitySettings() }
+            Button(L("menu.grant_accessibility", "Grant Accessibility…")) { model.openAccessibilitySettings() }
         }
 
         if model.isRunning {
-            Button(model.isPaused ? "Resume Sharing" : "Pause Sharing") { model.togglePause() }
-            Button("Pair a Device…") { model.pairDevice() }
-            Button("Trusted Devices…") { model.showTrustedDevices() }
-            Toggle("Allow access at the login window", isOn: Binding(
+            Button(model.isPaused
+                   ? L("menu.resume_sharing", "Resume Sharing")
+                   : L("menu.pause_sharing", "Pause Sharing")) { model.togglePause() }
+            Button(L("menu.pair_device", "Pair a Device…")) { model.pairDevice() }
+            Button(L("menu.trusted_devices", "Trusted Devices…")) { model.showTrustedDevices() }
+            Toggle(L("menu.allow_login_window", "Allow access at the login window"), isOn: Binding(
                 get: { model.loginWindowInstalled },
                 set: { model.setLoginWindowAccess($0) }
             ))
             .disabled(!model.isRunning || model.loginWindowBusy)
             if model.loginWindowBusy {
-                Text(model.loginWindowStatus ?? "Working…")
+                Text(model.loginWindowStatus ?? L("menu.working", "Working…"))
             } else if let status = model.loginWindowStatus {
                 Text(status)
             }
             Divider()
-            Button("Stop Sharing") { model.stop() }
-            Text("Port \(model.port)")
+            Button(L("menu.stop_sharing", "Stop Sharing")) { model.stop() }
+            Text(LF("menu.port_value", "Port %@", model.port))
         } else {
             HStack {
-                TextField("Port", text: Binding(get: { model.port },
-                                                set: { model.port = $0 }))
+                TextField(L("menu.port_field", "Port"), text: Binding(get: { model.port },
+                                                                     set: { model.port = $0 }))
                     .frame(width: 70)
-                Button("Start Sharing") { model.start() }
+                Button(L("menu.start_sharing", "Start Sharing")) { model.start() }
             }
-            Button("Pair a Device…") { model.pairDevice() }
+            Button(L("menu.pair_device", "Pair a Device…")) { model.pairDevice() }
                 .disabled(!model.isRunning)
-            Button("Trusted Devices…") { model.showTrustedDevices() }
-            Toggle("Allow access at the login window", isOn: Binding(
+            Button(L("menu.trusted_devices", "Trusted Devices…")) { model.showTrustedDevices() }
+            Toggle(L("menu.allow_login_window", "Allow access at the login window"), isOn: Binding(
                 get: { model.loginWindowInstalled },
                 set: { model.setLoginWindowAccess($0) }
             ))
@@ -59,9 +61,11 @@ struct MenuContent: View {
         Divider()
 
         // Plan 17 WK3: the energy check, read-only until the person clicks.
-        Text(model.energy?.summary ?? "Energy settings unavailable")
+        Text(model.energy?.summary ?? L("menu.energy_unavailable", "Energy settings unavailable"))
         if model.energy?.wakeForNetworkOnAC == false {
-            Button(model.energyBusy ? "Turning on…" : "Allow waking from the network") {
+            Button(model.energyBusy
+                   ? L("menu.energy_turning_on", "Turning on…")
+                   : L("menu.energy_allow_wake", "Allow waking from the network")) {
                 model.enableWakeForNetwork()
             }
             .disabled(model.energyBusy)
@@ -71,25 +75,25 @@ struct MenuContent: View {
 
         // Plan 09-M6: Rust is the default; the Swift engine stays selectable
         // until 09-M7 deletes it.
-        Toggle("Use Rust engine", isOn: Binding(
+        Toggle(L("menu.use_rust_engine", "Use Rust engine"), isOn: Binding(
             get: { model.useRustEngine },
             set: { model.useRustEngine = $0 }
         ))
 
-        Toggle("Start when I sign in", isOn: Binding(
+        Toggle(L("menu.start_at_login", "Start when I sign in"), isOn: Binding(
             get: { delegate.loginItem.enabled },
             set: { delegate.loginItem.setEnabled($0) }
         ))
-        Button("Setup…") { delegate.showOnboarding() }
+        Button(L("menu.setup", "Setup…")) { delegate.showOnboarding() }
         // Plan 14 D: the person can see and erase what is stored.
-        Button("What Oyna Stores…") { delegate.showStoredData() }
-        Button("Open Identity Folder") {
+        Button(L("menu.what_oyna_stores", "What Oyna Stores…")) { delegate.showStoredData() }
+        Button(L("menu.open_identity_folder", "Open Identity Folder")) {
             NSWorkspace.shared.activateFileViewerSelecting([HostIdentity.defaultDeviceDirectory()])
         }
 
         Divider()
 
-        Button("Quit Oyna Host") { NSApplication.shared.terminate(nil) }
+        Button(L("menu.quit", "Quit Oyna Host")) { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

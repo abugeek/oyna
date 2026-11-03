@@ -11,9 +11,9 @@ struct TrustedDevicesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Trusted devices")
+            Text(L("trusted.title", "Trusted devices"))
                 .font(.title3.bold())
-            Text("These devices can view this Mac without asking again.")
+            Text(L("trusted.subtitle", "These devices can view this Mac without asking again."))
                 .foregroundStyle(.secondary)
 
             if let problem {
@@ -23,7 +23,7 @@ struct TrustedDevicesView: View {
             }
 
             if devices.isEmpty {
-                Text("No devices yet. Use “Pair a Device…” to add one.")
+                Text(L("trusted.empty", "No devices yet. Use “Pair a Device…” to add one."))
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             } else {
@@ -36,7 +36,7 @@ struct TrustedDevicesView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Revoke") { pendingRevoke = device }
+                        Button(L("trusted.revoke", "Revoke")) { pendingRevoke = device }
                     }
                     .padding(.vertical, 2)
                 }
@@ -45,21 +45,24 @@ struct TrustedDevicesView: View {
 
             HStack {
                 Spacer()
-                Button("Refresh") { load() }
+                Button(L("trusted.refresh", "Refresh")) { load() }
             }
         }
         .padding(20)
         .frame(width: 460, height: 360)
         .onAppear { load() }
-        .confirmationDialog("Revoke \(pendingRevoke?.name ?? "this device")?",
-                            isPresented: Binding(get: { pendingRevoke != nil },
-                                                 set: { if !$0 { pendingRevoke = nil } })) {
-            Button("Revoke", role: .destructive) {
+        .confirmationDialog(
+            Text(LF("trusted.revoke_title",
+                    "Revoke %@?",
+                    pendingRevoke?.name ?? L("trusted.this_device", "this device"))),
+            isPresented: Binding(get: { pendingRevoke != nil },
+                                 set: { if !$0 { pendingRevoke = nil } })) {
+            Button(L("trusted.revoke", "Revoke"), role: .destructive) {
                 if let device = pendingRevoke { revoke(device) }
             }
-            Button("Cancel", role: .cancel) { pendingRevoke = nil }
+            Button(L("trusted.cancel", "Cancel"), role: .cancel) { pendingRevoke = nil }
         } message: {
-            Text("It will have to pair again before it can see this Mac.")
+            Text(L("trusted.revoke_message", "It will have to pair again before it can see this Mac."))
         }
     }
 
@@ -78,7 +81,10 @@ struct TrustedDevicesView: View {
             try TrustedDeviceStore.revoke(device, at: directory)
             problem = nil
         } catch let failure {
-            problem = "Could not revoke \(device.name): \(failure)"
+            problem = LF("errors.could_not_revoke",
+                         "Could not revoke %@: %@",
+                         device.name,
+                         String(describing: failure))
         }
         pendingRevoke = nil
         load()

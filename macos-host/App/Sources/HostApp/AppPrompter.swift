@@ -127,14 +127,13 @@ public final class AppPrompter: HostPrompter {
         let alert = NSAlert()
         let count = items.count
         alert.messageText = count == 1
-            ? "\(peer) wants to send a file"
-            : "\(peer) wants to send \(count) files"
-        alert.informativeText = """
-            Files are saved to your Downloads folder, quarantined by macOS, and \
-            never opened automatically.
-            """
-        alert.addButton(withTitle: "Receive")
-        alert.addButton(withTitle: "Cancel")
+            ? LF("files.request_title_one", "%@ wants to send a file", peer)
+            : LF("files.request_title_many", "%@ wants to send %d files", peer, count)
+        alert.informativeText = L(
+            "files.request_message",
+            "Files are saved to your Downloads folder, quarantined by macOS, and never opened automatically.")
+        alert.addButton(withTitle: L("files.receive", "Receive"))
+        alert.addButton(withTitle: L("files.cancel", "Cancel"))
         alert.alertStyle = .warning
 
         let body: [NSAttributedString.Key: Any] = [
@@ -156,7 +155,7 @@ public final class AppPrompter: HostPrompter {
         }
         if count > 16 {
             text.append(NSAttributedString(
-                string: "… and \(count - 16) more\n", attributes: body))
+                string: LF("files.list_more", "… and %d more", count - 16) + "\n", attributes: body))
         }
 
         let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 170))
@@ -185,17 +184,14 @@ public final class AppPrompter: HostPrompter {
     private func pairingAlert(_ confirmation: CoreConfirmation,
                               peer: String) -> (NSAlert, (NSApplication.ModalResponse) -> Bool) {
         let alert = NSAlert()
-        alert.messageText = "Pair with \(peer)?"
-        alert.informativeText = """
-            Compare these with the other device. If they are the same, \
-            it is safe to pair.
-
-            Code  \(confirmation.groupedDigits)
-
-            \(EmblemSpeech.sentence(for: confirmation))
-            """
-        alert.addButton(withTitle: "Pair")
-        alert.addButton(withTitle: "Don't Pair")
+        alert.messageText = LF("pairing.title", "Pair with %@?", peer)
+        alert.informativeText = LF(
+            "pairing.message",
+            "Compare these with the other device. If they are the same, it is safe to pair.\n\nCode  %@\n\n%@",
+            confirmation.groupedDigits,
+            EmblemSpeech.sentence(for: confirmation))
+        alert.addButton(withTitle: L("pairing.pair", "Pair"))
+        alert.addButton(withTitle: L("pairing.dont_pair", "Don't Pair"))
         alert.alertStyle = .informational
 
         // The emblem is drawn, not typed: the Unicode stand-ins came out black
@@ -213,11 +209,12 @@ public final class AppPrompter: HostPrompter {
 
     private func consentAlert(peer: String) -> (NSAlert, (NSApplication.ModalResponse) -> ViewerDecision) {
         let alert = NSAlert()
-        alert.messageText = "\(peer) wants to view this screen"
-        alert.informativeText = "You can allow control, allow watching only, or refuse."
-        alert.addButton(withTitle: "Allow Control")
-        alert.addButton(withTitle: "Watch Only")
-        alert.addButton(withTitle: "Refuse")
+        alert.messageText = LF("consent.view_request_title", "%@ wants to view this screen", peer)
+        alert.informativeText = L("consent.view_request_message",
+                                  "You can allow control, allow watching only, or refuse.")
+        alert.addButton(withTitle: L("consent.allow_control", "Allow Control"))
+        alert.addButton(withTitle: L("consent.watch_only", "Watch Only"))
+        alert.addButton(withTitle: L("consent.refuse", "Refuse"))
         alert.alertStyle = .informational
         return (alert, { response in
             switch response {

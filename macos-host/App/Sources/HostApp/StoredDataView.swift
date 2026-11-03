@@ -10,9 +10,9 @@ struct StoredDataView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("What Oyna stores on this Mac")
+            Text(L("stored.title", "What Oyna stores on this Mac"))
                 .font(.title3.bold())
-            Text("Nothing here leaves this Mac unless you send it.")
+            Text(L("stored.subtitle", "Nothing here leaves this Mac unless you send it."))
                 .foregroundStyle(.secondary)
 
             List(items) { item in
@@ -39,13 +39,13 @@ struct StoredDataView: View {
             }
 
             HStack {
-                Button("Reveal Folder") {
+                Button(L("stored.reveal_folder", "Reveal Folder")) {
                     if let first = items.first {
                         NSWorkspace.shared.activateFileViewerSelecting([first.location])
                     }
                 }
                 Spacer()
-                Button("Forget Everything…", role: .destructive) { forget() }
+                Button(L("stored.forget_button", "Forget Everything…"), role: .destructive) { forget() }
             }
         }
         .padding(20)
@@ -55,15 +55,12 @@ struct StoredDataView: View {
 
     private func forget() {
         let alert = NSAlert()
-        alert.messageText = "Forget everything on this Mac?"
-        alert.informativeText = """
-            This Mac's identity, its trusted-device list and its logs will be deleted, and \
-            setup starts again from the beginning.
-
-            Other devices keep a stale entry for this Mac until you remove it there.
-            """
-        alert.addButton(withTitle: "Forget Everything")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L("stored.forget_title", "Forget everything on this Mac?")
+        alert.informativeText = L(
+            "stored.forget_message",
+            "This Mac's identity, its trusted-device list and its logs will be deleted, and setup starts again from the beginning.\n\nOther devices keep a stale entry for this Mac until you remove it there.")
+        alert.addButton(withTitle: L("stored.forget_confirm", "Forget Everything"))
+        alert.addButton(withTitle: L("stored.cancel", "Cancel"))
         alert.alertStyle = .critical
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
@@ -72,9 +69,10 @@ struct StoredDataView: View {
             items = StoredData.items()
             forgetError = nil
             let done = NSAlert()
-            done.messageText = "Everything forgotten"
-            done.informativeText = "Quit and open Oyna Host again to set it up from scratch."
-            done.addButton(withTitle: "OK")
+            done.messageText = L("stored.forgotten_title", "Everything forgotten")
+            done.informativeText = L("stored.forgotten_message",
+                                     "Quit and open Oyna Host again to set it up from scratch.")
+            done.addButton(withTitle: L("stored.ok", "OK"))
             done.runModal()
         } catch ForgetEverything.Failure.cancelled {
             forgetError = nil

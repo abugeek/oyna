@@ -27,8 +27,8 @@ struct SessionBannerContent: View {
 
             Spacer(minLength: 8)
 
-            Button(isPaused ? "Resume" : "Pause", action: onPause)
-            Button("Stop", action: onStop)
+            Button(isPaused ? L("banner.resume", "Resume") : L("banner.pause", "Pause"), action: onPause)
+            Button(L("banner.stop", "Stop"), action: onStop)
                 .keyboardShortcut(".")
         }
         .padding(.horizontal, 14)
@@ -42,15 +42,19 @@ struct SessionBannerContent: View {
     }
 
     private var title: String {
-        if isPaused { return "Sharing paused" }
-        if viewers.count == 1 { return "\(viewers[0].peer) is watching" }
-        return "\(viewers.count) viewers are watching"
+        if isPaused { return L("banner.paused_title", "Sharing paused") }
+        if viewers.count == 1 {
+            return LF("banner.viewer_one", "%@ is watching", viewers[0].peer)
+        }
+        return LF("banner.viewers_many", "%d viewers are watching", viewers.count)
     }
 
     private var subtitle: String {
-        if isPaused { return "Viewers keep the last frame until you resume" }
+        if isPaused { return L("banner.paused_subtitle", "Viewers keep the last frame until you resume") }
         let control = viewers.contains(where: \.canControl)
-        return control ? "This Mac's screen and input are shared" : "Screen only; input is not shared"
+        return control
+            ? L("banner.subtitle_control", "This Mac's screen and input are shared")
+            : L("banner.subtitle_view_only", "Screen only; input is not shared")
     }
 }
 

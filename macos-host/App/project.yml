@@ -66,6 +66,16 @@ targets:
       - target: OynaPrivileged
     sources:
       - path: Sources/HostApp
+      # Plan 15 AX1: user-facing strings, picked up as an `en.lproj` variant
+      # group so NSLocalizedString finds the table inside the app bundle.
+      # English is the development region (Resources/Info.plist); later
+      # languages add their own `<lang>.lproj` next to this one. Info.plist is
+      # the target's INFOPLIST_FILE and the launchd job is copied by the
+      # post-build script, so neither belongs in the resources build phase.
+      - path: Resources
+        excludes:
+          - Info.plist
+          - LaunchDaemons
     settings:
       base:
         PRODUCT_NAME: Oyna Host

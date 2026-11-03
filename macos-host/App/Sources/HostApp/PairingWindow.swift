@@ -13,14 +13,17 @@ struct PairingWindow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Ready to pair")
+            Text(L("pairing_window.title", "Ready to pair"))
                 .font(.title3.bold())
-            Text("On your other device, choose this Mac and compare the code it shows.")
+            Text(L("pairing_window.instructions",
+                   "On your other device, choose this Mac and compare the code it shows."))
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 Image(systemName: "timer")
                     .foregroundStyle(.secondary)
-                Text(remaining > 0 ? "Offer closes in \(timeText)" : "Offer closed")
+                Text(remaining > 0
+                     ? LF("pairing_window.closes_in", "Offer closes in %@", timeText)
+                     : L("pairing_window.closed", "Offer closed"))
                     .monospacedDigit()
             }
         }

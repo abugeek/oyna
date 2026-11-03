@@ -1,0 +1,139 @@
+/*
+ * Oyna Host — user-facing strings (plan 15 AX1).
+ *
+ * Grouped by surface. English lives here so the app can be translated without
+ * touching code; `Strings.swift` passes the same English as the lookup's
+ * fallback value, so a missing key renders exactly what shipped before.
+ *
+ * Formats use String(format:) specifiers: %@ for text, %d for counts.
+ * Do not translate the specifiers, and keep the punctuation of lists.
+ */
+
+/* MARK: - Menu-bar menu */
+
+"menu.grant_screen_recording" = "Grant Screen Recording…";
+"menu.grant_accessibility" = "Grant Accessibility…";
+"menu.resume_sharing" = "Resume Sharing";
+"menu.pause_sharing" = "Pause Sharing";
+"menu.pair_device" = "Pair a Device…";
+"menu.trusted_devices" = "Trusted Devices…";
+"menu.allow_login_window" = "Allow access at the login window";
+"menu.working" = "Working…";
+"menu.stop_sharing" = "Stop Sharing";
+"menu.port_value" = "Port %@";
+"menu.port_field" = "Port";
+"menu.start_sharing" = "Start Sharing";
+"menu.energy_unavailable" = "Energy settings unavailable";
+"menu.energy_turning_on" = "Turning on…";
+"menu.energy_allow_wake" = "Allow waking from the network";
+"menu.use_rust_engine" = "Use Rust engine";
+"menu.start_at_login" = "Start when I sign in";
+"menu.setup" = "Setup…";
+"menu.what_oyna_stores" = "What Oyna Stores…";
+"menu.open_identity_folder" = "Open Identity Folder";
+"menu.quit" = "Quit Oyna Host";
+
+/* MARK: - Consent prompt (one-off viewer request, plan 06) */
+
+"consent.view_request_title" = "%@ wants to view this screen";
+"consent.view_request_message" = "You can allow control, allow watching only, or refuse.";
+"consent.allow_control" = "Allow Control";
+"consent.watch_only" = "Watch Only";
+"consent.refuse" = "Refuse";
+
+/* MARK: - One-off file-transfer prompt (plan 13 rule 7) */
+
+"files.request_title_one" = "%@ wants to send a file";
+"files.request_title_many" = "%@ wants to send %d files";
+"files.request_message" = "Files are saved to your Downloads folder, quarantined by macOS, and never opened automatically.";
+"files.receive" = "Receive";
+"files.cancel" = "Cancel";
+"files.list_more" = "… and %d more";
+
+/* MARK: - Pairing prompt */
+
+"pairing.title" = "Pair with %@?";
+"pairing.message" = "Compare these with the other device. If they are the same, it is safe to pair.\n\nCode  %@\n\n%@";
+"pairing.pair" = "Pair";
+"pairing.dont_pair" = "Don't Pair";
+
+/* MARK: - Pairing window (the offer countdown) */
+
+"pairing_window.title" = "Ready to pair";
+"pairing_window.instructions" = "On your other device, choose this Mac and compare the code it shows.";
+"pairing_window.closes_in" = "Offer closes in %@";
+"pairing_window.closed" = "Offer closed";
+
+/* MARK: - Session banner (someone is watching) */
+
+"banner.paused_title" = "Sharing paused";
+"banner.viewer_one" = "%@ is watching";
+"banner.viewers_many" = "%d viewers are watching";
+"banner.paused_subtitle" = "Viewers keep the last frame until you resume";
+"banner.subtitle_control" = "This Mac's screen and input are shared";
+"banner.subtitle_view_only" = "Screen only; input is not shared";
+"banner.resume" = "Resume";
+"banner.pause" = "Pause";
+"banner.stop" = "Stop";
+
+/* MARK: - Files received banner (plan 06 M4) */
+
+"files_banner.title_one" = "Received %d file from %@";
+"files_banner.title_many" = "Received %d files from %@";
+"files_banner.saved_in" = "Saved in Downloads/Oyna";
+"files_banner.show_in_finder" = "Show in Finder";
+"files_banner.dismiss" = "Dismiss";
+
+/* MARK: - Trusted devices */
+
+"trusted.title" = "Trusted devices";
+"trusted.subtitle" = "These devices can view this Mac without asking again.";
+"trusted.empty" = "No devices yet. Use “Pair a Device…” to add one.";
+"trusted.revoke" = "Revoke";
+"trusted.refresh" = "Refresh";
+"trusted.revoke_title" = "Revoke %@?";
+"trusted.this_device" = "this device";
+"trusted.revoke_message" = "It will have to pair again before it can see this Mac.";
+"trusted.cancel" = "Cancel";
+
+/* MARK: - Errors surfaced in this app's own UI */
+
+"errors.could_not_revoke" = "Could not revoke %@: %@";
+
+/* MARK: - Onboarding */
+
+"onboarding.title" = "Oyna Host";
+"onboarding.subtitle" = "This Mac will be reachable from your other devices. Two permissions are needed.";
+"onboarding.sleep_title" = "Sleeping and the login window";
+"onboarding.sleep_body" = "After setup, open the Oyna Host menu and turn on “Allow access at the login window” so this Mac can still be reached after a restart or when nobody is signed in.";
+"onboarding.filevault_body" = "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”.";
+"onboarding.wake_body" = "To wake this Mac from another device, “Wake for network access” must stay on; the menu shows whether it is.";
+"onboarding.start_at_login" = "Start Oyna Host when I sign in";
+"onboarding.recheck" = "Recheck";
+"onboarding.done" = "Done";
+
+/* MARK: - Permission rows (the two grants, and what they mean) */
+
+"onboarding.screen_recording" = "Screen Recording";
+"onboarding.screen_recording_reason" = "Sends this Mac's screen to viewers.";
+"onboarding.accessibility" = "Accessibility";
+"onboarding.accessibility_reason" = "Lets an allowed viewer move the pointer and type.";
+"onboarding.open_settings" = "Open Settings";
+"onboarding.open_settings_label" = "Open %@ settings";
+"onboarding.permission_label" = "%@. %@";
+"onboarding.granted" = "Granted";
+"onboarding.not_granted" = "Not granted";
+
+/* MARK: - What Oyna stores (plan 14 D) */
+
+"stored.title" = "What Oyna stores on this Mac";
+"stored.subtitle" = "Nothing here leaves this Mac unless you send it.";
+"stored.reveal_folder" = "Reveal Folder";
+"stored.forget_button" = "Forget Everything…";
+"stored.forget_title" = "Forget everything on this Mac?";
+"stored.forget_message" = "This Mac's identity, its trusted-device list and its logs will be deleted, and setup starts again from the beginning.\n\nOther devices keep a stale entry for this Mac until you remove it there.";
+"stored.forget_confirm" = "Forget Everything";
+"stored.cancel" = "Cancel";
+"stored.forgotten_title" = "Everything forgotten";
+"stored.forgotten_message" = "Quit and open Oyna Host again to set it up from scratch.";
+"stored.ok" = "OK";
