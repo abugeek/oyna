@@ -5,6 +5,7 @@
 
 #![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -106,13 +107,13 @@ pub fn ask_files(peer: SocketAddr, files: &[oyna_host_engine::FilePrompt]) -> bo
     let title = wide(&format!("Oyna file transfer request ({peer})"));
     let mut text = format!("{peer} wants to send {} file(s):\n\n", files.len());
     for file in files.iter().take(16) {
-        text.push_str(&format!("{} ({} bytes)\n", file.name, file.size));
+        let _ = writeln!(text, "{} ({} bytes)", file.name, file.size);
         if let Some(warning) = file.warning() {
-            text.push_str(&format!("  !! {warning}\n"));
+            let _ = writeln!(text, "  !! {warning}");
         }
     }
     if files.len() > 16 {
-        text.push_str(&format!("... and {} more\n", files.len() - 16));
+        let _ = writeln!(text, "... and {} more", files.len() - 16);
     }
     text.push_str(
         "\nFiles are saved to Downloads, quarantined, and never opened.\n\n\
