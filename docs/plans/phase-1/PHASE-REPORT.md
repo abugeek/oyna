@@ -168,7 +168,20 @@ shipped in one batch; the week starts from `dist/pilot` 0.3.2.
   closed Task Manager on the PC. Windows viewer → Mac host is unchanged.
   `cargo test -p oyna-core` (106) and the FFI layout tests (15) pass.
   0.3.0 → 0.3.1 and 0.3.1 → 0.3.2 installs left `OynaData\device` timestamps unchanged.
-- **Still open:** Mac viewer audio and file drop, AV1 in the Mac viewer, the
-  `Oyna` app name, and the first Windows Hello approval when a new
-  trusted device is introduced or revoked. Public release still needs
-  signing/notarization, an update feed and a download page.
+- **Naming (0.3.4):** the product is Oyna on every platform. The Mac bundle is
+  `Oyna.app`, the DMG is `Oyna-<version>.dmg`, the Windows artifacts are
+  `Oyna-Setup.exe`/`Oyna-Portable.zip`, Android's label and log tag are Oyna.
+  Internal identifiers that hold grants and identity (`dev.oyna.hostapp`, the
+  Keychain item, the support folder) stay on purpose; renaming them would drop
+  Screen Recording/Accessibility and the Keychain ACL and force prompts.
+- **Mac viewer audio (0.3.4):** `host-ffi` decodes Opus to PCM and AVFoundation
+  plays it; verified against the Windows host at ~100 packets/s, 48 kHz stereo.
+- **Windows host audio (0.3.4):** virtual mixers can own the default endpoint
+  and leave WASAPI loopback empty; the host chooses the physical endpoint
+  behind the mixer and logs it. Verified with a real WAV (299 packets in 8 s).
+- **One engine (0.3.4):** the Swift engine and the engine toggle are gone from
+  the app; only the login-window CLI still uses Swift.
+- **Still open:** file drop from the Mac viewer, AV1 in the Mac viewer, the
+  first Windows Hello approval when a trusted-device record set changes, the
+  Windows CLI login-window port (09-M7), public signing/notarization, an update
+  feed and a download page.
