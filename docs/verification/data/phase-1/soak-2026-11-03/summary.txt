@@ -1,0 +1,37 @@
+Oyna soak: 40 min, 8 min per cycle, output in docs/verification/data/phase-1/soak-2026-11-03
+host log: /Users/abugeek/Library/Logs/Oyna Host/host.log
+client: abupc-lan (scheduled tasks OynaStartNow / OynaConnectReal)
+
+--- cycle 1 (host restart) ---
+host restarted and listening
+viewer connected
+samples=474 accepted=3 disconnected=2 pongs=1914 loss=0.1/0.0%
+host rss: 123008 kB
+
+--- cycle 2 (steady state) ---
+samples=471 accepted=0 disconnected=0 pongs=3837 loss=0.1/0.0%
+host rss: 128848 kB
+
+--- cycle 3 (host restart) ---
+host restarted and listening
+viewer connected
+samples=473 accepted=2 disconnected=1 pongs=5760 loss=0.1/0.0%
+host rss: 109488 kB
+
+--- cycle 4 (steady state) ---
+samples=470 accepted=0 disconnected=0 pongs=7684 loss=0.1/0.0%
+host rss: 112368 kB
+
+--- cycle 5 (host restart) ---
+host restarted and listening
+viewer connected
+samples=473 accepted=1 disconnected=0 pongs=9607 loss=0.1/0.0%
+host rss: 112800 kB
+
+=== summary ===
+cycles: 5 (steady-state: 2)
+control-link failures: 0
+pong stalls: 0
+zombie sessions: 0
+host rss after warm-up: min 109488 kB, last 112800 kB
+PASS

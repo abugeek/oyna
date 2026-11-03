@@ -1,0 +1,13 @@
+Oyna soak: 40 min, 8 min per cycle, output in docs/verification/data/phase-1/soak-2026-11-03
+host log: /Users/abugeek/Library/Logs/Oyna Host/host.log
+client: abupc-lan (scheduled tasks OynaStartNow / OynaConnectReal)
+
+--- cycle 1 (host restart) ---
+FAIL: host did not come up after a restart (see /Users/abugeek/Library/Logs/Oyna Host/host.log)
+
+=== summary ===
+cycles: 1 (steady-state: 0)
+control-link failures: 0
+pong stalls: 0
+zombie sessions: 0
+FAILED

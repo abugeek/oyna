@@ -1,6 +1,6 @@
 # Phase 1 report (draft, 2026-11-03)
 
-Status: **engineering complete for the Core + Quality scope; the daily-use week
+Status: **engineering complete for the Core + Quality scope, and the internal pilot build (0.2.2) is ready; the daily-use week
 (finishes 2026-11-09) and code signing are the only gates left.** The ledger in
 [`PROGRESS.md`](PROGRESS.md) is the source of truth for every row cited here;
 this file records the numbers and the story a reader needs.
@@ -104,3 +104,25 @@ SC2–SC4, MD3, the Tauri retirement, spikes and mobile clients, and R1's host
   `docs/verification/data/phase-1/soak-2026-11-03/`.
 - Every run left its logs in `~/Library/Logs/Oyna Host/` (Mac) and
   `%LOCALAPPDATA%\Oyna\logs\` (PC).
+
+## Pilot readiness (internal, 0.2.2)
+
+A first user gets a folder with `OynaHost-0.2.2.dmg`, `Oyna-beta-Setup.exe`
+(and a portable zip), `first-users.md`, `README.md`, `SHA256SUMS` and the
+`UNSIGNED-BUILD.txt` note. Both apps are unsigned by design; the guide covers
+the Gatekeeper and SmartScreen steps.
+
+- **Copy diagnostics** in both apps: state, permissions, versions, log paths and
+  the recent log tail; pasted by the person, nothing uploaded.
+- **Windows first run** now carries a three-step setup guide above the computer
+  list (install the Mac app, pair from the Mac menu, compare the code/emblems).
+- **One version** on both sides (0.2.2), built from `VERSION`, with the Windows
+  package built by `release-windows.ps1 -Unsigned` and installed over the
+  previous build on the rig (the trust record and device identity survived;
+  the viewer authenticated as `dev#2de371` afterwards).
+- **Verified as installed:** Mac `0.2.2` opens, serves, and its diagnostics read
+  `Oyna Host 0.2.2`; Windows `0.2.2` installs silently, starts, discovers the
+  Mac, and the diagnostics read `Oyna 0.2.2+64534ada…`.
+
+Still true for a public release: signing/notarization, an update feed, and a
+download page. Those are outside the internal pilot.
