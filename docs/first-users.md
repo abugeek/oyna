@@ -70,6 +70,10 @@ while sharing.
 - **Windows viewer:** drag a file onto the session window to send it to the
   Mac; it lands in `~/Downloads/Oyna` and is quarantined. Clipboard copy/paste
   works in both directions.
+- **Windows sound:** the host captures the endpoint that actually renders the
+  mix. If a virtual mixer (SteelSeries Sonar, NVIDIA Broadcast, VoiceMeeter)
+  is the Windows default, Oyna finds the physical device behind it instead of
+  recording silence; the endpoint name is in the PC's `ffi.log`.
 - An **unknown device** gets a consent prompt, ten seconds of view-only time,
   and a separate per-file prompt; it is never saved unless someone pairs it.
 - To remove a device: Mac menu → **Trusted Devices…** → Revoke, or the PC's

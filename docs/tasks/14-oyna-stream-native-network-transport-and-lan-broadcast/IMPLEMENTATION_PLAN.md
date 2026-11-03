@@ -8,8 +8,8 @@ In Phase 3, `crates/oyna-stream` implemented the core algorithms for **OynaStrea
 - `StreamEngine` quality presets (`UltraText`, `BalancedAdaptive`, `HighFramerate`, `LanBroadcast`)
 
 However, an audit of `crates/rfb-protocol` and `src-tauri` shows that **OynaStream is currently only exercised in unit tests and local telemetry recording**:
-1. **No Wire Negotiation**: When an Oyna Client connects to an Oyna Host, they still fall back to legacy RFB `ZRLE (16)` or `Raw (0)` instead of negotiating OynaStream's SIMD XOR + Zstd/LZ4 tile encoding.
-2. **Quality Mode Dropdown Not Sent Over the Wire**: Selecting `UltraText`, `HighFramerate`, or `LanBroadcast` in `MacViewport.tsx` updates the client's local `StreamEngine` struct, but never sends a control message to the remote Oyna Host to switch its encoder between Zstd, LZ4, or UDP Multicast!
+1. **No Wire Negotiation**: When an Oyna Client connects to an Oyna, they still fall back to legacy RFB `ZRLE (16)` or `Raw (0)` instead of negotiating OynaStream's SIMD XOR + Zstd/LZ4 tile encoding.
+2. **Quality Mode Dropdown Not Sent Over the Wire**: Selecting `UltraText`, `HighFramerate`, or `LanBroadcast` in `MacViewport.tsx` updates the client's local `StreamEngine` struct, but never sends a control message to the remote Oyna to switch its encoder between Zstd, LZ4, or UDP Multicast!
 3. **Static `1.5ms` RTT**: `StreamingMetrics.rtt_ms` remains hardcoded at `1.5` because no live Ping/Pong control frames are exchanged over the active session.
 
 This task wires **OynaStream end-to-end across the network** between Oyna Clients and Hosts while preserving 100% backward compatibility with standard VNC and Apple Screen Sharing (`RFB 003.889`) servers.
@@ -22,7 +22,7 @@ This task wires **OynaStream end-to-end across the network** between Oyna Client
 
 1. **Add `Encoding::OynaXorZstd (-320)` in `crates/rfb-protocol/src/encodings.rs`**:
    - Add `OynaXorZstd` to `pub enum Encoding` with code `-320`.
-   - Include `Encoding::OynaXorZstd` at the **top** of the client's `set_encodings` list in [`crates/rfb-protocol/src/lib.rs`](file:///D:/projects/rust/oyna/crates/rfb-protocol/src/lib.rs#L213-L224) (right before `Encoding::Zrle`). Standard VNC / Apple servers safely ignore unknownencoding codes per RFC 6143, whereas an Oyna Host Server will detect `-320` and activate **OynaStream SIMD XOR + Zstd/LZ4 mode**!
+   - Include `Encoding::OynaXorZstd` at the **top** of the client's `set_encodings` list in [`crates/rfb-protocol/src/lib.rs`](file:///D:/projects/rust/oyna/crates/rfb-protocol/src/lib.rs#L213-L224) (right before `Encoding::Zrle`). Standard VNC / Apple servers safely ignore unknownencoding codes per RFC 6143, whereas an Oyna Server will detect `-320` and activate **OynaStream SIMD XOR + Zstd/LZ4 mode**!
 
 2. **Add `OynaXorZstd (-320)` Encoding & Decoding in `crates/rfb-protocol`**:
    - Add `zstd = "0.13"` and `lz4_flex = "0.11"` (workspace dependencies) to `crates/rfb-protocol/Cargo.toml`.
@@ -67,7 +67,7 @@ This task wires **OynaStream end-to-end across the network** between Oyna Client
      - Only when connected to an Oyna host (or after receiving `-320` updates / when `server_init.desktop_name.contains("Oyna")`), send `OynaWireControl::Ping` every 2 seconds (`interval(Duration::from_secs(2))`).
      - When `ServerEvent::Pong { timestamp_us }` arrives in the reader loop, compute `rtt_ms = (now_us.saturating_sub(timestamp_us)) as f64 / 1000.0`, lock `engine_reader`, and update `engine.metrics.rtt_ms = rtt_ms`!
    - In `src-tauri/src/main.rs`, update `set_streaming_quality_mode`:
-     - In addition to updating `state.stream_engine`, broadcast `SessionCommand::SetQualityMode(format!("{mode:?}"))` to all active sessions in `state.sessions` so the remote Oyna Host switches its wire encoder in real time!
+     - In addition to updating `state.stream_engine`, broadcast `SessionCommand::SetQualityMode(format!("{mode:?}"))` to all active sessions in `state.sessions` so the remote Oyna switches its wire encoder in real time!
 
 ---
 

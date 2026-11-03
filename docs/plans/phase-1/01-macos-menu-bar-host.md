@@ -59,7 +59,7 @@ macos-host/
   Package.swift              Part A: OynaHostKit (library) + oyna-host (CLI)
   Sources/OynaHostKit/    Part A: current Swift host files + two seams (deleted in 09-M7)
   Sources/OynaHost/   Part A: main.swift (CLI only; deleted in 09-M7)
-  App/                       XcodeGen project for "Oyna Host.app" (kept)
+  App/                       XcodeGen project for "Oyna.app" (kept)
     project.yml
     Sources/HostApp/         SwiftUI MenuBarExtra, onboarding, prompts, banner
       Engine/HostEngineProtocol.swift   the only thing the UI talks to
@@ -196,6 +196,6 @@ every switch.
 
 ## Open questions / decisions for the user
 
-Decided (2026-10-31): app name `Oyna Host`, bundle id
+Decided (2026-10-31): app name `Oyna`, bundle id
 `dev.oyna.hostapp` until the Oyna rename; "Start with this Mac" turns on
 automatically after the first pairing.

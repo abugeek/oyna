@@ -24,7 +24,7 @@ Connect the newly created `crates/oyna-stream` engine, drag-and-drop file transf
 - **Implementation Plan**:
   1. **Backend File Transfer Receiver & Sender (`src-tauri/src/file_transfer.rs` + `crates/rfb-protocol`)**:
      - Add a Tauri command `transfer_file_to_peer(mac_id: String, file_name: String, data: Vec<u8>) -> Result<String, String>`.
-     - When connected to an **Oyna Host**, send chunked `ControlMessage::FileChunk { transfer_id, file_name, offset, total_bytes, data, is_last }` messages (using RFB extension message type `251` or OynaStream control channel), which the Host writes safely into the user's `Downloads/Oyna/` directory (sanitizing `file_name` with `std::path::Path::file_name` to prevent path traversal!).
+     - When connected to an **Oyna**, send chunked `ControlMessage::FileChunk { transfer_id, file_name, offset, total_bytes, data, is_last }` messages (using RFB extension message type `251` or OynaStream control channel), which the Host writes safely into the user's `Downloads/Oyna/` directory (sanitizing `file_name` with `std::path::Path::file_name` to prevent path traversal!).
      - Emit real `"file-transfer-progress"` events (`{ mac_id, file_name, pct }`) back to `MacViewport.tsx` as chunks are written to the socket.
 
 ### 2.3 120Hz Smooth Scroll Inertia Loop (`src-tauri/src/main.rs` L196–227)
@@ -38,5 +38,5 @@ Connect the newly created `crates/oyna-stream` engine, drag-and-drop file transf
 
 ## 3. Verification & Acceptance Criteria
 - [ ] Opening the Telemetry Overlay (`Ctrl+Shift+I` or `📊 Stats`) during a live session displays real-time fluctuating `Mbps` bandwidth, `Decode ms`, and frame/tile counters matching actual network traffic.
-- [ ] Dropping a file onto `FileDropOverlay` transfers the actual file bytes to the remote Oyna Host's `Downloads/Oyna/` directory and reports real progress.
+- [ ] Dropping a file onto `FileDropOverlay` transfers the actual file bytes to the remote Oyna's `Downloads/Oyna/` directory and reports real progress.
 - [ ] Scrolling a single notch on a Windows mouse wheel produces a smooth, decaying multi-step scroll on the remote machine and leaves `scroll_velocity_x/y == 0.0` when complete.

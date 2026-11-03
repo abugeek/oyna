@@ -318,8 +318,12 @@ Resolved since this section was first written:
   (SteelSeries Sonar on the rig), where WASAPI loopback stays empty. The host
   prefers the multimedia default and, when it looks virtual, picks the first
   active physical endpoint behind it; the synced log now names the endpoint,
-  and the capture loop logs why it stops. Verified with a real WAV: 299 packets
-  in 8 s, `audio sync` at 48 kHz.
+  and the capture loop logs why it stops. **Final shape (2026-11-04):** the
+  host opens every active render endpoint and the first one that produces
+  packets owns the session, so a mixer whose own loopback is empty cannot mute
+  the stream. Verified with SteelSeries Sonar as the Windows default: the
+  AB13X USB endpoint owned the mix and the Mac viewer played 305 packets in
+  6 s (48 kHz stereo), both from the CLI probe and from the installed app.
 - **One engine:** the Swift engine and its menu toggle are removed from the
   app; the Swift CLI remains only as the login-window helper. 106 core tests,
   the Opus decode test and the FFI layout tests pass.

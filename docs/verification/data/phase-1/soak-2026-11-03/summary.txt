@@ -1,5 +1,5 @@
 Oyna soak: 40 min, 8 min per cycle, output in docs/verification/data/phase-1/soak-2026-11-03
-host log: /Users/abugeek/Library/Logs/Oyna Host/host.log
+host log: /Users/abugeek/Library/Logs/Oyna/host.log
 client: abupc-lan (scheduled tasks OynaStartNow / OynaConnectReal)
 
 --- cycle 1 (host restart) ---

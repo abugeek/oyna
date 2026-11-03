@@ -27,7 +27,7 @@ Fix five real-world functional bugs in the newly created **Host Mode** pipeline 
   - Change the capture loop condition from `loop` to `while !stop_flag.load(Ordering::Relaxed)`.
   - In `stop_hosting()`, set `session.stop_flag.store(true, Ordering::SeqCst)`.
 
-### Defect 2: Red & Blue Channels Are Inverted When Viewing an Oyna Host (`windows_capture.rs:205` + `server.rs:629` + `decoder.rs:62`)
+### Defect 2: Red & Blue Channels Are Inverted When Viewing an Oyna (`windows_capture.rs:205` + `server.rs:629` + `decoder.rs:62`)
 - **Why colors are inverted**:
   1. `WindowsGdiCapturer::capture_frame` ([`windows_capture.rs`](../../../crates/screen-capture/src/windows_capture.rs) L205–210) swaps GDI's native `BGRA` bytes into `RGBA` (`dst[0] = R, dst[1] = G, dst[2] = B`).
   2. `handle_client_session` ([`server.rs`](../../../crates/rfb-protocol/src/server.rs) L629) sends those `RGBA` bytes directly over the wire without checking the client's `SetPixelFormat`.

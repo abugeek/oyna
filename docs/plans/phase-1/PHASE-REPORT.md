@@ -177,8 +177,11 @@ shipped in one batch; the week starts from `dist/pilot` 0.3.2.
 - **Mac viewer audio (0.3.4):** `host-ffi` decodes Opus to PCM and AVFoundation
   plays it; verified against the Windows host at ~100 packets/s, 48 kHz stereo.
 - **Windows host audio (0.3.4):** virtual mixers can own the default endpoint
-  and leave WASAPI loopback empty; the host chooses the physical endpoint
-  behind the mixer and logs it. Verified with a real WAV (299 packets in 8 s).
+  and leave WASAPI loopback empty. The host opens every active render endpoint
+  and the first one that actually produces packets owns the session (physical
+  endpoints first); the synced log names it. Verified with SteelSeries Sonar
+  as the Windows default: the AB13X USB endpoint owned the mix and the Mac
+  viewer played 305 packets in 6 s.
 - **One engine (0.3.4):** the Swift engine and the engine toggle are gone from
   the app; only the login-window CLI still uses Swift.
 - **Still open:** file drop from the Mac viewer, AV1 in the Mac viewer, the

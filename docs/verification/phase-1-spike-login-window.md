@@ -13,7 +13,7 @@ helper exited when the person signed in and the user-session host came back on
   `LimitLoadToSessionType = LoginWindow`, `RunAtLoad`, `KeepAlive`, the
   `--login-window` argument and a root-owned identity directory at
   `/Library/Application Support/Oyna/loginwindow` (0700).
-- `Oyna Host --login-window` defaults to port **5902** and refuses local
+- `Oyna --login-window` defaults to port **5902** and refuses local
   prompts (`--require-consent` off); it logs
   `login-window mode: port 5902, identity …` and warns when it is not root or
   when Screen Recording is missing, because **macOS does not show a TCC prompt

@@ -12,7 +12,7 @@ the platform's stream host and places it as a sidecar:
 The Host tab starts the sidecar next to the app executable.
 
 Two scripts add what Tauri's bundler does not do: `scripts/make-macos-installer.sh`
-builds a versioned, drag-to-Applications `.dmg` from a built `Oyna Host.app`, and
+builds a versioned, drag-to-Applications `.dmg` from a built `Oyna.app`, and
 `windows-app/scripts/release-windows.ps1` builds the Velopack channel packages for
 the WinUI app. Both read the app version from one place, the repository-root
 `VERSION` file.
@@ -30,7 +30,7 @@ toolchain; step 6 runs on Windows; step 7 is uploads only.
 | 4 | Sign, notarize, package the Mac app | Mac | `OYNA_CODESIGN_IDENTITY="Developer ID Application: … (TEAMID)" OYNA_NOTARY_PROFILE=oyna-notary bash scripts/make-macos-installer.sh` |
 | 5 | Manual checks from plan 08 | Mac | compatibility with the oldest supported version, Tauri regression list, accessibility checklist, visual checks |
 | 6 | Build, sign and pack the Windows app | Windows | `pwsh -File .\windows-app\scripts\release-windows.ps1 -Channel beta` |
-| 7 | Publish | any | upload `dist/OynaHost-<version>.dmg` + `dist/SHA256SUMS` to the Mac download page; upload `dist/windows/*` to the channel feed |
+| 7 | Publish | any | upload `dist/Oyna-<version>.dmg` + `dist/SHA256SUMS` to the Mac download page; upload `dist/windows/*` to the channel feed |
 
 Promotion and rollback reuse the same signed files, not a rebuild:
 
@@ -81,12 +81,12 @@ OYNA_NOTARY_PROFILE=oyna-notary \
   bash scripts/make-macos-installer.sh
 
 # An app somewhere else, and a different output directory.
-bash scripts/make-macos-installer.sh -o /tmp/oyna-dist "/path/to/Oyna Host.app"
+bash scripts/make-macos-installer.sh -o /tmp/oyna-dist "/path/to/Oyna.app"
 ```
 
-It writes `dist/OynaHost-<version>.dmg` and `dist/SHA256SUMS`:
+It writes `dist/Oyna-<version>.dmg` and `dist/SHA256SUMS`:
 
-- the image holds `Oyna Host.app` and an `Applications` symlink, which is the
+- the image holds `Oyna.app` and an `Applications` symlink, which is the
   drag-to-Applications layout;
 - the app is copied to a staging directory first, so the Xcode build product is
   never modified;
@@ -110,8 +110,8 @@ Check a produced file the way a downloader does:
 
 ```bash
 cd dist && shasum -a 256 -c SHA256SUMS
-hdiutil attach OynaHost-0.1.0.dmg      # /Volumes/Oyna Host 0.1.0
-hdiutil detach "/Volumes/Oyna Host 0.1.0"
+hdiutil attach Oyna-0.1.0.dmg      # /Volumes/Oyna 0.1.0
+hdiutil detach "/Volumes/Oyna 0.1.0"
 ```
 
 `dist/` is git-ignored: the DMG is a build artifact, the script is the source.

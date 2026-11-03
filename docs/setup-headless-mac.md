@@ -1,7 +1,7 @@
 # Setting up a headless Mac mini
 
 This is the one-page flow from a new Mac mini with no monitor to a Mac that
-Oyna reaches after every restart. It assumes macOS 27 and the Oyna Host app.
+Oyna reaches after every restart. It assumes macOS 27 and the Oyna app.
 
 ## 1. Make the Mac reachable once
 
@@ -27,12 +27,12 @@ Oyna does not ship a VNC client. Any viewer works for this one-time step:
 Open `vnc://<the Mac's address>` and sign in. Everything below happens inside
 that window.
 
-## 3. Install Oyna Host and grant the two permissions
+## 3. Install Oyna and grant the two permissions
 
-1. Copy `Oyna Host.app` to `/Applications` and open it.
+1. Copy `Oyna.app` to `/Applications` and open it.
 2. The onboarding window explains and asks for **Screen Recording** and
    **Accessibility**. Grant both in System Settings > Privacy & Security.
-3. Leave **Start Oyna Host when I sign in** on so it runs after a restart.
+3. Leave **Start Oyna when I sign in** on so it runs after a restart.
 
 The menu bar shows "Serving on port 5901" and "Permissions granted" when it is
 ready.
@@ -41,9 +41,9 @@ ready.
 
 The login-window helper runs in its own root-owned identity in
 `/Library/Application Support/Oyna/loginwindow`; the app reaches it through a
-privileged daemon that accepts only a signed Oyna Host app.
+privileged daemon that accepts only a signed Oyna app.
 
-1. Open the Oyna Host menu and turn on **Allow access at the login window**.
+1. Open the Oyna menu and turn on **Allow access at the login window**.
 2. macOS asks you to approve the item in System Settings > General > Login
    Items; the app offers to open that page.
 3. Approve it, then turn the switch on again. The menu says "The Mac can be
@@ -79,7 +79,7 @@ the login window) and does not depend on it.
 | Symptom | What to check |
 |---|---|
 | The Mac is not in the Windows app's list | Same network? Local Network permission granted to the app? Try the address `vnc://` used above; the menu bar shows the port. |
-| "The Mac is at the login window, but Oyna needs permission there" | The helper could not capture. Sign in, open the app, re-grant Screen Recording to Oyna Host, then sign out and try again. |
+| "The Mac is at the login window, but Oyna needs permission there" | The helper could not capture. Sign in, open the app, re-grant Screen Recording to Oyna, then sign out and try again. |
 | The switch says "Approve in Login Items" | The daemon is not approved yet. System Settings > General > Login Items; then toggle again. |
 | The Mac is asleep and the list is empty | Wake for network access must be on, and Ethernet is the reliable path. Apple TV/HomePod sleep proxies can also wake a Wi-Fi Mac. |
-| "This host is running an old, insecure version" | The Mac's Oyna Host predates device TLS. Update it; plaintext sessions are refused by design. |
+| "This host is running an old, insecure version" | The Mac's Oyna predates device TLS. Update it; plaintext sessions are refused by design. |

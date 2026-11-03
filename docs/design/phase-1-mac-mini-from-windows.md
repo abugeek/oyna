@@ -233,7 +233,7 @@ Answered by the owner on 2026-10-31:
 - [x] D3 WinUI gets its own device identity (not shared with Tauri).
 - [x] D5 "sharp" = SSIM ≥ 0.98 on a text crop vs the host frame.
 - [x] Plan 09: port the Mac encoder settings exactly, fix them after parity.
-- [x] Minor questions: app `Oyna Host` / `dev.oyna.hostapp`;
+- [x] Minor questions: app `Oyna` / `dev.oyna.hostapp`;
       start with the Mac after first pairing; guide names no VNC viewer and no
       dummy plug; newest supported LTS .NET; desk mode drops late frames;
       mirror and extend both supported (mirror default, live switch); one-off

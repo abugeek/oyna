@@ -41,7 +41,7 @@ On the Mac mini (macOS 27.2, M4), with the app signed by a stable Apple
 Development identity and granted Screen Recording + Accessibility in the user session:
 
 1. Install `/Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist`:
-   `Program` = `/Applications/Oyna Host.app/Contents/MacOS/Oyna Host`,
+   `Program` = `/Applications/Oyna.app/Contents/MacOS/Oyna`,
    `ProgramArguments` = `[..., "--login-window"]`,
    `LimitLoadToSessionType` = `LoginWindow`, `RunAtLoad` = true, `KeepAlive` = true.
 2. Sign out. Check that the process runs (as root, `loginwindow` session),
@@ -102,7 +102,7 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
 
 ```
 loginwindow session (root)            Aqua session (user)
-  launchd ─► Oyna Host --login-window      SMAppService.mainApp ─► Oyna Host
+  launchd ─► Oyna --login-window      SMAppService.mainApp ─► Oyna
              HostEngine on :5902                                  HostEngine on :5901
              identity: /Library/.../loginwindow                    identity: ~/Library/.../device
 system domain

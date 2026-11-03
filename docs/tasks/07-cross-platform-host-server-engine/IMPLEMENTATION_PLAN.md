@@ -9,7 +9,7 @@ Transform Oyna from a viewer-only client into a **unified bidirectional Host & V
 
 ```mermaid
 flowchart TD
-    subgraph HostMachine["Oyna Host Mode (Windows / macOS / Linux)"]
+    subgraph HostMachine["Oyna Mode (Windows / macOS / Linux)"]
         CAP["crates/screen-capture\n- Windows: DXGI Desktop Duplication & Windows.Graphics.Capture\n- macOS: ScreenCaptureKit\n- Linux: PipeWire / XShm"]
         DIFF["Dirty-Tile Differ & Damage Tracker\n(64x64 SIMD Block Hash + OS Move/Dirty Rects)"]
         INJ["crates/input-injector\n- Windows: Win32 SendInput\n- macOS: CGEventPost\n- Linux: uinput / XTest"]

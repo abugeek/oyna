@@ -2,7 +2,7 @@
 
 ## 1. Objective
 Fix two UX and architecture defects discovered during the Round 6 audit:
-1. [`ui/src/components/ConnectModal.tsx`](../../../ui/src/components/ConnectModal.tsx) (line 153) places the HTML5 `required` attribute on the `Password / Access PIN` input field, which blocks users from submitting the form when connecting to an Oyna Host (or VNC server) configured with **`"No Auth (Open)"`** (`HostAuthMode::None`, RFB Security Type 1).
+1. [`ui/src/components/ConnectModal.tsx`](../../../ui/src/components/ConnectModal.tsx) (line 153) places the HTML5 `required` attribute on the `Password / Access PIN` input field, which blocks users from submitting the form when connecting to an Oyna (or VNC server) configured with **`"No Auth (Open)"`** (`HostAuthMode::None`, RFB Security Type 1).
 2. [`src-tauri/src/main.rs`](../../../src-tauri/src/main.rs) (lines 27, 492–521) shares a single global `StreamEngine` across all connected sessions. When 2 to 4 peers are viewed simultaneously in `1x2` or `2x2` Multi-Peer Matrix View, their FPS, bandwidth, decode time, and `Pong` RTT overwrite each other in the same `StreamEngine` instance.
 
 ---

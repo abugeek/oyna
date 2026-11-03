@@ -1,7 +1,7 @@
 # Oyna threat model (Phase 1 review)
 
 Status: **reviewed 2026-11-02**, re-checked at phase close (SEC9).
-Scope: Oyna Host on macOS, the Windows WinUI viewer, the iOS/Android clients,
+Scope: Oyna on macOS, the Windows WinUI viewer, the iOS/Android clients,
 the login-window helper and the privileged daemon, the update channel and the
 developer/build supply chain. The Tauri viewer is frozen and out of scope.
 

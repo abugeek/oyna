@@ -1,7 +1,7 @@
 # Task 17: Live Remote Multi-Monitor Switching, End-to-End Audio Broadcast, and `MulticastReceiver` Client Integration
 
 ## 1. Objective
-Deliver seamless **Remote Multi-Monitor Switching** from the Viewer toolbar (allowing a connected guest to see all monitors on the remote Oyna Host and switch between Display 1, Display 2, etc. without reconnecting), complete the **Server-Side Audio Broadcast (`msg_type 253`) & Gapless WebAudio Playback** pipeline, and wire `MulticastReceiver` on the client side when `LanBroadcast` mode is enabled.
+Deliver seamless **Remote Multi-Monitor Switching** from the Viewer toolbar (allowing a connected guest to see all monitors on the remote Oyna and switch between Display 1, Display 2, etc. without reconnecting), complete the **Server-Side Audio Broadcast (`msg_type 253`) & Gapless WebAudio Playback** pipeline, and wire `MulticastReceiver` on the client side when `LanBroadcast` mode is enabled.
 
 ---
 

@@ -45,7 +45,7 @@ In [`crates/bonjour-discovery/src/lib.rs`](../../../crates/bonjour-discovery/src
 In [`crates/bonjour-discovery/src/lib.rs`](../../../crates/bonjour-discovery/src/lib.rs) (L56–84) and [`oyna_standalone.py`](../../../oyna_standalone.py) (L497–521):
 1. `detect_local_ipv4_prefix()` binds a UDP socket to `8.8.8.8:80` to find the local `.a.b.c` prefix, **discarding the local machine's fourth octet (`octets[3]`)**!
 2. The loop `for host_byte in 1..=254u8` probes **every IP in the subnet including the local Windows PC's own IP**!
-3. If the user's Windows PC has port `5900` open (e.g., TightVNC Server, UltraVNC, RealVNC, Windows WSL2/Hyper-V port relay, or Oyna Host mode), `probe_rfb_banner` connects to the local Windows PC itself (`0.1 ms` RTT) and adds `"RFB Server (<local-windows-ip>)"` to the discovered list!
+3. If the user's Windows PC has port `5900` open (e.g., TightVNC Server, UltraVNC, RealVNC, Windows WSL2/Hyper-V port relay, or Oyna mode), `probe_rfb_banner` connects to the local Windows PC itself (`0.1 ms` RTT) and adds `"RFB Server (<local-windows-ip>)"` to the discovered list!
 4. When the user clicks **Connect** on that entry:
    - Oyna connects to the local Windows PC's VNC server.
    - The local VNC server captures the Windows desktop—which contains the Oyna window itself—and sends it to Oyna.
