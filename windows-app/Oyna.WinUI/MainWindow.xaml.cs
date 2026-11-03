@@ -15,10 +15,13 @@ public sealed partial class MainWindow : Window
 {
     private readonly ObservableCollection<HostItem> _hosts = [];
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _hostTimer;
     private GCHandle _self;
     private IntPtr _discovery;
+    private IntPtr _host;
     private bool _refreshing;
     private bool _quitting;
+    private bool _shareBusy;
 
     public MainWindow()
     {
@@ -30,6 +33,8 @@ public sealed partial class MainWindow : Window
         _self = GCHandle.Alloc(this);
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(25) };
         _refreshTimer.Tick += (_, _) => _ = RefreshHostsAsync();
+        _hostTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _hostTimer.Tick += (_, _) => RefreshShareStatus();
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         RootGrid.Loaded += (_, _) =>
@@ -254,6 +259,14 @@ public sealed partial class MainWindow : Window
         text.AppendLine($"ffi ABI {Native.oyna_win_ffi_abi_version()}");
         text.AppendLine($"status: {StatusText.Text}");
         text.AppendLine($"computers listed: {_hosts.Count}");
+        if (_host != IntPtr.Zero && Native.oyna_host_status(_host, out var host) == 0)
+        {
+            text.AppendLine($"sharing: state {host.State}, port {host.Port}, viewers {host.Viewers}, trusted {host.Trusted}");
+        }
+        else
+        {
+            text.AppendLine("sharing: off");
+        }
         text.AppendLine($"logs: {Log.DirectoryPath} (winui.log)");
         try
         {
@@ -283,6 +296,184 @@ public sealed partial class MainWindow : Window
         Clipboard.Flush();
         StatusText.Text = "Diagnostics copied to the clipboard.";
         Log.Write("app", "diagnostics copied");
+    }
+
+    private async void ShareToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_shareBusy)
+        {
+            return;
+        }
+        _shareBusy = true;
+        try
+        {
+            if (ShareToggle.IsOn)
+            {
+                await StartSharingAsync();
+            }
+            else
+            {
+                await StopSharingAsync();
+            }
+        }
+        finally
+        {
+            _shareBusy = false;
+        }
+    }
+
+    private async Task StartSharingAsync()
+    {
+        if (_host != IntPtr.Zero)
+        {
+            return;
+        }
+        ShareStatusText.Text = "Starting…";
+        ShareToggle.IsEnabled = false;
+        try
+        {
+            var (handle, error) = await Task.Run(() =>
+            {
+                var started = StartHost(out var code);
+                return (started, code);
+            });
+            if (handle == IntPtr.Zero)
+            {
+                ShareStatusText.Text = $"Could not share this PC: {Native.LastError()}";
+                Log.Write("host", $"start failed ({error}): {Native.LastError()}");
+                ShareToggle.IsOn = false;
+                return;
+            }
+            _host = handle;
+            _hostTimer.Start();
+            ShareStatusText.Text = "Sharing this PC. Approve each viewer when this PC asks.";
+            Log.Write("host", "sharing started");
+            RefreshShareStatus();
+        }
+        catch (Exception exception)
+        {
+            ShareStatusText.Text = "Could not share this PC.";
+            Log.Write("host", exception.ToString());
+            ShareToggle.IsOn = false;
+        }
+        finally
+        {
+            ShareToggle.IsEnabled = true;
+        }
+    }
+
+    private async Task StopSharingAsync()
+    {
+        _hostTimer.Stop();
+        var handle = _host;
+        _host = IntPtr.Zero;
+        AllowPairingButton.IsEnabled = false;
+        if (handle == IntPtr.Zero)
+        {
+            ShareStatusText.Text = "Not sharing.";
+            return;
+        }
+        ShareStatusText.Text = "Stopping…";
+        ShareToggle.IsEnabled = false;
+        try
+        {
+            await Task.Run(() =>
+            {
+                Native.oyna_host_stop(handle);
+                Native.oyna_host_free(handle);
+            });
+            ShareStatusText.Text = "Not sharing.";
+            Log.Write("host", "sharing stopped");
+        }
+        catch (Exception exception)
+        {
+            ShareStatusText.Text = "The host did not stop cleanly.";
+            Log.Write("host", exception.ToString());
+        }
+        finally
+        {
+            ShareToggle.IsEnabled = true;
+        }
+    }
+
+    private unsafe IntPtr StartHost(out int error)
+    {
+        var config = new HostConfig
+        {
+            Port = 5901,
+            Fps = 60,
+            BitrateKbps = 50_000,
+            ViewOnly = 0,
+            AllowPairing = 0,
+            DeviceDir = IntPtr.Zero,
+            InstanceName = IntPtr.Zero,
+        };
+        return Native.oyna_host_start(&config, out error);
+    }
+
+    private void RefreshShareStatus()
+    {
+        if (_host == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_host_status(_host, out var status) != 0)
+        {
+            return;
+        }
+        switch (status.State)
+        {
+            case Native.HostRunning:
+                var viewers = status.Viewers == 1 ? "1 viewer" : $"{status.Viewers} viewers";
+                var trusted = status.Trusted == 1 ? "1 trusted device" : $"{status.Trusted} trusted devices";
+                var pairing = status.PairingOpen != 0
+                    ? " A new device can pair for two minutes."
+                    : string.Empty;
+                ShareStatusText.Text = $"Sharing this PC on port {status.Port}. {viewers}. {trusted}.{pairing}";
+                AllowPairingButton.IsEnabled = status.PairingOpen == 0;
+                break;
+            case Native.HostFailed:
+                ShareStatusText.Text = $"Sharing stopped: {ReadHostError()}";
+                AllowPairingButton.IsEnabled = false;
+                break;
+            case Native.HostStopping:
+                ShareStatusText.Text = "Stopping…";
+                AllowPairingButton.IsEnabled = false;
+                break;
+            default:
+                ShareStatusText.Text = "Not sharing.";
+                AllowPairingButton.IsEnabled = false;
+                break;
+        }
+    }
+
+    private unsafe string ReadHostError()
+    {
+        var buffer = new byte[512];
+        fixed (byte* pointer = buffer)
+        {
+            Native.oyna_host_error(_host, pointer, (UIntPtr)buffer.Length);
+        }
+        return Encoding.UTF8.GetString(buffer).TrimEnd('\0');
+    }
+
+    private void AllowPairing_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host == IntPtr.Zero)
+        {
+            ShareStatusText.Text = "Turn sharing on first.";
+            return;
+        }
+        if (Native.oyna_host_allow_pairing(_host) == Native.Ok)
+        {
+            ShareStatusText.Text = "A new device can pair for two minutes. Start the comparison on the other computer.";
+            AllowPairingButton.IsEnabled = false;
+            Log.Write("host", "pairing offer opened");
+        }
+        else
+        {
+            ShareStatusText.Text = $"Could not open pairing: {Native.LastError()}";
+        }
     }
 
     private void Pair_Click(object sender, RoutedEventArgs e)
@@ -336,6 +527,15 @@ public sealed partial class MainWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _refreshTimer.Stop();
+        _hostTimer.Stop();
+        if (_host != IntPtr.Zero)
+        {
+            // The process is ending; this is the last chance to release the
+            // capture session and the engine thread.
+            Native.oyna_host_stop(_host);
+            Native.oyna_host_free(_host);
+            _host = IntPtr.Zero;
+        }
         var discovery = _discovery;
         _discovery = IntPtr.Zero;
         if (discovery != IntPtr.Zero)

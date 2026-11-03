@@ -13,7 +13,9 @@ path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(windows)'.dependencies]
+oyna-host-engine = { path = "../host" }
 oyna-win-presenter = { path = "../win-presenter" }
+oyna-windows-host = { path = "../windows-host" }
 
 [dependencies]
 oyna-bonjour-discovery = { path = "../bonjour-discovery" }

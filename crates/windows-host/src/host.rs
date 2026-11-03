@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use oyna_device::HostAcceptor;
-use oyna_host_engine::{Backends, EngineConfig, NoopObserver};
+use oyna_host_engine::{Backends, EngineConfig, HostObserver, NoopObserver};
 
 use crate::backend::{
     WindowsAdvertiser, WindowsAudio, WindowsClipboard, WindowsClock, WindowsDisplay, WindowsInput,
@@ -85,11 +85,28 @@ pub async fn run_with_shutdown(
     args: HostArgs,
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
-    oyna_host_engine::run_with_shutdown(engine_config(&args), windows_backends(), shutdown_rx).await
+    run_with_shutdown_observer(args, shutdown_rx, Arc::new(NoopObserver)).await
+}
+
+/// Like [`run_with_shutdown`], with an observer the caller supplies.
+///
+/// The WinUI shell uses this to show how many viewers are connected while it
+/// is sharing this PC; the CLI keeps [`NoopObserver`].
+pub async fn run_with_shutdown_observer(
+    args: HostArgs,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    observer: Arc<dyn HostObserver>,
+) -> Result<(), String> {
+    oyna_host_engine::run_with_shutdown(
+        engine_config(&args),
+        windows_backends(observer),
+        shutdown_rx,
+    )
+    .await
 }
 
 /// The Windows implementations of every backend the engine needs.
-fn windows_backends() -> Backends {
+fn windows_backends(observer: Arc<dyn HostObserver>) -> Backends {
     Backends {
         display: Arc::new(WindowsDisplay),
         input: Arc::new(WindowsInput),
@@ -102,7 +119,7 @@ fn windows_backends() -> Backends {
         advertiser: Some(Arc::new(WindowsAdvertiser::new())),
         clock: Arc::new(WindowsClock),
         prompter: Arc::new(WindowsPrompter),
-        observer: Arc::new(NoopObserver),
+        observer,
         // Plan 17 WK1 is the Mac host's; Windows keeps its current sleep
         // behaviour. Wake-on-LAN for Windows hosts is Phase 2.
         power: None,

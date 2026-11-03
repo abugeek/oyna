@@ -12,6 +12,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <StackPanel Spacing="4">
@@ -131,5 +132,49 @@
                     AutomationProperties.AutomationId="DiagnosticsButton" />
             </StackPanel>
         </StackPanel>
+
+        <Expander
+            x:Name="SharePanel"
+            Grid.Row="3"
+            HorizontalAlignment="Stretch"
+            AutomationProperties.Name="Share this PC">
+            <Expander.Header>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE7F4;" FontSize="14" />
+                    <TextBlock Text="Share this PC" />
+                </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="10" Padding="0,4,0,8">
+                <ToggleSwitch
+                    x:Name="ShareToggle"
+                    Header="Let other devices see this screen"
+                    OnContent="Sharing"
+                    OffContent="Off"
+                    Toggled="ShareToggle_Toggled"
+                    AutomationProperties.Name="Share this PC"
+                    AutomationProperties.AutomationId="ShareToggle" />
+                <TextBlock
+                    x:Name="ShareStatusText"
+                    Text="Not sharing."
+                    TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    AutomationProperties.Name="Sharing status"
+                    AutomationProperties.LiveSetting="Polite" />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="Each viewer asks you for approval on this PC before it sees anything. Pair a device from the other computer's Oyna menu, then choose 'Allow a new device' here." />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="AllowPairingButton"
+                        Content="Allow a new device…"
+                        Click="AllowPairing_Click"
+                        IsEnabled="False"
+                        AutomationProperties.Name="Allow a new device to pair with this PC"
+                        AutomationProperties.AutomationId="AllowPairingButton" />
+                </StackPanel>
+            </StackPanel>
+        </Expander>
     </Grid>
 </Window>

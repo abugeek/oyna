@@ -1,0 +1,652 @@
+//! The Windows host side of the same DLL the viewer uses.
+//!
+//! The WinUI app is C# and never speaks OYN1 in either direction. This module
+//! starts the `oyna-windows-host` engine in-process, keeps its identity and
+//! trust store in `%LOCALAPPDATA%\Oyna\device`, and exposes just enough state
+//! for the "Share this PC" UI: whether it is running, the port, how many
+//! viewers are connected, and how many devices are trusted.
+//!
+//! Consent and pairing prompts stay where they were: the engine's native
+//! message boxes (`windows-host/src/consent.rs`), so a person who shares this
+//! PC sees the same question whether the host was started by this UI or by
+//! `oyna-win-host`. Opening the two-minute pairing offer is the one action the
+//! shell drives.
+//!
+//! # Threading
+//!
+//! `oyna_host_start` returns immediately and the engine runs on its own Rust
+//! thread. `oyna_host_stop` signals shutdown and joins that thread, so call it
+//! off the UI thread (the WinUI app awaits it in a background task).
+//! `oyna_host_status` and `oyna_host_trusted` are cheap and callable from any
+//! thread.
+
+use std::ffi::c_char;
+
+use crate::strings::fail_message;
+use crate::{OYNA_ERROR_INVALID_ARGUMENT, OYNA_OK};
+
+/// The host is not running.
+pub const OYNA_HOST_STOPPED: i32 = 0;
+/// The host is serving (or about to report its first viewer).
+pub const OYNA_HOST_RUNNING: i32 = 1;
+/// The host ended with an error; `detail` carries the engine's message.
+pub const OYNA_HOST_FAILED: i32 = 2;
+/// A stop is in progress.
+pub const OYNA_HOST_STOPPING: i32 = 3;
+
+/// What the "Share this PC" action requests.
+///
+/// Null strings mean "use the default": `%LOCALAPPDATA%\Oyna\device` for the
+/// identity and `COMPUTERNAME` for the advertised name.
+#[repr(C)]
+#[derive(Debug)]
+pub struct OynaHostConfig {
+    /// Control port; `0` means 5901.
+    pub port: u16,
+    /// Frame rate; `0` means 60.
+    pub fps: u16,
+    /// Bitrate ceiling in kbps; `0` means 50000.
+    pub bitrate_kbps: u32,
+    /// Every viewer is watch-only.
+    pub view_only: u8,
+    /// Open the two-minute pairing offer as soon as the host starts.
+    pub allow_pairing: u8,
+    /// Keeps the struct's pointer fields 8-byte aligned.
+    pub reserved: [u8; 2],
+    /// Identity and trust directory, UTF-8.
+    pub device_dir: *const c_char,
+    /// Name other devices see, UTF-8.
+    pub instance_name: *const c_char,
+}
+
+/// Live host state, filled by `oyna_host_status`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct OynaHostStatus {
+    /// One of the `OYNA_HOST_*` constants.
+    pub state: i32,
+    /// The port the host is configured to serve on.
+    pub port: u16,
+    /// Whether a new device may pair right now.
+    pub pairing_open: u8,
+    /// Reserved, always zero.
+    pub reserved: u8,
+    /// Viewers connected now.
+    pub viewers: u32,
+    /// Devices in this PC's trust store.
+    pub trusted: u32,
+}
+
+/// The opaque host handle.
+pub struct OynaHost {
+    inner: engine::Inner,
+}
+
+impl std::fmt::Debug for OynaHost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("OynaHost")
+    }
+}
+
+/// Start sharing this PC.
+///
+/// # Safety
+///
+/// `config` must be null or point to a readable [`OynaHostConfig`] whose string
+/// fields are null or NUL-terminated UTF-8 valid for this call. `out_error`
+/// must be null or point to a writable `i32`.
+///
+/// The returned handle is null on failure; `oyna_last_error_message` says why.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_start(
+    config: *const OynaHostConfig,
+    out_error: *mut i32,
+) -> *mut OynaHost {
+    // SAFETY: forwarded from this function's contract.
+    match unsafe { engine::start(config, out_error) } {
+        Some(host) => Box::into_raw(Box::new(OynaHost { inner: host })),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Stop sharing and wait for the engine thread to end.
+///
+/// # Safety
+///
+/// `host` must be null or a pointer returned by [`oyna_host_start`] that has
+/// not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_stop(host: *mut OynaHost) {
+    if host.is_null() {
+        return;
+    }
+    // SAFETY: the caller promises a live handle from `oyna_host_start`.
+    unsafe { (*host).inner.stop() };
+}
+
+/// Free the handle. Stops the host first, so this is safe to call on a running
+/// handle but may block while the engine shuts down.
+///
+/// # Safety
+///
+/// `host` must be null or a pointer returned by [`oyna_host_start`] that has
+/// not already been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_free(host: *mut OynaHost) {
+    if host.is_null() {
+        return;
+    }
+    // SAFETY: the caller gives up ownership of a live handle.
+    let boxed = unsafe { Box::from_raw(host) };
+    boxed.inner.stop();
+}
+
+/// Fill `out_status` with the current state.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `out_status` must be null or point to
+/// a writable [`OynaHostStatus`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_status(
+    host: *const OynaHost,
+    out_status: *mut OynaHostStatus,
+) -> i32 {
+    if host.is_null() || out_status.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host and out_status are required",
+        );
+    }
+    // SAFETY: both pointers are checked non-null and the caller promises they
+    // are valid for the duration of the call.
+    unsafe { (*host).inner.status(&mut *out_status) };
+    OYNA_OK
+}
+
+/// Let a new device compare codes for the next two minutes.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_allow_pairing(host: *const OynaHost) -> i32 {
+    if host.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
+    }
+    // SAFETY: the caller promises a live handle.
+    unsafe { (*host).inner.allow_pairing() }
+}
+
+/// Stop accepting new pairings.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_close_pairing(host: *const OynaHost) -> i32 {
+    if host.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
+    }
+    // SAFETY: the caller promises a live handle.
+    unsafe { (*host).inner.close_pairing() }
+}
+
+/// How many devices this PC trusts.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `out_count` must be null or point to a
+/// writable `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_trusted(host: *const OynaHost, out_count: *mut u32) -> i32 {
+    if host.is_null() || out_count.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host and out_count are required",
+        );
+    }
+    // SAFETY: both pointers are checked non-null; the handle is live by the
+    // caller's contract.
+    unsafe { *out_count = u32::try_from((*host).inner.trusted()).unwrap_or(u32::MAX) };
+    OYNA_OK
+}
+
+/// The last engine error, for the "Share this PC" status line.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `buffer` must null or point to
+/// `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_error(
+    host: *const OynaHost,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> i32 {
+    if host.is_null() || buffer.is_null() || capacity == 0 {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, buffer and capacity are required",
+        );
+    }
+    // SAFETY: the caller promises a writable buffer of `capacity` bytes; the
+    // handle is live by contract.
+    let message = unsafe { (*host).inner.error_detail() };
+    let bytes = message.as_bytes();
+    let length = bytes.len().min(capacity.saturating_sub(1));
+    // SAFETY: `length + 1 <= capacity`, so the write stays inside the buffer.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), buffer, length);
+        *buffer.add(length) = 0;
+    }
+    OYNA_OK
+}
+
+#[cfg(windows)]
+mod engine {
+    use std::ffi::CStr;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+
+    use oyna_device::HostAcceptor;
+    use oyna_host_engine::HostObserver;
+    use oyna_windows_host::device::build_acceptor;
+    use oyna_windows_host::{HostArgs, run_with_shutdown_observer};
+    use tokio::sync::watch;
+
+    use super::{
+        OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHostConfig,
+        OynaHostStatus,
+    };
+    use crate::{
+        OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK,
+    };
+
+    /// The engine owns the session; this is the shell-visible projection.
+    pub struct Inner {
+        shared: Arc<Shared>,
+        thread: Mutex<Option<JoinHandle<()>>>,
+    }
+
+    struct Shared {
+        state: AtomicI32,
+        detail: Mutex<String>,
+        viewers: AtomicU32,
+        acceptor: Mutex<Option<Arc<HostAcceptor>>>,
+        shutdown: Mutex<Option<watch::Sender<bool>>>,
+        port: u16,
+    }
+
+    impl Shared {
+        fn set_state(&self, state: i32, detail: impl Into<String>) {
+            self.state.store(state, Ordering::SeqCst);
+            if let Ok(mut current) = self.detail.lock() {
+                *current = detail.into();
+            }
+        }
+
+        fn detail(&self) -> String {
+            self.detail
+                .lock()
+                .map_or_else(|_| String::new(), |detail| detail.clone())
+        }
+    }
+
+    /// Turns engine session events into the numbers the UI shows.
+    struct Observer(Arc<Shared>);
+
+    impl HostObserver for Observer {
+        fn session_started(&self, peer: std::net::SocketAddr, can_control: bool) {
+            let viewers = self.0.viewers.fetch_add(1, Ordering::SeqCst) + 1;
+            tracing::info!(%peer, can_control, viewers, "winui host: viewer connected");
+        }
+
+        fn session_ended(&self, peer: std::net::SocketAddr) {
+            let _ = self
+                .0
+                .viewers
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |viewers| {
+                    Some(viewers.saturating_sub(1))
+                });
+            tracing::info!(%peer, "winui host: viewer left");
+        }
+
+        fn permission_problem(&self, message: &str) {
+            tracing::warn!(%message, "winui host: permission problem");
+        }
+    }
+
+    /// SAFETY: the caller's contract of `oyna_host_start` applies.
+    pub(super) unsafe fn start(
+        config: *const OynaHostConfig,
+        out_error: *mut i32,
+    ) -> Option<Inner> {
+        let defaults = OynaHostConfig {
+            port: 0,
+            fps: 0,
+            bitrate_kbps: 0,
+            view_only: 0,
+            allow_pairing: 0,
+            reserved: [0; 2],
+            device_dir: std::ptr::null(),
+            instance_name: std::ptr::null(),
+        };
+        let config = if config.is_null() {
+            &defaults
+        } else {
+            // SAFETY: the caller promises a readable config for this call.
+            unsafe { &*config }
+        };
+
+        let device_dir = match read_optional(config.device_dir, 4096, "device_dir") {
+            Ok(Some(path)) => PathBuf::from(path),
+            Ok(None) => default_device_dir(),
+            Err(message) => return fail(OYNA_ERROR_INVALID_ARGUMENT, &message, out_error),
+        };
+        let instance_name = match read_optional(config.instance_name, 256, "instance_name") {
+            Ok(Some(name)) => name,
+            Ok(None) => std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string()),
+            Err(message) => return fail(OYNA_ERROR_INVALID_ARGUMENT, &message, out_error),
+        };
+
+        let acceptor = match build_acceptor(&device_dir, None, &instance_name, false) {
+            Ok(acceptor) => acceptor,
+            Err(message) => return fail(OYNA_ERROR_INTERNAL, &message, out_error),
+        };
+
+        let port = if config.port == 0 { 5901 } else { config.port };
+        let shared = Arc::new(Shared {
+            state: AtomicI32::new(OYNA_HOST_STOPPED),
+            detail: Mutex::new(String::new()),
+            viewers: AtomicU32::new(0),
+            acceptor: Mutex::new(Some(acceptor.clone())),
+            shutdown: Mutex::new(None),
+            port,
+        });
+
+        if config.allow_pairing != 0 {
+            acceptor.open_pairing_offer();
+        }
+
+        let args = HostArgs {
+            bind: "0.0.0.0".to_string(),
+            port,
+            fps: if config.fps == 0 {
+                60
+            } else {
+                u32::from(config.fps)
+            },
+            bitrate_kbps: if config.bitrate_kbps == 0 {
+                50_000
+            } else {
+                config.bitrate_kbps
+            },
+            monitor: 1,
+            log_input: false,
+            pairing_key_file: None,
+            device: Some(acceptor),
+            opus: true,
+            audio_bitrate_kbps: 192,
+            audio_redundancy: 0,
+            encode_quality: true,
+            max_viewers: 4,
+            require_consent: false,
+            view_only: config.view_only != 0,
+            headless: false,
+            approvals: None,
+        };
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        if let Ok(mut slot) = shared.shutdown.lock() {
+            *slot = Some(shutdown_tx);
+        }
+        shared.set_state(OYNA_HOST_RUNNING, "");
+
+        let thread_shared = Arc::clone(&shared);
+        let observer = Arc::new(Observer(Arc::clone(&shared)));
+        let thread = std::thread::Builder::new()
+            .name("oyna-winui-host".to_string())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        thread_shared.set_state(OYNA_HOST_FAILED, format!("runtime: {error}"));
+                        return;
+                    }
+                };
+                match runtime.block_on(run_with_shutdown_observer(args, shutdown_rx, observer)) {
+                    Ok(()) => thread_shared.set_state(OYNA_HOST_STOPPED, ""),
+                    Err(error) => {
+                        tracing::error!(%error, "winui host: engine stopped with an error");
+                        thread_shared.set_state(OYNA_HOST_FAILED, error);
+                    }
+                }
+            });
+
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => {
+                return fail(
+                    OYNA_ERROR_INTERNAL,
+                    &format!("cannot start the host thread: {error}"),
+                    out_error,
+                );
+            }
+        };
+
+        Some(Inner {
+            shared,
+            thread: Mutex::new(Some(thread)),
+        })
+    }
+
+    impl Inner {
+        pub(super) fn stop(&self) {
+            self.shared
+                .state
+                .store(OYNA_HOST_STOPPING, Ordering::SeqCst);
+            if let Ok(mut slot) = self.shared.shutdown.lock() {
+                if let Some(sender) = slot.take()
+                    && sender.send(true).is_err()
+                {
+                    tracing::warn!("winui host: the engine had already stopped");
+                }
+            }
+            if let Ok(mut slot) = self.thread.lock() {
+                if let Some(thread) = slot.take() {
+                    if thread.join().is_err() {
+                        tracing::warn!("winui host: engine thread panicked");
+                    }
+                }
+            }
+            if self.shared.state.load(Ordering::SeqCst) != OYNA_HOST_FAILED {
+                self.shared.set_state(OYNA_HOST_STOPPED, "");
+            }
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn status(&self, out: &mut OynaHostStatus) {
+            let state = self.shared.state.load(Ordering::SeqCst);
+            out.state = state;
+            out.port = self.shared.port;
+            out.pairing_open = u8::from(self.pairing_open());
+            out.reserved = 0;
+            out.viewers = self.shared.viewers.load(Ordering::SeqCst);
+            out.trusted = u32::try_from(self.trusted()).unwrap_or(u32::MAX);
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn allow_pairing(&self) -> i32 {
+            let acceptor = self
+                .shared
+                .acceptor
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone());
+            match acceptor {
+                Some(acceptor) if self.is_running() => {
+                    acceptor.open_pairing_offer();
+                    OYNA_OK
+                }
+                Some(_) => {
+                    crate::strings::set_last_error("the host is not running");
+                    OYNA_ERROR_NOT_AVAILABLE
+                }
+                None => {
+                    crate::strings::set_last_error("device pairing is not available");
+                    OYNA_ERROR_NOT_AVAILABLE
+                }
+            }
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn close_pairing(&self) -> i32 {
+            let acceptor = self
+                .shared
+                .acceptor
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone());
+            match acceptor {
+                Some(acceptor) => {
+                    acceptor.close_pairing_offer();
+                    OYNA_OK
+                }
+                None => {
+                    crate::strings::set_last_error("device pairing is not available");
+                    OYNA_ERROR_NOT_AVAILABLE
+                }
+            }
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn trusted(&self) -> usize {
+            self.shared
+                .acceptor
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone())
+                .map_or(0, |acceptor| acceptor.trusted_device_count())
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn error_detail(&self) -> String {
+            self.shared.detail()
+        }
+
+        fn pairing_open(&self) -> bool {
+            self.shared
+                .acceptor
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone())
+                .is_some_and(|acceptor| acceptor.pairing_offer_open())
+        }
+
+        fn is_running(&self) -> bool {
+            matches!(
+                self.shared.state.load(Ordering::SeqCst),
+                OYNA_HOST_RUNNING | OYNA_HOST_STOPPING
+            )
+        }
+    }
+
+    fn default_device_dir() -> PathBuf {
+        std::env::var_os("LOCALAPPDATA").map_or_else(
+            || Path::new(".").join("Oyna").join("device"),
+            |base| PathBuf::from(base).join("Oyna").join("device"),
+        )
+    }
+
+    fn read_optional(
+        pointer: *const std::ffi::c_char,
+        limit: usize,
+        field: &str,
+    ) -> Result<Option<String>, String> {
+        if pointer.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: the caller promises a NUL-terminated string for this call.
+        let value = unsafe { CStr::from_ptr(pointer) };
+        let text = value
+            .to_str()
+            .map_err(|_| format!("{field} is not UTF-8"))?;
+        if text.len() > limit {
+            return Err(format!("{field} is longer than {limit} bytes"));
+        }
+        Ok(Some(text.to_string()))
+    }
+
+    fn fail(code: i32, message: &str, out_error: *mut i32) -> Option<Inner> {
+        // SAFETY: the caller promises a writable error slot or null.
+        unsafe {
+            crate::strings::fail(code, message, out_error);
+        }
+        None
+    }
+}
+
+#[cfg(not(windows))]
+mod engine {
+    use super::{OynaHostConfig, OynaHostStatus};
+    use crate::{OYNA_ERROR_NOT_AVAILABLE, OYNA_OK};
+
+    pub(super) struct Inner;
+
+    /// SAFETY: mirrors the Windows signature; nothing is dereferenced.
+    pub(super) unsafe fn start(
+        _config: *const OynaHostConfig,
+        out_error: *mut i32,
+    ) -> Option<Inner> {
+        // SAFETY: the caller promises a writable error slot or null.
+        unsafe {
+            crate::strings::fail(
+                OYNA_ERROR_NOT_AVAILABLE,
+                "sharing this PC is Windows-only",
+                out_error,
+            );
+        }
+        None
+    }
+
+    impl Inner {
+        #[allow(clippy::unused_self)]
+        pub(super) fn stop(&self) {}
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn status(&self, out: &mut OynaHostStatus) {
+            out.state = super::OYNA_HOST_STOPPED;
+            out.port = 0;
+            out.pairing_open = 0;
+            out.reserved = 0;
+            out.viewers = 0;
+            out.trusted = 0;
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn allow_pairing(&self) -> i32 {
+            OYNA_ERROR_NOT_AVAILABLE
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn close_pairing(&self) -> i32 {
+            OYNA_OK
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn trusted(&self) -> usize {
+            0
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn error_detail(&self) -> String {
+            "sharing this PC is Windows-only".to_string()
+        }
+    }
+}

@@ -11,16 +11,17 @@ use oyna_win_ffi::{
     OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_AV1,
     OYNA_CODEC_H264, OYNA_CODEC_HEVC, OYNA_CODEC_MASK_ALL, OYNA_ERROR_INTERNAL,
     OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_ERROR_NOT_CONNECTED,
-    OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE, OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP,
-    OYNA_OK, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
+    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OYNA_MOUSE_DOWN,
+    OYNA_MOUSE_MOVE, OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP, OYNA_OK,
+    OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
     OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit,
-    OynaAudioPacket, OynaConnectRequest, OynaFileProgress, OynaHostRecord, OynaMetrics,
-    OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
+    OynaAudioPacket, OynaConnectRequest, OynaFileProgress, OynaHostConfig, OynaHostRecord,
+    OynaHostStatus, OynaMetrics, OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
 };
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 3);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 4);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -201,4 +202,38 @@ fn a_non_windows_build_reports_no_presenter() {
     } else {
         assert_eq!(oyna_win_ffi::oyna_presenter_supported(), 0);
     }
+}
+
+#[test]
+fn host_constants_match_the_header() {
+    assert_eq!(OYNA_HOST_STOPPED, 0);
+    assert_eq!(OYNA_HOST_RUNNING, 1);
+    assert_eq!(OYNA_HOST_FAILED, 2);
+    assert_eq!(OYNA_HOST_STOPPING, 3);
+}
+
+#[test]
+fn host_config_matches_the_header() {
+    assert_eq!(size_of::<OynaHostConfig>(), 32);
+    assert_eq!(align_of::<OynaHostConfig>(), 8);
+    assert_eq!(offset_of!(OynaHostConfig, port), 0);
+    assert_eq!(offset_of!(OynaHostConfig, fps), 2);
+    assert_eq!(offset_of!(OynaHostConfig, bitrate_kbps), 4);
+    assert_eq!(offset_of!(OynaHostConfig, view_only), 8);
+    assert_eq!(offset_of!(OynaHostConfig, allow_pairing), 9);
+    assert_eq!(offset_of!(OynaHostConfig, reserved), 10);
+    assert_eq!(offset_of!(OynaHostConfig, device_dir), 16);
+    assert_eq!(offset_of!(OynaHostConfig, instance_name), 24);
+}
+
+#[test]
+fn host_status_matches_the_header() {
+    assert_eq!(size_of::<OynaHostStatus>(), 16);
+    assert_eq!(align_of::<OynaHostStatus>(), 4);
+    assert_eq!(offset_of!(OynaHostStatus, state), 0);
+    assert_eq!(offset_of!(OynaHostStatus, port), 4);
+    assert_eq!(offset_of!(OynaHostStatus, pairing_open), 6);
+    assert_eq!(offset_of!(OynaHostStatus, reserved), 7);
+    assert_eq!(offset_of!(OynaHostStatus, viewers), 8);
+    assert_eq!(offset_of!(OynaHostStatus, trusted), 12);
 }

@@ -24,7 +24,7 @@ pub mod protocol;
 pub mod wmf;
 
 #[cfg(target_os = "windows")]
-pub use host::{HostArgs, run, run_with_shutdown};
+pub use host::{HostArgs, run, run_with_shutdown, run_with_shutdown_observer};
 
 #[derive(Debug, Clone)]
 pub struct WgcWorkerArgs {

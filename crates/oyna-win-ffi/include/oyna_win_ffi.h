@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 2u
+#define OYNA_WIN_FFI_ABI_VERSION 4u
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -312,6 +312,51 @@ typedef struct OynaPresenterStats {
 } OynaPresenterStats;
 
 int32_t oyna_presenter_stats(const void *presenter, OynaPresenterStats *out_stats);
+
+/* --- Sharing this PC (ABI 4) ---------------------------------------------
+ *
+ * The same DLL that views another computer can share this one. The engine
+ * runs on its own Rust thread; consent and pairing prompts are native message
+ * boxes, so no callback is needed here. Poll oyna_host_status for the numbers
+ * the UI shows. oyna_host_stop joins the engine thread: call it off the UI
+ * thread.
+ */
+
+#define OYNA_HOST_STOPPED 0
+#define OYNA_HOST_RUNNING 1
+#define OYNA_HOST_FAILED 2
+#define OYNA_HOST_STOPPING 3
+
+typedef struct OynaHostConfig {
+    uint16_t port;            /* 0 = 5901 */
+    uint16_t fps;             /* 0 = 60 */
+    uint32_t bitrate_kbps;    /* 0 = 50000 */
+    uint8_t view_only;
+    uint8_t allow_pairing;    /* open the two-minute offer at start */
+    uint8_t reserved[2];
+    const char *device_dir;   /* null = %LOCALAPPDATA%\Oyna\device */
+    const char *instance_name;/* null = COMPUTERNAME */
+} OynaHostConfig;
+
+typedef struct OynaHostStatus {
+    int32_t state;            /* OYNA_HOST_* */
+    uint16_t port;
+    uint8_t pairing_open;
+    uint8_t reserved;
+    uint32_t viewers;
+    uint32_t trusted;
+} OynaHostStatus;
+
+void *oyna_host_start(const OynaHostConfig *config, int32_t *out_error);
+void oyna_host_stop(void *host);
+void oyna_host_free(void *host);
+int32_t oyna_host_status(const void *host, OynaHostStatus *out_status);
+int32_t oyna_host_allow_pairing(const void *host);
+int32_t oyna_host_close_pairing(const void *host);
+int32_t oyna_host_trusted(const void *host, uint32_t *out_count);
+/* NUL-terminated engine error for the latest failure; writes at most
+ * capacity-1 bytes plus the terminator. */
+int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);
 
 #ifdef __cplusplus
 }

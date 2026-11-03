@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 3;
+    internal const uint AbiVersionExpected = 4;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -49,6 +49,11 @@ internal static unsafe class Native
     internal const int PairingPaired = 0;
     internal const int PairingFailed = 1;
     internal const int PairingDeclined = 2;
+    internal const int HostStopped = 0;
+    internal const int HostRunning = 1;
+    internal const int HostFailed = 2;
+    internal const int HostStopping = 3;
+
     internal const int PairAccept = 0;
     internal const int PairReject = 1;
     internal const int PairEnterCode = 2;
@@ -67,6 +72,30 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_discovery_stop(IntPtr discovery);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_host_start(HostConfig* config, out int error);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_host_stop(IntPtr host);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_host_free(IntPtr host);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_status(IntPtr host, out HostStatus status);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_allow_pairing(IntPtr host);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_close_pairing(IntPtr host);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_trusted(IntPtr host, out uint count);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_error(IntPtr host, byte* buffer, UIntPtr capacity);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_identity_open(
@@ -298,6 +327,31 @@ internal struct Metrics
     public double PacketLossPct;
     public double PacketLossP95Pct;
     public ulong Pongs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct HostConfig
+{
+    public ushort Port;
+    public ushort Fps;
+    public uint BitrateKbps;
+    public byte ViewOnly;
+    public byte AllowPairing;
+    public byte Reserved0;
+    public byte Reserved1;
+    public IntPtr DeviceDir;
+    public IntPtr InstanceName;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct HostStatus
+{
+    public int State;
+    public ushort Port;
+    public byte PairingOpen;
+    public byte Reserved;
+    public uint Viewers;
+    public uint Trusted;
 }
 
 [StructLayout(LayoutKind.Sequential)]
