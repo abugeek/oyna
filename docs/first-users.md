@@ -65,8 +65,8 @@ while sharing.
 - **Pause** keeps the last frame; **Resume** brings the stream back.
 - **Stop** ends the session; the viewer returns to its window.
 - **Mac viewer:** ⌘-shortcuts are sent to the remote computer, so ⌘C/⌘V act
-  there. The host's clipboard arrives in this Mac's clipboard. Audio is not
-  wired into the Mac viewer yet (see limitations).
+  there. The host's clipboard arrives in this Mac's clipboard, and the host's
+  audio plays on this Mac (48 kHz stereo).
 - **Windows viewer:** drag a file onto the session window to send it to the
   Mac; it lands in `~/Downloads/Oyna` and is quarantined. Clipboard copy/paste
   works in both directions.
@@ -113,12 +113,13 @@ Logs live at:
   Pairing and the device identity survive.
 - Windows does not start Oyna automatically yet; the Mac app does (menu bar →
   **Start when I sign in**).
-- **Mac viewer audio is not wired yet**: the video and input work, but sound
-  from the remote computer does not play on the Mac. The Windows viewer audio
-  path is unchanged.
 - File drop from the Mac viewer is not wired yet; the Windows viewer can send
   files to the Mac.
-- macOS system audio stops after ~1.3 s on macOS 27.2 (OS bug, tracked).
+- When the **Mac is the host**, its system audio stops after ~1.3 s on
+  macOS 27.2 (an OS bug, tracked). Sound played on a Windows host reaches the
+  Mac viewer normally.
+- The product is named **Oyna** on every platform; internal paths such as the
+  macOS bundle id stay `dev.oyna.hostapp` so permissions and pairing survive.
 - Text sharpness is measured against a 1:1 pixel grid the 1440p panel cannot
   provide at the default window size (see the phase report).
 - Revoke takes effect when the password prompt returns; a reconnect that lands

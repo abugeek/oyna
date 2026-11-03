@@ -74,7 +74,7 @@ These were not in the plans; measuring and using the product surfaced them.
   (~1.3 s) while screen output continues. Encoder and wire path are proven;
   needs an OS fix or an Apple report.
 - **Code signing / distribution:** no Windows certificate, no Developer ID, no
-  notary profile. `dist/OynaHost-0.1.0.dmg` and `SHA256SUMS` are built and
+  notary profile. `dist/Oyna-0.1.0.dmg` and `SHA256SUMS` are built and
   verified but unsigned beyond the Apple Development identity.
 - **R1 privilege split:** the login-window helper is one root-context binary,
   not the planned media/net split (documented in the threat model).
@@ -102,12 +102,12 @@ SC2–SC4, MD3, the Tauri retirement, spikes and mobile clients, and R1's host
 - Files: `crates/viewer/examples/visitor_send.rs` from the PC over Wi-Fi.
 - Soak: `scripts/soak-session.sh --minutes 40 --cycle 8`, output under
   `docs/verification/data/phase-1/soak-2026-11-03/`.
-- Every run left its logs in `~/Library/Logs/Oyna Host/` (Mac) and
+- Every run left its logs in `~/Library/Logs/Oyna/` (Mac) and
   `%LOCALAPPDATA%\Oyna\logs\` (PC).
 
 ## Pilot readiness (internal, 0.2.2)
 
-A first user gets a folder with `OynaHost-0.2.2.dmg`, `Oyna-beta-Setup.exe`
+A first user gets a folder with `Oyna-0.2.2.dmg`, `Oyna-Setup.exe`
 (and a portable zip), `first-users.md`, `README.md`, `SHA256SUMS` and the
 `UNSIGNED-BUILD.txt` note. Both apps are unsigned by design; the guide covers
 the Gatekeeper and SmartScreen steps.
@@ -121,7 +121,7 @@ the Gatekeeper and SmartScreen steps.
   previous build on the rig (the trust record and device identity survived;
   the viewer authenticated as `dev#2de371` afterwards).
 - **Verified as installed:** Mac `0.2.2` opens, serves, and its diagnostics read
-  `Oyna Host 0.2.2`; Windows `0.2.2` installs silently, starts, discovers the
+  `Oyna 0.2.2`; Windows `0.2.2` installs silently, starts, discovers the
   Mac, and the diagnostics read `Oyna 0.2.2+64534ada…`.
 
 Still true for a public release: signing/notarization, an update feed, and a
@@ -169,6 +169,6 @@ shipped in one batch; the week starts from `dist/pilot` 0.3.2.
   `cargo test -p oyna-core` (106) and the FFI layout tests (15) pass.
   0.3.0 → 0.3.1 and 0.3.1 → 0.3.2 installs left `OynaData\device` timestamps unchanged.
 - **Still open:** Mac viewer audio and file drop, AV1 in the Mac viewer, the
-  `Oyna Host` app name, and the first Windows Hello approval when a new
+  `Oyna` app name, and the first Windows Hello approval when a new
   trusted device is introduced or revoked. Public release still needs
   signing/notarization, an update feed and a download page.

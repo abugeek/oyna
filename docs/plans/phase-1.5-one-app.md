@@ -1,6 +1,6 @@
 # Phase 1.5 — one app per platform (host + view)
 
-Status: **shipped as pilot 0.3.2 on 2026-11-03.** One install per desktop
+Status: **shipped as pilot 0.3.4 on 2026-11-04.** One install per desktop
 platform; each app both shares its own screen and views/controls another
 computer.
 
@@ -12,7 +12,7 @@ pairing and session code as before. No per-role downloads.
 
 | | Share this Mac/PC | View another computer | Notes |
 |---|---|---|---|
-| macOS (`Oyna Host`) | yes (existing menu-bar host) | yes — **Devices…** window | one Keychain identity for both roles |
+| macOS (`Oyna`) | yes (existing menu-bar host) | yes — **Devices…** window | one Keychain identity for both roles |
 | Windows (`Oyna`) | yes — **Share this PC** panel | yes (existing viewer) | one DPAPI identity for both roles |
 | iOS | never (platform limitation, documented) | Phase 2 | — |
 | Android | Phase 2 | Phase 2 | — |
@@ -55,7 +55,7 @@ Only the two shells and their FFI seams changed.
 
 ### Verification on the rig
 
-- Mac viewer → Windows host 0.3.2: authenticated as the paired device;
+- Mac viewer → Windows host 0.3.4: authenticated as the paired device;
   2560×1440 HEVC at 60 fps over TLS + OYN2/UDP presented in the session
   window; a remote click closed Task Manager on the PC, so input injection
   was exercised.
@@ -68,16 +68,18 @@ Only the two shells and their FFI seams changed.
 
 ### Residuals carried to the pilot / later
 
-- **Mac viewer audio** and **file drop from the Mac viewer** are not wired
-  yet; video, input and clipboard-in work. The Windows viewer's audio and file
-  send are unchanged.
+- **Mac viewer audio is wired:** the FFI decodes the host's Opus to PCM and
+  AVFoundation plays it (48 kHz stereo), verified from the Windows host at
+  ~100 packets/s.
+- **File drop from the Mac viewer** is the remaining media gap; the Windows
+  viewer can send files to the Mac.
 - **AV1 in the Mac viewer** is not wired; HEVC/H.264 are.
 - **Windows Hello only when a set of records actually changes**: a first-user
   Mac + PC store has nothing to introduce, so connecting asks nothing (covered
   by a test). The rig store also carries old revocations, so its first send
   asked once; the fingerprint is now persisted with the trust file, and a
   restart + reconnect at 18:10 completed with no prompt.
-- The Mac app is still named **Oyna Host** even though it now views too; a
+- The Mac app is still named **Oyna** even though it now views too; a
   rename would touch the bundle, Keychain, launchd and permission grants, so it
   is a separate packaging change.
 - Public release still needs signing/notarization, an update feed and a
@@ -91,4 +93,4 @@ Only the two shells and their FFI seams changed.
 | Two roles fight for one trust store | one `DeviceRuntime` per directory; host and viewer share it |
 | Identity lost on update | identity moved to `OynaData`, outside the install root |
 | Mac viewer needs a second TLS/trust path | reuses `oyna-device` and the host's keystore |
-| Scope blows past the week | both halves shipped in one batch; audio/files deferred |
+| Scope blows past the week | both halves shipped in one batch; Mac file drop deferred |
