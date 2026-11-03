@@ -329,11 +329,13 @@ impl WindowsCapture {
         monitor: Monitor,
         flags: Arc<CaptureFlags>,
     ) -> Result<WindowsCaptureControl, String> {
-        // DXGI Desktop Duplication is the default at every rate. The optional
-        // WGC backend is isolated in a child process because WinRT's capture
-        // teardown can fault on a second in-process session. Each new client
-        // therefore gets a clean WGC process instead of falling back to DXGI.
-        if std::env::var("OYNA_WGC_CAPTURE").is_ok_and(|value| value == "1") {
+        // Windows Graphics Capture is the default: on several NVIDIA driver
+        // versions DXGI Desktop Duplication returns a black desktop while WGC
+        // returns the real one (measured on this rig, 2026-11-03). WGC is
+        // isolated in a child process because WinRT's capture teardown can
+        // fault on a second in-process session; `OYNA_DXGI_CAPTURE=1` forces
+        // the old path for a machine where WGC is the broken one.
+        if !std::env::var("OYNA_DXGI_CAPTURE").is_ok_and(|value| value == "1") {
             match start_wgc_worker(monitor, Arc::clone(&flags)) {
                 Ok(control) => return Ok(control),
                 Err(error) => {
@@ -450,6 +452,22 @@ fn sync_sessions(hub: &CaptureHub, pipelines: &mut Vec<SessionPipeline>) -> bool
     false
 }
 
+/// The executable that understands `--wgc-worker`.
+///
+/// The CLI is itself. The WinUI shell ships `oyna-win-host.exe` beside
+/// `Oyna.WinUI.exe`, because WinUI has no console loop to become a worker.
+fn wgc_worker_executable() -> Result<std::path::PathBuf, String> {
+    let current = std::env::current_exe()
+        .map_err(|error| format!("locate the host executable for WGC worker: {error}"))?;
+    if let Some(directory) = current.parent() {
+        let sibling = directory.join("oyna-win-host.exe");
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+    }
+    Ok(current)
+}
+
 fn start_wgc_worker(
     monitor: Monitor,
     flags: Arc<CaptureFlags>,
@@ -468,8 +486,7 @@ fn start_wgc_worker(
         .local_addr()
         .map_err(|error| format!("read WGC worker channel port: {error}"))?
         .port();
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("locate the host executable for WGC worker: {error}"))?;
+    let executable = wgc_worker_executable()?;
     let mut child = Command::new(executable)
         .arg("--wgc-worker")
         .arg("--monitor")

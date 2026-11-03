@@ -162,6 +162,20 @@ if (-not $SkipBuild) {
     }
     Copy-Item -LiteralPath $FfiDll -Destination (Join-Path $PackDir 'oyna_win_ffi.dll') -Force
 
+    # The WGC capture worker is a second process: WinUI cannot run the
+    # --wgc-worker loop itself, so the shipping package carries the CLI beside
+    # the app. `windows-host` finds this sibling when it starts a capture.
+    Write-Step 'cargo build oyna-win-host (WGC worker)'
+    & cargo build -p oyna-windows-host --release --bin oyna-win-host
+    if ($LASTEXITCODE -ne 0) {
+        throw "cargo build oyna-win-host failed with exit code $LASTEXITCODE"
+    }
+    $WorkerExe = Join-Path $RepoRoot 'target\release\oyna-win-host.exe'
+    if (-not (Test-Path -LiteralPath $WorkerExe)) {
+        throw "missing $WorkerExe; the WGC worker would not ship"
+    }
+    Copy-Item -LiteralPath $WorkerExe -Destination (Join-Path $PackDir 'oyna-win-host.exe') -Force
+
     # WinUI 3's `dotnet publish -o` drops the compiled XAML (`.xbf`) and the
     # app `.pri` in this project's configuration; without them the installed
     # app dies in `InitializeComponent`. Copy them from the build output and
