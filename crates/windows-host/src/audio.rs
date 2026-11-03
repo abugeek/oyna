@@ -34,12 +34,11 @@ use windows::Win32::Media::Audio::{
     eConsole, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::STGM_READ;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::PropVariantToStringAlloc;
 use windows::core::IUnknown;
-use windows::core::PWSTR;
 
 use crate::protocol;
 
@@ -259,11 +258,9 @@ fn looks_virtual(name: &str) -> bool {
 fn endpoint_name(device: &IMMDevice) -> Option<String> {
     unsafe {
         let store = device.OpenPropertyStore(STGM_READ).ok()?;
-        let value = store.GetValue(&raw const PKEY_Device_FriendlyName).ok()?;
-        let mut buffer = PWSTR::null();
-        if PropVariantToStringAlloc(&value, &raw mut buffer).is_err() {
-            return None;
-        }
+        let key = PKEY_Device_FriendlyName;
+        let value = store.GetValue(&raw const key).ok()?;
+        let buffer = PropVariantToStringAlloc(&raw const value).ok()?;
         let name = buffer.to_string().ok();
         windows::Win32::System::Com::CoTaskMemFree(Some(buffer.0.cast()));
         name
