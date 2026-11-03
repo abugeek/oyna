@@ -896,7 +896,21 @@ bool EnsureDecoder(Handle *handle) {
 }
 
 void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer, uint64_t pts_us) {
-    if (!handle->dump_requested || backbuffer == nullptr) {
+    // The sharpness harness creates %TEMP%\\oyna-dump-start; that file alone
+    // enables the series, so the measurement does not depend on the app
+    // inheriting an environment variable through the Velopack launcher.
+    if (!handle->dump_requested) {
+        WCHAR temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        const std::wstring sentinel = std::wstring(temp) + L"oyna-dump-start";
+        if (GetFileAttributesW(sentinel.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            return;
+        }
+        handle->dump_requested = true;
+        handle->dump_series = true;
+        Log("frame series: sentinel present, enabling dump");
+    }
+    if (backbuffer == nullptr) {
         return;
     }
     // One-shot mode keeps the old behaviour: the 60th presented frame.
