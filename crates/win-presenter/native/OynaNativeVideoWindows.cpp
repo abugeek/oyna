@@ -194,6 +194,9 @@ struct Handle {
     bool dump_series = false;
     bool dumping = false;
     int dump_written = 0;
+    /// Tick of the last dump, so the first frame after an idle gap (the still
+    /// refinement the harness must see) is never skipped by the sampling.
+    uint64_t dump_last_tick = 0;
     bool dumped = false;
     ComPtr<ID3D11Texture2D> dump_staging;
     int dump_width = 0;
@@ -935,7 +938,11 @@ void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer, uint64_t pts_us
             handle->dumping = true;
             Log("frame series: sentinel seen, dumping to %TEMP%\\oyna-frames");
         }
-        if (handle->dump_written >= 200 || (handle->presented.load() % 4) != 0) {
+        const uint64_t now_tick = GetTickCount64();
+        const bool after_gap =
+            handle->dump_last_tick != 0 && now_tick - handle->dump_last_tick > 150;
+        if (handle->dump_written >= 200 ||
+            (!after_gap && (handle->presented.load() % 4) != 0)) {
             return;
         }
     }
@@ -1017,6 +1024,7 @@ void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer, uint64_t pts_us
                    static_cast<unsigned long long>(pts_us / 1000));
         path = directory + L"\\" + name;
         handle->dump_written++;
+        handle->dump_last_tick = GetTickCount64();
     } else {
         path = std::wstring(temp) + L"oyna-native-windows-frame.bmp";
         handle->dumped = true;
