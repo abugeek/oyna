@@ -76,7 +76,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let transfer = Transfer::default();
     session.send_files([path], Arc::new(transfer.clone()))?;
-    for _ in 0..120 {
+    // A 2 GB offer over Wi-Fi takes minutes, so the outcome wait is generous
+    // (10 min at the 500 ms poll).
+    for _ in 0..1_200 {
         if let Some(outcome) = transfer.0.lock().expect("outcome").clone() {
             println!("{outcome}");
             return Ok(());
