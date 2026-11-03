@@ -931,7 +931,7 @@ void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer, uint64_t pts_us
             handle->dumping = true;
             Log("frame series: sentinel seen, dumping to %TEMP%\\oyna-frames");
         }
-        if (handle->dump_written >= 300 || (handle->presented.load() % 2) != 0) {
+        if (handle->dump_written >= 200 || (handle->presented.load() % 4) != 0) {
             return;
         }
     }
