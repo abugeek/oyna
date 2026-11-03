@@ -36,6 +36,7 @@ final class ViewerRenderer: @unchecked Sendable {
 
     func layout(in view: NSView) {
         displayLayer.frame = view.bounds
+        log("viewer: video layer frame=\(view.bounds) display=\(displayLayer.bounds)")
     }
 
     func configure(codec: OynaStreamCore.VideoCodec, fps: Int) {
@@ -221,6 +222,13 @@ final class ViewerVideoView: NSView {
 
     override func layout() {
         super.layout()
+        renderer.layout(in: self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
         renderer.layout(in: self)
     }
 

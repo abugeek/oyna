@@ -535,19 +535,23 @@ struct PairingShared {
 
 impl PairingShared {
     fn answer(&self, choice: PairingChoice) {
+        tracing::info!(choice = ?choice, "viewer pairing: answer");
         let answer = match choice {
             PairingChoice::Accept => PairingAnswer::Accept,
             PairingChoice::Reject => PairingAnswer::Reject,
             PairingChoice::ShowOnly => PairingAnswer::ShowOnly,
             PairingChoice::EnterCode { code } => PairingAnswer::EnterCode(code),
         };
-        if let Some(sender) = self
+        let Some(sender) = self
             .prompt
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
-            && sender.send(answer).is_err()
-        {
+        else {
+            tracing::warn!("viewer pairing: answer with no pending request");
+            return;
+        };
+        if sender.send(answer).is_err() {
             tracing::warn!("viewer pairing: the request had already ended");
         }
     }

@@ -119,12 +119,14 @@ final class ViewerModel: ObservableObject {
     }
 
     func answerPairing(_ choice: PairingChoice) {
+        log("viewer: pairing answer \(choice), attempt=\(pairingAttempt != nil)")
         pairingAttempt?.answer(choice: choice)
         pairingAttempt = nil
         pairing = nil
     }
 
     private func pairingResult(_ outcome: PairingOutcome) {
+        log("viewer: pairing result \(outcome)")
         pairingAttempt = nil
         pairing = nil
         switch outcome {
@@ -248,7 +250,29 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     }
 
     func onVideo(data: Data, ptsUs: UInt64, keyframe: Bool) {
+        if ProcessInfo.processInfo.environment["OYNA_VIEWER_DUMP"] != nil {
+            dump(data)
+        }
         renderer.push(data, ptsUs: ptsUs, keyframe: keyframe)
+    }
+
+    /// Rig diagnostic: `OYNA_VIEWER_DUMP=1` writes the Annex-B stream to
+    /// /tmp/oyna-viewer.hevc so the decoder can be checked separately.
+    private static let dumpLock = NSLock()
+    private static var dumped = 0
+    private func dump(_ data: Data) {
+        Self.dumpLock.lock()
+        defer { Self.dumpLock.unlock() }
+        guard Self.dumped < 8_000_000 else { return }
+        let url = URL(fileURLWithPath: "/tmp/oyna-viewer.hevc")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            FileManager.default.createFile(atPath: url.path, contents: data)
+        }
+        Self.dumped += data.count
     }
 
     func onAudio(

@@ -1502,6 +1502,61 @@ fn copy_texture_to_encoder(
         }
         sync_encoder_texture(&state.converter, context);
     }
+    dump_encoder_texture_once(state, context);
+}
+
+/// Rig diagnostic: `OYNA_DUMP_FRAME=<path>` writes the first encoder texture
+/// as raw BGRA so capture and NVENC can be checked separately.
+fn dump_encoder_texture_once(state: &EncoderState, context: &ID3D11DeviceContext) {
+    if state.frame_count != 0 {
+        return;
+    }
+    let Some(path) = std::env::var_os("OYNA_DUMP_FRAME") else {
+        return;
+    };
+    unsafe {
+        let Ok(texture) = state.converter.encoder_texture.GetDesc() else {
+            return;
+        };
+        let mut staging_desc = texture;
+        staging_desc.Usage = D3D11_USAGE_STAGING;
+        staging_desc.BindFlags = 0;
+        staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        staging_desc.MiscFlags = 0;
+        let mut staging = None;
+        if context
+            .GetDevice()
+            .and_then(|device| {
+                device.CreateTexture2D(&raw const staging_desc, None, Some(&raw mut staging))
+            })
+            .is_err()
+        {
+            return;
+        }
+        let Some(staging) = staging else { return };
+        context.CopyResource(&staging, &state.converter.encoder_texture);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        if context
+            .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
+            .is_err()
+        {
+            return;
+        }
+        let row_pitch = mapped.RowPitch as usize;
+        let height = texture.Height as usize;
+        let width = texture.Width as usize;
+        let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
+        let mut out = Vec::with_capacity(width * height * 4);
+        for row in 0..height {
+            out.extend_from_slice(&bytes[row * row_pitch..row * row_pitch + width * 4]);
+        }
+        context.Unmap(&staging, 0);
+        if let Err(error) = std::fs::write(&path, &out) {
+            tracing::warn!(?error, ?path, "could not write the frame dump");
+        } else {
+            tracing::info!(?path, width, height, "wrote the first encoder texture");
+        }
+    }
 }
 
 /// Scales the converter's source texture into its encoder texture.

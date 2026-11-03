@@ -51,6 +51,9 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         window.makeKeyAndOrderFront(nil)
+        video.needsLayout = true
+        video.layoutSubtreeIfNeeded()
+        renderer.layout(in: video)
         window.makeFirstResponder(video)
         NSApp.activate(ignoringOtherApps: true)
     }
