@@ -536,7 +536,30 @@ fn run_capture(
         }
         match commands.recv_timeout(STOP_POLL) {
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                // A forced keyframe must not wait for ScreenCaptureKit to
+                // deliver a sample. On a still screen its idle callbacks are
+                // more than a second apart, and the viewer kept showing the
+                // last scrolling frame for 1.9 s after a scroll stop until the
+                // next callback re-encoded the cached frame. Encoding here
+                // bounds the refinement (and a viewer's keyframe request) by
+                // STOP_POLL plus the encode.
+                if shared.force_keyframe.swap(false, Ordering::Relaxed) {
+                    let cached = shared
+                        .last_frame
+                        .lock()
+                        .ok()
+                        .and_then(|frame| frame.clone());
+                    let encoder = shared
+                        .encoder
+                        .lock()
+                        .ok()
+                        .and_then(|encoder| encoder.clone());
+                    if let (Some((buffer, pts_us)), Some(encoder)) = (cached, encoder) {
+                        encoder.encode(&buffer.0, pts_us, sys::monotonic_now_us(), true);
+                    }
+                }
+            }
             Ok(Command::Bitrate(bitrate_bps)) => {
                 if let Some(encoder) = &running.encoder {
                     encoder.set_bitrate_bps(bitrate_bps);

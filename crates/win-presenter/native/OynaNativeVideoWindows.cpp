@@ -1347,16 +1347,16 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
     // producing nothing, so the picture stays frozen until the host's next
     // periodic keyframe (up to ten seconds). Flag the need and let the shell
     // ask for an IDR in one round trip instead.
+    //
+    // Only a frame that produces *no* output counts. A still screen sends no
+    // frames at all, so the previous condition (a long gap since the last
+    // present) fired on the first frame after every quiet period, asking for
+    // an IDR every couple of seconds on an idle desktop, which reset the
+    // host's still detector and burned the idle budget.
     const uint64_t now = GetTickCount64();
     const uint64_t last_present = handle->last_present_tick.load();
     const uint64_t last_stall = handle->last_stall_request.load();
-    if (last_present != 0 && now - last_present >= kDecoderStallMs &&
-        now - last_stall >= kStallRequestMs) {
-        handle->last_stall_request.store(now);
-        handle->needs_keyframe.store(1);
-        Log("decoder stalled for %llu ms; requesting a keyframe",
-            static_cast<unsigned long long>(now - last_present));
-    }
+    const uint64_t decoded_before = handle->decoded.load();
     ComPtr<IMFSample> sample;
     CHECK_HR(MFCreateSample(&sample));
     ComPtr<IMFMediaBuffer> buffer;
@@ -1383,6 +1383,13 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
         return false;
     }
     DrainOutputs(handle);
+    if (handle->decoded.load() == decoded_before && last_present != 0 &&
+        now - last_present >= kDecoderStallMs && now - last_stall >= kStallRequestMs) {
+        handle->last_stall_request.store(now);
+        handle->needs_keyframe.store(1);
+        Log("decoder stalled for %llu ms after a frame produced no output; requesting a keyframe",
+            static_cast<unsigned long long>(now - last_present));
+    }
     return true;
 }
 

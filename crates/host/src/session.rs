@@ -748,20 +748,21 @@ where
             motion_frames,
         ) {
             Some(RefineStep::Start) => {
-                // A keyframe at the *current* rate is sharper than the
-                // P-frame it replaces, and it does not restart the encoder.
-                // Changing the bitrate here (the first implementation) yanked
-                // ABR's 16.2 Mbit/s back to 20 for ~100 ms, forced two
-                // reconfigure frames and an IDR burst, then dropped again —
-                // measured 2026-11-03 as a visible quality/latency regression.
-                // Only a link that ABR scaled down has anything to sharpen.
-                // At the target the last frame is already at the session's
-                // best rate, and a keyframe would only be idle traffic (the
-                // 2026-11-03 regression: a refinement every 1.7 s on an
-                // animated screen).
-                if encoder_target.bitrate_bps() < target_bitrate_bps
-                    && let Some(capture) = capture.as_mut()
-                {
+                // Re-encode the cached frame as a keyframe at the *current*
+                // rate. This is not only sharpening: the last frame of a
+                // scroll is regularly absent from the stream (ScreenCaptureKit
+                // marks it idle, or the unchanged-signature filter drops it),
+                // so without this pass the viewer keeps showing the previous
+                // scroll position until a viewer stall request seconds later
+                // (measured 1.9 s on 2026-11-03).
+                //
+                // The bitrate is deliberately not touched: the first
+                // implementation changed it (ABR's 16.2 Mbit/s back to 20 for
+                // ~100 ms) and forced reconfigure frames, measured as a
+                // visible quality/latency regression. The still detector's
+                // 400 ms threshold and 3 s cooldown bound the traffic to one
+                // keyframe per still period.
+                if let Some(capture) = capture.as_mut() {
                     capture.request_keyframe();
                     tracing::info!(
                         %peer,
