@@ -1,9 +1,11 @@
 //! WASAPI loopback capture for system audio.
 //!
-//! Captures the default render endpoint in shared mode, converts the mix
-//! format to 48 kHz stereo signed 16-bit PCM, and emits 20 ms frames: PCM as
-//! OYN1 type 13 on the writer channel, or (when the client negotiated it)
-//! Opus as OYN2 audio datagrams when UDP is active, else type 13 encoding 2.
+//! Opens every active render endpoint in shared mode and lets the first one
+//! that actually produces packets own the session: a virtual mixer can be the
+//! default and still leave its loopback empty. The mix format is converted to
+//! 48 kHz stereo signed 16-bit PCM and emitted as 20 ms frames: PCM as OYN1
+//! type 13 on the writer channel, or (when the client negotiated it) Opus as
+//! OYN2 audio datagrams when UDP is active, else type 13 encoding 2.
 #![allow(
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
@@ -226,6 +228,146 @@ struct MixFormat {
     bits_per_sample: u16,
     block_align: usize,
     is_float: bool,
+}
+
+/// Names that mean a routing layer rather than the endpoint that renders.
+fn looks_virtual(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "sonar",
+        "virtual",
+        "broadcast",
+        "voicemeeter",
+        "vb-audio",
+        "steam streaming",
+        "nvidia broadcast",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+/// Friendly name from the endpoint's property store, or `None`.
+fn endpoint_name(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let key = PKEY_Device_FriendlyName;
+        let value = store.GetValue(&raw const key).ok()?;
+        let buffer = PropVariantToStringAlloc(&raw const value).ok()?;
+        let name = buffer.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(buffer.0.cast()));
+        name
+    }
+}
+
+fn device_id(device: &IMMDevice) -> String {
+    unsafe {
+        let id = device.GetId().ok();
+        let text = id.as_ref().and_then(|value| value.to_string().ok());
+        if let Some(value) = id {
+            windows::Win32::System::Com::CoTaskMemFree(Some(value.0.cast()));
+        }
+        text.unwrap_or_default()
+    }
+}
+
+/// Every active render endpoint, physical ones first.
+///
+/// A virtual mixer (SteelSeries Sonar, NVIDIA Broadcast, VoiceMeeter) can be
+/// the default endpoint and still leave WASAPI loopback empty. Opening all of
+/// them and letting the first one that actually produces packets own the
+/// session finds the endpoint the mixer writes to.
+fn render_devices(enumerator: &IMMDeviceEnumerator) -> Result<Vec<IMMDevice>, String> {
+    let mut devices: Vec<IMMDevice> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    let mut push = |device: IMMDevice| {
+        let id = device_id(&device);
+        if !ids.contains(&id) {
+            ids.push(id);
+            devices.push(device);
+        }
+    };
+    if let Ok(default) = unsafe {
+        enumerator
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
+    } {
+        push(default);
+    }
+    unsafe {
+        let collection = enumerator
+            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+            .map_err(|error| format!("enumerate render endpoints: {error}"))?;
+        let count = collection
+            .GetCount()
+            .map_err(|error| format!("count render endpoints: {error}"))?;
+        for index in 0..count {
+            if let Ok(device) = collection.Item(index) {
+                push(device);
+            }
+        }
+    }
+    devices.sort_by_key(|device| looks_virtual(&endpoint_name(device).unwrap_or_default()));
+    devices.truncate(6);
+    if devices.is_empty() {
+        return Err("no active render endpoint".to_string());
+    }
+    for device in &devices {
+        tracing::info!(
+            endpoint = %endpoint_name(device).unwrap_or_default(),
+            "audio render endpoint candidate"
+        );
+    }
+    Ok(devices)
+}
+
+/// Per-endpoint Opus state on the capture thread.
+#[derive(Debug)]
+struct OpusStream {
+    encoder: Option<OpusFrameEncoder>,
+    /// Encoder creation failed; fall back to PCM for this session.
+    failed: bool,
+    samples: Vec<i16>,
+    bitrate_bps: i32,
+}
+
+impl OpusStream {
+    fn new(bitrate_bps: i32) -> Self {
+        Self {
+            encoder: None,
+            failed: false,
+            samples: Vec::new(),
+            bitrate_bps,
+        }
+    }
+
+    /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
+    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
+        if self.failed {
+            return None;
+        }
+        if self.encoder.is_none() {
+            match OpusFrameEncoder::new(self.bitrate_bps) {
+                Ok(encoder) => self.encoder = Some(encoder),
+                Err(error) => {
+                    tracing::error!(%error, "Opus encoder failed; sending PCM");
+                    self.failed = true;
+                    return None;
+                }
+            }
+        }
+        self.samples.clear();
+        let (pairs, _) = pcm.as_chunks::<2>();
+        self.samples
+            .extend(pairs.iter().map(|bytes| i16::from_le_bytes(*bytes)));
+        self.encoder
+            .as_mut()
+            .map(|encoder| encoder.encode(&self.samples))
+    }
+
+    /// A new stream starts from fresh encoder state.
+    fn reset(&mut self) {
+        self.encoder = None;
+    }
 }
 
 fn capture_pipelines(bitrate_bps: i32) -> Result<Vec<CapturePipeline>, String> {
