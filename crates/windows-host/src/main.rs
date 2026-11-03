@@ -165,9 +165,7 @@ fn parse_args() -> HostArgs {
 
     // Secure by default (plan 13 SEC2): with no identity flags the host still
     // opens a device identity, so it never serves a plaintext session.
-    let dir = device_dir
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(default_device_dir);
+    let dir = device_dir.map_or_else(default_device_dir, std::path::PathBuf::from);
     let name = env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
     match oyna_windows_host::device::build_acceptor(
         &dir,
@@ -199,8 +197,7 @@ fn parse_args() -> HostArgs {
 #[cfg(target_os = "windows")]
 fn default_device_dir() -> std::path::PathBuf {
     env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from)
         .join("OynaData")
         .join("device")
 }
