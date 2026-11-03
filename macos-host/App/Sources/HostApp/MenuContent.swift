@@ -15,6 +15,10 @@ struct MenuContent: View {
 
         Divider()
 
+        Button(L("menu.devices", "Devices…")) { delegate.showDevices() }
+
+        Divider()
+
         if !model.screenRecordingGranted {
             Button(L("menu.grant_screen_recording", "Grant Screen Recording…")) { model.openScreenRecordingSettings() }
         }

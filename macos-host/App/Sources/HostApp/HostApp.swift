@@ -103,6 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         model.pairDevice()
     }
 
+    /// The viewer role: one app that can also watch another computer.
+    func showDevices() {
+        DevicesWindowController.shared.show()
+    }
+
     func showTrustedDevices() {
         model.showTrustedDevices()
     }

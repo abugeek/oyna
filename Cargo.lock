@@ -3352,10 +3352,14 @@ dependencies = [
 name = "oyna-host-ffi"
 version = "1.0.0"
 dependencies = [
+ "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",
  "oyna-host-engine",
  "oyna-host-macos",
+ "oyna-pairing",
+ "oyna-transport",
+ "oyna-viewer",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -3546,11 +3550,13 @@ version = "1.0.0"
 dependencies = [
  "oyna-bonjour-discovery",
  "oyna-device",
+ "oyna-host-engine",
  "oyna-pairing",
  "oyna-protocol",
  "oyna-transport",
  "oyna-viewer",
  "oyna-win-presenter",
+ "oyna-windows-host",
  "tokio",
  "tracing",
  "tracing-subscriber",

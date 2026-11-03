@@ -29,10 +29,18 @@ use oyna_host_engine::{
     ViewerDecision,
 };
 use oyna_host_macos::backend;
-use oyna_host_macos::keystore::{self, KeyStoreChoice};
+use oyna_host_macos::keystore;
 use oyna_host_macos::prompter::PromptSwitches;
 
 uniffi::setup_scaffolding!();
+
+mod viewer;
+
+pub use viewer::{
+    DiscoveredHost, PairingChoice, PairingConfig, PairingEvents, PairingOutcome, RemoteSession,
+    ViewerAuth, ViewerConfig, ViewerEvents, ViewerFailure, ViewerMetrics, ViewerPairing,
+    ViewerStreamInfo, discover_hosts,
+};
 
 /// Keeps the non-blocking log writer alive for the process.
 static LOG_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
@@ -354,16 +362,12 @@ impl HostEngine {
         // `oyna.fileKeystore`) so reopening the identity does not ask for the
         // login Keychain password on every rebuild. Production keeps the
         // Keychain; the first start in file mode migrates the key once.
-        let choice = if std::env::var_os("OYNA_FILE_KEYSTORE").is_some() {
-            KeyStoreChoice::File
-        } else {
-            KeyStoreChoice::Auto
-        };
+        // The viewer role opens the same directory; sharing one runtime keeps
+        // the trust file written by a single instance.
         let (runtime, source) =
-            keystore::open_runtime(Path::new(&config.device_dir), &config.instance_name, choice)
+            viewer::shared_runtime(Path::new(&config.device_dir), &config.instance_name)
                 .map_err(HostError::Device)?;
         tracing::info!(store = source.name(), "opened the device identity");
-        let runtime = Arc::new(runtime);
         let acceptor = Arc::new(HostAcceptor::new(
             Arc::clone(&runtime),
             None,

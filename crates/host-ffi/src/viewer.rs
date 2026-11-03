@@ -1,0 +1,690 @@
+//! The viewer half of the same control surface the menu-bar host uses.
+//!
+//! One app per platform: this module lets the macOS app watch and control
+//! another computer without a second download. It wraps `oyna-viewer` (the
+//! session, OYN2 media, audio, clipboard, resume) and `oyna-device` (this
+//! Mac's identity, trust store and the pairing comparison), and reuses the
+//! exact identity directory the host uses through [`crate::shared_runtime`].
+//!
+//! Nothing media-shaped is decoded here: [`ViewerEvents::on_video`] and
+//! `on_audio` hand encoded access units and Opus packets to Swift, which owns
+//! VideoToolbox and AVAudioEngine. That is the same split `oyna-win-ffi` uses
+//! for WinUI, so a decoder bug is never a protocol bug.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+
+use oyna_bonjour_discovery::OynaHost;
+use oyna_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
+use oyna_host_macos::keystore::{self, KeySource, KeyStoreChoice};
+use oyna_transport::codec::{Codec, CodecSet};
+use oyna_viewer::{
+    AccessUnit, AudioPacket, CloseReason, CodecRequest, ConnectRequest, MediaTransport,
+    PointerAction, PointerEvent, ResumeProgress, SessionHandle, SessionSink, StreamInfo,
+    ViewerRuntime,
+};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+
+/// The process-wide Tokio runtime the viewer and pairing run on.
+///
+/// The host starts its engine on its own thread with its own runtime; the
+/// viewer keeps this one alive for the life of the app so a session's reader
+/// tasks survive the Swift call that opened them.
+static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+/// One identity per directory, shared by the host and the viewer.
+///
+/// Two `DeviceRuntime`s over the same trust file would each write the whole
+/// store on a change and could drop the other role's newest peer. Opening the
+/// menu-bar host and connecting out at the same time must therefore share
+/// this instance.
+static RUNTIMES: OnceLock<Mutex<HashMap<PathBuf, RuntimeEntry>>> = OnceLock::new();
+
+/// The identity and where its wrapping key came from.
+type RuntimeEntry = (Arc<DeviceRuntime>, KeySource);
+
+fn runtime() -> Result<&'static tokio::runtime::Runtime, ViewerFailure> {
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let built = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| ViewerFailure::Setup {
+            message: format!("viewer runtime: {error}"),
+        })?;
+    let _ = RUNTIME.set(built);
+    RUNTIME.get().ok_or_else(|| ViewerFailure::Setup {
+        message: "viewer runtime was not installed".to_owned(),
+    })
+}
+
+fn runtime_map() -> MutexGuard<'static, HashMap<PathBuf, RuntimeEntry>> {
+    RUNTIMES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Opens (once) or returns this app's identity and trust runtime.
+///
+/// The host and the viewer call this with the same directory, so a device
+/// paired in either role is seen by the other and the trust file is written by
+/// one instance only.
+pub(crate) fn shared_runtime(
+    device_dir: &Path,
+    name: &str,
+) -> Result<(Arc<DeviceRuntime>, KeySource), String> {
+    let choice = if std::env::var_os("OYNA_FILE_KEYSTORE").is_some() {
+        KeyStoreChoice::File
+    } else {
+        KeyStoreChoice::Auto
+    };
+    let mut runtimes = runtime_map();
+    if let Some((runtime, source)) = runtimes.get(device_dir) {
+        return Ok((Arc::clone(runtime), *source));
+    }
+    let (runtime, source) = keystore::open_runtime(device_dir, name, choice)?;
+    let runtime = Arc::new(runtime);
+    runtimes.insert(device_dir.to_path_buf(), (Arc::clone(&runtime), source));
+    Ok((runtime, source))
+}
+
+/// A setup or connection failure the app can show.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ViewerFailure {
+    /// The identity, the runtime or the request could not be prepared.
+    #[error("{message}")]
+    Setup { message: String },
+    /// The host refused or the network failed.
+    #[error("{message}")]
+    Connect { message: String },
+}
+
+/// How the viewer authenticates the host.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum ViewerAuth {
+    /// A device this Mac paired with before.
+    Device,
+    /// Mutual TLS outside the trust store; the host may only allow watching.
+    OneOff,
+    /// The long pairing code.
+    Pinned { code: String },
+    /// No TLS. Only a host that accepts anyone uses this.
+    Plain,
+}
+
+/// Everything the app chooses before a session opens.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ViewerConfig {
+    /// Host name or address.
+    pub host: String,
+    /// Control port, 5901 on both desktop hosts.
+    pub port: u16,
+    /// This app's identity and trust directory (shared with hosting).
+    pub device_dir: String,
+    /// The name other devices see.
+    pub instance_name: String,
+    /// How to authenticate the host.
+    pub auth: ViewerAuth,
+    /// Requested width in pixels.
+    pub width: u16,
+    /// Requested height in pixels.
+    pub height: u16,
+    /// Requested frame rate.
+    pub fps: u16,
+    /// Requested bitrate ceiling in kbps.
+    pub bitrate_kbps: u32,
+    /// `0` offers every codec; `1` H.264, `2` HEVC, `3` AV1.
+    pub codec: u8,
+    /// Ask for OYN2 video over UDP instead of OYN1 over TCP.
+    pub udp: bool,
+}
+
+/// The geometry and transport the host agreed to.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ViewerStreamInfo {
+    /// Encoded width in pixels.
+    pub width: u16,
+    /// Encoded height in pixels.
+    pub height: u16,
+    /// Negotiated frame rate.
+    pub fps: u16,
+    /// `1` H.264, `2` HEVC, `3` AV1.
+    pub codec: u8,
+    /// Whether the control link is TLS.
+    pub encrypted: bool,
+    /// Whether video travels over OYN2/UDP.
+    pub udp: bool,
+    /// The width absolute pointer coordinates use.
+    pub input_width: f32,
+    /// The height absolute pointer coordinates use.
+    pub input_height: f32,
+}
+
+impl ViewerStreamInfo {
+    fn from_info(info: &StreamInfo) -> Self {
+        let (input_width, input_height) = info.input_size();
+        Self {
+            width: info.width,
+            height: info.height,
+            fps: info.fps,
+            codec: info.codec.wire_id(),
+            encrypted: info.encrypted,
+            udp: matches!(info.media, MediaTransport::Udp),
+            input_width,
+            input_height,
+        }
+    }
+}
+
+/// Link numbers for the session window's status line.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ViewerMetrics {
+    /// Latest round-trip time in milliseconds.
+    pub rtt_ms: f64,
+    /// Latest capture-to-send time reported by the host.
+    pub encode_ms: f64,
+    /// Latest host-to-viewer transit time.
+    pub transit_ms: f64,
+    /// Latest capture-to-viewer age.
+    pub capture_age_ms: f64,
+    /// Aggregate packet loss since the session opened, in percent.
+    pub packet_loss_pct: f64,
+    /// Completed pings.
+    pub pongs: u64,
+}
+
+/// Called from the session's reader tasks.
+///
+/// Implementations must be thread-safe and must not block: copy the bytes and
+/// hand decode/present work to the app's own queue. `on_closed` fires exactly
+/// once when the session really ends; a network blip the viewer recovers from
+/// reports `on_resume` instead.
+#[uniffi::export(with_foreign)]
+pub trait ViewerEvents: Send + Sync {
+    /// The connection is open and its geometry is known.
+    fn on_info(&self, info: ViewerStreamInfo);
+    /// One encoded access unit, in decode order.
+    fn on_video(&self, data: Vec<u8>, pts_us: u64, keyframe: bool);
+    /// One Opus packet (or PCM body) on the video clock.
+    fn on_audio(
+        &self,
+        data: Vec<u8>,
+        pts_us: u64,
+        sample_rate: u32,
+        channels: u8,
+        encoding: u8,
+        samples_per_frame: u16,
+    );
+    /// The host's clipboard text.
+    fn on_clipboard(&self, text: String);
+    /// A short message for the person.
+    fn on_notice(&self, text: String);
+    /// A network blip is being retried, or the link is back.
+    fn on_resume(&self, text: String);
+    /// The session really ended; `reason` is displayable.
+    fn on_closed(&self, reason: String);
+}
+
+struct SinkBridge {
+    events: Arc<dyn ViewerEvents>,
+}
+
+impl SessionSink for SinkBridge {
+    fn on_info(&self, info: &StreamInfo) {
+        self.events.on_info(ViewerStreamInfo::from_info(info));
+    }
+
+    fn on_video(&self, frame: AccessUnit<'_>) {
+        self.events
+            .on_video(frame.data.to_vec(), frame.pts_us, frame.keyframe);
+    }
+
+    fn on_audio(&self, packet: AudioPacket<'_>) {
+        self.events.on_audio(
+            packet.data.to_vec(),
+            packet.pts_us,
+            packet.sample_rate,
+            packet.channels,
+            packet.encoding.wire_id(),
+            packet.samples_per_frame,
+        );
+    }
+
+    fn on_clipboard(&self, text: &str) {
+        self.events.on_clipboard(text.to_owned());
+    }
+
+    fn on_notice(&self, text: &str) {
+        self.events.on_notice(text.to_owned());
+    }
+
+    fn on_resume(&self, progress: &ResumeProgress) {
+        let text = match progress {
+            ResumeProgress::Resuming { attempt, delay_ms } => {
+                format!("Reconnecting (attempt {attempt}, in {delay_ms} ms)…")
+            }
+            ResumeProgress::Resumed { downtime_ms } => {
+                format!("Reconnected after {downtime_ms} ms")
+            }
+        };
+        self.events.on_resume(text);
+    }
+
+    fn on_closed(&self, reason: &CloseReason) {
+        self.events.on_closed(reason.to_string());
+    }
+}
+
+/// One open viewer session. Dropping it closes the link.
+#[derive(Debug, uniffi::Object)]
+pub struct RemoteSession {
+    handle: SessionHandle,
+}
+
+#[uniffi::export]
+impl RemoteSession {
+    /// Open a session and wait for the handshake.
+    ///
+    /// Call this off the main thread: the host may take a few seconds to
+    /// answer, and a one-off request waits for a person on the host.
+    #[uniffi::constructor]
+    pub fn connect(
+        config: ViewerConfig,
+        events: Arc<dyn ViewerEvents>,
+    ) -> Result<Arc<Self>, ViewerFailure> {
+        let request = request_from(&config)?;
+        let runtime = runtime()?;
+        let viewer = match &config.auth {
+            ViewerAuth::Plain => ViewerRuntime::new(),
+            ViewerAuth::Device | ViewerAuth::OneOff | ViewerAuth::Pinned { .. } => {
+                let (device, source) =
+                    shared_runtime(Path::new(&config.device_dir), &config.instance_name)
+                        .map_err(|message| ViewerFailure::Setup { message })?;
+                tracing::info!(store = source.name(), "opened the viewer identity");
+                ViewerRuntime::with_device(device)
+            }
+        };
+        let sink = Arc::new(SinkBridge { events });
+        let handle = runtime
+            .block_on(viewer.connect(&request, sink))
+            .map_err(|error| ViewerFailure::Connect {
+                message: error.to_string(),
+            })?;
+        tracing::info!(
+            host = %config.host,
+            port = config.port,
+            "viewer session opened"
+        );
+        Ok(Arc::new(Self { handle }))
+    }
+
+    /// Pointer motion, buttons, wheel or relative motion.
+    ///
+    /// `action` is `0` move, `1` down, `2` up, `3` scroll, `4` relative. The
+    /// other values are the VNC mask (`1` left, `2` middle, `4` right).
+    pub fn send_pointer(
+        &self,
+        x: u16,
+        y: u16,
+        buttons: u8,
+        action: u8,
+        scroll_x: i16,
+        scroll_y: i16,
+    ) {
+        let action = match action {
+            1 => PointerAction::Down,
+            2 => PointerAction::Up,
+            3 => PointerAction::Scroll,
+            4 => PointerAction::Relative,
+            _ => PointerAction::Move,
+        };
+        self.handle.send_pointer(PointerEvent {
+            x,
+            y,
+            buttons,
+            action,
+            scroll_x,
+            scroll_y,
+        });
+    }
+
+    /// A key press (`down = true`) or release, as an X11 keysym.
+    pub fn send_key(&self, down: bool, keysym: u32) {
+        self.handle.send_key(down, keysym);
+    }
+
+    /// Ask the host for a new bitrate ceiling in kbps.
+    pub fn set_bitrate(&self, bitrate_kbps: u32) {
+        self.handle.set_bitrate(bitrate_kbps);
+    }
+
+    /// Ask for an IDR, for example after the window was hidden.
+    pub fn request_keyframe(&self) {
+        self.handle.request_keyframe();
+    }
+
+    /// Switch host audio on or off.
+    pub fn set_audio(&self, enabled: bool) {
+        self.handle.set_audio(enabled, true);
+    }
+
+    /// Send this Mac's clipboard to the host.
+    pub fn send_clipboard(&self, text: String) -> Result<(), ViewerFailure> {
+        self.handle
+            .send_clipboard(&text)
+            .map_err(|error| ViewerFailure::Connect {
+                message: error.to_string(),
+            })
+    }
+
+    /// Ask the host to send its clipboard.
+    pub fn request_clipboard(&self) {
+        self.handle.request_clipboard();
+    }
+
+    /// The current link numbers.
+    pub fn metrics(&self) -> ViewerMetrics {
+        let metrics = self.handle.metrics();
+        ViewerMetrics {
+            rtt_ms: metrics.rtt_ms,
+            encode_ms: metrics.encode_ms,
+            transit_ms: metrics.transit_ms,
+            capture_age_ms: metrics.capture_age_ms,
+            packet_loss_pct: metrics.packet_loss_pct,
+            pongs: metrics.pongs,
+        }
+    }
+
+    /// Close the link. `on_closed` fires once.
+    pub fn close(&self) {
+        self.handle.close();
+    }
+}
+
+fn request_from(config: &ViewerConfig) -> Result<ConnectRequest, ViewerFailure> {
+    if config.host.trim().is_empty() {
+        return Err(ViewerFailure::Setup {
+            message: "the host address is empty".to_owned(),
+        });
+    }
+    if config.port == 0 {
+        return Err(ViewerFailure::Setup {
+            message: "the control port is zero".to_owned(),
+        });
+    }
+    let auth = match &config.auth {
+        ViewerAuth::Device => oyna_viewer::Auth::Device,
+        ViewerAuth::OneOff => oyna_viewer::Auth::OneOff,
+        ViewerAuth::Plain => oyna_viewer::Auth::Plain,
+        ViewerAuth::Pinned { code } => {
+            let key =
+                oyna_pairing::PairingKey::parse(code).map_err(|error| ViewerFailure::Setup {
+                    message: format!("pairing code: {error}"),
+                })?;
+            oyna_viewer::Auth::Pinned(key)
+        }
+    };
+    let codec = match config.codec {
+        1 => CodecRequest::Single(Codec::H264),
+        2 => CodecRequest::Single(Codec::Hevc),
+        3 => CodecRequest::Single(Codec::Av1),
+        _ => CodecRequest::Offer(CodecSet::ALL),
+    };
+    let mut request = ConnectRequest::new(config.host.trim(), config.port);
+    request.auth = auth;
+    request.codec = codec;
+    request.width = config.width.max(1);
+    request.height = config.height.max(1);
+    request.fps = config.fps.max(1);
+    request.bitrate_kbps = config.bitrate_kbps.max(1);
+    request.media = if config.udp {
+        MediaTransport::Udp
+    } else {
+        MediaTransport::Tcp
+    };
+    Ok(request)
+}
+
+/// A host found on the local network.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DiscoveredHost {
+    /// The neutral label the host advertises.
+    pub name: String,
+    /// IPv4 or IPv6 address, as text.
+    pub host: String,
+    /// Control port.
+    pub port: u16,
+    /// `host`, `loginwindow` or `unknown`.
+    pub role: String,
+    /// `pinned-tls13`, `legacy` or `unknown`.
+    pub security: String,
+}
+
+/// One mDNS scan round. Blocks for `timeout_ms` (1.4 s is the app default).
+#[uniffi::export]
+pub fn discover_hosts(timeout_ms: u64) -> Vec<DiscoveredHost> {
+    oyna_bonjour_discovery::scan_oyna_hosts(timeout_ms.clamp(200, 10_000))
+        .into_iter()
+        .map(DiscoveredHost::from)
+        .collect()
+}
+
+impl From<OynaHost> for DiscoveredHost {
+    fn from(host: OynaHost) -> Self {
+        Self {
+            name: host.name,
+            host: host.ip,
+            port: host.port,
+            role: host.role,
+            security: host.security,
+        }
+    }
+}
+
+/// The pairing comparison, driven by the Mac app's window.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum PairingChoice {
+    /// The codes match.
+    Accept,
+    /// They do not match, or the person cancelled.
+    Reject,
+    /// Show this device's code and let the other person type it.
+    ShowOnly,
+    /// The other device shows a code; this one was typed.
+    EnterCode { code: String },
+}
+
+/// The same status values `oyna-win-ffi` uses.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum PairingOutcome {
+    /// The host is now in this Mac's trust store.
+    Paired,
+    /// The comparison was rejected on one of the screens.
+    Declined,
+    /// The network or the protocol failed; `detail` says why.
+    Failed { detail: String },
+}
+
+/// What the pairing window shows.
+#[uniffi::export(with_foreign)]
+pub trait PairingEvents: Send + Sync {
+    /// Both screens must show the same digits and the same four emblems.
+    fn on_request(&self, peer_name: String, digits: String, shapes: Vec<u8>, colors: Vec<u8>);
+    /// Fires once. Release the handle after this.
+    fn on_result(&self, outcome: PairingOutcome);
+}
+
+struct PairingPromptBridge {
+    shared: Arc<PairingShared>,
+}
+
+struct PairingShared {
+    cancelled: AtomicBool,
+    prompt: Mutex<Option<oneshot::Sender<PairingAnswer>>>,
+    events: Arc<dyn PairingEvents>,
+}
+
+impl PairingShared {
+    fn answer(&self, choice: PairingChoice) {
+        let answer = match choice {
+            PairingChoice::Accept => PairingAnswer::Accept,
+            PairingChoice::Reject => PairingAnswer::Reject,
+            PairingChoice::ShowOnly => PairingAnswer::ShowOnly,
+            PairingChoice::EnterCode { code } => PairingAnswer::EnterCode(code),
+        };
+        if let Some(sender) = self
+            .prompt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            && sender.send(answer).is_err()
+        {
+            tracing::warn!("viewer pairing: the request had already ended");
+        }
+    }
+}
+
+impl PairingPrompt for PairingPromptBridge {
+    fn confirm<'a>(
+        &'a self,
+        request: PairingRequest,
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
+        Box::pin(async move {
+            if self.shared.cancelled.load(Ordering::Acquire) {
+                return PairingAnswer::Reject;
+            }
+            let (sender, receiver) = oneshot::channel();
+            *self
+                .shared
+                .prompt
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(sender);
+            let mut shapes = [0u8; 4];
+            let mut colors = [0u8; 4];
+            for (index, byte) in request.emblem_seed.iter().take(4).enumerate() {
+                shapes[index] = byte & 7;
+                colors[index] = (byte >> 3) & 7;
+            }
+            self.shared.events.on_request(
+                request.peer_name,
+                request.digits,
+                shapes.to_vec(),
+                colors.to_vec(),
+            );
+            receiver.await.unwrap_or(PairingAnswer::Reject)
+        })
+    }
+}
+
+/// Where to pair and with which identity.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PairingConfig {
+    /// Host name or address.
+    pub host: String,
+    /// Control port.
+    pub port: u16,
+    /// This app's identity and trust directory (shared with hosting).
+    pub device_dir: String,
+    /// The name the host sees.
+    pub instance_name: String,
+}
+
+/// One pairing attempt with another computer.
+#[derive(uniffi::Object)]
+pub struct ViewerPairing {
+    shared: Arc<PairingShared>,
+}
+
+impl std::fmt::Debug for ViewerPairing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ViewerPairing")
+    }
+}
+
+#[uniffi::export]
+impl ViewerPairing {
+    /// Starts the comparison on its own thread and returns at once.
+    #[uniffi::constructor]
+    pub fn start(
+        config: PairingConfig,
+        events: Arc<dyn PairingEvents>,
+    ) -> Result<Arc<Self>, ViewerFailure> {
+        if config.host.trim().is_empty() || config.port == 0 {
+            return Err(ViewerFailure::Setup {
+                message: "the host address and port are required".to_owned(),
+            });
+        }
+        let (device, source) = shared_runtime(Path::new(&config.device_dir), &config.instance_name)
+            .map_err(|message| ViewerFailure::Setup { message })?;
+        tracing::info!(store = source.name(), "opened the pairing identity");
+        let shared = Arc::new(PairingShared {
+            cancelled: AtomicBool::new(false),
+            prompt: Mutex::new(None),
+            events,
+        });
+        let runtime = runtime()?;
+        let bridge = Arc::new(PairingPromptBridge {
+            shared: Arc::clone(&shared),
+        });
+        let host = config.host.trim().to_owned();
+        let port = config.port;
+        let task_shared = Arc::clone(&shared);
+        runtime.spawn(async move {
+            let shared = task_shared;
+            let address = format!("{host}:{port}");
+            let stream =
+                match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&address))
+                    .await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        shared.events.on_result(PairingOutcome::Failed {
+                            detail: format!("could not reach {address}: {error}"),
+                        });
+                        return;
+                    }
+                    Err(_) => {
+                        shared.events.on_result(PairingOutcome::Failed {
+                            detail: "the host did not answer".to_owned(),
+                        });
+                        return;
+                    }
+                };
+            match oyna_device::pair_with(stream, &device, &*bridge).await {
+                Ok(peer) => {
+                    tracing::info!(device = %peer.name, "paired with a host");
+                    shared.events.on_result(PairingOutcome::Paired);
+                }
+                Err(oyna_device::DeviceError::Declined) => {
+                    shared.events.on_result(PairingOutcome::Declined);
+                }
+                Err(error) => {
+                    shared.events.on_result(PairingOutcome::Failed {
+                        detail: error.to_string(),
+                    });
+                }
+            }
+        });
+        Ok(Arc::new(Self { shared }))
+    }
+
+    /// Answer the comparison shown by `on_request`.
+    pub fn answer(&self, choice: PairingChoice) {
+        self.shared.answer(choice);
+    }
+
+    /// Stop waiting; a pending comparison is rejected.
+    pub fn cancel(&self) {
+        self.shared.cancelled.store(true, Ordering::Release);
+        self.shared.answer(PairingChoice::Reject);
+    }
+}

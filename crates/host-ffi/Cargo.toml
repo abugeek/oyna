@@ -23,6 +23,10 @@ oyna-core = { path = "../core" }
 oyna-host-engine = { path = "../host" }
 oyna-host-macos = { path = "../host-macos" }
 oyna-device = { path = "../device" }
+oyna-viewer = { path = "../viewer" }
+oyna-bonjour-discovery = { path = "../bonjour-discovery" }
+oyna-transport = { path = "../oyna-transport" }
+oyna-pairing = { path = "../pairing" }
 uniffi = "0.32"
 thiserror.workspace = true
 tokio.workspace = true
