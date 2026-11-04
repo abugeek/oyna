@@ -81,6 +81,13 @@ targets:
         PRODUCT_NAME: Oyna
         PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.macos
         INFOPLIST_FILE: Resources/Info.plist
+        # Resources/AppIcon.icon is the Twin Shutters Icon Composer document
+        # (assets/brand/oyna/platforms/apple); actool also writes an .icns
+        # for macOS 13-15.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Firuza turquoise (Resources/Assets.xcassets/AccentColor), used while
+        # the person's system accent is Multicolor.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_APP_SANDBOX: NO
     postBuildScripts:
       - name: Embed the privileged daemon and its launchd job

@@ -615,7 +615,7 @@ class ScreenHostService : Service() {
                     text = digits
                     textSize = 34f
                     typeface = android.graphics.Typeface.MONOSPACE
-                    setTextColor(android.graphics.Color.parseColor("#a855f7"))
+                    setTextColor(activity.getColor(R.color.console_accent))
                     gravity = android.view.Gravity.CENTER
                 })
                 addView(emblem)

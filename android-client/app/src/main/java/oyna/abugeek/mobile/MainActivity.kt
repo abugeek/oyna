@@ -1075,7 +1075,7 @@ class MainActivity : ComponentActivity() {
             if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol,
         )
         pairingButton.setBackgroundColor(
-            if (pairingCode != null) 0xCC1F6F3F.toInt() else 0x99000000.toInt(),
+            getColor(if (pairingCode != null) R.color.overlay_on else R.color.overlay_off),
         )
     }
 
@@ -1670,7 +1670,7 @@ class MainActivity : ComponentActivity() {
                     text = digits
                     textSize = 34f
                     typeface = Typeface.MONOSPACE
-                    setTextColor(Color.parseColor("#a855f7"))
+                    setTextColor(getColor(R.color.console_accent))
                     gravity = Gravity.CENTER
                 })
                 addView(emblem)
@@ -2128,7 +2128,7 @@ class MainActivity : ComponentActivity() {
             if (relativeMode) R.string.relative_mode_on else R.string.relative_mode,
         )
         relativeButton.setBackgroundColor(
-            if (relativeMode) 0xCC1B5E20.toInt() else 0x99000000.toInt(),
+            getColor(if (relativeMode) R.color.overlay_on else R.color.overlay_off),
         )
         hideKeyboard()
         client?.sendRelative(0, 0, 0)
@@ -2164,7 +2164,7 @@ class MainActivity : ComponentActivity() {
             if (enabled) R.string.audio_on_description else R.string.audio_off_description,
         )
         audioButton.setBackgroundColor(
-            if (enabled) 0xCC1B5E20.toInt() else 0x99000000.toInt(),
+            getColor(if (enabled) R.color.overlay_on else R.color.overlay_off),
         )
     }
 

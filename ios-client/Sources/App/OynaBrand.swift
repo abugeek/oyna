@@ -2,10 +2,12 @@ import SwiftUI
 import UIKit
 
 public extension Color {
+    /// Firuza turquoise (assets/brand/oyna/GUIDELINES.md): #0E7872 in light
+    /// mode, #55C6BE in dark mode.
     static let oynaAccent = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.663, green: 0.725, blue: 0.596, alpha: 1)
-            : UIColor(red: 0.286, green: 0.384, blue: 0.220, alpha: 1)
+            ? UIColor(red: 0x55 / 255.0, green: 0xC6 / 255.0, blue: 0xBE / 255.0, alpha: 1)
+            : UIColor(red: 0x0E / 255.0, green: 0x78 / 255.0, blue: 0x72 / 255.0, alpha: 1)
     })
     static let oynaEmerald = oynaAccent
     static let oynaMint = oynaAccent

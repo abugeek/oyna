@@ -55,6 +55,7 @@ internal static unsafe class TrayIcon
         private readonly string _className = $"OynaTray_{Environment.ProcessId}";
         private IntPtr _window;
         private IntPtr _icon;
+        private bool _ownsIcon;
         private bool _added;
 
         internal TrayIconState(Action open, Action quit)
@@ -112,6 +113,22 @@ internal static unsafe class TrayIcon
 
         private void LoadIcon()
         {
+            // The executable embeds the Oyna icon (ApplicationIcon in the
+            // csproj); take its small size, which the .ico draws on the pixel
+            // grid for 16-32 px. The stock icon is only a fallback.
+            var path = Environment.ProcessPath;
+            if (path is not null)
+            {
+                IntPtr small = IntPtr.Zero;
+                var count = ExtractIconExW(path, 0, IntPtr.Zero, ref small, 1);
+                if (count > 0 && small != IntPtr.Zero)
+                {
+                    _icon = small;
+                    _ownsIcon = true;
+                    return;
+                }
+                Log.Write("tray", $"ExtractIconExW found no icon in {path}");
+            }
             _icon = LoadIconW(IntPtr.Zero, (IntPtr)32512 /* IDI_APPLICATION */);
             if (_icon == IntPtr.Zero)
             {
@@ -232,6 +249,15 @@ internal static unsafe class TrayIcon
                 _ = DestroyWindow(_window);
                 _window = IntPtr.Zero;
             }
+            if (_ownsIcon && _icon != IntPtr.Zero)
+            {
+                if (!DestroyIcon(_icon))
+                {
+                    Log.Write("tray", $"DestroyIcon failed: {Marshal.GetLastWin32Error()}");
+                }
+                _icon = IntPtr.Zero;
+                _ownsIcon = false;
+            }
             _ = UnregisterClassW(_className, _instance);
         }
     }
@@ -319,6 +345,12 @@ internal static unsafe class TrayIcon
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadIconW(IntPtr instance, IntPtr name);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint ExtractIconExW(string file, int index, IntPtr large, ref IntPtr small, uint count);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr icon);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr CreatePopupMenu();

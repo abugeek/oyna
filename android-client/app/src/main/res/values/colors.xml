@@ -1,3 +1,13 @@
 <resources>
- <color name="console_canvas">#F3F5EF</color><color name="console_surface">#E7ECDD</color><color name="console_text">#242B23</color><color name="console_muted">#52604C</color><color name="console_accent">#496238</color><color name="console_on_accent">#FFFFFF</color>
+ <!-- Brand palette (assets/brand/oyna/GUIDELINES.md, decision N1 2026-11-04):
+      ganch ivory canvas, Night text, Firuza turquoise actions. -->
+ <color name="console_canvas">#F4EFE6</color>
+ <color name="console_surface">#E9E3D8</color>
+ <color name="console_text">#0C141D</color>
+ <color name="console_muted">#4E5963</color>
+ <color name="console_accent">#0E7872</color>
+ <color name="console_on_accent">#FFFFFF</color>
+ <!-- Session overlay buttons over video: Firuza when on, dark glass when off. -->
+ <color name="overlay_on">#CC0E7872</color>
+ <color name="overlay_off">#99000000</color>
 </resources>

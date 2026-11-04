@@ -8,6 +8,9 @@
     <ApplicationId>oyna.abugeek.windows</ApplicationId>
     <PackageId>oyna.abugeek.windows</PackageId>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The Twin Shutters icon (assets/brand/oyna/platforms/windows/icon.ico),
+         embedded so Explorer, the taskbar and the tray show it. -->
+    <ApplicationIcon>..\packaging\Oyna.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>

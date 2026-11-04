@@ -1,3 +1,11 @@
 <resources>
- <color name="console_canvas">#222725</color><color name="console_surface">#2C342D</color><color name="console_text">#F3F5F1</color><color name="console_muted">#C0C7C1</color><color name="console_accent">#A9B998</color><color name="console_on_accent">#172014</color>
+ <!-- Brand palette, dark: lapis-tinted night canvas, Firuza light actions. -->
+ <color name="console_canvas">#0C141D</color>
+ <color name="console_surface">#16212D</color>
+ <color name="console_text">#EEF1F2</color>
+ <color name="console_muted">#A3AEB8</color>
+ <color name="console_accent">#55C6BE</color>
+ <color name="console_on_accent">#0C141D</color>
+ <color name="overlay_on">#CC0E7872</color>
+ <color name="overlay_off">#99000000</color>
 </resources>

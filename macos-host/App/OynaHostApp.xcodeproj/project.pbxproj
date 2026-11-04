@@ -29,6 +29,7 @@
 		8CC906A28C62D7E76B770D0C /* WindowControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E47F849F9169BA445D623D7B /* WindowControllers.swift */; };
 		8D42EA99C2D7CA5C553EA460 /* PermissionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1075E702BECC7CDF36648715 /* PermissionProbe.swift */; };
 		962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 75B7F3499A3CF3A495D56DCC /* OynaHostKit */; };
+		9A7BD19BFB09F6DB4A71B865 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F964A37B5981CC20F831AFC9 /* AppIcon.icon */; };
 		9AB57F0B9FFCB57D08F8F656 /* LogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D0EC69AA4493728CDC1011 /* LogFile.swift */; };
 		9B88C943651D2DE82F59DF93 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151039DB19B65DEFC8D6306F /* main.swift */; };
 		A11B0EAE3EB3AA86155967D2 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 98E81099069E9B70D8BEA219 /* Localizable.strings */; };
@@ -36,6 +37,7 @@
 		AB8EC17E6901ADF9FEEAAD4D /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F986706FFC2453FB62DB53F /* Diagnostics.swift */; };
 		AF4E2CAEB3625CAFA79F7142 /* ViewerRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6D89E290A53B3EAA0326E1 /* ViewerRenderer.swift */; };
 		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
+		D5497A7C1ED04378E5F873DF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B81636793186DE2BC435C9CB /* Assets.xcassets */; };
 		D8F0FEBBBE3C4246AB73C8E4 /* LoginItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985008D7340EAE30A8D53B5F /* LoginItem.swift */; };
 		E69205AFD33A26B897462566 /* ForgetEverything.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13376C399D677EEE366EC95D /* ForgetEverything.swift */; };
 		EBDE48AFB220E324738A5797 /* EmblemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DBEE922064454CE02627F35 /* EmblemView.swift */; };
@@ -80,6 +82,7 @@
 		92D0EC69AA4493728CDC1011 /* LogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFile.swift; sourceTree = "<group>"; };
 		985008D7340EAE30A8D53B5F /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
 		B7A5663FC5168526E2553297 /* Announce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Announce.swift; sourceTree = "<group>"; };
+		B81636793186DE2BC435C9CB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B9952106E691F1E1A77656D1 /* FileBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBanner.swift; sourceTree = "<group>"; };
 		D5B55ED0D98E9802DF805594 /* OynaPrivileged */ = {isa = PBXFileReference; includeInIndex = 0; path = OynaPrivileged; sourceTree = BUILT_PRODUCTS_DIR; };
 		E47F849F9169BA445D623D7B /* WindowControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowControllers.swift; sourceTree = "<group>"; };
@@ -87,6 +90,7 @@
 		EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStoreLock.swift; sourceTree = "<group>"; };
 		F5DFE749B90F1FB7EBA4D711 /* ViewerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerModel.swift; sourceTree = "<group>"; };
 		F7EE0FFB49DC3DC395A71A67 /* PairingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingWindow.swift; sourceTree = "<group>"; };
+		F964A37B5981CC20F831AFC9 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -164,6 +168,8 @@
 		49DD3C65C0963FC0D3D45D47 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				F964A37B5981CC20F831AFC9 /* AppIcon.icon */,
+				B81636793186DE2BC435C9CB /* Assets.xcassets */,
 				98E81099069E9B70D8BEA219 /* Localizable.strings */,
 			);
 			path = Resources;
@@ -289,6 +295,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9A7BD19BFB09F6DB4A71B865 /* AppIcon.icon in Resources */,
+				D5497A7C1ED04378E5F873DF /* Assets.xcassets in Resources */,
 				A11B0EAE3EB3AA86155967D2 /* Localizable.strings in Resources */,
 				139AF72F284A6A88E5427BA9 /* OynaPrivileged in Resources */,
 			);
@@ -481,6 +489,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
 				INFOPLIST_FILE = Resources/Info.plist;
@@ -598,6 +607,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
 				INFOPLIST_FILE = Resources/Info.plist;
