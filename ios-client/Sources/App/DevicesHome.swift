@@ -55,6 +55,7 @@ struct DevicesPage: View {
     @State private var showsSettings = false
     @State private var showsAddress = false
     @State private var openingID: String?
+    @State private var bloomID: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var cards: [DeviceCardModel] {
@@ -111,6 +112,7 @@ struct DevicesPage: View {
         .sheet(isPresented: $showsSettings) { SettingsSheet(session: session) }
         .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
         .onChange(of: session.isConnecting) { if !session.isConnecting { openingID = nil } }
+        .onChange(of: session.pairedCount) { bloomID = openingID }
     }
 
     @ViewBuilder
@@ -120,7 +122,8 @@ struct DevicesPage: View {
                 Text(title).font(.headline).foregroundStyle(.secondary)
                 LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(cards) { card in
-                        DeviceCardView(card: card, opening: openingID == card.id && session.isConnecting) {
+                        DeviceCardView(card: card, opening: openingID == card.id && session.isConnecting,
+                                       bloom: bloomID == card.id ? session.pairedCount : 0) {
                             open(card)
                         }
                         .contextMenu {
@@ -131,7 +134,7 @@ struct DevicesPage: View {
                                 }
                             }
                         } preview: {
-                            DeviceCardView(card: card, opening: false) {}
+                            DeviceCardView(card: card, opening: false, bloom: 0) {}
                                 .frame(width: 300)
                         }
                     }
@@ -163,8 +166,12 @@ struct DevicesPage: View {
 struct DeviceCardView: View {
     let card: DeviceCardModel
     let opening: Bool
+    /// Changes when this card's device was just added; 0 means no Bloom.
+    let bloom: Int
     let action: () -> Void
     @State private var pressed = false
+    @State private var bloomScale: CGFloat = 1
+    @State private var bloomRing: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -215,8 +222,15 @@ struct DeviceCardView: View {
                     .strokeBorder(card.isKnown ? Color.primary.opacity(0.06) : Color.secondary.opacity(0.5),
                                   style: StrokeStyle(lineWidth: 1, dash: card.isKnown ? [] : [5, 4]))
             }
+            .overlay {
+                RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(Color.oynaAccent, lineWidth: 3)
+                    .opacity(bloomRing)
+            }
             .opacity(card.isKnown && !card.isNearby ? 0.7 : 1)
         }
+        .scaleEffect(bloomScale)
+        .onChange(of: bloom) { playBloom() }
         .buttonStyle(CardPressStyle(reduceMotion: reduceMotion))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.isKnown ? Text(card.name) : Text("\(card.name), Nearby"))
@@ -224,6 +238,15 @@ struct DeviceCardView: View {
         .accessibilityHint(card.isKnown ? Text("Opens this device") : Text("Adds this device after you compare a code"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(card.isKnown ? "connectButton" : "nearbyDevice")
+    }
+
+    /// F2 step 3: the card blooms as the device becomes one of yours.
+    private func playBloom() {
+        guard bloom > 0 else { return }
+        bloomRing = 1
+        if !reduceMotion { bloomScale = 0.9 }
+        withAnimation(OynaMotion.pick(OynaMotion.bloom, reduceMotion: reduceMotion)) { bloomScale = 1 }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.9)) { bloomRing = 0 }
     }
 }
 

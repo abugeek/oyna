@@ -149,7 +149,8 @@ struct DeviceCardView: View {
     let justAdded: Bool
     let onOpen: () -> Void
     @State private var hovering = false
-    @State private var bloomed = false
+    @State private var bloomScale: CGFloat = 1
+    @State private var bloomRing: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -167,17 +168,22 @@ struct DeviceCardView: View {
             }
             .shadow(color: .black.opacity(hovering ? 0.18 : 0.08), radius: hovering ? 14 : 6, y: hovering ? 6 : 2)
             .scaleEffect(hovering ? 1.02 : 1)
-            .scaleEffect(justAdded && !bloomed ? 0.92 : 1)
+                        .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.oynaAccent, lineWidth: 3)
+                    .opacity(bloomRing)
+            }
+            .scaleEffect(bloomScale)
             .opacity(card.isKnown && card.isNearby ? 1 : 0.72)
         }
         .buttonStyle(.plain)
         .onHover { inside in
             withAnimation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion)) { hovering = inside }
         }
-        .onAppear {
-            guard justAdded else { return }
-            withAnimation(OynaMotion.pick(OynaMotion.bloom, reduceMotion: reduceMotion)) { bloomed = true }
-        }
+        // The card is usually already on screen as a nearby card, so the
+        // Bloom starts on the change, not only on appear.
+        .onAppear { if justAdded { playBloom() } }
+        .onChange(of: justAdded) { added in if added { playBloom() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.name)
         .accessibilityValue(card.statusLine)
@@ -185,6 +191,14 @@ struct DeviceCardView: View {
                            ? L("card.hint_open", "Opens this device in a window")
                            : L("card.hint_add", "Adds this device after you compare a code"))
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// F2 step 3: the card blooms as the device becomes one of yours.
+    private func playBloom() {
+        bloomRing = 1
+        if !reduceMotion { bloomScale = 0.92 }
+        withAnimation(OynaMotion.pick(OynaMotion.bloom, reduceMotion: reduceMotion)) { bloomScale = 1 }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.9)) { bloomRing = 0 }
     }
 
     private var thumbnail: some View {

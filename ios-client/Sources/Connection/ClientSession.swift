@@ -18,6 +18,9 @@ final class ClientSession {
     private(set) var hasShownPicture = false
     /// The comparison both screens show while adding a device (F2).
     private(set) var pairingPrompt: PairingPrompt?
+    /// Goes up by one each time pairing succeeds, so the device's card can
+    /// play the Bloom (F2 step 3).
+    private(set) var pairedCount = 0
     @ObservationIgnored private var pairingAnswer: CheckedContinuation<CorePairingChoice, Never>?
     private(set) var status = "Disconnected"
     private(set) var stream: StreamDescription?
@@ -341,6 +344,7 @@ final class ClientSession {
                 }
                 isConnecting = false
                 status = "Paired"
+                pairedCount += 1
                 connect()
             } catch {
                 isConnecting = false

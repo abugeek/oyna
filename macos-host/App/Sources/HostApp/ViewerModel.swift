@@ -277,6 +277,11 @@ final class ViewerModel: ObservableObject {
         case .paired:
             remember(card)
             justAdded = card.id
+            // Clear it after the Bloom so reopening the window doesn't replay it.
+            Task { @MainActor [weak self] in
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                if self?.justAdded == id { self?.justAdded = nil }
+            }
             Announce.say(LF("card.added_announce", "%@ added", card.name))
             // F2 → F3: the card becomes live and opens without another click.
             setPhase(.idle, for: card.id)
