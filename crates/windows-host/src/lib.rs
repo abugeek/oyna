@@ -21,6 +21,8 @@ pub mod files;
 pub mod host;
 #[cfg(target_os = "windows")]
 pub mod opus;
+#[cfg(target_os = "windows")]
+pub mod pause;
 pub mod protocol;
 #[cfg(target_os = "windows")]
 pub mod wmf;

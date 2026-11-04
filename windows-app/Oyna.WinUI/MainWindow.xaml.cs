@@ -14,7 +14,7 @@ namespace Oyna.WinUI;
 /// <summary>
 /// Devices and This PC, plus Settings (native-experience.md §4). Sessions
 /// open in their own <see cref="SessionWindow"/>; adding a device opens a
-/// <see cref="PairingWindow"/>.
+/// <see cref="PairingSheet"/> (MainWindow.Sheets.cs).
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
         Rebuild();
 
         _self = GCHandle.Alloc(this);
+        RegisterHostPrompts();
         // Lists update by themselves (§3: no Refresh). Scans run only while
         // the window is on screen.
         _scanTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
@@ -64,7 +65,11 @@ public sealed partial class MainWindow : Window
         _hostTimer.Tick += (_, _) => RefreshShareStatus();
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
-        RootGrid.Loaded += (_, _) => StartWatching();
+        RootGrid.Loaded += (_, _) =>
+        {
+            _rootLoaded.TrySetResult();
+            StartWatching();
+        };
 
         TrayIcon.Install(ShowFromTray, Quit);
         Log.Write("app", "main window created");
@@ -437,14 +442,13 @@ public sealed partial class MainWindow : Window
         var name = card.Name;
         var host = card.Host;
         var port = card.Port;
-        var window = new PairingWindow(host, port, name, _ =>
+        _ = AddDeviceAsync(host, port, name, _ =>
         {
             _memory.Remember(name, host, port);
             Rebuild();
+            BloomCard(name);
             ShowDevicesInfo($"{name} is added. Click it to open it.", InfoBarSeverity.Success);
         });
-        window.Activate();
-        window.Start();
     }
 
     private void OpenDevice(string name, string host, ushort port, int auth, string code)
@@ -591,6 +595,7 @@ public sealed partial class MainWindow : Window
         TrustedText.Text = "Turn on sharing to see the devices that can open this PC.";
         AllowPairingButton.IsEnabled = false;
         WatchingBadge.Visibility = Visibility.Collapsed;
+        UpdateBanner(0, 0, paused: false);
     }
 
     private unsafe IntPtr StartHost(out int error)
@@ -634,10 +639,12 @@ public sealed partial class MainWindow : Window
             case Native.HostRunning:
                 ShareStatusText.Text = status.Viewers switch
                 {
+                    _ when status.Paused != 0 => "Paused. Your devices keep the last picture until you resume.",
                     0 => "On. This PC asks you before anyone sees it.",
                     1 => "On. 1 device is watching now.",
                     _ => $"On. {status.Viewers} devices are watching now.",
                 };
+                UpdateBanner(status.Viewers, status.Controlling, status.Paused != 0);
                 WatchingBadge.Value = (int)Math.Min(status.Viewers, 99);
                 WatchingBadge.Visibility = status.Viewers > 0 ? Visibility.Visible : Visibility.Collapsed;
                 var trusted = status.Trusted switch
@@ -655,6 +662,7 @@ public sealed partial class MainWindow : Window
                 ShareStatusText.Text = "Sharing stopped. Turn it on again, or send a report from Settings.";
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
+                UpdateBanner(0, 0, paused: false);
                 if (stateChanged)
                 {
                     Log.Write("host", $"sharing failed: {ReadHostError()}");
@@ -664,6 +672,7 @@ public sealed partial class MainWindow : Window
                 ShareStatusText.Text = "Turning off…";
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
+                UpdateBanner(0, 0, paused: false);
                 break;
             default:
                 ShowSharingOff();
@@ -837,7 +846,7 @@ public sealed partial class MainWindow : Window
         }
         var known = FoundAt(address);
         var (host, port) = ParseAddress(address, known?.Value.Port ?? 5901);
-        var window = new PairingWindow(host, port, known?.Key ?? host, peer =>
+        _ = AddDeviceAsync(host, port, known?.Key ?? host, peer =>
         {
             var name = known?.Key ?? (string.IsNullOrWhiteSpace(peer) ? host : peer);
             _memory.Remember(name, host, port);
@@ -846,8 +855,6 @@ public sealed partial class MainWindow : Window
             AuthBox.SelectedIndex = 0;
             PairingCodeBox.Text = string.Empty;
         });
-        window.Activate();
-        window.Start();
     }
 
     /// The device discovery found at this address, if any.
@@ -926,6 +933,10 @@ public sealed partial class MainWindow : Window
             // handle, and a scan runs for at most the discovery window.
             Native.oyna_discovery_stop(discovery);
         }
+        // Prompts and the banner both reach back into this window.
+        UnregisterHostPrompts();
+        _banner?.CloseBanner();
+        _banner = null;
         if (_self.IsAllocated)
         {
             _self.Free();

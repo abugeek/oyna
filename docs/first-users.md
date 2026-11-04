@@ -40,19 +40,24 @@ time. That is expected; the steps below say how to get past the warning.
    address and press **Add…**.)
 3. Both screens show a code and four shapes. Compare them: the digits must
    match and the shapes must have the same order and colors.
-4. Press **Pair** on the Mac and **Yes, they match** on the PC.
+4. Press **Pair** on the Mac and **Yes, They Match** on the PC.
 5. The Mac moves to **Your devices**. Click its card to open it.
 
 ## 4. Share this PC, view it on the Mac
 
 1. On the **PC**: open **This PC** in the left column and turn **Share this
-   PC** on. Windows asks you to approve each device that wants to see it; that
-   dialog is the protection, not an error.
+   PC** on. A device you haven't added has to ask first: Oyna shows a full
+   sheet, "A device you haven't added wants to see your screen", with
+   **Allow Viewing** and **Don't Allow** (**Allow Control Too** appears after
+   ten seconds). That sheet is the protection, not an error. While someone
+   watches, a small banner at the top of the screen has **Pause** and
+   **Stop**.
 2. Under **Trusted devices**, press **Allow a new device…**. This opens the
    two-minute pairing offer.
 3. On the **Mac**: Oyna menu → **Devices…**, press **Refresh**, select the PC,
    and press **Pair…**.
-4. Compare the six digits and four shapes on both screens and accept on both.
+4. The PC shows **Add <the Mac's name>?** with the six digits and four
+   shapes. Compare them with the Mac and press **Yes, They Match** on both.
    The PC asks for **Windows Hello (PIN)** once, to save the Mac as a trusted
    device.
 5. Back in **Devices…**, select the PC and press **Connect**. The session

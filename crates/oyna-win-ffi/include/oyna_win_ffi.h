@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 5u
+#define OYNA_WIN_FFI_ABI_VERSION 6u
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -317,7 +317,8 @@ int32_t oyna_presenter_stats(const void *presenter, OynaPresenterStats *out_stat
  *
  * The same DLL that views another computer can share this one. The engine
  * runs on its own Rust thread; consent and pairing prompts are native message
- * boxes, so no callback is needed here. Poll oyna_host_status for the numbers
+ * boxes unless the shell registers prompt callbacks (ABI 6, below). Poll
+ * oyna_host_status for the numbers
  * the UI shows. oyna_host_stop joins the engine thread: call it off the UI
  * thread.
  */
@@ -342,11 +343,12 @@ typedef struct OynaHostStatus {
     int32_t state;            /* OYNA_HOST_* */
     uint16_t port;
     uint8_t pairing_open;
-    uint8_t reserved;
+    uint8_t paused;           /* ABI 6: oyna_host_set_paused; was reserved */
     uint32_t viewers;
     uint32_t trusted;
     uint32_t files_received;  /* files saved since the host started */
     uint32_t files_pending;   /* last transfer's count, until acked */
+    uint32_t controlling;     /* ABI 6: viewers that may also control */
 } OynaHostStatus;
 
 void *oyna_host_start(const OynaHostConfig *config, int32_t *out_error);
@@ -361,6 +363,41 @@ int32_t oyna_host_ack_files(const void *host);
 /* NUL-terminated engine error for the latest failure; writes at most
  * capacity-1 bytes plus the terminator. */
 int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);
+
+/* --- Pause and the shell's own prompts (ABI 6) ---------------------------
+ *
+ * oyna_host_set_paused drops video and audio for every session until resumed;
+ * viewers keep the last picture. Stopping the host clears it.
+ *
+ * With prompt callbacks registered, the consent question and the host's half
+ * of pairing go to the shell instead of message boxes. Callbacks run on an
+ * engine thread; post to the UI thread and return. Answer with
+ * oyna_host_answer_prompt. An unanswered prompt times out in the engine (25 s
+ * consent, 120 s pairing), on_cancel closes it, and it counts as a refusal.
+ * Passing a null on_prompt restores message boxes and waits for a running
+ * callback, so user_data may be freed once it returns.
+ */
+
+int32_t oyna_host_set_paused(const void *host, int32_t paused);
+
+#define OYNA_PROMPT_CONSENT 0   /* peer = address; digits, shapes, colors null */
+#define OYNA_PROMPT_PAIRING 1   /* peer = name; digits = 6 ASCII; 4 shapes, 4 colors */
+
+#define OYNA_PROMPT_DENY 0      /* consent answers */
+#define OYNA_PROMPT_VIEW_ONLY 1
+#define OYNA_PROMPT_CONTROL 2
+#define OYNA_PROMPT_NO 0        /* pairing answers */
+#define OYNA_PROMPT_YES 1
+
+typedef void (*OynaHostPromptCallback)(void *user_data, uint32_t id, int32_t kind,
+                                       const char *peer, const char *digits,
+                                       const uint8_t *shapes, const uint8_t *colors);
+typedef void (*OynaHostPromptCancelCallback)(void *user_data, uint32_t id);
+
+int32_t oyna_host_set_prompt_callbacks(OynaHostPromptCallback on_prompt,
+                                       OynaHostPromptCancelCallback on_cancel,
+                                       void *user_data);
+int32_t oyna_host_answer_prompt(uint32_t id, int32_t answer);
 
 #ifdef __cplusplus
 }

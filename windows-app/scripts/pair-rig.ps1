@@ -71,15 +71,10 @@ try {
     if ($null -eq $main) { Write-Log 'main window not found'; exit 1 }
     Write-Log "main window: $($main.Current.Name)"
 
-    # Close a pairing window left over from an earlier run.
-    $stale = Find-Window $process.Id 'Add *'
-    if ($null -ne $stale) {
-        $staleClose = Find-ById $stale 'CloseButton'
-        if ($null -ne $staleClose -and $staleClose.Current.IsEnabled) {
-            $staleClose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        } else {
-            [void]$stale.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-        }
+    # Close a pairing sheet left over from an earlier run (its Close button).
+    $stale = Find-ById $main 'CloseButton'
+    if ($null -ne $stale -and $stale.Current.IsEnabled) {
+        $stale.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 400
     }
 
@@ -98,17 +93,17 @@ try {
     $pair.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Write-Log 'pair invoked'
 
-    $pairing = $null
+    # The pairing sheet is a ContentDialog inside the main window; its
+    # "Yes, They Match" button is the dialog's PrimaryButton.
+    $pairing = $main
+    $accept = $null
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         Start-Sleep -Milliseconds 300
-        $pairing = Find-Window $process.Id 'Add *'
-        if ($null -ne $pairing) { break }
+        $accept = Find-ById $pairing 'PrimaryButton'
+        if ($null -ne $accept) { break }
     }
-    if ($null -eq $pairing) { Write-Log 'pairing window not found'; exit 1 }
-    Write-Log "pairing window: $($pairing.Current.Name)"
-
-    $accept = Find-ById $pairing 'AcceptButton'
-    if ($null -eq $accept) { Write-Log 'AcceptButton missing'; exit 1 }
+    if ($null -eq $accept) { Write-Log 'pairing sheet not found'; exit 1 }
+    Write-Log 'pairing sheet open'
     for ($attempt = 0; $attempt -lt 60; $attempt++) {
         if ($accept.Current.IsEnabled) { break }
         Start-Sleep -Milliseconds 250

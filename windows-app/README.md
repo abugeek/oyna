@@ -34,7 +34,7 @@ Run `windows-app\Oyna.WinUI\bin\x64\Release\net8.0-windows10.0.19041.0\Oyna.WinU
 
 1. Open Oyna on the Mac and choose **Pair a Device…**.
 2. On Windows, the Mac shows up under **Devices → Nearby**. Click its card and
-   compare the six digits and four-slot emblem. Answer **Yes, they match**,
+   compare the six digits and four-slot emblem. Answer **Yes, They Match**,
    then approve the Windows Hello prompt (that is how the host is written to
    this PC's trust store).
    An offer lasts **two minutes** and works **once**. If pairing reports that

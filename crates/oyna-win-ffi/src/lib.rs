@@ -47,6 +47,7 @@ mod identity;
 mod logging;
 mod pairing;
 mod presenter;
+mod prompts;
 mod session;
 mod strings;
 
@@ -58,8 +59,8 @@ pub use discovery::{
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
     OynaHostConfig, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
-    oyna_host_close_pairing, oyna_host_error, oyna_host_free, oyna_host_start, oyna_host_status,
-    oyna_host_stop, oyna_host_trusted,
+    oyna_host_close_pairing, oyna_host_error, oyna_host_free, oyna_host_set_paused,
+    oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
@@ -74,6 +75,11 @@ pub use presenter::{
     oyna_presenter_resize, oyna_presenter_set_frame, oyna_presenter_set_log_callback,
     oyna_presenter_set_relative, oyna_presenter_set_visible, oyna_presenter_stats,
     oyna_presenter_supported, oyna_presenter_swap_chain,
+};
+pub use prompts::{
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO,
+    OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback,
+    OynaHostPromptCancelCallback, oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
@@ -98,7 +104,10 @@ pub use session::{
 /// Version 5 added file-received counts to `OynaHostStatus` and
 /// `oyna_host_ack_files`, so the shell can tell the person a viewer sent
 /// files to `%USERPROFILE%\Downloads\Oyna`.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 5;
+/// Version 6 added the shell's own prompts (`oyna_host_set_prompt_callbacks`,
+/// `oyna_host_answer_prompt`), `oyna_host_set_paused`, and `paused` and
+/// `controlling` in `OynaHostStatus` for the sharing banner.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 6;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
