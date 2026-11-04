@@ -1611,10 +1611,11 @@ class MainActivity : ComponentActivity() {
             statusView.text = getString(R.string.add_waiting, deviceName)
             val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
+            pairingSheet?.finish(result.getOrNull() == true)
+            pairingSheet = null
             if (client !== stream) return@launch
             when {
                 result.getOrNull() == true -> {
-                    Toast.makeText(this@MainActivity, getString(R.string.add_done, deviceName), Toast.LENGTH_SHORT).show()
                     statusView.text = getString(R.string.session_opening, deviceName)
                     if (startWhenAdded) stream.start() else restartSession()
                 }
@@ -1646,84 +1647,13 @@ class MainActivity : ComponentActivity() {
         addThisDevice(active, startWhenAdded = false)
     }
 
+    /** The open pairing sheet, ended by [addThisDevice] with the result. */
+    private var pairingSheet: PairingSheet? = null
+
     private suspend fun askPairingComparison(comparison: PairingComparison): PairingChoice =
         withContext(Dispatchers.Main) {
             val answer = CompletableDeferred<PairingChoice>()
-            var typing = false
-            val digits = if (comparison.digits.length == 6) {
-                "${comparison.digits.substring(0, 3)} ${comparison.digits.substring(3)}"
-            } else {
-                comparison.digits
-            }
-            // Vector shapes, not Unicode: the same seed must look the same on
-            // this phone and on the Mac (docs/design/emblem.md).
-            val emblem = EmblemSlotsView(
-                this@MainActivity,
-                comparison.shapes.map { it.toInt() },
-                comparison.colors.map { it.toInt() },
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { gravity = Gravity.CENTER }
-            }
-            val body = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(24.dp, 12.dp, 24.dp, 12.dp)
-                addView(TextView(this@MainActivity).apply {
-                    text = digits
-                    textSize = 34f
-                    typeface = Typeface.MONOSPACE
-                    contentDescription = getString(R.string.add_code_description, comparison.digits.toCharArray().joinToString(" "))
-                    setTextColor(getColor(R.color.console_accent))
-                    gravity = Gravity.CENTER
-                })
-                addView(emblem)
-            }
-            body.addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.add_same)
-                textSize = 16f
-                setTextColor(ConsoleStyle.text(context))
-                gravity = Gravity.CENTER
-                setPadding(0, 16.dp, 0, 0)
-            })
-            val dialog = AlertDialog.Builder(this@MainActivity)
-                .setTitle(getString(R.string.add_title, comparison.peerName.ifEmpty { deviceName }))
-                .setMessage(R.string.add_message)
-                .setView(body)
-                .setPositiveButton(R.string.add_yes) { _, _ -> answer.complete(PairingChoice.Accept) }
-                .setNegativeButton(R.string.add_no) { _, _ -> answer.complete(PairingChoice.Reject) }
-                .setNeutralButton(R.string.add_type, null)
-                .setCancelable(false)
-                .create()
-            dialog.setOnShowListener {
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                    typing = true
-                    dialog.dismiss()
-                    val input = EditText(this@MainActivity).apply {
-                        inputType = InputType.TYPE_CLASS_NUMBER
-                        textSize = 22f
-                        setPadding(32.dp, 12.dp, 32.dp, 12.dp)
-                    }
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle(R.string.add_type_title)
-                        .setMessage(getString(R.string.add_type_message, comparison.peerName.ifEmpty { deviceName }))
-                        .setView(input)
-                        .setPositiveButton(R.string.add_type_confirm) { _, _ ->
-                            answer.complete(PairingChoice.EnterCode(input.text.toString().trim()))
-                        }
-                        .setNegativeButton(android.R.string.cancel) { _, _ ->
-                            answer.complete(PairingChoice.Reject)
-                        }
-                        .setCancelable(false)
-                        .show()
-                }
-            }
-            dialog.setOnDismissListener {
-                if (!answer.isCompleted && !typing) answer.complete(PairingChoice.Reject)
-            }
-            dialog.show()
+            pairingSheet = PairingSheet(this@MainActivity, comparison, deviceName) { answer.complete(it) }.also { it.show() }
             answer.await()
         }
 

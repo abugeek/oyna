@@ -47,7 +47,7 @@ class ThisDevicePage(
     private var shareStatus: TextView? = null
     private var addButton: MaterialButton? = null
     private var notice: TextView? = null
-    private var shownSharing: Boolean? = null
+    private var shownSharing: Pair<Boolean, Boolean>? = null
 
     private var ticks = 0
     private val poll = object : Runnable {
@@ -163,10 +163,17 @@ class ThisDevicePage(
 
     private fun updateSharing() {
         val sharing = ScreenHostService.isSharing
-        if (shownSharing == sharing) return
-        shownSharing = sharing
+        val paused = sharing && ScreenHostService.isPaused
+        if (shownSharing == (sharing to paused)) return
+        shownSharing = sharing to paused
         shareSwitch?.isChecked = sharing
-        shareStatus?.text = string(if (sharing) R.string.this_device_shared else R.string.this_device_not_shared)
+        shareStatus?.text = string(
+            when {
+                paused -> R.string.this_device_paused
+                sharing -> R.string.this_device_shared
+                else -> R.string.this_device_not_shared
+            },
+        )
         addButton?.visibility = if (sharing) View.VISIBLE else View.GONE
         if (!sharing) notice?.visibility = View.GONE
     }

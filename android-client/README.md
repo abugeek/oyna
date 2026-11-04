@@ -33,6 +33,16 @@ times to show technical details: Open by address (address, port, long code,
 Get help), Sharing options (`HostActivity`), and in sessions the pairing and
 Stream quality buttons plus the technical status line.
 
+Adding a device (F2) uses `PairingSheet`, a bottom sheet with the six digits
+and four emblems, in both directions: in the session when this phone adds a
+device, and over This phone when a device adds this phone. "Can't see the
+other screen?" offers typing the other code or showing this one. When someone
+asks for one-off access (F5), `ConsentActivity` opens full screen if Oyna is on
+screen, otherwise a heads-up notification opens it; "Allow control too"
+appears after 10 seconds and no answer refuses after 25. The sharing
+notification has Pause (viewers keep the last picture, input is ignored) and
+Stop.
+
 ## Features
 
 - H.264, HEVC, and AV1 decoding through MediaCodec. H.264 is the automatic
