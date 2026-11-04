@@ -81,7 +81,28 @@ pub fn default_device_dir() -> PathBuf {
 /// [`default_device_dir`] with the home directory supplied, for tests.
 #[must_use]
 pub fn device_dir_in(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/dev.oyna.hostapp/device")
+    let new_dir = home.join("Library/Application Support/oyna.abugeek.macos/device");
+    let legacy_dir = home.join("Library/Application Support/dev.oyna.hostapp/device");
+    if !new_dir.exists() && legacy_dir.exists() {
+        let _ = copy_dir_recursive(&legacy_dir, &new_dir);
+    }
+    new_dir
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+    Ok(())
 }
 
 /// Which store to take the wrapping key from.
@@ -619,7 +640,7 @@ mod tests {
     fn default_device_dir_is_the_mac_apps_shared_identity() {
         assert_eq!(
             device_dir_in(Path::new("/Users/example")),
-            PathBuf::from("/Users/example/Library/Application Support/dev.oyna.hostapp/device")
+            PathBuf::from("/Users/example/Library/Application Support/oyna.abugeek.macos/device")
         );
         assert_eq!(KEYCHAIN_SERVICE, "oyna.abugeek.device");
         assert_eq!(KEYCHAIN_ACCOUNT, "wrap-v1");

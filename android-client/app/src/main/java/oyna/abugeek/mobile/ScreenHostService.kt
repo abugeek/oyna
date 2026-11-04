@@ -349,19 +349,24 @@ class ScreenHostService : Service() {
             Log.i(TAG, "TLS handshake done for $peer (pairing=${secure.isPairing()} once=${secure.isOnce()})")
             if (secure.isPairing()) {
                 Log.i(TAG, "pairing comparison from $peer")
-                val paired = kotlinx.coroutines.runBlocking {
-                    CoreTls.pairAccept(
-                        core,
-                        socket,
-                        secure,
-                        if (settings().getBoolean(HostActivity.KEY_ROOM_MODE, false)) {
-                            uniffi.oyna_core_ffi.DeviceKind.ROOM
-                        } else {
-                            uniffi.oyna_core_ffi.DeviceKind.PERSONAL
-                        },
-                    ) { comparison ->
-                        askPairingComparison(comparison)
+                val paired = try {
+                    kotlinx.coroutines.runBlocking {
+                        CoreTls.pairAccept(
+                            core,
+                            socket,
+                            secure,
+                            if (settings().getBoolean(HostActivity.KEY_ROOM_MODE, false)) {
+                                uniffi.oyna_core_ffi.DeviceKind.ROOM
+                            } else {
+                                uniffi.oyna_core_ffi.DeviceKind.PERSONAL
+                            },
+                        ) { comparison ->
+                            askPairingComparison(comparison)
+                        }
                     }
+                } catch (error: Exception) {
+                    Log.w(TAG, "pairing failed for $peer: ${error.message}")
+                    false
                 }
                 Log.i(TAG, if (paired) "paired with $peer" else "pairing refused")
                 return
@@ -371,7 +376,13 @@ class ScreenHostService : Service() {
             Log.i(TAG, "session peer key ${key?.size ?: 0} bytes")
             if (oneOff) {
                 Log.i(TAG, "one-off access request from an unknown device at $peer")
-                val answer = askOwner(peer.toString())
+                val consent = settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true)
+                val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+                val answer = if (consent) {
+                    askOwner(peer.toString())
+                } else {
+                    if (globalViewOnly) "watch" else "control"
+                }
                 if (answer == "refuse") {
                     Log.w(TAG, "owner refused one-off access from $peer")
                     return
@@ -428,10 +439,10 @@ class ScreenHostService : Service() {
             this.tls = tls
             this.mediaSecret = mediaSecret
             this.mediaNonce = mediaNonce
-            viewOnly = (oneOff && !oneOffControl) ||
-                settings().getBoolean(HostActivity.KEY_VIEW_ONLY, true)
+            val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+            viewOnly = globalViewOnly || (oneOff && !oneOffControl)
             if (oneOffControl) {
-                controlAt = SystemClock.elapsedRealtime() + 10_000
+                controlAt = 0L
             }
         }
         try {
@@ -687,8 +698,15 @@ class ScreenHostService : Service() {
     }
 
     private fun handleMouse(session: ClientSession, payload: ByteArray) {
-        if (!session.canControl() || payload.size < 12) return
-        val service = RemoteInputService.instance ?: return
+        if (!session.canControl() || payload.size < 12) {
+            Log.d(TAG, "mouse dropped: canControl=${session.canControl()} viewOnly=${session.viewOnly}")
+            return
+        }
+        val service = RemoteInputService.instance
+        if (service == null) {
+            Log.w(TAG, "mouse dropped: RemoteInputService.instance is null (accessibility disabled?)")
+            return
+        }
         val b = ByteBuffer.wrap(payload)
         service.pointer(
             b.getShort(0).toInt() and 0xFFFF, b.getShort(2).toInt() and 0xFFFF,

@@ -18,7 +18,7 @@ import Security
 /// appending `and certificate leaf[subject.OU] = "<TEAMID>"`.
 public enum CallerCheck {
     /// The designated requirement the daemon enforces.
-    public static let requirement = #"identifier "dev.oyna.hostapp" and anchor apple generic"#
+    public static let requirement = #"identifier "oyna.abugeek.macos" and anchor apple generic"#
 
     /// Whether the process with this pid satisfies `requirement`.
     public static func isAllowed(processIdentifier: pid_t, requirement text: String = requirement) -> Bool {

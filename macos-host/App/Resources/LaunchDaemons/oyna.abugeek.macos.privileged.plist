@@ -11,12 +11,12 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>dev.oyna.hostapp.privileged</string>
+	<string>oyna.abugeek.macos.privileged</string>
 	<key>BundleProgram</key>
 	<string>Contents/MacOS/oyna-privileged</string>
 	<key>MachServices</key>
 	<dict>
-		<key>dev.oyna.hostapp.privileged</key>
+		<key>oyna.abugeek.macos.privileged</key>
 		<true/>
 	</dict>
 	<key>RunAtLoad</key>
@@ -31,7 +31,7 @@
 	<string>/Library/Logs/Oyna/privileged.log</string>
 	<key>AssociatedBundleIdentifiers</key>
 	<array>
-		<string>dev.oyna.hostapp</string>
+		<string>oyna.abugeek.macos</string>
 	</array>
 </dict>
 </plist>

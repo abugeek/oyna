@@ -102,7 +102,7 @@ class HostActivity : Activity() {
             requirePairing.isEnabled = !ScreenHostService.isSharing
             addView(requirePairing)
             addView(option(getString(R.string.console_consent), KEY_ASK_CONSENT, true))
-            addView(option(getString(R.string.console_view_only), KEY_VIEW_ONLY, true))
+            addView(option(getString(R.string.console_view_only), KEY_VIEW_ONLY, false))
             addView(option("Room mode: a shared panel with its own trust list", KEY_ROOM_MODE, false))
             addView(button("Set room admin PIN") { setRoomPin() })
             addView(button("Clear room pairings") { clearRoomPairings() })

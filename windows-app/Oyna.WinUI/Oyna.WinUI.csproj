@@ -5,6 +5,8 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Oyna.WinUI</RootNamespace>
     <AssemblyName>Oyna.WinUI</AssemblyName>
+    <ApplicationId>oyna.abugeek.windows</ApplicationId>
+    <PackageId>oyna.abugeek.windows</PackageId>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>

@@ -31,7 +31,7 @@ targets:
       - package: OynaStreamCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.mobile
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.ios
         TARGETED_DEVICE_FAMILY: '1,2'
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Oyna

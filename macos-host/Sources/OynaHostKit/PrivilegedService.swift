@@ -20,7 +20,7 @@ public protocol OynaPrivilegedService {
 }
 
 /// The name launchd and `NSXPCConnection` both use.
-public let privilegedServiceName = "dev.oyna.hostapp.privileged"
+public let privilegedServiceName = "oyna.abugeek.macos.privileged"
 
 /// What the app can ask the daemon to do.
 public enum PrivilegedRequest: Codable, Equatable {

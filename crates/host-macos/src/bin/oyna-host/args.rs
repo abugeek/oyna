@@ -79,7 +79,7 @@ pub struct Args {
     pub name: Option<String>,
     /// Keep this Mac's device identity and trusted devices here; viewers pair by
     /// comparing a code. Defaults to the menu-bar app's identity
-    /// (~/Library/Application Support/dev.oyna.hostapp/device); a host never
+    /// (~/Library/Application Support/oyna.abugeek.macos/device); a host never
     /// serves a plaintext session unless --allow-plaintext-loopback is given.
     #[arg(long = "device-dir")]
     pub device_dir: Option<PathBuf>,

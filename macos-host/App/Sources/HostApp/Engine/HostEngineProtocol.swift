@@ -85,6 +85,13 @@ public enum HostIdentity {
                                             in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("dev.oyna.hostapp/device", isDirectory: true)
+        let newDir = base.appendingPathComponent("oyna.abugeek.macos/device", isDirectory: true)
+        let legacyDir = base.appendingPathComponent("dev.oyna.hostapp/device", isDirectory: true)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: newDir.path) && fm.fileExists(atPath: legacyDir.path) {
+            try? fm.createDirectory(at: newDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.copyItem(at: legacyDir, to: newDir)
+        }
+        return newDir
     }
 }

@@ -11,7 +11,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "oyna.abugeek.mobile"
+        applicationId = "oyna.abugeek.android"
         minSdk = 30
         targetSdk = 36
         versionCode = 1

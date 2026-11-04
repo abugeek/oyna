@@ -74,32 +74,56 @@ impl ViewerEvents for Events {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let target = args
-        .next()
-        .unwrap_or_else(|| "192.168.1.5:5901".to_string());
+    let mut args = std::env::args().skip(1).peekable();
+    let mut target = "192.168.1.5:5901".to_string();
+    let mut auth = ViewerAuth::Device;
+    let mut codec = 2; // HEVC
+    let mut udp = true;
+    let mut secs = 10;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--one-off" => auth = ViewerAuth::OneOff,
+            "--plain" => auth = ViewerAuth::Plain,
+            "--h264" => codec = 1,
+            "--hevc" => codec = 2,
+            "--tcp" => udp = false,
+            "--secs" => {
+                if let Some(s) = args.next() {
+                    secs = s.parse().unwrap_or(10);
+                }
+            }
+            other if !other.starts_with("--") => {
+                target = other.to_string();
+            }
+            _ => {}
+        }
+    }
+
     let (host, port_str) = target.rsplit_once(':').unwrap_or((&target, "5901"));
     let port: u16 = port_str.parse()?;
 
     let home = std::env::var("HOME")?;
     let device_dir = PathBuf::from(home)
-        .join("Library/Application Support/dev.oyna.hostapp/device")
+        .join("Library/Application Support/oyna.abugeek.macos/device")
         .to_string_lossy()
         .to_string();
 
-    println!("Connecting to {host}:{port} using device dir: {device_dir} ...");
+    println!(
+        "Connecting to {host}:{port} (codec={codec}, udp={udp}, auth={auth:?}) using device dir: {device_dir} ..."
+    );
     let config = ViewerConfig {
         host: host.to_string(),
         port,
         device_dir,
         instance_name: "Mac Viewer Probe".to_string(),
-        auth: ViewerAuth::Device,
+        auth,
         width: 2560,
         height: 1440,
         fps: 60,
         bitrate_kbps: 20_000,
-        codec: 2, // HEVC
-        udp: true,
+        codec,
+        udp,
     };
 
     let events = Arc::new(Events {
@@ -110,9 +134,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let session = RemoteSession::connect(config, events.clone())?;
-    println!("Session connected successfully! Streaming for 10 seconds...");
+    println!("Session connected successfully! Streaming for {secs} seconds...");
 
-    for i in 1..=10 {
+    for i in 1..=secs {
         std::thread::sleep(Duration::from_secs(1));
         // Exercise input injection: send pointer move (action 0, no button, no scroll)
         session.send_pointer(500 + (i * 20) as u16, 500, 0, 0, 0, 0);

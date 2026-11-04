@@ -6,7 +6,6 @@ on:
     paths:
       - "macos-host/**"
       - "apple-client-core/**"
-      - "macos-client/**"
       - "crates/oyna-transport/**"
       - "crates/core/**"
       - "crates/core-ffi/**"
@@ -17,7 +16,6 @@ on:
     paths:
       - "macos-host/**"
       - "apple-client-core/**"
-      - "macos-client/**"
       - "crates/oyna-transport/**"
       - "crates/core/**"
       - "crates/core-ffi/**"

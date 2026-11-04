@@ -10,7 +10,7 @@ import ServiceManagement
 /// `.requiresApproval` and the first XPC call cannot reach the daemon.
 public enum LoginWindowService {
     /// The plist file name inside the app bundle (not the label).
-    public static let plistName = "dev.oyna.hostapp.privileged.plist"
+    public static let plistName = "oyna.abugeek.macos.privileged.plist"
 
     /// The daemon's registration status.
     public static var status: SMAppService.Status {

@@ -28,13 +28,13 @@ public final class PermissionProbe: ObservableObject {
         didSet { defaults.set(hasOnboarded, forKey: Self.onboardedKey) }
     }
 
-    private static let onboardedKey = "dev.oyna.hostapp.onboarded"
+    private static let onboardedKey = "oyna.abugeek.macos.onboarded"
     private let defaults: UserDefaults
     private var timer: Timer?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.hasOnboarded = defaults.bool(forKey: Self.onboardedKey)
+        self.hasOnboarded = defaults.bool(forKey: Self.onboardedKey) || defaults.bool(forKey: "dev.oyna.hostapp.onboarded")
     }
 
     public func refresh() {

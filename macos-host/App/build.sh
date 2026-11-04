@@ -40,13 +40,13 @@ if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
   # over it (no --deep: --deep would give the daemon the app's identifier,
   # which blurs "who called the daemon" in its own logs and in Login Items).
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
-    --identifier dev.oyna.hostapp.privileged \
+    --identifier oyna.abugeek.macos.privileged \
     "$APP/Contents/MacOS/oyna-privileged"
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
-    --identifier dev.oyna.hostapp.loginwindow-helper \
+    --identifier oyna.abugeek.macos.loginwindow-helper \
     "$APP/Contents/MacOS/oyna-host"
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
-    --identifier dev.oyna.hostapp "$APP"
+    --identifier oyna.abugeek.macos "$APP"
   codesign --verify --deep --strict "$APP"
 fi
 

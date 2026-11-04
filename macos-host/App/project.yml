@@ -1,6 +1,6 @@
 name: OynaHostApp
 options:
-  bundleIdPrefix: dev.oyna
+  bundleIdPrefix: oyna.abugeek
   createIntermediateGroups: true
   deploymentTarget:
     macOS: "13.0"
@@ -50,7 +50,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: oyna-privileged
-        PRODUCT_BUNDLE_IDENTIFIER: dev.oyna.hostapp.privileged
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.macos.privileged
         # A launchd daemon: no app sandbox, and signed by App/build.sh with the
         # app so its caller check and its own signature share one identity.
         ENABLE_HARDENED_RUNTIME: NO
@@ -79,7 +79,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Oyna
-        PRODUCT_BUNDLE_IDENTIFIER: dev.oyna.hostapp
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.macos
         INFOPLIST_FILE: Resources/Info.plist
         ENABLE_APP_SANDBOX: NO
     postBuildScripts:
@@ -99,5 +99,5 @@ targets:
                    "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons"
           cp "$TOOL" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-privileged"
           cp "$CLI" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-host"
-          cp "$SRCROOT/Resources/LaunchDaemons/dev.oyna.hostapp.privileged.plist" \
+          cp "$SRCROOT/Resources/LaunchDaemons/oyna.abugeek.macos.privileged.plist" \
              "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons/"

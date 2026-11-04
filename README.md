@@ -119,8 +119,7 @@ oyna/
 │   ├── screen-capture/      # Windows DXGI desktop duplication
 │   ├── stream-policy/       # Dynamic resolution ladder & ABR controller
 │   └── windows-host/        # In-process Windows capture host (NVENC + WMF MFT fallback)
-├── macos-client/            # Native macOS client
-├── macos-host/              # Native macOS Swift host (ScreenCaptureKit + VideoToolbox)
+├── macos-host/              # Native macOS unified app (ScreenCaptureKit host + native viewer)
 ├── src-tauri/               # Tauri v2 Rust backend
 └── ui/                      # React 19 + TypeScript + Vite frontend
 ```

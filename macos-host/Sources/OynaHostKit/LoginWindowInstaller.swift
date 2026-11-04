@@ -11,10 +11,10 @@ import Foundation
 /// privileged daemon passes `/`.
 public struct LoginWindowInstaller {
     /// launchd label. Changing it orphans an installed agent.
-    public static let label = "dev.oyna.hostapp.loginwindow"
+    public static let label = "oyna.abugeek.macos.loginwindow"
 
     /// Where launchd reads the job from.
-    public static let plistPath = "/Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist"
+    public static let plistPath = "/Library/LaunchAgents/oyna.abugeek.macos.loginwindow.plist"
 
     /// The helper's own identity. Root-owned and 0700: a signed-in user must not
     /// be able to replace the key that watches the login screen.

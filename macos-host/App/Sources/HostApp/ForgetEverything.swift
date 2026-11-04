@@ -23,7 +23,7 @@ enum StoredData {
 
     static var logDirectory: URL { OynaPaths.logDirectory }
 
-    static var preferencesDomain: String { "dev.oyna.hostapp" }
+    static var preferencesDomain: String { "oyna.abugeek.macos" }
 
     static func items() -> [StoredItem] {
         [

@@ -314,7 +314,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\n# The tool target builds oyna-privileged; App/build.sh already built\n# the CLI host (macos-host/build.sh). The login-window helper is the\n# CLI, not the menu-bar app: only the CLI understands\n# --login-window and --print-public-key.\nTOOL=\"$BUILT_PRODUCTS_DIR/oyna-privileged\"\nCLI=\"$SRCROOT/../.build/release/oyna-host\"\ntest -x \"$TOOL\"\ntest -x \"$CLI\"\nmkdir -p \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS\" \\\n         \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\ncp \"$TOOL\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-privileged\"\ncp \"$CLI\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-host\"\ncp \"$SRCROOT/Resources/LaunchDaemons/dev.oyna.hostapp.privileged.plist\" \\\n   \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons/\"\n";
+			shellScript = "set -euo pipefail\n# The tool target builds oyna-privileged; App/build.sh already built\n# the CLI host (macos-host/build.sh). The login-window helper is the\n# CLI, not the menu-bar app: only the CLI understands\n# --login-window and --print-public-key.\nTOOL=\"$BUILT_PRODUCTS_DIR/oyna-privileged\"\nCLI=\"$SRCROOT/../.build/release/oyna-host\"\ntest -x \"$TOOL\"\ntest -x \"$CLI\"\nmkdir -p \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS\" \\\n         \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\ncp \"$TOOL\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-privileged\"\ncp \"$CLI\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-host\"\ncp \"$SRCROOT/Resources/LaunchDaemons/oyna.abugeek.macos.privileged.plist\" \\\n   \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -393,7 +393,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp.privileged;
+				PRODUCT_BUNDLE_IDENTIFIER = oyna.abugeek.macos.privileged;
 				PRODUCT_NAME = "oyna-privileged";
 				SDKROOT = macosx;
 			};
@@ -488,7 +488,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp;
+				PRODUCT_BUNDLE_IDENTIFIER = oyna.abugeek.macos;
 				PRODUCT_NAME = Oyna;
 				SDKROOT = macosx;
 			};
@@ -503,7 +503,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp.privileged;
+				PRODUCT_BUNDLE_IDENTIFIER = oyna.abugeek.macos.privileged;
 				PRODUCT_NAME = "oyna-privileged";
 				SDKROOT = macosx;
 			};
@@ -605,7 +605,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp;
+				PRODUCT_BUNDLE_IDENTIFIER = oyna.abugeek.macos;
 				PRODUCT_NAME = Oyna;
 				SDKROOT = macosx;
 			};

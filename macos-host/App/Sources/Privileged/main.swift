@@ -13,7 +13,7 @@ import os
 /// app's designated requirement, so only a validly signed Oyna app can
 /// call in; the requirement is applied to every message, not just the first.
 
-private let log = Logger(subsystem: "dev.oyna.hostapp.privileged", category: "daemon")
+private let log = Logger(subsystem: "oyna.abugeek.macos.privileged", category: "daemon")
 
 private func stderrLine(_ message: String) {
     FileHandle.standardError.write(Data("oyna-privileged: \(message)\n".utf8))

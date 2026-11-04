@@ -88,13 +88,24 @@ class RemoteInputService : AccessibilityService() {
     private fun dispatch(points: List<Pair<Float, Float>>, durationMs: Long) {
         val path = Path().apply {
             moveTo(points.first().first, points.first().second)
-            if (points.size == 1) lineTo(points.first().first, points.first().second)
-            for (index in 1 until points.size) lineTo(points[index].first, points[index].second)
+            if (points.size <= 1 || (points.size == 2 && points[0] == points[1])) {
+                lineTo(points.first().first + 0.1f, points.first().second + 0.1f)
+            } else {
+                for (index in 1 until points.size) lineTo(points[index].first, points[index].second)
+            }
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
-        if (!dispatchGesture(gesture, null, null)) Log.w(TAG, "gesture was not accepted")
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                Log.d(TAG, "gesture completed at (${points.first().first}, ${points.first().second})")
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                Log.w(TAG, "gesture cancelled at (${points.first().first}, ${points.first().second})")
+            }
+        }, null)
+        if (!dispatched) Log.w(TAG, "gesture was not accepted by dispatchGesture")
     }
 
     companion object {

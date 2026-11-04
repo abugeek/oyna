@@ -2,9 +2,9 @@
 import Foundation
 import PackageDescription
 
-// The core is linked as a static Rust library. `macos-host/build.sh` and
-// `macos-client/build.sh` build it and generate the UniFFI Swift bindings
-// before SwiftPM runs; generated sources are not committed.
+// The core is linked as a static Rust library. `macos-host/build.sh` builds
+// it and generates the UniFFI Swift bindings before SwiftPM runs; generated
+// sources are not committed.
 let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 let rustRelease = repositoryRoot.appendingPathComponent("target/release").path
 
