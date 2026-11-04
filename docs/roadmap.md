@@ -40,6 +40,10 @@ Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
 
 ## Phase 2 — classroom casting
 
+Status: **design draft, awaiting owner approval.** Design:
+[design/phase-2-effortless-connection.md](design/phase-2-effortless-connection.md)
+(adds an "effortless connection" track and sorts the Phase 1 carry-over).
+
 - Android Room mode on the panel; Windows "Cast to" with one-click recast.
 - Windows virtual display through an IddCx user-mode display driver (size and
   refresh follow the viewer window); needs Microsoft attestation signing and an
