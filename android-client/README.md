@@ -21,6 +21,18 @@ Views rather than Compose because the screen is a single full-screen
 `SurfaceView` (or optional `TextureView`) plus a MediaCodec surface; Compose
 would add a composition layer without helping the video/IME path.
 
+## App shape
+
+The app follows `docs/design/native-experience.md` §3–§4: three places and a
+Settings sheet. **Devices** (`ConnectActivity`) shows your devices and nearby
+ones as cards; tap a card to open it, tap a nearby one to add it (both screens
+compare a code). The **Session** is `MainActivity`. **This phone**
+(`ThisDevicePage`) has the share switch, Add a device and the trusted-devices
+list. **Settings** (`SettingsSheet`) is a bottom sheet. Tap the version five
+times to show technical details: Open by address (address, port, long code,
+Get help), Sharing options (`HostActivity`), and in sessions the pairing and
+Stream quality buttons plus the technical status line.
+
 ## Features
 
 - H.264, HEVC, and AV1 decoding through MediaCodec. H.264 is the automatic

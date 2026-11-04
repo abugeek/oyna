@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Oyna</string>
-    <string name="status_connecting">Oyna\n%1$s:%2$d ga ulanmoqda</string>
     <string name="status_generic">Oyna\n%1$s</string>
     <string name="status_stream">Oyna\n%1$s %2$dx%3$d@%4$d %5$s</string>
     <string name="relative_mode">NIS</string>
@@ -77,4 +76,37 @@
     <string name="decoder_fallback">Dekoder %1$s ni rad etdi; uning o‘rniga %2$s ishlatilmoqda.</string>
     <string name="decoder_unsupported">Ushbu qurilma tanlangan oqimni o‘ynata olmaydi. Pastroq o‘lcham yoki H.264 ni tanlang.</string>
     <string name="remote_input_description">Oyna orqali ushbu telefonni kuzatayotgan foydalanuvchiga ekranni boshqarish imkonini beradi.</string>
+    <string name="host_too_old">%1$s qurilmasida Oyna eski versiyada. U yerda Oyna ilovasini yangilang va qayta oching.</string>
+    <string name="session_opening">%1$s ochilmoqda…</string>
+    <string name="session_reconnecting">Qayta ulanmoqda…</string>
+    <string name="session_unreachable">%1$s bilan hozir aloqa yo‘q. Aloqa qaytganda Oyna yana ulanadi.</string>
+    <string name="session_needs_add">%1$s bu telefonni hali tanimaydi.</string>
+    <string name="session_ended">Seans tugadi.</string>
+    <string name="add_title">%1$s qo‘shilsinmi?</string>
+    <string name="add_message">Ikkala ekranda bir xil kod ko‘rsatilganini tekshiring.</string>
+    <string name="add_same">Ikkala ekranda bir xilmi?</string>
+    <string name="add_yes">Ha, mos keladi</string>
+    <string name="add_no">Yo‘q</string>
+    <string name="add_type">Kodni qo‘lda kiritish</string>
+    <string name="add_type_title">Kodni kiriting</string>
+    <string name="add_type_message">%1$s ko‘rsatayotgan olti raqamni kiriting.</string>
+    <string name="add_type_confirm">Qo‘shish</string>
+    <string name="add_code_description">Kod %1$s</string>
+    <string name="add_waiting">%1$s kutilmoqda…</string>
+    <string name="add_done">%1$s qo‘shildi.</string>
+    <string name="add_cancelled">%1$s qo‘shilmadi.</string>
+    <string name="add_failed">%1$s qo‘shilmadi. %1$s qurilmasida Oyna ilovasini oching, «Qurilma qo‘shish»ni tanlang va qayta urinib ko‘ring.</string>
+    <string name="forget_everything_confirm">Bu telefondagi Oyna nomi va kalitlari, siz qo‘shgan barcha qurilmalar va saqlangan sozlamalar o‘chiriladi, ilova birinchi ishga tushirish holatiga qaytadi. Boshqa qurilmalaringizda bu telefon u yerdan o‘chirmaguningizcha ro‘yxatda qoladi.</string>
+    <string name="forget_everything_confirm_button">Hammasini unutish</string>
+    <string name="add_title_unknown">Bu qurilma qo‘shilsinmi?</string>
+    <string name="host_channel_sharing">Ekranni ulashish</string>
+    <string name="host_channel_requests">Ekraningizni ko‘rish so‘rovlari</string>
+    <string name="host_notification_title">Oyna bu ekranni ulashmoqda</string>
+    <string name="host_notification_text">Qurilmalaringiz bu ekranni ko‘ra oladi. To‘xtatish uchun Oyna ilovasida ulashishni o‘chiring.</string>
+    <string name="consent_title">%1$s ekraningizni ko‘rmoqchi</string>
+    <string name="consent_text">Kimdir sizga qo‘ng‘iroq qilib yoki yozib buni so‘radimi? Aks holda «Ruxsat bermaslik»ni tanlang. Boshqaruv 10 soniyadan keyin boshlanadi. 25 soniyadan keyin Oyna o‘zi rad etadi.</string>
+    <string name="consent_watch">Ko‘rishga ruxsat</string>
+    <string name="consent_control">Boshqarishga ham ruxsat</string>
+    <string name="consent_remember">Ruxsat berish va eslab qolish</string>
+    <string name="consent_refuse">Ruxsat bermaslik</string>
 </resources>

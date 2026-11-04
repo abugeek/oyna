@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Oyna</string>
-    <string name="status_connecting">Oyna\nconectando a %1$s:%2$d</string>
     <string name="status_generic">Oyna\n%1$s</string>
     <string name="status_stream">Oyna\n%1$s %2$dx%3$d@%4$d %5$s</string>
     <string name="relative_mode">REL</string>
@@ -77,4 +76,37 @@
     <string name="decoder_fallback">Decodificador rechazó %1$s; usando %2$s.</string>
     <string name="decoder_unsupported">Este dispositivo no puede reproducir el flujo. Elija una resolución menor o H.264.</string>
     <string name="remote_input_description">Permite a quien visualice este teléfono mediante Oyna interactuar con la pantalla.</string>
+    <string name="host_too_old">%1$s tiene una versión antigua de Oyna. Actualiza Oyna allí y vuelve a abrirlo.</string>
+    <string name="session_opening">Abriendo %1$s…</string>
+    <string name="session_reconnecting">Reconectando…</string>
+    <string name="session_unreachable">%1$s no está disponible ahora. Oyna se reconectará cuando vuelva.</string>
+    <string name="session_needs_add">%1$s aún no conoce este teléfono.</string>
+    <string name="session_ended">La sesión terminó.</string>
+    <string name="add_title">¿Añadir %1$s?</string>
+    <string name="add_message">Comprueba que ambas pantallas muestran el mismo código.</string>
+    <string name="add_same">¿Igual en ambas pantallas?</string>
+    <string name="add_yes">Sí, coinciden</string>
+    <string name="add_no">No</string>
+    <string name="add_type">Escribir el código</string>
+    <string name="add_type_title">Escribe el código</string>
+    <string name="add_type_message">Introduce los seis dígitos que muestra %1$s.</string>
+    <string name="add_type_confirm">Añadir</string>
+    <string name="add_code_description">Código %1$s</string>
+    <string name="add_waiting">Esperando a %1$s…</string>
+    <string name="add_done">%1$s se ha añadido.</string>
+    <string name="add_cancelled">%1$s no se ha añadido.</string>
+    <string name="add_failed">No se pudo añadir %1$s. En %1$s, abre Oyna y elige Añadir un dispositivo; luego inténtalo de nuevo.</string>
+    <string name="forget_everything_confirm">Esto borra el nombre y las claves de Oyna de este teléfono, todos los dispositivos que añadiste y todos los ajustes guardados, y deja la app como recién instalada. Tus otros dispositivos mantendrán este teléfono en su lista hasta que lo quites allí.</string>
+    <string name="forget_everything_confirm_button">Olvidar todo</string>
+    <string name="add_title_unknown">¿Añadir este dispositivo?</string>
+    <string name="host_channel_sharing">Compartir esta pantalla</string>
+    <string name="host_channel_requests">Peticiones para ver tu pantalla</string>
+    <string name="host_notification_title">Oyna está compartiendo esta pantalla</string>
+    <string name="host_notification_text">Tus dispositivos pueden ver esta pantalla. Desactiva Compartir en Oyna para parar.</string>
+    <string name="consent_title">%1$s quiere ver tu pantalla</string>
+    <string name="consent_text">¿Alguien te llamó o escribió para pedirte esto? Si no, elige No permitir. El control empieza a los 10 segundos. Oyna dice que no solo en 25 segundos.</string>
+    <string name="consent_watch">Permitir ver</string>
+    <string name="consent_control">Permitir también controlar</string>
+    <string name="consent_remember">Permitir y recordar</string>
+    <string name="consent_refuse">No permitir</string>
 </resources>

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Oyna</string>
-    <string name="status_connecting">Oyna\nподключение к %1$s:%2$d</string>
     <string name="status_generic">Oyna\n%1$s</string>
     <string name="status_stream">Oyna\n%1$s %2$dx%3$d@%4$d %5$s</string>
     <string name="relative_mode">ОТН</string>
@@ -78,7 +77,39 @@
     <string name="decoder_unsupported">Устройство не может воспроизвести поток. Выберите меньшее разрешение или H.264.</string>
     <string name="remote_input_description">Позволяет управлять экраном этого телефона через Oyna во время трансляции.</string>
     <string name="forget_everything">Забыть всё…</string>
-    <string name="forget_everything_confirm">Будут удалены удостоверение Oyna этого телефона, все сопряжения и все настройки; приложение вернётся к первому запуску. На других устройствах останется устаревшая запись об этом телефоне, пока вы не удалите её там.</string>
+    <string name="forget_everything_confirm">Будут удалены имя и ключи Oyna на этом телефоне, все добавленные устройства и все сохранённые настройки, а приложение вернётся к первому запуску. На других устройствах этот телефон останется в списке, пока вы не удалите его там.</string>
     <string name="forget_everything_done">Всё забыто</string>
     <string name="forget_everything_cancelled">Ничего не удалено</string>
+    <string name="host_too_old">На %1$s старая версия Oyna. Обновите там Oyna и откройте снова.</string>
+    <string name="session_opening">Открываем %1$s…</string>
+    <string name="session_reconnecting">Переподключение…</string>
+    <string name="session_unreachable">Нет связи с %1$s. Oyna подключится снова, как только связь появится.</string>
+    <string name="session_needs_add">%1$s пока не знает этот телефон.</string>
+    <string name="session_ended">Сеанс завершён.</string>
+    <string name="add_title">Добавить %1$s?</string>
+    <string name="add_message">Убедитесь, что на обоих экранах один и тот же код.</string>
+    <string name="add_same">На обоих экранах одинаково?</string>
+    <string name="add_yes">Да, совпадает</string>
+    <string name="add_no">Нет</string>
+    <string name="add_type">Ввести код вручную</string>
+    <string name="add_type_title">Введите код</string>
+    <string name="add_type_message">Введите шесть цифр, которые показывает %1$s.</string>
+    <string name="add_type_confirm">Добавить</string>
+    <string name="add_code_description">Код %1$s</string>
+    <string name="add_waiting">Ждём %1$s…</string>
+    <string name="add_done">Устройство %1$s добавлено.</string>
+    <string name="add_cancelled">Устройство %1$s не добавлено.</string>
+    <string name="add_failed">Не удалось добавить %1$s. Откройте Oyna на %1$s, выберите «Добавить устройство» и попробуйте снова.</string>
+    <string name="forget_everything_confirm_button">Забыть всё</string>
+    <string name="add_title_unknown">Добавить это устройство?</string>
+    <string name="host_channel_sharing">Доступ к экрану</string>
+    <string name="host_channel_requests">Запросы на просмотр экрана</string>
+    <string name="host_notification_title">Oyna показывает этот экран</string>
+    <string name="host_notification_text">Ваши устройства видят этот экран. Чтобы остановить, закройте доступ в Oyna.</string>
+    <string name="consent_title">%1$s хочет увидеть ваш экран</string>
+    <string name="consent_text">Вам звонили или писали с этой просьбой? Если нет, выберите «Не разрешать». Управление начнётся через 10 секунд. Через 25 секунд Oyna откажет сама.</string>
+    <string name="consent_watch">Разрешить просмотр</string>
+    <string name="consent_control">Разрешить и управление</string>
+    <string name="consent_remember">Разрешить и запомнить</string>
+    <string name="consent_refuse">Не разрешать</string>
 </resources>

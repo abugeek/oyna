@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.app.AlertDialog
-import android.app.ProgressDialog
 import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
@@ -69,6 +68,19 @@ import kotlin.math.roundToInt
  */
 class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
+    /** What the person calls the other device; never its address (§3). */
+    private var deviceName = ""
+    /** Opened from a nearby card: add this phone to that device first (F2). */
+    private var addMode = false
+    private var addAttempted = false
+    /** Technical details on (N6): protocol status, quality and pairing controls. */
+    private var developer = false
+    private val showUnreachable = Runnable {
+        if (!developer && client?.phase?.value == StreamClient.Phase.RECONNECTING) {
+            statusView.text = getString(R.string.session_unreachable, deviceName)
+        }
+    }
+    private val hideStatus = Runnable { if (!developer) statusView.visibility = View.GONE }
     private lateinit var surfaceView: View
     private lateinit var statusView: TextView
     private lateinit var statsView: TextView
@@ -194,6 +206,9 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
         port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
+        deviceName = intent.getStringExtra("name")?.trim()?.takeIf { it.isNotEmpty() } ?: host
+        addMode = intent.getBooleanExtra("add", false)
+        developer = DeveloperMode.isOn(this) || intent.getBooleanExtra("showStats", false)
         val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
             Build.MODEL.contains("emulator", ignoreCase = true)
@@ -255,7 +270,8 @@ class MainActivity : ComponentActivity() {
             textSize = 12f
             setPadding(18.dp, 12.dp, 18.dp, 12.dp)
             setBackgroundColor(0x99000000.toInt())
-            text = getString(R.string.status_connecting, host, port)
+            text = getString(R.string.session_opening, deviceName)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         // The status line and the toolbar share one top bar. Before this they
         // were two children of the FrameLayout with overlapping bounds, so
@@ -360,6 +376,10 @@ class MainActivity : ComponentActivity() {
             getString(R.string.quality_button, quality.height),
             getString(R.string.quality_description, quality.summary),
         ) { showQuality() }
+        if (!developer) {
+            pairingButton.visibility = View.GONE
+            qualityButton.visibility = View.GONE
+        }
         val primaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -660,17 +680,22 @@ class MainActivity : ComponentActivity() {
         sessionJob = lifecycleScope.launch {
             launch {
                 stream.status.collect { status ->
-                    statusView.text = getString(R.string.status_generic, status)
+                    if (developer) statusView.text = getString(R.string.status_generic, status)
                 }
+            }
+            launch {
+                stream.phase.collect { phase -> showPhase(stream, phase) }
             }
             launch {
                 stream.failure.filterNotNull().collect { failure ->
                     // A typed refusal: show the exact message, keep the saved
                     // host, and let the person fix the host (SEC1).
                     val text = when (failure) {
-                        StreamFailure.HostTooOld -> getString(R.string.host_too_old)
+                        StreamFailure.HostTooOld -> getString(R.string.host_too_old, deviceName)
                     }
-                    statusView.text = getString(R.string.status_generic, text)
+                    root.removeCallbacks(hideStatus)
+                    statusView.visibility = View.VISIBLE
+                    statusView.text = text
                 }
             }
             launch {
@@ -687,14 +712,16 @@ class MainActivity : ComponentActivity() {
                         lastPointerY = inputHeight / 2
                         pointerKnown = true
                     }
-                    statusView.text = getString(
-                        R.string.status_stream,
-                        size.codec.label,
-                        size.width,
-                        size.height,
-                        size.fps,
-                        size.transport,
-                    )
+                    if (developer) {
+                        statusView.text = getString(
+                            R.string.status_stream,
+                            size.codec.label,
+                            size.width,
+                            size.height,
+                            size.fps,
+                            size.transport,
+                        )
+                    }
                     val activeSurface = surface
                     if (Build.VERSION.SDK_INT >= 35) {
                         // Android 15+ adaptive refresh rate: SurfaceView votes
@@ -814,7 +841,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        stream.start()
+        if (addMode && !addAttempted) {
+            // Nothing is streamed before this phone is one of the device's own.
+            addAttempted = true
+            addThisDevice(stream, startWhenAdded = true)
+        } else {
+            stream.start()
+        }
         gamepadJob = lifecycleScope.launch {
             while (isActive) {
                 delay(16)
@@ -1102,7 +1135,7 @@ class MainActivity : ComponentActivity() {
         playbackClock?.setFrameRate(fps)
         telemetry?.updateFps(fps)
         applySurfaceCadence(fps)
-        lastVideoSize?.let { size ->
+        lastVideoSize?.takeIf { developer }?.let { size ->
             statusView.text = getString(
                 R.string.status_stream,
                 size.codec.label,
@@ -1483,17 +1516,10 @@ class MainActivity : ComponentActivity() {
         }
         var dialog: AlertDialog? = null
         val pairButton = Button(this).apply {
-            text = "Pair this device (compare a code)"
+            text = getString(R.string.add_title, deviceName)
             setOnClickListener {
                 dialog?.dismiss()
                 pairThisDevice()
-            }
-        }
-        val devicesButton = Button(this).apply {
-            text = "Trusted devices / revoke"
-            setOnClickListener {
-                dialog?.dismiss()
-                showTrustedDevices()
             }
         }
         val layout = LinearLayout(this).apply {
@@ -1501,7 +1527,6 @@ class MainActivity : ComponentActivity() {
             setPadding(32.dp, 12.dp, 32.dp, 12.dp)
             addView(input)
             addView(pairButton)
-            addView(devicesButton)
         }
         val created = AlertDialog.Builder(this)
             .setTitle(R.string.pairing_title)
@@ -1544,101 +1569,81 @@ class MainActivity : ComponentActivity() {
         created.show()
     }
 
-    /**
-     * Trusted-device pairing: the host shows the same six digits and emblem.
-     * The host must have its pairing offer open first.
-     */
-    private fun pairThisDevice() {
-        val active = client
-        if (active == null) {
-            Toast.makeText(this, "Connect to the host first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        lifecycleScope.launch {
-            val progress = ProgressDialog(this@MainActivity).apply {
-                setMessage("Waiting for the host to compare the code…")
-                setCancelable(false)
-                show()
+    /** Plain words for where the session is (§3, F8). Technical text only with details on. */
+    private fun showPhase(stream: StreamClient, phase: StreamClient.Phase) {
+        if (client !== stream) return
+        root.removeCallbacks(hideStatus)
+        statusView.visibility = View.VISIBLE
+        if (phase != StreamClient.Phase.RECONNECTING) root.removeCallbacks(showUnreachable)
+        when (phase) {
+            StreamClient.Phase.CONNECTING -> if (!developer) statusView.text = getString(R.string.session_opening, deviceName)
+            StreamClient.Phase.LIVE -> {
+                if (!developer) statusView.text = deviceName
+                root.postDelayed(hideStatus, 2_000)
             }
-            try {
-                val paired = active.pairDevice { comparison -> askPairingComparison(comparison) }
-                if (paired) {
-                    Toast.makeText(this@MainActivity, "Paired. Connecting…", Toast.LENGTH_SHORT).show()
-                    restartSession()
-                } else {
-                    Toast.makeText(this@MainActivity, "Pairing cancelled", Toast.LENGTH_SHORT).show()
+            StreamClient.Phase.RECONNECTING -> {
+                // F8: after 30 s say so plainly; the session stays open and keeps trying.
+                if (!developer) statusView.text = getString(R.string.session_reconnecting)
+                root.removeCallbacks(showUnreachable)
+                root.postDelayed(showUnreachable, 30_000)
+            }
+            StreamClient.Phase.NEEDS_ADD -> {
+                if (!developer) statusView.text = getString(R.string.session_needs_add, deviceName)
+                if (!addAttempted) {
+                    addAttempted = true
+                    addThisDevice(stream, startWhenAdded = false)
                 }
-            } catch (error: Exception) {
-                Log.e("Oyna", "device pairing failed", error)
-                Toast.makeText(
-                    this@MainActivity,
-                    "Pairing failed: ${error.message ?: error.javaClass.simpleName}",
-                    Toast.LENGTH_LONG,
-                ).show()
-            } finally {
-                runCatching { progress.dismiss() }
+            }
+            // A typed failure (an old version) already says what happened and what to do.
+            StreamClient.Phase.ENDED -> if (!developer && stream.failure.value == null) {
+                statusView.text = getString(R.string.session_ended)
             }
         }
     }
 
-    /** Lists this device's group and lets the person revoke one. */
-    private fun showTrustedDevices() {
-        val core = runCatching { DeviceCore.get(this) }.getOrElse { error ->
-            Toast.makeText(this, "Device core unavailable: ${error.message}", Toast.LENGTH_SHORT).show()
-            return
-        }
+    /**
+     * F2: both screens show the same six digits and emblems. The other device
+     * must be waiting to add one (its person chose Add a device).
+     */
+    private fun addThisDevice(stream: StreamClient, startWhenAdded: Boolean) {
         lifecycleScope.launch {
-            val devices = withContext(Dispatchers.IO) {
-                runCatching { core.trustedDevices() }
-            }.getOrElse { error ->
-                Toast.makeText(
-                    this@MainActivity,
-                    "Could not read trusted devices: ${error.message}",
-                    Toast.LENGTH_LONG,
-                ).show()
-                return@launch
-            }
-            if (devices.isEmpty()) {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Trusted devices")
-                    .setMessage("No device has paired with this one yet.")
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-                return@launch
-            }
-            val labels = devices.map { device ->
-                val origin = if (device.introducedBy != null) "added by a device" else device.platform.name
-                val control = if (device.permissions.control) "" else " · view only"
-                "${device.name} · $origin$control"
-            }.toTypedArray()
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("Trusted devices")
-                .setItems(labels) { _, index ->
-                    val device = devices[index]
+            statusView.visibility = View.VISIBLE
+            statusView.text = getString(R.string.add_waiting, deviceName)
+            val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
+            result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
+            if (client !== stream) return@launch
+            when {
+                result.getOrNull() == true -> {
+                    Toast.makeText(this@MainActivity, getString(R.string.add_done, deviceName), Toast.LENGTH_SHORT).show()
+                    statusView.text = getString(R.string.session_opening, deviceName)
+                    if (startWhenAdded) stream.start() else restartSession()
+                }
+                else -> {
+                    val message = if (result.isFailure) {
+                        getString(R.string.add_failed, deviceName)
+                    } else {
+                        getString(R.string.add_cancelled, deviceName)
+                    }
+                    statusView.text = message
                     AlertDialog.Builder(this@MainActivity)
-                        .setMessage("Revoke ${device.name}? It will need to pair again.")
-                        .setPositiveButton("Revoke") { _, _ ->
-                            lifecycleScope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching { core.revoke(device.publicKey) }
-                                }
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    if (result.isSuccess) {
-                                        "Revoked ${device.name}"
-                                    } else {
-                                        "Revoke failed: ${result.exceptionOrNull()?.message}"
-                                    },
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            }
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
+                        .setTitle(getString(R.string.add_title, deviceName))
+                        .setMessage(message)
+                        .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
+                        .setCancelable(false)
                         .show()
                 }
-                .setNegativeButton("Close", null)
-                .show()
+            }
         }
+    }
+
+    /** Developer path: the pairing control in the session toolbar. */
+    private fun pairThisDevice() {
+        val active = client
+        if (active == null) {
+            Toast.makeText(this, getString(R.string.session_opening, deviceName), Toast.LENGTH_SHORT).show()
+            return
+        }
+        addThisDevice(active, startWhenAdded = false)
     }
 
     private suspend fun askPairingComparison(comparison: PairingComparison): PairingChoice =
@@ -1670,21 +1675,26 @@ class MainActivity : ComponentActivity() {
                     text = digits
                     textSize = 34f
                     typeface = Typeface.MONOSPACE
+                    contentDescription = getString(R.string.add_code_description, comparison.digits.toCharArray().joinToString(" "))
                     setTextColor(getColor(R.color.console_accent))
                     gravity = Gravity.CENTER
                 })
                 addView(emblem)
             }
+            body.addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.add_same)
+                textSize = 16f
+                setTextColor(ConsoleStyle.text(context))
+                gravity = Gravity.CENTER
+                setPadding(0, 16.dp, 0, 0)
+            })
             val dialog = AlertDialog.Builder(this@MainActivity)
-                .setTitle("Compare the codes")
-                .setMessage(
-                    "Check that this code and emblem match ${comparison.peerName}. " +
-                        "Only pair if they are identical.",
-                )
+                .setTitle(getString(R.string.add_title, comparison.peerName.ifEmpty { deviceName }))
+                .setMessage(R.string.add_message)
                 .setView(body)
-                .setPositiveButton("They match") { _, _ -> answer.complete(PairingChoice.Accept) }
-                .setNegativeButton("They do not match") { _, _ -> answer.complete(PairingChoice.Reject) }
-                .setNeutralButton("Type the code", null)
+                .setPositiveButton(R.string.add_yes) { _, _ -> answer.complete(PairingChoice.Accept) }
+                .setNegativeButton(R.string.add_no) { _, _ -> answer.complete(PairingChoice.Reject) }
+                .setNeutralButton(R.string.add_type, null)
                 .setCancelable(false)
                 .create()
             dialog.setOnShowListener {
@@ -1697,10 +1707,10 @@ class MainActivity : ComponentActivity() {
                         setPadding(32.dp, 12.dp, 32.dp, 12.dp)
                     }
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Type the code")
-                        .setMessage("Enter the six digits shown on the other device.")
+                        .setTitle(R.string.add_type_title)
+                        .setMessage(getString(R.string.add_type_message, comparison.peerName.ifEmpty { deviceName }))
                         .setView(input)
-                        .setPositiveButton("Pair") { _, _ ->
+                        .setPositiveButton(R.string.add_type_confirm) { _, _ ->
                             answer.complete(PairingChoice.EnterCode(input.text.toString().trim()))
                         }
                         .setNegativeButton(android.R.string.cancel) { _, _ ->
@@ -2314,6 +2324,8 @@ class MainActivity : ComponentActivity() {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         }
         networkKey = null
+        root.removeCallbacks(hideStatus)
+        root.removeCallbacks(showUnreachable)
         stopSession()
         super.onDestroy()
     }

@@ -127,11 +127,11 @@ class ScreenHostService : Service() {
 
     private fun startInForeground() {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW))
-        manager.createNotificationChannel(NotificationChannel(CONSENT_CHANNEL, "Viewer requests", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.host_channel_sharing), NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CONSENT_CHANNEL, getString(R.string.host_channel_requests), NotificationManager.IMPORTANCE_HIGH))
         val notification = Notification.Builder(this, CHANNEL)
-            .setContentTitle("Oyna is sharing this screen")
-            .setContentText("Viewers on your network can ask to watch. Stop sharing to end.")
+            .setContentTitle(getString(R.string.host_notification_title))
+            .setContentText(getString(R.string.host_notification_text))
             .setSmallIcon(R.drawable.ic_stat_oyna)
             .setOngoing(true)
             .build()
@@ -621,14 +621,18 @@ class ScreenHostService : Service() {
                 addView(emblem)
             }
             AlertDialog.Builder(activity)
-                .setTitle("Compare the codes")
-                .setMessage("Check that this code and emblem match the other device. Only pair if they are identical.")
+                .setTitle(
+                    comparison.peerName.takeIf { it.isNotBlank() }
+                        ?.let { activity.getString(R.string.add_title, it) }
+                        ?: activity.getString(R.string.add_title_unknown),
+                )
+                .setMessage(R.string.add_message)
                 .setView(body)
-                .setPositiveButton("They match") { _, _ ->
+                .setPositiveButton(R.string.add_yes) { _, _ ->
                     choice = PairingChoice.Accept
                     latch.countDown()
                 }
-                .setNegativeButton("They do not match") { _, _ ->
+                .setNegativeButton(R.string.add_no) { _, _ ->
                     choice = PairingChoice.Reject
                     latch.countDown()
                 }
@@ -661,15 +665,15 @@ class ScreenHostService : Service() {
             return Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_view), label, pending).build()
         }
         val notification = Notification.Builder(this, CONSENT_CHANNEL)
-            .setContentTitle("$peer wants to view this screen")
-            .setContentText("Allow control (from 10 seconds), watch only, remember, or refuse. Refuses in 25 seconds.")
+            .setContentTitle(getString(R.string.consent_title, peer))
+            .setContentText(getString(R.string.consent_text))
             .setSmallIcon(R.drawable.ic_stat_oyna)
             .setTimeoutAfter(26_000)
             .setCategory(Notification.CATEGORY_CALL)
-            .addAction(action("Allow control", "control"))
-            .addAction(action("Remember", "remember"))
-            .addAction(action("Watch only", "watch"))
-            .addAction(action("Refuse", "refuse"))
+            .addAction(action(getString(R.string.consent_control), "control"))
+            .addAction(action(getString(R.string.consent_remember), "remember"))
+            .addAction(action(getString(R.string.consent_watch), "watch"))
+            .addAction(action(getString(R.string.consent_refuse), "refuse"))
             .build()
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(CONSENT_NOTIFICATION_BASE + id, notification)

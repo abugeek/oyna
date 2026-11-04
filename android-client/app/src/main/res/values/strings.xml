@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Oyna</string>
-    <string name="status_connecting">Oyna\nconnecting to %1$s:%2$d</string>
     <string name="status_generic">Oyna\n%1$s</string>
     <string name="status_stream">Oyna\n%1$s %2$dx%3$d@%4$d %5$s</string>
-    <string name="host_too_old">This host is running an old, insecure version. Update it.</string>
+    <string name="host_too_old">%1$s has an old version of Oyna. Update Oyna there, then open it again.</string>
     <string name="relative_mode">REL</string>
     <string name="relative_mode_on">REL ON</string>
     <string name="keyboard_symbol">⌨</string>
@@ -79,7 +78,38 @@
     <string name="decoder_unsupported">This device cannot play the selected stream. Choose a lower resolution or H.264.</string>
     <string name="remote_input_description">Lets a person watching this phone through Oyna tap and swipe on it. Only active while you are sharing your screen.</string>
     <string name="forget_everything">Forget everything…</string>
-    <string name="forget_everything_confirm">This deletes this phone’s Oyna identity, every pairing and all saved settings, and puts the app back to first run. Other devices keep a stale entry for this phone until you remove it there.</string>
+    <string name="forget_everything_confirm">This deletes this phone’s Oyna name and keys, every device you added and all saved settings, and puts the app back to first run. Your other devices keep this phone in their list until you remove it there.</string>
     <string name="forget_everything_done">Everything forgotten</string>
     <string name="forget_everything_cancelled">Nothing was deleted</string>
+    <string name="session_opening">Opening %1$s…</string>
+    <string name="session_reconnecting">Reconnecting…</string>
+    <string name="session_unreachable">%1$s isn\'t reachable right now. Oyna will reconnect when it\'s back.</string>
+    <string name="session_needs_add">%1$s doesn\'t know this phone yet.</string>
+    <string name="session_ended">The session ended.</string>
+    <string name="add_title">Add %1$s?</string>
+    <string name="add_message">Check that both screens show the same code.</string>
+    <string name="add_same">Same on both screens?</string>
+    <string name="add_yes">Yes, they match</string>
+    <string name="add_no">No</string>
+    <string name="add_type">Type the code instead</string>
+    <string name="add_type_title">Type the code</string>
+    <string name="add_type_message">Enter the six digits shown on %1$s.</string>
+    <string name="add_type_confirm">Add</string>
+    <string name="add_code_description">Code %1$s</string>
+    <string name="add_waiting">Waiting for %1$s…</string>
+    <string name="add_done">%1$s was added.</string>
+    <string name="add_cancelled">%1$s wasn\'t added.</string>
+    <string name="add_failed">Couldn\'t add %1$s. On %1$s, open Oyna and choose Add a device, then try again.</string>
+    <string name="forget_everything_confirm_button">Forget everything</string>
+    <string name="add_title_unknown">Add this device?</string>
+    <string name="host_channel_sharing">Sharing this screen</string>
+    <string name="host_channel_requests">Requests to see your screen</string>
+    <string name="host_notification_title">Oyna is sharing this screen</string>
+    <string name="host_notification_text">Your devices can see this screen. Turn sharing off in Oyna to stop.</string>
+    <string name="consent_title">%1$s wants to see your screen</string>
+    <string name="consent_text">Did someone call or message you asking for this? If not, choose Don\'t allow. Control starts after 10 seconds. Oyna says no by itself in 25 seconds.</string>
+    <string name="consent_watch">Allow viewing</string>
+    <string name="consent_control">Allow control too</string>
+    <string name="consent_remember">Allow and remember</string>
+    <string name="consent_refuse">Don\'t allow</string>
 </resources>

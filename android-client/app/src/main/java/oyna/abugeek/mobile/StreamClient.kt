@@ -259,6 +259,12 @@ class StreamClient(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow("connecting to $host:$port")
     val status: StateFlow<String> = _status.asStateFlow()
+
+    /** Where the connection is, in terms a person sees (native-experience.md §3). */
+    enum class Phase { CONNECTING, LIVE, RECONNECTING, NEEDS_ADD, ENDED }
+
+    private val _phase = MutableStateFlow(Phase.CONNECTING)
+    val phase: StateFlow<Phase> = _phase.asStateFlow()
     private val _failure = MutableStateFlow<StreamFailure?>(null)
 
     /** Set once for a policy refusal; the UI maps it to a translated string. */
@@ -475,6 +481,7 @@ class StreamClient(
         Log.i(TAG, "default network changed; renegotiating transport")
         udpRecoveryAttempts = 0
         wantsUdp = udpPreferred
+        _phase.value = Phase.RECONNECTING
         _status.value = "network changed; reconnecting"
         closeSocket()
     }
@@ -682,21 +689,25 @@ class StreamClient(
             } catch (timeout: SocketTimeoutException) {
                 Log.e(TAG, "timeout")
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.RECONNECTING
                     _status.value = "stream timeout; reconnecting"
                 }
             } catch (closed: EOFException) {
                 Log.e(TAG, "EOF: ${closed.message}")
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.RECONNECTING
                     _status.value = "disconnected; reconnecting"
                 }
             } catch (closed: SocketException) {
                 Log.e(TAG, "socket error: ${closed.message}")
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.RECONNECTING
                     _status.value = "disconnected; reconnecting"
                 }
             } catch (notPaired: PairingRequiredException) {
                 Log.w(TAG, "pairing required", notPaired)
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.NEEDS_ADD
                     _status.value = notPaired.message ?: "pair this device with the host"
                 }
                 break
@@ -704,17 +715,20 @@ class StreamClient(
                 Log.w(TAG, "host offers no authenticated transport", tooOld)
                 if (currentCoroutineContext().isActive) {
                     _failure.value = StreamFailure.HostTooOld
+                    _phase.value = Phase.ENDED
                     _status.value = StreamFailure.HostTooOld.message
                 }
                 break
             } catch (busy: HostBusyException) {
                 Log.w(TAG, "host busy")
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.RECONNECTING
                     _status.value = "host already streaming to another client; retrying"
                 }
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.RECONNECTING
                     _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
                 }
             } catch (error: Exception) {
@@ -722,6 +736,7 @@ class StreamClient(
                 // session) is a normal reconnect reason, not an app crash.
                 Log.e(TAG, "connection failed", error)
                 if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.RECONNECTING
                     _status.value =
                         "error: ${error.message ?: error.javaClass.simpleName}; reconnecting"
                 }
@@ -734,6 +749,7 @@ class StreamClient(
             if (oneOff) {
                 // A one-off request is approved once; asking again would prompt
                 // the host's person on every retry.
+                _phase.value = Phase.ENDED
                 _status.value = "one-off session ended"
                 break
             }
@@ -866,6 +882,7 @@ class StreamClient(
             }
             connected = true
         }
+        _phase.value = Phase.LIVE
         _status.value = when {
             oneOff -> "connected $host:$port (one-off, view only)"
             pairing != null -> "connected $host:$port (pinned TLS 1.3)"
