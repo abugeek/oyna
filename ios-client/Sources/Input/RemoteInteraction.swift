@@ -5,6 +5,9 @@ import SwiftUI
 @MainActor @Observable
 final class RemoteInteraction {
     var viewport = VideoViewport()
+    /// A quick three-finger tap shows the session control (F7).
+    @ObservationIgnored var onThreeFingerTap: (() -> Void)?
+    private var mostTouches = 0
     private var touches: [SpatialEventCollection.Event.ID: CGPoint] = [:]
     private var origin: CGPoint?
     private var previous: CGPoint?
@@ -26,6 +29,14 @@ final class RemoteInteraction {
             }
         }
         let points = Array(touches.values)
+        mostTouches = max(mostTouches, points.count)
+        if points.isEmpty, mostTouches >= 3, ending?.phase != .cancelled,
+           let ending, ending.timestamp - started < 0.4 {
+            onThreeFingerTap?()
+            if !session.dragLock { session.pointerEnded() }
+            clearTouches()
+            return
+        }
         if points.count >= 2 {
             session.pointerEnded()
             multiple = true
@@ -75,6 +86,6 @@ final class RemoteInteraction {
 
     private func clearTouches() {
         touches.removeAll(); origin = nil; previous = nil; centroid = nil; distance = nil
-        dragging = false; multiple = false
+        dragging = false; multiple = false; mostTouches = 0
     }
 }

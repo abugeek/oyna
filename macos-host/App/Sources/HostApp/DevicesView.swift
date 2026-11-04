@@ -3,121 +3,454 @@ import OynaHostFfi
 import OynaHostKit
 import SwiftUI
 
-/// The one window that makes the Mac app a viewer as well as a host.
+/// The two places the Devices window shows. The session is its own window and
+/// Settings is a sheet-like window, so nothing else is top level (§4, N3).
+enum DevicesPlace: Hashable {
+    case devices
+    case thisMac
+}
+
+/// The main window: your devices as live cards, and this Mac's sharing state.
 struct DevicesView: View {
     @ObservedObject var model: ViewerModel
+    @ObservedObject var host: HostModel
+    var onSettings: () -> Void
+    @State private var place: DevicesPlace? = .devices
+    @State private var addressSheet = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Devices")
-                .font(.title2.bold())
-            Text("Watch and control another computer. Oyna can keep sharing this Mac's screen at the same time.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            List(model.hosts, selection: $model.selected) { host in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(host.name).font(.body.weight(.medium))
-                    Text("\(host.host):\(host.port) · \(host.role) · \(host.security)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        NavigationSplitView {
+            List(selection: $place) {
+                Label(L("devices.title", "Devices"), systemImage: "rectangle.on.rectangle")
+                    .tag(DevicesPlace.devices)
+                Label(L("this_mac.title", "This Mac"), systemImage: "laptopcomputer")
+                    .badge(host.viewers.isEmpty ? 0 : host.viewers.count)
+                    .tag(DevicesPlace.thisMac)
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
+            .safeAreaInset(edge: .bottom) {
+                Button(action: onSettings) {
+                    Label(L("devices.settings", "Settings"), systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 2)
-                .tag(host)
-            }
-            .frame(minHeight: 220)
-            .onChange(of: model.selected) { choice in
-                if let choice { model.address = choice.host }
-            }
-
-            TextField("Address", text: $model.address)
-                .textFieldStyle(.roundedBorder)
-            TextField("Pairing code (only for an older host)", text: $model.pairingCode)
-                .textFieldStyle(.roundedBorder)
-
-            HStack(spacing: 10) {
-                Button(model.isScanning ? "Looking…" : "Refresh") { model.scan() }
-                    .disabled(model.isScanning)
-                Button("Pair…") { model.pair() }
-                Button(model.isConnecting ? "Connecting…" : "Connect") { model.connect() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.isConnecting)
-                if model.connectedHost != nil {
-                    Button("Disconnect") { model.disconnect() }
-                }
-                Spacer()
-            }
-
-            Text(model.status)
-                .font(.callout)
+                .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.connectedHost != nil {
-                Text("The session window forwards the pointer and keyboard. ⌘C and ⌘V act on the remote computer; the host's clipboard arrives in this Mac's clipboard.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+            }
+        } detail: {
+            switch place ?? .devices {
+            case .devices:
+                DevicesGrid(model: model)
+                    .navigationTitle(L("devices.title", "Devices"))
+                    .toolbar {
+                        if DeveloperMode.isOn {
+                            ToolbarItem {
+                                Button {
+                                    addressSheet = true
+                                } label: {
+                                    Label(L("devices.by_address", "Open by address…"), systemImage: "network")
+                                }
+                                .help(L("devices.by_address", "Open by address…"))
+                            }
+                        }
+                    }
+            case .thisMac:
+                ThisMacView(host: host)
+                    .navigationTitle(L("this_mac.title", "This Mac"))
             }
         }
-        .padding(24)
-        .frame(width: 620, height: 600)
-        .onAppear { model.scan() }
+        .frame(minWidth: 760, minHeight: 520)
+        .onAppear { model.startWatching() }
+        .onDisappear { model.stopWatching() }
         .sheet(item: $model.pairing) { prompt in
-            ViewerPairingSheet(prompt: prompt) { choice in
-                model.answerPairing(choice)
+            PairingSheet(prompt: prompt) { choice in model.answerPairing(choice) }
+        }
+        .sheet(isPresented: $addressSheet) {
+            AddressSheet { address, code in
+                addressSheet = false
+                model.connect(address: address, pinnedCode: code)
+            } onCancel: {
+                addressSheet = false
             }
         }
     }
 }
 
-/// The comparison: both screens must show the same digits and the same four
-/// emblems. Typed pairing is the escape hatch when only one screen is visible.
-struct ViewerPairingSheet: View {
+// MARK: - Devices
+
+struct DevicesGrid: View {
+    @ObservedObject var model: ViewerModel
+
+    private let columns = [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 18)]
+
+    var body: some View {
+        Group {
+            if model.cards.isEmpty {
+                EmptyDevicesView(looking: !model.hasScannedOnce)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        section(L("devices.yours", "Your devices"), cards: model.cards.filter(\.isKnown))
+                        section(L("devices.nearby", "Nearby"), cards: model.cards.filter { !$0.isKnown })
+                        if !model.status.isEmpty {
+                            Text(model.status)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(24)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, cards: [DeviceCard]) -> some View {
+        if !cards.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+                    ForEach(cards) { card in
+                        DeviceCardView(card: card, justAdded: model.justAdded == card.id) {
+                            model.activate(card)
+                        }
+                        .contextMenu { menu(for: card) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for card: DeviceCard) -> some View {
+        Button(card.isKnown ? L("card.menu_open", "Open") : L("card.menu_add", "Add")) {
+            model.activate(card)
+        }
+        if card.phase == .open {
+            Button(L("card.menu_send_files", "Send Files…")) { model.chooseAndSendFiles() }
+            Button(L("card.menu_close", "Close")) { model.disconnect() }
+        }
+        if card.isKnown {
+            Divider()
+            Button(L("card.menu_forget", "Remove from This List")) { model.forget(card) }
+        }
+        if DeveloperMode.showsDetails {
+            Divider()
+            Text("\(card.host):\(card.port) · \(card.role)")
+        }
+    }
+}
+
+/// One device: picture area, name and one status line. Click opens it.
+struct DeviceCardView: View {
+    let card: DeviceCard
+    let justAdded: Bool
+    let onOpen: () -> Void
+    @State private var hovering = false
+    @State private var bloomed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: onOpen) {
+            ZStack(alignment: .bottomLeading) {
+                thumbnail
+                plate
+            }
+            .aspectRatio(16 / 10, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(card.isKnown ? Color.primary.opacity(0.08) : Color.secondary.opacity(0.5),
+                                  style: StrokeStyle(lineWidth: 1, dash: card.isKnown ? [] : [5, 4]))
+            }
+            .shadow(color: .black.opacity(hovering ? 0.18 : 0.08), radius: hovering ? 14 : 6, y: hovering ? 6 : 2)
+            .scaleEffect(hovering ? 1.02 : 1)
+            .scaleEffect(justAdded && !bloomed ? 0.92 : 1)
+            .opacity(card.isKnown && card.isNearby ? 1 : 0.72)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion)) { hovering = inside }
+        }
+        .onAppear {
+            guard justAdded else { return }
+            withAnimation(OynaMotion.pick(OynaMotion.bloom, reduceMotion: reduceMotion)) { bloomed = true }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(card.name)
+        .accessibilityValue(card.statusLine)
+        .accessibilityHint(card.isKnown
+                           ? L("card.hint_open", "Opens this device in a window")
+                           : L("card.hint_add", "Adds this device after you compare a code"))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var thumbnail: some View {
+        ZStack {
+            LinearGradient(colors: [Color.oynaAccent.opacity(card.isKnown ? 0.55 : 0.18),
+                                    Color.oynaAccent.opacity(card.isKnown ? 0.22 : 0.06)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: card.isLoginWindow ? "lock.display" : "desktopcomputer")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(.white.opacity(0.85))
+                .offset(y: -14)
+            if card.phase == .connecting || card.phase == .pairing {
+                ProgressView()
+                    .controlSize(.regular)
+                    .offset(y: -14)
+                    .padding(14)
+                    .oynaGlass(in: Circle())
+                    .offset(y: 0)
+            }
+        }
+    }
+
+    private var plate: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(card.statusLine)
+                    .font(.caption)
+                    .foregroundStyle(statusColor)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            if !card.isKnown {
+                Text(L("card.nearby_tag", "Nearby"))
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.secondary.opacity(0.18), in: Capsule())
+            } else if card.phase == .open {
+                Image(systemName: "rectangle.inset.filled.on.rectangle")
+                    .foregroundStyle(Color.oynaAccent)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(8)
+    }
+
+    private var statusColor: Color {
+        if case .failed = card.phase { return .orange }
+        return .secondary
+    }
+}
+
+/// No devices yet: say what to do and keep watching (F1 step 2).
+struct EmptyDevicesView: View {
+    let looking: Bool
+
+    var body: some View {
+        VStack(spacing: 16) {
+            OynaMark(size: 64)
+            Text(L("devices.empty_title", "Open Oyna on your other device"))
+                .font(.title2.weight(.semibold))
+            Text(L("devices.empty_body",
+                   "Both devices need to be on the same Wi-Fi. It will appear here by itself."))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - This Mac
+
+/// "This device" on the Mac: whether it is shared, with whom, and one switch.
+struct ThisMacView: View {
+    @ObservedObject var host: HostModel
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: Binding(get: { host.isRunning }, set: { $0 ? host.start() : host.stop() })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("this_mac.share", "Share this Mac"))
+                            .font(.headline)
+                        Text(host.sharingLine)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(.oynaAccent)
+            }
+            if !host.viewers.isEmpty {
+                Section(L("this_mac.watching", "Watching now")) {
+                    ForEach(host.viewers, id: \.peer) { viewer in
+                        LabeledContent(viewer.peer) {
+                            Text(viewer.canControl
+                                 ? L("this_mac.can_control", "Can control")
+                                 : L("this_mac.view_only", "View only"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack {
+                        Button(host.isPaused ? L("banner.resume", "Resume") : L("banner.pause", "Pause")) {
+                            host.togglePause()
+                        }
+                        Button(L("banner.stop", "Stop"), role: .destructive) { host.stop() }
+                    }
+                }
+            }
+            if host.isRunning {
+                Section {
+                    Button(L("this_mac.add_device", "Add a device…")) { host.pairDevice() }
+                } footer: {
+                    Text(L("this_mac.add_device_footer",
+                           "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page."))
+                }
+            }
+            if !host.screenRecordingGranted || !host.accessibilityGranted {
+                Section(L("this_mac.permissions", "Needed to share")) {
+                    if !host.screenRecordingGranted {
+                        PermissionRow(title: L("onboarding.screen_recording", "Screen Recording"),
+                                      reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to your devices."),
+                                      action: host.openScreenRecordingSettings)
+                    }
+                    if !host.accessibilityGranted {
+                        PermissionRow(title: L("onboarding.accessibility", "Accessibility"),
+                                      reason: L("onboarding.accessibility_reason", "Lets a device you allow move the pointer and type."),
+                                      action: host.openAccessibilitySettings)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { host.refreshPermissions() }
+    }
+}
+
+struct PermissionRow: View {
+    let title: String
+    let reason: String
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(L("onboarding.open_settings", "Open Settings"), action: action)
+        }
+    }
+}
+
+// MARK: - Sheets
+
+/// F2: both screens must show the same digits and the same four emblems.
+/// Typing the code is the escape hatch when only one screen is visible.
+struct PairingSheet: View {
     let prompt: ViewerPairingPrompt
     let onAnswer: (PairingChoice) -> Void
     @State private var typing = false
     @State private var typed = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Compare the codes")
-                .font(.title3.bold())
-            Text("Pairing with \(prompt.peerName). Only continue if both screens show the same code and picture.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(grouped(prompt.digits))
-                .font(.system(size: 42, weight: .bold, design: .monospaced))
-                .frame(maxWidth: .infinity, alignment: .center)
-                .accessibilityLabel("Pairing code \(prompt.digits)")
-            EmblemRepresentable(shapes: prompt.shapes, colors: prompt.colors)
-                .frame(width: 206, height: 44)
-                .frame(maxWidth: .infinity, alignment: .center)
-            if typing {
-                TextField("Six digits shown on the other computer", text: $typed)
-                    .textFieldStyle(.roundedBorder)
+        VStack(spacing: 18) {
+            OynaMark(size: 36)
+            VStack(spacing: 6) {
+                Text(LF("pair_sheet.title", "Add %@?", prompt.peerName))
+                    .font(.title2.weight(.semibold))
+                Text(L("pair_sheet.instructions", "Check that both screens show the same code."))
+                    .foregroundStyle(.secondary)
             }
-            HStack {
-                Button("They don't match") { onAnswer(.reject) }
-                Spacer()
+            VStack(spacing: 14) {
+                Text(grouped(prompt.digits))
+                    .font(.system(size: 52, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .tracking(4)
+                    .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", prompt.digits))
+                EmblemRepresentable(shapes: prompt.shapes, colors: prompt.colors)
+                    .frame(width: 206, height: 44)
+            }
+            .padding(.vertical, 20)
+            .padding(.horizontal, 32)
+            .oynaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+            if typing {
+                TextField(L("pair_sheet.type_placeholder", "The six digits on the other screen"), text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 280)
+            }
+
+            Text(L("pair_sheet.question", "Same on both screens?"))
+                .font(.headline)
+            HStack(spacing: 12) {
+                Button(L("pair_sheet.no", "No")) { onAnswer(.reject) }
+                    .oynaGlassButton()
+                    .controlSize(.large)
+                    .keyboardShortcut(.cancelAction)
                 if typing {
-                    Button("Use this code") {
+                    Button(L("pair_sheet.use_code", "Use This Code")) {
                         onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
+                    .oynaProminentButton()
+                    .controlSize(.large)
                     .disabled(typed.count < 4)
                 } else {
-                    Button("Type the code instead") { typing = true }
+                    Button(L("pair_sheet.yes", "Yes, They Match")) { onAnswer(.accept) }
+                        .oynaProminentButton()
+                        .controlSize(.large)
+                        .keyboardShortcut(.defaultAction)
                 }
-                Button("They match") { onAnswer(.accept) }
-                    .keyboardShortcut(.defaultAction)
+            }
+            if !typing {
+                Button(L("pair_sheet.type_instead", "Can't see the other screen? Type its code")) { typing = true }
+                    .buttonStyle(.link)
+                    .font(.callout)
             }
         }
-        .padding(24)
-        .frame(width: 520)
+        .padding(32)
+        .frame(width: 460)
     }
 
     private func grouped(_ digits: String) -> String {
         guard digits.count == 6 else { return digits }
         return "\(digits.prefix(3)) \(digits.suffix(3))"
+    }
+}
+
+/// Developer path (N6): open a device discovery cannot see.
+struct AddressSheet: View {
+    let onOpen: (String, String) -> Void
+    let onCancel: () -> Void
+    @State private var address = ""
+    @State private var code = ""
+
+    var body: some View {
+        Form {
+            TextField(L("address.field", "Address"), text: $address)
+            TextField(L("address.code", "Long code (older devices only)"), text: $code)
+            HStack {
+                Spacer()
+                Button(L("address.cancel", "Cancel"), action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(L("address.open", "Open")) { onOpen(address, code) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 380)
     }
 }
 
@@ -138,12 +471,15 @@ struct EmblemRepresentable: NSViewRepresentable {
 final class DevicesWindowController {
     static let shared = DevicesWindowController()
     private var window: NSWindow?
-    private let model = ViewerModel()
+    let model = ViewerModel()
+    /// Set by the app delegate at launch; "This Mac" reads it.
+    var host: HostModel?
+    var onSettings: () -> Void = {}
 
     func sendFiles() {
         guard model.session != nil else {
             show()
-            model.status = "Connect to a computer first, then choose Send Files…"
+            model.status = L("devices.open_first", "Open one of your devices first, then send files to it.")
             return
         }
         model.chooseAndSendFiles()
@@ -155,12 +491,15 @@ final class DevicesWindowController {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let window = NSWindow(
-            contentViewController: NSHostingController(rootView: DevicesView(model: model))
-        )
-        window.title = "Devices"
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        guard let host else { return }
+        let root = DevicesView(model: model, host: host, onSettings: { [weak self] in self?.onSettings() })
+        let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+        window.title = "Oyna"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.setContentSize(NSSize(width: 900, height: 600))
         window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName("OynaDevices")
         window.center()
         self.window = window
         window.makeKeyAndOrderFront(nil)

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RemoteVideoView: View {
     let session: ClientSession
+    var onThreeFingerTap: () -> Void = {}
     @FocusState private var hasKeyboardFocus: Bool
     @State private var interaction = RemoteInteraction()
 
@@ -42,6 +43,7 @@ struct RemoteVideoView: View {
                 }
         }
         .background(.black)
+        .onAppear { interaction.onThreeFingerTap = onThreeFingerTap }
         .onDisappear { interaction.cancel(session: session) }
     }
 

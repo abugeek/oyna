@@ -3,6 +3,7 @@ import Observation
 import OynaStreamCore
 import OSLog
 import QuartzCore
+import SwiftUI
 import UIKit
 
 @MainActor @Observable
@@ -12,6 +13,12 @@ final class ClientSession {
     var profileName = ""
     private(set) var isConnected = false
     private(set) var isConnecting = false
+    /// The session screen stays up from the first picture until the person
+    /// ends it, through reconnects (F8).
+    private(set) var hasShownPicture = false
+    /// The comparison both screens show while adding a device (F2).
+    private(set) var pairingPrompt: PairingPrompt?
+    @ObservationIgnored private var pairingAnswer: CheckedContinuation<CorePairingChoice, Never>?
     private(set) var status = "Disconnected"
     private(set) var stream: StreamDescription?
     private(set) var decodedFrames = 0
@@ -196,6 +203,7 @@ final class ClientSession {
             self.stream = stream
             self.isConnected = true
             self.isConnecting = false
+            self.hasShownPicture = true
             self.decodedFrames = 0
             self.notice = ""
             self.presenter.reset()
@@ -337,7 +345,7 @@ final class ClientSession {
             } catch {
                 isConnecting = false
                 status = "Disconnected"
-                errorMessage = "Pairing failed. Start “Add a device” on the host and try again."
+                errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
             }
         }
     }
@@ -346,55 +354,29 @@ final class ClientSession {
         if ProcessInfo.processInfo.arguments.contains("--accept-pairing") {
             return .accept
         }
-        guard let presenter = Self.topViewController() else { return .reject }
+        let prompt = PairingPrompt(peerName: profileName.isEmpty ? settings.host : profileName,
+                                   digits: shown.groupedDigits, shapes: shown.shapes, colors: shown.colors)
+        let timeout = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(120)) } catch { return }
+            if self.pairingPrompt?.id == prompt.id { self.answerPairing(.reject) }
+        }
+        defer { timeout.cancel() }
         return await withCheckedContinuation { continuation in
-            let digits = shown.digits.count == 6
-                ? "\(shown.digits.prefix(3)) \(shown.digits.suffix(3))"
-                : shown.digits
-            let glyphs = shown.shapes.enumerated().map { index, shape in
-                EmblemRender.glyphs[Int(shape) & 7]
-            }.joined(separator: " ")
-            let alert = UIAlertController(
-                title: "Compare the codes",
-                message: "Check that this code and emblem match the host.\n\n\(digits)\n\(glyphs)\n\nOnly pair if they are identical.",
-                preferredStyle: .alert
-            )
-            var answered = false
-            alert.addAction(UIAlertAction(title: "They match", style: .default) { _ in
-                answered = true
-                continuation.resume(returning: .accept)
-            })
-            alert.addAction(UIAlertAction(title: "They do not match", style: .cancel) { _ in
-                answered = true
-                continuation.resume(returning: .reject)
-            })
-            alert.addAction(UIAlertAction(title: "Host shows, I type", style: .default) { _ in
-                answered = true
-                continuation.resume(returning: .showOnly)
-            })
-            presenter.present(alert, animated: true)
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(120))
-                if !answered {
-                    answered = true
-                    continuation.resume(returning: .reject)
-                }
-            }
+            pairingAnswer = continuation
+            pairingPrompt = prompt
         }
     }
 
-    private static func topViewController() -> UIViewController? {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        var controller = scene?.windows.first { $0.isKeyWindow }?.rootViewController
-        while let presented = controller?.presentedViewController {
-            controller = presented
-        }
-        return controller
+    /// The person's answer from the pairing sheet. Safe to call twice.
+    func answerPairing(_ choice: CorePairingChoice) {
+        let continuation = pairingAnswer
+        pairingAnswer = nil
+        pairingPrompt = nil
+        continuation?.resume(returning: choice)
     }
 
     func disconnect() {
+        hasShownPicture = false
         wantsConnection = false
         resumeRequested = false
         releaseInput()
@@ -648,5 +630,33 @@ final class ClientSession {
                 await engine?.close()
             }
         }
+    }
+}
+
+/// What the pairing sheet shows: the same code and emblems as the other screen.
+struct PairingPrompt: Identifiable, Equatable {
+    let id = UUID()
+    let peerName: String
+    let digits: String
+    let shapes: [UInt8]
+    let colors: [UInt8]
+}
+
+extension ClientSession {
+    /// The device's name for the session control and cards (§3: never an address).
+    var deviceName: String {
+        if !profileName.isEmpty { return profileName }
+        return settings.serviceName ?? settings.host
+    }
+
+    /// Plain words for the stream state: no codec, fps or bitrate.
+    var qualityWord: LocalizedStringKey {
+        if isConnecting && hasShownPicture { return "Reconnecting…" }
+        if isConnecting { return "Connecting…" }
+        return "Sharp"
+    }
+
+    var qualityColor: Color {
+        isConnecting ? .orange : .green
     }
 }

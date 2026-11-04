@@ -18,6 +18,8 @@ settings:
     DEVELOPMENT_TEAM: JVSN9NMGVQ
     CODE_SIGN_STYLE: Automatic
     GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: '1.0'
+    CURRENT_PROJECT_VERSION: '1'
 targets:
   Oyna:
     type: application

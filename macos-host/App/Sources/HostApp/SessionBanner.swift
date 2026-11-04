@@ -15,7 +15,7 @@ struct SessionBannerContent: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: isPaused ? "pause.circle.fill" : "eye.fill")
-                .foregroundStyle(isPaused ? Color.orange : Color.accentColor)
+                .foregroundStyle(isPaused ? Color.orange : Color.oynaAccent)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -29,6 +29,7 @@ struct SessionBannerContent: View {
 
             Button(isPaused ? L("banner.resume", "Resume") : L("banner.pause", "Pause"), action: onPause)
             Button(L("banner.stop", "Stop"), action: onStop)
+                .tint(.red)
                 .keyboardShortcut(".")
         }
         .padding(.horizontal, 14)

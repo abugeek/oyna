@@ -2,58 +2,167 @@ import AppKit
 import OynaHostFfi
 import OynaHostKit
 import OynaStreamCore
+import SwiftUI
 
-/// The window one viewer session lives in.
+/// What the session control shows. Main thread only.
+@MainActor
+final class SessionChrome: ObservableObject {
+    let deviceName: String
+    @Published var quality: StreamQuality = .connecting
+    /// File progress or a short message; replaces the quality word for a while.
+    @Published var transient: String?
+    @Published var transientIsError = false
+    /// The capsule is on screen.
+    @Published var controlsVisible = true
+    /// Shown over the last frame: reconnecting, unreachable, ended.
+    @Published var veil: String?
+    @Published var veilOffersClose = false
+    /// One technical line, only behind the developer toggle or Option (N6).
+    @Published var details = ""
+
+    init(deviceName: String) {
+        self.deviceName = deviceName
+    }
+}
+
+/// The window one session lives in (F7).
 ///
-/// The video view fills the content and a thin status line sits at the
-/// bottom, so reconnecting, a closed link and a refused connection are visible
-/// without a dialog interrupting the session.
+/// The picture fills the window. One small glass capsule at the top edge holds
+/// the device name, the quality dot, files, more and end; it hides after two
+/// seconds and comes back when the pointer rests at the top edge. A dropped
+/// link keeps the last frame, dims it and says so (F8).
 @MainActor
 final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// The renderer attached to the video view. The bridge must push here,
     /// not to a second renderer with no window.
     var renderer: ViewerRenderer { video.renderer }
     let audio = ViewerAudioPlayer()
+    var onSendFiles: (() -> Void)?
+
     private let window: NSWindow
     private let video: ViewerVideoView
-    private let statusLabel = NSTextField(labelWithString: "Connecting…")
-    private let label: String
+    private let chrome: SessionChrome
+    private let capsuleHost: NSHostingView<SessionCapsule>
+    private let veilHost: PassthroughHostingView<SessionVeil>
     private var onClose: (() -> Void)?
     private var closingFromModel = false
-    private var streamStatus = "Connecting…"
     private var fileTimer: Timer?
-    private var fileStatusUntil: Date?
+    private var hideWork: DispatchWorkItem?
+    private var transientWork: DispatchWorkItem?
+    private var reconnectWork: [DispatchWorkItem] = []
+    private var monitors: [Any] = []
 
-    init(label: String, onClose: @escaping () -> Void) {
-        self.label = label
+    init(deviceName: String, onClose: @escaping () -> Void) {
         self.onClose = onClose
         let frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
         video = ViewerVideoView(frame: frame)
+        chrome = SessionChrome(deviceName: deviceName)
         window = NSWindow(
             contentRect: frame,
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        capsuleHost = NSHostingView(rootView: SessionCapsule(chrome: chrome, onFiles: {}, onFullScreen: {}, onEnd: {}))
+        veilHost = PassthroughHostingView(rootView: SessionVeil(chrome: chrome, onClose: {}))
         super.init()
 
+        capsuleHost.rootView = SessionCapsule(
+            chrome: chrome,
+            onFiles: { [weak self] in self?.onSendFiles?() },
+            onFullScreen: { [weak self] in self?.window.toggleFullScreen(nil) },
+            onEnd: { [weak self] in self?.window.performClose(nil) }
+        )
+        veilHost.rootView = SessionVeil(chrome: chrome, onClose: { [weak self] in self?.window.close() })
+        veilHost.takesPointer = { [weak chrome] in chrome?.veilOffersClose ?? false }
+
         let content = NSView(frame: frame)
-        video.frame = NSRect(x: 0, y: 0, width: frame.width, height: frame.height - 26)
+        video.frame = content.bounds
         video.autoresizingMask = [.width, .height]
-        statusLabel.frame = NSRect(x: 12, y: 4, width: frame.width - 24, height: 18)
-        statusLabel.autoresizingMask = [.width]
-        statusLabel.font = .systemFont(ofSize: 11)
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingTail
+        veilHost.frame = content.bounds
+        veilHost.autoresizingMask = [.width, .height]
         content.addSubview(video)
-        content.addSubview(statusLabel)
+        content.addSubview(veilHost)
+        content.addSubview(capsuleHost)
         window.contentView = content
-        window.title = "Oyna — \(label)"
+        window.title = deviceName
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = .black
         window.isReleasedWhenClosed = false
         window.acceptsMouseMovedEvents = true
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.delegate = self
         window.center()
+        layoutCapsule()
+        installMonitors()
     }
+
+    // MARK: - Capsule placement and hiding
+
+    private func layoutCapsule() {
+        guard let content = window.contentView else { return }
+        let size = capsuleHost.fittingSize
+        let top: CGFloat = window.styleMask.contains(.fullScreen) ? 10 : 34
+        capsuleHost.frame = NSRect(x: (content.bounds.width - size.width) / 2,
+                                   y: content.bounds.height - size.height - top,
+                                   width: size.width, height: size.height)
+    }
+
+    private func installMonitors() {
+        let moved = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+            if let self, event.window === self.window { self.pointerMoved(event) }
+            return event
+        }
+        // ⌃⌥⌘O brings the control back without the pointer (keyboard path).
+        let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            let flags = event.modifierFlags.intersection([.control, .option, .command])
+            if flags == [.control, .option, .command], event.charactersIgnoringModifiers == "o" {
+                self.showControls()
+                return nil
+            }
+            return event
+        }
+        monitors = [moved, keys].compactMap { $0 }
+    }
+
+    private func pointerMoved(_ event: NSEvent) {
+        guard let content = window.contentView else { return }
+        let point = content.convert(event.locationInWindow, from: nil)
+        let nearTop = point.y > content.bounds.height - 48
+        if nearTop || capsuleHost.frame.insetBy(dx: -12, dy: -12).contains(point) {
+            showControls(autoHide: !capsuleHost.frame.contains(point))
+        }
+    }
+
+    private func showControls(autoHide: Bool = true) {
+        capsuleHost.isHidden = false
+        if !chrome.controlsVisible {
+            withAnimation(OynaMotion.snap) { chrome.controlsVisible = true }
+        }
+        hideWork?.cancel()
+        hideWork = nil
+        if autoHide { scheduleHide() }
+    }
+
+    private func scheduleHide() {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.chrome.transient == nil, self.chrome.veil == nil,
+                  self.chrome.quality == .sharp else { return }
+            withAnimation(OynaMotion.glide) { self.chrome.controlsVisible = false }
+            // A hidden capsule must not keep the clicks at the top of the picture.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, !self.chrome.controlsVisible else { return }
+                self.capsuleHost.isHidden = true
+            }
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    // MARK: - Lifecycle from the model
 
     func show() {
         window.makeKeyAndOrderFront(nil)
@@ -66,14 +175,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     func bind(session: RemoteSession) {
         video.onPointer = { x, y, buttons, action, scrollX, scrollY in
-            session.sendPointer(
-                x: x,
-                y: y,
-                buttons: buttons,
-                action: action,
-                scrollX: scrollX,
-                scrollY: scrollY
-            )
+            session.sendPointer(x: x, y: y, buttons: buttons, action: action,
+                                scrollX: scrollX, scrollY: scrollY)
         }
         video.onKey = { down, keysym in
             session.sendKey(down: down, keysym: keysym)
@@ -92,11 +195,19 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         video.inputHeight = CGFloat(info.inputHeight)
         let transport = info.udp ? "UDP" : "TCP"
         let security = info.encrypted ? "TLS" : "plain"
-        streamStatus =
-            "\(info.width)×\(info.height) @ \(info.fps) · codec \(info.codec) · \(transport) · \(security)"
-        if fileStatusUntil == nil {
-            statusLabel.stringValue = streamStatus
+        chrome.details = "\(info.width)×\(info.height) @ \(info.fps) · codec \(info.codec) · \(transport) · \(security)"
+        pictureReturned()
+    }
+
+    private func pictureReturned() {
+        reconnectWork.forEach { $0.cancel() }
+        reconnectWork = []
+        withAnimation(OynaMotion.glide) {
+            chrome.quality = .sharp
+            chrome.veil = nil
         }
+        layoutCapsule()
+        scheduleHide()
     }
 
     /// Send files dropped on the session, then show their progress.
@@ -104,80 +215,100 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         guard !urls.isEmpty else { return }
         do {
             try session.sendFiles(paths: urls.map(\.path))
-            statusLabel.textColor = .secondaryLabelColor
-            statusLabel.stringValue = "Offering \(urls.count) file\(urls.count == 1 ? "" : "s")…"
-            fileStatusUntil = Date().addingTimeInterval(30)
+            let count = urls.count
+            showTransient(count == 1
+                          ? L("session.sending_one", "Sending 1 file…")
+                          : LF("session.sending_many", "Sending %d files…", count), seconds: 30)
+            startFilePolling(session)
         } catch {
-            showTransient("Could not send files: \(error.localizedDescription)")
+            log("viewer: could not send files: \(error)")
+            showTransient(L("session.send_failed", "The files couldn't be sent"), seconds: 4, error: true)
         }
     }
 
     private func startFilePolling(_ session: RemoteSession) {
         fileTimer?.invalidate()
         fileTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.pollFiles(session)
-            }
+            Task { @MainActor [weak self] in self?.pollFiles(session) }
         }
     }
 
     private func pollFiles(_ session: RemoteSession) {
         guard let progress = session.fileProgress() else { return }
-        statusLabel.stringValue = progress.detail
         if progress.state == 2 {
-            let deadline = Date().addingTimeInterval(4)
-            fileStatusUntil = deadline
             fileTimer?.invalidate()
             fileTimer = nil
             log("viewer: \(progress.detail)")
-            if progress.outcome == 5 {
-                statusLabel.textColor = .systemRed
-            }
-            // The poll timer is done, so put the stream line back on a one-shot
-            // timer. A transfer started inside these four seconds moves the
-            // deadline forward and this check leaves its status alone.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self, let until = self.fileStatusUntil, Date() >= until else { return }
-                    self.fileStatusUntil = nil
-                    self.statusLabel.textColor = .secondaryLabelColor
-                    self.statusLabel.stringValue = self.streamStatus
-                }
-            }
+            showTransient(progress.detail, seconds: 4, error: progress.outcome == 5)
         } else {
-            fileStatusUntil = Date().addingTimeInterval(30)
+            showTransient(progress.detail, seconds: 30)
         }
     }
 
-    private func showTransient(_ message: String) {
-        log("viewer: \(message)")
-        statusLabel.textColor = .systemRed
-        statusLabel.stringValue = message
-        fileStatusUntil = Date().addingTimeInterval(4)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, let deadline = self.fileStatusUntil, Date() >= deadline else { return }
-                self.fileStatusUntil = nil
-                self.statusLabel.textColor = .secondaryLabelColor
-                self.statusLabel.stringValue = self.streamStatus
-            }
+    private func showTransient(_ message: String, seconds: TimeInterval, error: Bool = false) {
+        chrome.transient = message
+        chrome.transientIsError = error
+        layoutCapsule()
+        showControls(autoHide: false)
+        transientWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.chrome.transient = nil
+            self.chrome.transientIsError = false
+            self.layoutCapsule()
+            self.scheduleHide()
         }
+        transientWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
+    /// A short message from the other device.
     func setStatus(_ text: String) {
-        statusLabel.stringValue = text
+        // The resume path speaks in "Reconnecting…" / "Reconnected…" lines.
+        if text.hasPrefix("Reconnected") {
+            pictureReturned()
+        } else if text.hasPrefix("Reconnecting") {
+            linkDropped()
+        } else {
+            showTransient(text, seconds: 4)
+        }
+    }
+
+    /// F8: keep the last frame, dim it after 300 ms, and after 30 s say what
+    /// is going on without closing the window.
+    private func linkDropped() {
+        guard chrome.quality != .reconnecting else { return }
+        chrome.quality = .reconnecting
+        showControls(autoHide: false)
+        let dim = DispatchWorkItem { [weak self] in
+            guard let self, self.chrome.quality == .reconnecting else { return }
+            withAnimation(OynaMotion.glide) { self.chrome.veil = L("session.reconnecting", "Reconnecting…") }
+        }
+        let away = DispatchWorkItem { [weak self] in
+            guard let self, self.chrome.quality == .reconnecting else { return }
+            self.chrome.veil = LF("session.unreachable",
+                                  "%@ isn't reachable right now. Oyna will reconnect when it's back.",
+                                  self.chrome.deviceName)
+        }
+        reconnectWork = [dim, away]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: dim)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: away)
     }
 
     func showClosed(_ reason: String) {
-        statusLabel.stringValue = "Session ended: \(reason)"
-        statusLabel.textColor = .secondaryLabelColor
+        reconnectWork.forEach { $0.cancel() }
+        chrome.quality = .ended
+        chrome.veil = LF("session.ended", "The session ended. %@", reason)
+        chrome.veilOffersClose = true
+        showControls(autoHide: false)
         log("viewer: session window closed: \(reason)")
     }
 
     func showFailure(_ message: String) {
-        statusLabel.stringValue = "Could not connect: \(message)"
-        statusLabel.textColor = .systemRed
-        window.title = "Oyna — \(label)"
+        chrome.quality = .ended
+        chrome.veil = message
+        chrome.veilOffersClose = true
+        showControls(autoHide: false)
         log("viewer: window failure: \(message)")
     }
 
@@ -186,14 +317,158 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         window.close()
     }
 
+    // MARK: - NSWindowDelegate
+
+    func windowDidResize(_ notification: Notification) {
+        layoutCapsule()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        layoutCapsule()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        layoutCapsule()
+    }
+
     func windowWillClose(_ notification: Notification) {
         fileTimer?.invalidate()
         fileTimer = nil
+        hideWork?.cancel()
+        transientWork?.cancel()
+        reconnectWork.forEach { $0.cancel() }
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
         audio.stop()
         let callback = onClose
         onClose = nil
         if !closingFromModel {
             callback?()
         }
+    }
+}
+
+/// A hosting view that lets the pointer through to the video under it, except
+/// while it shows something to click (the Close button after a session ends).
+final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    var takesPointer: () -> Bool = { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        takesPointer() ? super.hitTest(point) : nil
+    }
+}
+
+/// The session control: name and quality · files · full screen · more · end.
+struct SessionCapsule: View {
+    @ObservedObject var chrome: SessionChrome
+    let onFiles: () -> Void
+    let onFullScreen: () -> Void
+    let onEnd: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 4) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(chrome.transientIsError ? Color.red : chrome.quality.color)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(chrome.deviceName)
+                    .font(.callout.weight(.semibold))
+                Text(chrome.transient ?? chrome.quality.word)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .accessibilityElement(children: .combine)
+
+            capsuleButton("doc.badge.arrow.up", L("session.send_files", "Send files…"), action: onFiles)
+            capsuleButton("arrow.up.left.and.arrow.down.right",
+                          L("session.full_screen", "Full screen"), action: onFullScreen)
+            Menu {
+                Button(L("session.send_files", "Send files…"), action: onFiles)
+                Button(L("session.full_screen", "Full screen"), action: onFullScreen)
+                if DeveloperMode.showsDetails, !chrome.details.isEmpty {
+                    Divider()
+                    Text(chrome.details)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 28, height: 28)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("session.more", "More"))
+            .accessibilityLabel(L("session.more", "More"))
+
+            Button(action: onEnd) {
+                Image(systemName: "xmark")
+                    .font(.callout.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color.red.opacity(0.85), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(L("session.end", "End"))
+            .accessibilityLabel(LF("session.end_label", "End the session with %@", chrome.deviceName))
+            .padding(.trailing, 6)
+        }
+        .frame(height: 40)
+        .oynaGlass(in: Capsule(), interactive: true)
+        .opacity(chrome.controlsVisible ? 1 : 0)
+        .offset(y: chrome.controlsVisible ? 0 : -16)
+        .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: chrome.controlsVisible)
+        .padding(4)
+        .fixedSize()
+    }
+
+    private func capsuleButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The soft dim over the last frame while the link heals or after it ended.
+struct SessionVeil: View {
+    @ObservedObject var chrome: SessionChrome
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack {
+            if let message = chrome.veil {
+                Color.black.opacity(0.35)
+                    .allowsHitTesting(false)
+                VStack(spacing: 12) {
+                    if chrome.quality == .reconnecting {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(message)
+                        .font(.title3.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                    if chrome.veilOffersClose {
+                        Button(L("session.close_window", "Close window"), action: onClose)
+                            .oynaProminentButton()
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
+                .oynaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .transition(.opacity)
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

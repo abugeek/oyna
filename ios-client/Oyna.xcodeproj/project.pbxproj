@@ -19,7 +19,6 @@
 		3256B21D4F885A1B3A57DDEF /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E655982BF224D1B86620546 /* ConnectionSettings.swift */; };
 		413790A130978FED167CF692 /* OynaStreamCore in Frameworks */ = {isa = PBXBuildFile; productRef = 406E45FB3DA8BE79EE2BB24A /* OynaStreamCore */; };
 		443C38170CA9933CFCCDA231 /* StreamCallbacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 238B9D61B4F1B6133233EBD6 /* StreamCallbacks.swift */; };
-		474A18E8DF0CB167E8214F18 /* ClientView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CEC98647AE2C5CCF9D38F39 /* ClientView.swift */; };
 		4C68CC7D80B1579633B97848 /* DecodedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2831988DF6363267D6896BD /* DecodedImage.swift */; };
 		52B82DF46DFFD1B1FBA185BB /* VideoDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D541F53D219AA39566B1606 /* VideoDecoder.swift */; };
 		52DA957426ABDE327A8DF1B7 /* StreamSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28DE69C87B341B25080C8E17 /* StreamSettingsView.swift */; };
@@ -33,6 +32,7 @@
 		939EE433CD94D5F18838D047 /* RemoteVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B505B628AA16A284BA5C5E4 /* RemoteVideoView.swift */; };
 		96D17C408C2E45C6B499C98A /* OynaBrand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55AE9344C7E590214244E8F7 /* OynaBrand.swift */; };
 		991E26422BC3BC549A4AC937 /* ViewerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0DC41B48FD51C8E8D60A98 /* ViewerControls.swift */; };
+		9AE2120E71C52E0315EF8D90 /* DevicesHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694CF1F95994F285FBED9C61 /* DevicesHome.swift */; };
 		9C24EBC87329A5B1355716D3 /* OpusDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349BD899934EC17E4B7683D8 /* OpusDecoder.swift */; };
 		A14051CAB912AC93B15375DB /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1702DA0C4D1453EFB4B2852D /* DebugLog.swift */; };
 		AA1493D889EDA2C9ED9D3AB9 /* OYN2Receiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13917313DAB69B28BDFE9D29 /* OYN2Receiver.swift */; };
@@ -46,11 +46,10 @@
 		D18EDB273C6491FC75A41932 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = EBC374387E24DF7D2C963A7A /* Localizable.strings */; };
 		D3F5DB531D3ADA5D8BBB9364 /* StreamMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80031FD367070F9F645FB819 /* StreamMetrics.swift */; };
 		E3F11DD0FDC803F03BDED491 /* IncomingEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED235927BE0EC0CA56A5EDDD /* IncomingEvent.swift */; };
-		E4171D890143E20E031324BC /* HostLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86B6EC8FD480E80BD82032A /* HostLibraryView.swift */; };
+		E78B915A99B030F64D85E6FA /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C9546BAF36B4217BEAEB9E /* SessionView.swift */; };
 		EAB9FE55D8CAAFC0733DA787 /* UDPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D359BD69A6F4856FB995248 /* UDPTransport.swift */; };
 		EAC4F246C6329C65D98A64FC /* HostTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBDA48E0851C9D92E5AF2B7E /* HostTransport.swift */; };
 		EFD37CAC79E9979C0EF730E3 /* ClientError.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE89517290BF637F48FED8C6 /* ClientError.swift */; };
-		FCDADC025952983CF35F093F /* ConnectionForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D0AAE05F7B1BC6E2771467 /* ConnectionForm.swift */; };
 		FFB5ACCABD24BDC9911F8E20 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C4DF6FB24DBC3F0BFD3EDB /* PlaybackClock.swift */; };
 /* End PBXBuildFile section */
 
@@ -67,6 +66,7 @@
 /* Begin PBXFileReference section */
 		0592ABAFF8FC45C1E28CF61E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		06ADB7EDD7752D3D49C0FE6C /* AudioSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionController.swift; sourceTree = "<group>"; };
+		10C9546BAF36B4217BEAEB9E /* SessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionView.swift; sourceTree = "<group>"; };
 		13917313DAB69B28BDFE9D29 /* OYN2Receiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OYN2Receiver.swift; sourceTree = "<group>"; };
 		15AAE2950EAB1DD9CEC1F030 /* DiscoveredHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveredHost.swift; sourceTree = "<group>"; };
 		1702DA0C4D1453EFB4B2852D /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
@@ -82,7 +82,7 @@
 		55AE9344C7E590214244E8F7 /* OynaBrand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OynaBrand.swift; sourceTree = "<group>"; };
 		598388551EEF9F03D2F26847 /* ClipboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardView.swift; sourceTree = "<group>"; };
 		607B4001339B9252F3DA7D54 /* DecodedFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodedFrame.swift; sourceTree = "<group>"; };
-		6CEC98647AE2C5CCF9D38F39 /* ClientView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientView.swift; sourceTree = "<group>"; };
+		694CF1F95994F285FBED9C61 /* DevicesHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesHome.swift; sourceTree = "<group>"; };
 		6D080FC7C09B193952745A49 /* StreamPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPolicy.swift; sourceTree = "<group>"; };
 		79BA3D44040AFDED0FF98F40 /* Oyna.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Oyna.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D359BD69A6F4856FB995248 /* UDPTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UDPTransport.swift; sourceTree = "<group>"; };
@@ -94,7 +94,6 @@
 		9340D16A580CC33CDD5E8D1C /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		9DC620093051859088AE75BC /* HostLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostLibrary.swift; sourceTree = "<group>"; };
 		A06F9DB1D709050B543E0DC6 /* StreamEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamEngine.swift; sourceTree = "<group>"; };
-		A2D0AAE05F7B1BC6E2771467 /* ConnectionForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionForm.swift; sourceTree = "<group>"; };
 		A843FE295E95F5DAADCDFD5E /* StreamStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamStatsView.swift; sourceTree = "<group>"; };
 		ADFE3EB4718ECABD3A8B1F77 /* RemoteKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteKeyboardView.swift; sourceTree = "<group>"; };
 		B455CC34F4A7AA0DAB665350 /* HostDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostDiscovery.swift; sourceTree = "<group>"; };
@@ -102,7 +101,6 @@
 		BA9C39F0F52DB7B6D3CF79B5 /* ClientSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientSession.swift; sourceTree = "<group>"; };
 		BBDA48E0851C9D92E5AF2B7E /* HostTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTransport.swift; sourceTree = "<group>"; };
 		BE89517290BF637F48FED8C6 /* ClientError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientError.swift; sourceTree = "<group>"; };
-		C86B6EC8FD480E80BD82032A /* HostLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostLibraryView.swift; sourceTree = "<group>"; };
 		C8E05124B6174641A2E3807A /* StreamingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingUITests.swift; sourceTree = "<group>"; };
 		D2831988DF6363267D6896BD /* DecodedImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodedImage.swift; sourceTree = "<group>"; };
 		D53D35BFE6B8096DCABB8445 /* OynaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OynaApp.swift; sourceTree = "<group>"; };
@@ -192,11 +190,9 @@
 			children = (
 				BE89517290BF637F48FED8C6 /* ClientError.swift */,
 				BA9C39F0F52DB7B6D3CF79B5 /* ClientSession.swift */,
-				A2D0AAE05F7B1BC6E2771467 /* ConnectionForm.swift */,
 				4E655982BF224D1B86620546 /* ConnectionSettings.swift */,
 				1702DA0C4D1453EFB4B2852D /* DebugLog.swift */,
 				9DC620093051859088AE75BC /* HostLibrary.swift */,
-				C86B6EC8FD480E80BD82032A /* HostLibraryView.swift */,
 				BBDA48E0851C9D92E5AF2B7E /* HostTransport.swift */,
 				ED235927BE0EC0CA56A5EDDD /* IncomingEvent.swift */,
 				8B50563394638C7D402E318F /* SavedHost.swift */,
@@ -246,9 +242,10 @@
 			isa = PBXGroup;
 			children = (
 				E7B82A8887D0B64436F3EB61 /* ClientRootView.swift */,
-				6CEC98647AE2C5CCF9D38F39 /* ClientView.swift */,
+				694CF1F95994F285FBED9C61 /* DevicesHome.swift */,
 				D53D35BFE6B8096DCABB8445 /* OynaApp.swift */,
 				55AE9344C7E590214244E8F7 /* OynaBrand.swift */,
+				10C9546BAF36B4217BEAEB9E /* SessionView.swift */,
 				DC0DC41B48FD51C8E8D60A98 /* ViewerControls.swift */,
 			);
 			path = App;
@@ -412,17 +409,15 @@
 				EFD37CAC79E9979C0EF730E3 /* ClientError.swift in Sources */,
 				6AE107F4377656A93F0AA44B /* ClientRootView.swift in Sources */,
 				278FD3A4DBAF86BBF71FBFB9 /* ClientSession.swift in Sources */,
-				474A18E8DF0CB167E8214F18 /* ClientView.swift in Sources */,
 				29650DFEC793212B74F59E52 /* ClipboardView.swift in Sources */,
-				FCDADC025952983CF35F093F /* ConnectionForm.swift in Sources */,
 				3256B21D4F885A1B3A57DDEF /* ConnectionSettings.swift in Sources */,
 				A14051CAB912AC93B15375DB /* DebugLog.swift in Sources */,
 				0DE12EE2BF8A1B56E2651E45 /* DecodedFrame.swift in Sources */,
 				4C68CC7D80B1579633B97848 /* DecodedImage.swift in Sources */,
+				9AE2120E71C52E0315EF8D90 /* DevicesHome.swift in Sources */,
 				01551EFAD12D74007B5CF1EE /* DiscoveredHost.swift in Sources */,
 				587E65D6440A3F7217CC84CA /* HostDiscovery.swift in Sources */,
 				11460CAE7539009FAF78AACB /* HostLibrary.swift in Sources */,
-				E4171D890143E20E031324BC /* HostLibraryView.swift in Sources */,
 				EAC4F246C6329C65D98A64FC /* HostTransport.swift in Sources */,
 				E3F11DD0FDC803F03BDED491 /* IncomingEvent.swift in Sources */,
 				AA1493D889EDA2C9ED9D3AB9 /* OYN2Receiver.swift in Sources */,
@@ -435,6 +430,7 @@
 				1AD568FC12DC73EDFD976E6E /* RemoteKeyboardView.swift in Sources */,
 				939EE433CD94D5F18838D047 /* RemoteVideoView.swift in Sources */,
 				AF0EA2438605F832A8C08229 /* SavedHost.swift in Sources */,
+				E78B915A99B030F64D85E6FA /* SessionView.swift in Sources */,
 				443C38170CA9933CFCCDA231 /* StreamCallbacks.swift in Sources */,
 				B11653C31991E6AB46B1646A /* StreamEngine.swift in Sources */,
 				D3F5DB531D3ADA5D8BBB9364 /* StreamMetrics.swift in Sources */,
@@ -510,6 +506,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = JVSN9NMGVQ;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -525,6 +522,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME)";
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = "$(inherited) -loyna_transport";
@@ -598,6 +596,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = JVSN9NMGVQ;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -619,6 +618,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME)";
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

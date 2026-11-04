@@ -47,7 +47,7 @@ public final class AppPrompter: HostPrompter {
     private let promptOrder = NSLock()
 
     /// The alert on screen, and which request it belongs to. Main thread only.
-    private var activeAlert: NSAlert?
+    private var activeAlert: PromptSurface?
     private var activeGeneration = 0
     private var nextGeneration = 0
 
@@ -123,7 +123,7 @@ public final class AppPrompter: HostPrompter {
     }
 
     private func filesAlert(peer: String,
-                            items: [FilePromptItem]) -> (NSAlert, (NSApplication.ModalResponse) -> Bool) {
+                            items: [FilePromptItem]) -> (PromptSurface, (NSApplication.ModalResponse) -> Bool) {
         let alert = NSAlert()
         let count = items.count
         alert.messageText = count == 1
@@ -180,46 +180,30 @@ public final class AppPrompter: HostPrompter {
 
     // MARK: - The two dialogs
 
-    /// `true` when the person pressed Pair.
+    /// The host's half of F2: the same code and emblems the other screen shows.
     private func pairingAlert(_ confirmation: CoreConfirmation,
-                              peer: String) -> (NSAlert, (NSApplication.ModalResponse) -> Bool) {
-        let alert = NSAlert()
-        alert.messageText = LF("pairing.title", "Pair with %@?", peer)
-        alert.informativeText = LF(
-            "pairing.message",
-            "Compare these with the other device. If they are the same, it is safe to pair.\n\nCode  %@\n\n%@",
-            confirmation.groupedDigits,
-            EmblemSpeech.sentence(for: confirmation))
-        alert.addButton(withTitle: L("pairing.pair", "Pair"))
-        alert.addButton(withTitle: L("pairing.dont_pair", "Don't Pair"))
-        alert.alertStyle = .informational
-
-        // The emblem is drawn, not typed: the Unicode stand-ins came out black
-        // and differ between fonts on other platforms (plan 15 AX4).
-        let emblem = EmblemView(shapes: confirmation.shapes, colors: confirmation.colors)
-        let holder = NSView(frame: NSRect(x: 0, y: 0,
-                                          width: emblem.frame.width,
-                                          height: emblem.frame.height + 8))
-        emblem.setFrameOrigin(NSPoint(x: 0, y: 4))
-        holder.addSubview(emblem)
-        alert.accessoryView = holder
-
-        return (alert, { $0 == .alertFirstButtonReturn })
+                              peer: String) -> (PromptSurface, (NSApplication.ModalResponse) -> Bool) {
+        let panel = PromptPanel(title: LF("pairing.title", "Add %@?", peer)) { finish in
+            HostPairingPrompt(peer: peer,
+                              digits: confirmation.groupedDigits,
+                              shapes: confirmation.shapes,
+                              colors: confirmation.colors,
+                              spoken: EmblemSpeech.sentence(for: confirmation),
+                              finish: finish)
+        }
+        return (panel, { $0 == .alertFirstButtonReturn })
     }
 
-    private func consentAlert(peer: String) -> (NSAlert, (NSApplication.ModalResponse) -> ViewerDecision) {
-        let alert = NSAlert()
-        alert.messageText = LF("consent.view_request_title", "%@ wants to view this screen", peer)
-        alert.informativeText = L("consent.view_request_message",
-                                  "You can allow control, allow watching only, or refuse.")
-        alert.addButton(withTitle: L("consent.allow_control", "Allow Control"))
-        alert.addButton(withTitle: L("consent.watch_only", "Watch Only"))
-        alert.addButton(withTitle: L("consent.refuse", "Refuse"))
-        alert.alertStyle = .informational
-        return (alert, { response in
+    /// F5: a full sheet, never a toast. Viewing is the primary answer; control
+    /// is a separate choice that only appears after ten seconds.
+    private func consentAlert(peer: String) -> (PromptSurface, (NSApplication.ModalResponse) -> ViewerDecision) {
+        let panel = PromptPanel(title: LF("consent.view_request_title", "%@ wants to see your screen", peer)) { finish in
+            ConsentPrompt(peer: peer, finish: finish)
+        }
+        return (panel, { response in
             switch response {
-            case .alertFirstButtonReturn: return .control
-            case .alertSecondButtonReturn: return .watchOnly
+            case .alertFirstButtonReturn: return .watchOnly
+            case .alertSecondButtonReturn: return .control
             default: return .refuse
             }
         })
@@ -234,7 +218,7 @@ public final class AppPrompter: HostPrompter {
     /// into the next one. A request that times out before its window has even
     /// been built is marked cancelled and never shown at all.
     private func ask<T>(timeout: TimeInterval,
-                        _ make: @escaping () -> (NSAlert, (NSApplication.ModalResponse) -> T)) -> T? {
+                        _ make: @escaping () -> (PromptSurface, (NSApplication.ModalResponse) -> T)) -> T? {
         promptOrder.lock()
         defer { promptOrder.unlock() }
 
@@ -255,7 +239,7 @@ public final class AppPrompter: HostPrompter {
             let (alert, map) = make()
             self.activeAlert = alert
             self.activeGeneration = generation
-            let response = alert.runModal()
+            let response = alert.runPrompt()
             let wasCurrent = self.activeGeneration == generation
             if wasCurrent {
                 self.activeAlert = nil
@@ -277,8 +261,8 @@ public final class AppPrompter: HostPrompter {
                       self.activeGeneration == generation else { return }
                 self.activeAlert = nil
                 self.activeGeneration = 0
-                alert.window.orderOut(nil)
-                alert.window.close()
+                alert.promptWindow.orderOut(nil)
+                alert.promptWindow.close()
                 NSApp.abortModal()
             }
             return nil

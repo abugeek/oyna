@@ -1,98 +1,182 @@
-import SwiftUI
 import AppKit
+import OynaHostKit
+import SwiftUI
 
+/// The menu-bar popover (§6 "Tray / menu bar"): this Mac's sharing state with
+/// one switch, who is watching with Pause and Stop, your devices one click
+/// away, and Settings. Developer items appear only with Option held (N6).
 struct MenuContent: View {
     @ObservedObject var model: HostModel
     @ObservedObject var delegate: AppDelegate
+    @ObservedObject var devices: ViewerModel
+    @State private var showsDetails = false
 
     var body: some View {
-        Text(model.status.label)
-            .onAppear { model.refreshEnergy() }
-        Text(model.permissionsSummary)
-        if !model.viewers.isEmpty {
-            Text(model.viewerSummary)
-        }
-
-        Divider()
-
-        Button(L("menu.devices", "Devices…")) { delegate.showDevices() }
-        Button(L("menu.send_files", "Send Files…")) { delegate.sendFilesToViewer() }
-
-        Divider()
-
-        if !model.screenRecordingGranted {
-            Button(L("menu.grant_screen_recording", "Grant Screen Recording…")) { model.openScreenRecordingSettings() }
-        }
-        if !model.accessibilityGranted {
-            Button(L("menu.grant_accessibility", "Grant Accessibility…")) { model.openAccessibilitySettings() }
-        }
-
-        if model.isRunning {
-            Button(model.isPaused
-                   ? L("menu.resume_sharing", "Resume Sharing")
-                   : L("menu.pause_sharing", "Pause Sharing")) { model.togglePause() }
-            Button(L("menu.pair_device", "Pair a Device…")) { model.pairDevice() }
-            Button(L("menu.trusted_devices", "Trusted Devices…")) { model.showTrustedDevices() }
-            Toggle(L("menu.allow_login_window", "Allow access at the login window"), isOn: Binding(
-                get: { model.loginWindowInstalled },
-                set: { model.setLoginWindowAccess($0) }
-            ))
-            .disabled(!model.isRunning || model.loginWindowBusy)
-            if model.loginWindowBusy {
-                Text(model.loginWindowStatus ?? L("menu.working", "Working…"))
-            } else if let status = model.loginWindowStatus {
-                Text(status)
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            if !model.viewers.isEmpty { watchingCard }
+            if model.needsPermissions { permissionsRow }
+            devicesSection
             Divider()
-            Button(L("menu.stop_sharing", "Stop Sharing")) { model.stop() }
-            Text(LF("menu.port_value", "Port %@", model.port))
-        } else {
+            footer
+        }
+        .padding(14)
+        .frame(width: 320)
+        .onAppear {
+            showsDetails = DeveloperMode.showsDetails
+            model.refreshPermissions()
+            devices.startWatching()
+        }
+        .onDisappear { devices.stopWatching() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            OynaMark(size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("this_mac.share", "Share this Mac"))
+                    .font(.headline)
+                Text(model.sharingLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(get: { model.isRunning }, set: { $0 ? model.start() : model.stop() }))
+                .toggleStyle(.switch)
+                .tint(.oynaAccent)
+                .labelsHidden()
+                .disabled(model.needsPermissions && !model.isRunning)
+                .accessibilityLabel(L("this_mac.share", "Share this Mac"))
+        }
+    }
+
+    private var watchingCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: model.isPaused ? "pause.circle.fill" : "eye.fill")
+                .foregroundStyle(model.isPaused ? Color.orange : Color.oynaAccent)
+            Text(model.isPaused ? L("banner.paused_title", "Sharing paused") : model.viewerSummary)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+            Spacer()
+            Button(model.isPaused ? L("banner.resume", "Resume") : L("banner.pause", "Pause")) {
+                model.togglePause()
+            }
+            .controlSize(.small)
+            Button(L("banner.stop", "Stop")) { model.stop() }
+                .controlSize(.small)
+                .tint(.red)
+        }
+        .padding(10)
+        .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+
+    private var permissionsRow: some View {
+        Button {
+            delegate.showOnboarding()
+        } label: {
             HStack {
-                TextField(L("menu.port_field", "Port"), text: Binding(get: { model.port },
-                                                                     set: { model.port = $0 }))
-                    .frame(width: 70)
-                Button(L("menu.start_sharing", "Start Sharing")) { model.start() }
+                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                Text(L("menu.needs_permission", "Sharing needs your permission"))
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
-            Button(L("menu.pair_device", "Pair a Device…")) { model.pairDevice() }
-                .disabled(!model.isRunning)
-            Button(L("menu.trusted_devices", "Trusted Devices…")) { model.showTrustedDevices() }
-            Toggle(L("menu.allow_login_window", "Allow access at the login window"), isOn: Binding(
-                get: { model.loginWindowInstalled },
-                set: { model.setLoginWindowAccess($0) }
-            ))
-            .disabled(!model.isRunning || model.loginWindowBusy)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .font(.callout)
+    }
 
-        Divider()
-
-        // Plan 17 WK3: the energy check, read-only until the person clicks.
-        Text(model.energy?.summary ?? L("menu.energy_unavailable", "Energy settings unavailable"))
-        if model.energy?.wakeForNetworkOnAC == false {
-            Button(model.energyBusy
-                   ? L("menu.energy_turning_on", "Turning on…")
-                   : L("menu.energy_allow_wake", "Allow waking from the network")) {
-                model.enableWakeForNetwork()
+    @ViewBuilder
+    private var devicesSection: some View {
+        let known = devices.cards.filter(\.isKnown).prefix(4)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L("devices.yours", "Your devices"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if known.isEmpty {
+                Text(L("menu.no_devices", "Devices you add appear here."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
             }
-            .disabled(model.energyBusy)
+            ForEach(Array(known)) { card in
+                Button {
+                    devices.activate(card)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "desktopcomputer")
+                            .frame(width: 22)
+                            .foregroundStyle(card.isNearby ? Color.oynaAccent : .secondary)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(card.name).lineLimit(1)
+                            Text(card.statusLine)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if card.phase == .connecting || card.phase == .pairing {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(card.name)
+                .accessibilityValue(card.statusLine)
+            }
+            Button(L("menu.open_oyna", "All Devices…")) { delegate.showDevices() }
+                .buttonStyle(.link)
+                .padding(.top, 2)
         }
+    }
 
-        Divider()
-
-        Toggle(L("menu.start_at_login", "Start when I sign in"), isOn: Binding(
-            get: { delegate.loginItem.enabled },
-            set: { delegate.loginItem.setEnabled($0) }
-        ))
-        Button(L("menu.setup", "Setup…")) { delegate.showOnboarding() }
-        // Plan 14 D: the person can see and erase what is stored.
-        Button(L("menu.what_oyna_stores", "What Oyna Stores…")) { delegate.showStoredData() }
-        Button(L("menu.open_identity_folder", "Open Identity Folder")) {
-            NSWorkspace.shared.activateFileViewerSelecting([HostIdentity.defaultDeviceDirectory()])
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if devices.session != nil {
+                menuRow(L("menu.send_files", "Send Files…"), "doc.badge.arrow.up") { delegate.sendFilesToViewer() }
+            }
+            menuRow(L("menu.settings", "Settings…"), "gearshape") { delegate.showSettings() }
+            if showsDetails {
+                Divider()
+                Text(LF("menu.port_value", "Port %@", model.port))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                menuRow(L("menu.open_identity_folder", "Open Identity Folder"), "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([HostIdentity.defaultDeviceDirectory()])
+                }
+                menuRow(L("menu.copy_diagnostics", "Copy Diagnostics"), "doc.on.doc") { delegate.copyDiagnostics() }
+            }
+            menuRow(L("menu.quit", "Quit Oyna"), "power") { NSApplication.shared.terminate(nil) }
+                .keyboardShortcut("q")
         }
-        Button(L("menu.copy_diagnostics", "Copy Diagnostics…")) { delegate.copyDiagnostics() }
+    }
 
-        Divider()
+    private func menuRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
-        Button(L("menu.quit", "Quit Oyna")) { NSApplication.shared.terminate(nil) }
-            .keyboardShortcut("q")
+/// The menu-bar icon: the Twin Shutters mark, as a template image while idle
+/// and in Firuza while someone is watching (§8 "You are shared").
+enum MenuBarIcon {
+    @MainActor
+    static func image(watched: Bool, paused: Bool) -> NSImage {
+        let size: CGFloat = 18
+        let color: Color = watched ? (paused ? .orange : .oynaAccent) : .black
+        let renderer = ImageRenderer(content: OynaMarkShape().fill(color).frame(width: size, height: size))
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        let image = renderer.nsImage ?? NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
+            ?? NSImage()
+        image.isTemplate = !watched
+        return image
     }
 }

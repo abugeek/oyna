@@ -8,80 +8,114 @@ struct OnboardingView: View {
     @ObservedObject var loginItem: LoginItem
     var onDone: () -> Void
 
+    @State private var step: Step = .welcome
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Step { case welcome, permissions }
+
     var body: some View {
+        ZStack {
+            switch step {
+            case .welcome: welcome.transition(.opacity)
+            case .permissions: permissions.transition(.opacity)
+            }
+        }
+        .frame(width: 520)
+        .onAppear {
+            probe.refresh()
+            probe.startPolling()
+            loginItem.refresh()
+            // Coming back to set up again goes straight to what is missing.
+            if probe.hasOnboarded { step = .permissions }
+        }
+        .onDisappear { probe.stopPolling() }
+    }
+
+    /// F1 step 1: the logo, one sentence and Continue.
+    private var welcome: some View {
+        VStack(spacing: 20) {
+            OynaMark(size: 72)
+                .padding(.top, 24)
+            Text(L("onboarding.title", "Welcome to Oyna"))
+                .font(.largeTitle.weight(.semibold))
+            Text(L("onboarding.subtitle", "See and use your other devices as if you were there."))
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button(L("onboarding.continue", "Continue")) {
+                withAnimation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion)) {
+                    step = .permissions
+                }
+            }
+            .oynaProminentButton()
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .padding(.bottom, 24)
+        }
+        .padding(32)
+    }
+
+    /// F1 step 3: permissions are explained first, then asked.
+    private var permissions: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(L("onboarding.title", "Oyna"))
-                .font(.title2.bold())
-            Text(L("onboarding.subtitle",
-                   "This Mac will be reachable from your other devices. Two permissions are needed."))
+            Text(L("onboarding.permissions_title", "Let your devices open this Mac"))
+                .font(.title2.weight(.semibold))
+            Text(L("onboarding.permissions_body",
+                   "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open."))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             permission(
                 title: L("onboarding.screen_recording", "Screen Recording"),
-                reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to viewers."),
+                reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to your devices."),
                 granted: probe.state.screenRecording,
                 action: probe.requestScreenRecording
             )
             permission(
                 title: L("onboarding.accessibility", "Accessibility"),
-                reason: L("onboarding.accessibility_reason", "Lets an allowed viewer move the pointer and type."),
+                reason: L("onboarding.accessibility_reason", "Lets a device you allow move the pointer and type."),
                 granted: probe.state.accessibility,
                 action: probe.requestAccessibility
             )
 
-            // Plan 02 M5: the two things people are surprised by later. Plain
-            // text, so VoiceOver reads it in one pass.
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("onboarding.sleep_title", "Sleeping and the login window"))
-                    .font(.headline)
-                Text(L("onboarding.sleep_body", "After setup, open the Oyna menu and turn on “Allow access at the login window” so this Mac can still be reached after a restart or when nobody is signed in."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(L("onboarding.filevault_body", "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(L("onboarding.wake_body", "To wake this Mac from another device, “Wake for network access” must stay on; the menu shows whether it is."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Plan 02 M5: the things people are surprised by later, one step away.
+            DisclosureGroup(L("onboarding.sleep_title", "Leaving this Mac on its own?")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("onboarding.sleep_body", "In Settings, turn on “Reachable at the login window” so this Mac can still be opened after a restart or when nobody is signed in."))
+                    Text(L("onboarding.filevault_body", "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”."))
+                    Text(L("onboarding.wake_body", "To wake this Mac from another device, “Wake for network access” must stay on; Settings shows whether it is."))
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
             }
 
             Toggle(L("onboarding.start_at_login", "Start Oyna when I sign in"), isOn: Binding(
                 get: { loginItem.enabled },
                 set: { loginItem.setEnabled($0) }
             ))
-            Text(loginItem.statusText)
-                .font(.caption)
-                .foregroundStyle(loginItem.lastError == nil ? Color.secondary : Color.red)
+            if loginItem.lastError != nil {
+                Text(loginItem.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
 
             HStack {
                 Spacer()
-                Button(L("onboarding.recheck", "Recheck")) { probe.refresh() }
                 Button(L("onboarding.done", "Done")) {
                     probe.hasOnboarded = true
                     if !loginItem.enabled { loginItem.setEnabled(true) }
                     probe.stopPolling()
                     onDone()
                 }
+                .oynaProminentButton()
+                .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!probe.state.isReady)
             }
         }
-        .padding(24)
-        .frame(width: 520)
-        .onAppear {
-            probe.refresh()
-            probe.startPolling()
-            loginItem.refresh()
-            // Ask once, immediately: a menu-bar app that waits to be asked
-            // twice is a menu-bar app people never finish setting up.
-            if !probe.state.screenRecording { probe.requestScreenRecording() }
-            if !probe.state.accessibility { probe.requestAccessibility() }
-        }
-        .onDisappear { probe.stopPolling() }
+        .padding(28)
     }
 
     private func permission(title: String,
@@ -92,7 +126,8 @@ struct OnboardingView: View {
             // Decorative: the state is in the row's accessibility value, so
             // VoiceOver does not read "green checkmark" beside every row.
             Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(granted ? .green : .secondary)
+                .font(.title3)
+                .foregroundStyle(granted ? Color.oynaAccent : .secondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
@@ -100,7 +135,7 @@ struct OnboardingView: View {
             }
             Spacer()
             if !granted {
-                Button(L("onboarding.open_settings", "Open Settings")) { action() }
+                Button(L("onboarding.allow", "Allow…")) { action() }
                     .accessibilityLabel(LF("onboarding.open_settings_label", "Open %@ settings", title))
             }
         }

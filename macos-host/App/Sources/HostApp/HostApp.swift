@@ -10,12 +10,22 @@ struct HostApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(model: delegate.model, delegate: delegate)
+            MenuContent(model: delegate.model, delegate: delegate,
+                        devices: DevicesWindowController.shared.model)
         } label: {
-            Image(systemName: delegate.model.statusSymbol)
-                .accessibilityLabel("Oyna, \(delegate.model.status.label)")
+            MenuBarLabel(model: delegate.model)
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// The menu-bar icon follows the sharing state without redrawing the popover.
+struct MenuBarLabel: View {
+    @ObservedObject var model: HostModel
+
+    var body: some View {
+        Image(nsImage: MenuBarIcon.image(watched: !model.viewers.isEmpty, paused: model.isPaused))
+            .accessibilityLabel("Oyna, \(model.sharingLine)")
     }
 }
 
@@ -34,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         LogFile.redirect()
 
         model.onViewersChanged = { [weak self] in self?.refreshBanner() }
+        DevicesWindowController.shared.host = model
+        DevicesWindowController.shared.onSettings = { [weak self] in self?.showSettings() }
         AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
         // The offer is used up once the comparison is answered; leaving the
         // countdown on screen implies an offer that no longer exists.
@@ -77,8 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.closeOnboarding()
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Welcome to Oyna"
-        window.styleMask = [.titled, .closable]
+        window.title = L("onboarding.window_title", "Welcome to Oyna")
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         window.center()
         onboardingWindow = window
@@ -108,6 +122,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         DevicesWindowController.shared.show()
     }
 
+    func showSettings() {
+        SettingsWindowController.shared.show(SettingsView(
+            model: model,
+            loginItem: loginItem,
+            onTrustedDevices: { [weak self] in self?.showTrustedDevices() },
+            onStoredData: { [weak self] in self?.showStoredData() },
+            onSetup: { [weak self] in self?.showOnboarding() },
+            report: { [weak self] in self?.reportText() ?? "" }
+        ))
+    }
+
     func sendFilesToViewer() {
         DevicesWindowController.shared.sendFiles()
     }
@@ -118,7 +143,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// Pilot diagnostics: state, permissions, log paths and the host log tail.
     func copyDiagnostics() {
-        let text = Diagnostics.text(
+        Diagnostics.copy(reportText())
+    }
+
+    /// The text behind Help → Send a Report…: state, permissions and the log tail.
+    func reportText() -> String {
+        Diagnostics.text(
             status: model.status.label,
             port: model.port,
             viewers: model.viewers,
@@ -128,7 +158,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             loginWindow: model.loginWindowInstalled,
             startAtLogin: loginItem.enabled
         )
-        Diagnostics.copy(text)
     }
 
     /// Plan 14 D: what is on disk, and the erase button.
@@ -245,10 +274,30 @@ final class HostModel: ObservableObject {
         }
     }
 
+    var needsPermissions: Bool {
+        !screenRecordingGranted || !accessibilityGranted
+    }
+
+    /// One plain line for this Mac's sharing state (§3 words).
+    var sharingLine: String {
+        switch status {
+        case .failed:
+            return L("this_mac.failed", "Sharing stopped unexpectedly. Turn it on again.")
+        case .stopped:
+            return needsPermissions
+                ? L("this_mac.needs_permission", "Off · Needs your permission")
+                : L("this_mac.off", "Off · Your devices can't see this Mac")
+        case .running:
+            if isPaused { return L("banner.paused_title", "Sharing paused") }
+            if !viewers.isEmpty { return viewerSummary }
+            return L("this_mac.on", "On · Your devices can open this Mac")
+        }
+    }
+
     var viewerSummary: String {
-        guard !viewers.isEmpty else { return "No one is watching" }
-        if viewers.count == 1 { return "\(viewers[0].peer) is watching" }
-        return "\(viewers.count) viewers"
+        guard !viewers.isEmpty else { return L("this_mac.nobody", "No one is watching") }
+        if viewers.count == 1 { return LF("banner.viewer_one", "%@ is watching", viewers[0].peer) }
+        return LF("banner.viewers_many", "%d devices are watching", viewers.count)
     }
 
     var permissionsSummary: String {

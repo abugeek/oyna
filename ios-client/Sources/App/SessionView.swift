@@ -1,0 +1,234 @@
+import SwiftUI
+import UIKit
+
+/// The session (F7): the other device's screen edge to edge, with one small
+/// glass capsule at the top that hides itself after two seconds. A
+/// three-finger tap or the handle at the top brings it back.
+struct SessionView: View {
+    @Bindable var session: ClientSession
+    @State private var showsKeyboard = false
+    @State private var showsClipboard = false
+    @State private var controlsVisible = true
+    @State private var showsStats = DeveloperMode.isOn
+    @State private var touchModeChosen = false
+    @State private var hideTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .top) {
+                RemoteVideoView(session: session, onThreeFingerTap: showControls)
+                    .ignoresSafeArea(edges: showsKeyboard ? [.horizontal, .top] : .all)
+                    .overlay {
+                        if showsKeyboard {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture { toggleKeyboard() }
+                        }
+                    }
+
+                if session.isConnecting {
+                    ReconnectingVeil(name: session.deviceName)
+                        .transition(.opacity)
+                }
+
+                if controlsVisible {
+                    capsule
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                } else {
+                    handle
+                }
+
+                if showsStats { stats }
+            }
+            .onAppear { chooseTouchMode(for: geometry.size) }
+            .onChange(of: geometry.size) { chooseTouchMode(for: geometry.size) }
+        }
+        .safeAreaBar(edge: .bottom) {
+            if showsKeyboard { RemoteKeyboardView(session: session) }
+        }
+        .statusBarHidden(!controlsVisible)
+        .persistentSystemOverlays(controlsVisible ? .automatic : .hidden)
+        .onAppear { scheduleHide() }
+        .onChange(of: session.isConnecting) { session.isConnecting ? showControls() : scheduleHide() }
+        .sheet(isPresented: $showsClipboard) { ClipboardView(session: session) }
+        .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: controlsVisible)
+        .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.isConnecting)
+    }
+
+    /// name and quality · keyboard · touch mode · more · end
+    private var capsule: some View {
+        GlassEffectContainer {
+            HStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle().fill(session.qualityColor).frame(width: 8, height: 8)
+                    Text(session.deviceName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(session.qualityWord).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(.leading, 14)
+                .accessibilityElement(children: .combine)
+
+                capsuleButton("Keyboard", "keyboard", id: "keyboardButton", action: toggleKeyboard)
+                capsuleButton(session.trackpadMode ? "Trackpad" : "Direct touch",
+                              session.trackpadMode ? "cursorarrow" : "hand.point.up.left",
+                              id: "pointerModeButton") {
+                    session.releaseInput()
+                    touchModeChosen = true
+                    session.trackpadMode.toggle()
+                }
+                Menu {
+                    ViewerControls(session: session)
+                    if session.features.audio {
+                        Button(session.settings.audio ? "Mute sound" : "Play sound",
+                               systemImage: session.settings.audio ? "speaker.slash" : "speaker.wave.2") {
+                            session.setAudio(!session.settings.audio)
+                        }
+                    }
+                    if session.features.clipboard {
+                        Button("Clipboard", systemImage: "doc.on.clipboard") { showsClipboard = true }
+                    }
+                    if session.features.displays.count > 1 {
+                        Menu("Display", systemImage: "display.2") {
+                            ForEach(session.features.displays) { display in
+                                Button(display.name) { session.selectDisplay(display.id) }
+                            }
+                        }
+                    }
+                    if DeveloperMode.isOn {
+                        Button(showsStats ? "Hide details" : "Show details", systemImage: "chart.xyaxis.line") {
+                            showsStats.toggle()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("More")
+                Button(role: .destructive, action: session.disconnect) {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 40, height: 40)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.red)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("End")
+                .accessibilityIdentifier("endSession")
+                .padding(.trailing, 4)
+            }
+            .frame(height: 48)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .padding(.horizontal)
+        .simultaneousGesture(TapGesture().onEnded { scheduleHide() })
+    }
+
+    /// A small grabber that brings the control back with one tap.
+    private var handle: some View {
+        Button(action: showControls) {
+            Capsule()
+                .fill(.white.opacity(0.55))
+                .frame(width: 44, height: 5)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show controls")
+        .accessibilityIdentifier("showControls")
+    }
+
+    private func capsuleButton(_ title: LocalizedStringKey, _ symbol: String, id: String,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: { action(); scheduleHide() }) {
+            Image(systemName: symbol).frame(width: 40, height: 40)
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
+    }
+
+    /// Technical details, only behind the developer toggle (N6).
+    private var stats: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            StreamStatsView(session: session)
+            Text("Display \(session.stream?.displayID ?? 0) · Reconnects \(session.reconnectCount)")
+                .accessibilityIdentifier("sessionDetails")
+            Text("Decoded \(session.decodedFrames) frames")
+                .monospacedDigit()
+                .accessibilityIdentifier("decodedFrames")
+            if session.features.audio {
+                Text("Audio \(session.metrics.audioPlayedBuffers) played · \(session.metrics.audioDroppedBuffers) dropped")
+                    .accessibilityIdentifier("audioBuffers")
+            }
+            if !session.notice.isEmpty { Text(session.notice) }
+        }
+        .font(.caption2)
+        .foregroundStyle(.white)
+        .padding(10)
+        .background(.black.opacity(0.55), in: .rect(cornerRadius: 10))
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .allowsHitTesting(false)
+    }
+
+    /// Phone portrait = trackpad under the picture; phone landscape and tablet
+    /// = direct touch (F7). A choice the person made wins for this session.
+    private func chooseTouchMode(for size: CGSize) {
+        guard !touchModeChosen else { return }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let wanted = phone && size.height > size.width
+        if session.trackpadMode != wanted {
+            session.releaseInput()
+            session.trackpadMode = wanted
+        }
+    }
+
+    private func showControls() {
+        controlsVisible = true
+        scheduleHide()
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        hideTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !session.isConnecting, !showsKeyboard, !UIAccessibility.isVoiceOverRunning else { return }
+            controlsVisible = false
+        }
+    }
+
+    private func toggleKeyboard() {
+        session.releaseInput()
+        showsKeyboard.toggle()
+    }
+}
+
+/// F8: dim softly and say so; the screen stays open while the link heals.
+private struct ReconnectingVeil: View {
+    let name: String
+    @State private var longWait = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            VStack(spacing: 12) {
+                ProgressView()
+                Text(longWait
+                     ? "\(name) isn't reachable right now. Oyna will reconnect when it's back."
+                     : "Reconnecting…")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            .frame(maxWidth: 360)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .allowsHitTesting(false)
+        .task {
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            longWait = true
+        }
+    }
+}
