@@ -161,6 +161,30 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     AutomationProperties.Name="Sharing status"
                     AutomationProperties.LiveSetting="Polite" />
+                <StackPanel
+                    x:Name="FilesReceivedPanel"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="FilesReceivedText"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Files received"
+                        AutomationProperties.LiveSetting="Polite" />
+                    <Button
+                        x:Name="ShowFilesButton"
+                        Content="Show in Explorer"
+                        Click="ShowFiles_Click"
+                        AutomationProperties.Name="Show received files in Explorer"
+                        AutomationProperties.AutomationId="ShowFilesButton" />
+                    <Button
+                        x:Name="DismissFilesButton"
+                        Content="Dismiss"
+                        Click="DismissFiles_Click"
+                        AutomationProperties.Name="Dismiss the files received notice"
+                        AutomationProperties.AutomationId="DismissFilesButton" />
+                </StackPanel>
                 <TextBlock
                     TextWrapping="Wrap"
                     Style="{StaticResource CaptionTextBlockStyle}"

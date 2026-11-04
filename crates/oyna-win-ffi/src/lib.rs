@@ -57,9 +57,9 @@ pub use discovery::{
 };
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
-    OynaHostConfig, OynaHostStatus, oyna_host_allow_pairing, oyna_host_close_pairing,
-    oyna_host_error, oyna_host_free, oyna_host_start, oyna_host_status, oyna_host_stop,
-    oyna_host_trusted,
+    OynaHostConfig, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
+    oyna_host_close_pairing, oyna_host_error, oyna_host_free, oyna_host_start, oyna_host_status,
+    oyna_host_stop, oyna_host_trusted,
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
@@ -95,7 +95,10 @@ pub use session::{
 /// Version 3 added the file-drop calls and `OynaFileProgress`.
 /// Version 4 added the in-process host (`oyna_host_*`) so one app can share
 /// this PC as well as view another one.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 4;
+/// Version 5 added file-received counts to `OynaHostStatus` and
+/// `oyna_host_ack_files`, so the shell can tell the person a viewer sent
+/// files to `%USERPROFILE%\Downloads\Oyna`.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 5;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

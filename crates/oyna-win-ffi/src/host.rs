@@ -75,6 +75,11 @@ pub struct OynaHostStatus {
     pub viewers: u32,
     /// Devices in this PC's trust store.
     pub trusted: u32,
+    /// Files a viewer has sent this host since it started.
+    pub files_received: u32,
+    /// Files the last completed transfer saved. The shell clears this by
+    /// calling `oyna_host_ack_files` after it shows the notification.
+    pub files_pending: u32,
 }
 
 /// The opaque host handle.
@@ -212,6 +217,21 @@ pub unsafe extern "C" fn oyna_host_trusted(host: *const OynaHost, out_count: *mu
     OYNA_OK
 }
 
+/// Clear the pending file-received count after the shell shows it.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_ack_files(host: *const OynaHost) -> i32 {
+    if host.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
+    }
+    // SAFETY: the caller promises a live handle.
+    unsafe { (*host).inner.ack_files() };
+    OYNA_OK
+}
+
 /// The last engine error, for the "Share this PC" status line.
 ///
 /// # Safety
@@ -278,6 +298,8 @@ mod engine {
         acceptor: Mutex<Option<Arc<HostAcceptor>>>,
         shutdown: Mutex<Option<watch::Sender<bool>>>,
         port: u16,
+        files_received: AtomicU32,
+        files_pending: AtomicU32,
     }
 
     impl Shared {
@@ -302,6 +324,18 @@ mod engine {
         fn session_started(&self, peer: std::net::SocketAddr, can_control: bool) {
             let viewers = self.0.viewers.fetch_add(1, Ordering::SeqCst) + 1;
             tracing::info!(%peer, can_control, viewers, "winui host: viewer connected");
+        }
+
+        fn files_received(&self, peer: std::net::SocketAddr, saved: u16, names: &[String]) {
+            let total = self
+                .0
+                .files_received
+                .fetch_add(u32::from(saved), Ordering::SeqCst)
+                + u32::from(saved);
+            self.0
+                .files_pending
+                .fetch_add(u32::from(saved), Ordering::SeqCst);
+            tracing::info!(%peer, saved, total, ?names, "winui host: files received");
         }
 
         fn session_ended(&self, peer: std::net::SocketAddr) {
@@ -373,6 +407,8 @@ mod engine {
             acceptor: Mutex::new(Some(acceptor.clone())),
             shutdown: Mutex::new(None),
             port,
+            files_received: AtomicU32::new(0),
+            files_pending: AtomicU32::new(0),
         });
 
         if config.allow_pairing != 0 {
@@ -459,19 +495,17 @@ mod engine {
             self.shared
                 .state
                 .store(OYNA_HOST_STOPPING, Ordering::SeqCst);
-            if let Ok(mut slot) = self.shared.shutdown.lock() {
-                if let Some(sender) = slot.take()
-                    && sender.send(true).is_err()
-                {
-                    tracing::warn!("winui host: the engine had already stopped");
-                }
+            if let Ok(mut slot) = self.shared.shutdown.lock()
+                && let Some(sender) = slot.take()
+                && sender.send(true).is_err()
+            {
+                tracing::warn!("winui host: the engine had already stopped");
             }
-            if let Ok(mut slot) = self.thread.lock() {
-                if let Some(thread) = slot.take() {
-                    if thread.join().is_err() {
-                        tracing::warn!("winui host: engine thread panicked");
-                    }
-                }
+            if let Ok(mut slot) = self.thread.lock()
+                && let Some(thread) = slot.take()
+                && thread.join().is_err()
+            {
+                tracing::warn!("winui host: engine thread panicked");
             }
             if self.shared.state.load(Ordering::SeqCst) != OYNA_HOST_FAILED {
                 self.shared.set_state(OYNA_HOST_STOPPED, "");
@@ -487,6 +521,13 @@ mod engine {
             out.reserved = 0;
             out.viewers = self.shared.viewers.load(Ordering::SeqCst);
             out.trusted = u32::try_from(self.trusted()).unwrap_or(u32::MAX);
+            out.files_received = self.shared.files_received.load(Ordering::SeqCst);
+            out.files_pending = self.shared.files_pending.load(Ordering::SeqCst);
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn ack_files(&self) {
+            self.shared.files_pending.store(0, Ordering::SeqCst);
         }
 
         #[allow(clippy::unused_self)]
@@ -521,15 +562,12 @@ mod engine {
                 .lock()
                 .ok()
                 .and_then(|slot| slot.clone());
-            match acceptor {
-                Some(acceptor) => {
-                    acceptor.close_pairing_offer();
-                    OYNA_OK
-                }
-                None => {
-                    crate::strings::set_last_error("device pairing is not available");
-                    OYNA_ERROR_NOT_AVAILABLE
-                }
+            if let Some(acceptor) = acceptor {
+                acceptor.close_pairing_offer();
+                OYNA_OK
+            } else {
+                crate::strings::set_last_error("device pairing is not available");
+                OYNA_ERROR_NOT_AVAILABLE
             }
         }
 
@@ -637,7 +675,12 @@ mod engine {
             out.reserved = 0;
             out.viewers = 0;
             out.trusted = 0;
+            out.files_received = 0;
+            out.files_pending = 0;
         }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn ack_files(&self) {}
 
         #[allow(clippy::unused_self)]
         pub(super) fn allow_pairing(&self) -> i32 {

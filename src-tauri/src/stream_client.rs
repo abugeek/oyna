@@ -1975,9 +1975,7 @@ pub(crate) async fn start_oyna_windows_host(
             require_consent,
             view_only,
         );
-        return Err(
-            "In-process hardware stream host is currently available on Windows".to_string(),
-        );
+        Err("In-process hardware stream host is currently available on Windows".to_string())
     }
 
     #[cfg(target_os = "windows")]

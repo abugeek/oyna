@@ -16,6 +16,8 @@ pub mod consent;
 #[cfg(target_os = "windows")]
 pub mod device;
 #[cfg(target_os = "windows")]
+pub mod files;
+#[cfg(target_os = "windows")]
 pub mod host;
 #[cfg(target_os = "windows")]
 pub mod opus;

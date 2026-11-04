@@ -48,7 +48,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "alloc", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "CMTime", "objc2", "objc2-core-audio-types", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "alloc", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "CVBase", "objc2"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "alloc", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTSession", "VTVideoEncoderList", "objc2-core-media", "objc2-core-video", "objc2", "block2"] }
-objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "SCShareableContent", "SCStream", "SCError", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "SCShareableContent", "SCStream", "SCScreenshotManager", "SCError", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 block2 = "0.6"
 dispatch2 = { version = "0.3", features = ["std", "alloc", "objc2"] }
 libc = "0.2"

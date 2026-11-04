@@ -474,6 +474,31 @@ impl sys::CaptureDelegate for FrameDelegate {
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
     }
 
+    fn prime(&self, buffer: &sys::RetainedBuffer, pts_us: u64) {
+        if self
+            .shared
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.load(Ordering::Relaxed))
+        {
+            return;
+        }
+        if let Ok(mut frame) = self.shared.last_frame.lock() {
+            *frame = Some((sys::RetainedBuffer(buffer.0.clone()), pts_us));
+        }
+        let encoder = self
+            .shared
+            .encoder
+            .lock()
+            .ok()
+            .and_then(|encoder| encoder.clone());
+        let Some(encoder) = encoder else {
+            return;
+        };
+        encoder.encode(&buffer.0, pts_us, sys::monotonic_now_us(), true);
+        self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn stopped(&self, message: &str) {
         self.shared
             .stats
@@ -636,15 +661,16 @@ fn start_session(
     if let Ok(mut slot) = shared.encoder.lock() {
         *slot = Some(Arc::clone(&encoder));
     }
+    let delegate: Arc<dyn sys::CaptureDelegate> = Arc::new(FrameDelegate {
+        shared: Arc::clone(shared),
+    });
     match sys::CaptureStream::start(
         session.display_id,
         session.width,
         session.height,
         session.fps,
         session.show_cursor,
-        Arc::new(FrameDelegate {
-            shared: Arc::clone(shared),
-        }),
+        &delegate,
     ) {
         Ok(stream) => Ok(Running {
             stream: Some(stream),
@@ -698,15 +724,16 @@ fn reconfigure(
     if let Some(previous) = running.encoder.take() {
         previous.finish();
     }
+    let delegate: Arc<dyn sys::CaptureDelegate> = Arc::new(FrameDelegate {
+        shared: Arc::clone(shared),
+    });
     match sys::CaptureStream::start(
         next.display_id,
         next.width,
         next.height,
         next.fps,
         next.show_cursor,
-        Arc::new(FrameDelegate {
-            shared: Arc::clone(shared),
-        }),
+        &delegate,
     ) {
         Ok(stream) => {
             if let Ok(mut slot) = shared.encoder.lock() {

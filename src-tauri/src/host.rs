@@ -9,14 +9,19 @@
 
 use std::sync::Arc;
 
-use oyna_screen_capture::{DisplayInfo, enumerate_displays, exclude_window_from_capture};
+#[cfg(target_os = "windows")]
+use oyna_screen_capture::exclude_window_from_capture;
+use oyna_screen_capture::{DisplayInfo, enumerate_displays};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+#[cfg(target_os = "windows")]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::device::DeviceState;
 use oyna_device::HostAcceptor;
+#[cfg(target_os = "windows")]
 use oyna_pairing::HostIdentity;
 
 /// How a viewer proves it may connect to this host.
@@ -50,6 +55,7 @@ fn host_pairing_code(key_file: &std::path::Path) -> Result<String, String> {
 /// Builds the device acceptor when the selected mode accepts paired devices.
 /// `PairingCode` keeps both paths: the long code for old viewers, and paired
 /// devices for updated ones. `Device` refuses the long code entirely.
+#[allow(clippy::unnecessary_wraps)]
 fn build_device_acceptor(
     app: &AppHandle,
     devices: &DeviceState,
@@ -202,7 +208,7 @@ impl HostManager {
         req: StartHostRequest,
         window_hwnd: isize,
     ) -> Result<HostStatus, String> {
-        let mut guard = self.active_session.lock().await;
+        let guard = self.active_session.lock().await;
         if guard.is_some() {
             return Err("Host server is already running".to_string());
         }
@@ -214,9 +220,9 @@ impl HostManager {
             .or_else(|| enumerate_displays().into_iter().next())
             .ok_or_else(|| "No display found".to_string())?;
 
-        let disp_name = display.name.clone();
-        let disp_width = display.width;
-        let disp_height = display.height;
+        #[allow(unused_variables)]
+        let (disp_name, disp_width, disp_height) =
+            (display.name.clone(), display.width, display.height);
 
         #[cfg(target_os = "windows")]
         if window_hwnd != 0 {
@@ -227,6 +233,7 @@ impl HostManager {
             HostAuthMode::PairingCode => Some(host_pairing_key_file(&app)?),
             _ => None,
         };
+        #[allow(unused_variables)]
         let pairing_code = key_path.as_deref().map(host_pairing_code).transpose()?;
         // Losing the device store must not take the long-code path down with
         // it; device-only mode has no fallback, so that one still fails.
@@ -240,6 +247,7 @@ impl HostManager {
             }
         };
 
+        #[allow(unused_variables)]
         let bound_port = if req.port == 0 || req.port == 5900 {
             5901
         } else {
@@ -309,9 +317,10 @@ impl HostManager {
         #[cfg(not(target_os = "windows"))]
         {
             let _ = (app, req, window_hwnd, key_path, device, devices);
-            return Err("Consolidated host is currently available on Windows".to_string());
+            Err("Consolidated host is currently available on Windows".to_string())
         }
 
+        #[cfg(target_os = "windows")]
         Ok(HostStatus {
             is_hosting: true,
             bound_port,

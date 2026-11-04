@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 4;
+    internal const uint AbiVersionExpected = 5;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -93,6 +93,9 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_trusted(IntPtr host, out uint count);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_ack_files(IntPtr host);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_error(IntPtr host, byte* buffer, UIntPtr capacity);
@@ -352,6 +355,8 @@ internal struct HostStatus
     public byte Reserved;
     public uint Viewers;
     public uint Trusted;
+    public uint FilesReceived;
+    public uint FilesPending;
 }
 
 [StructLayout(LayoutKind.Sequential)]

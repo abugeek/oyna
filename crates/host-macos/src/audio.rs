@@ -55,6 +55,14 @@ const MAX_PTS_SKEW_US: u64 = 250_000;
 const FRAME_VALUES: usize = opus::FRAME_SAMPLES * 2;
 /// How often the audio thread logs a summary line.
 const LOG_INTERVAL: Duration = Duration::from_secs(10);
+/// How long without an audio sample before the capture stream is restarted.
+///
+/// macOS 27.2 can stop delivering ScreenCaptureKit audio after about a
+/// second while the stream still reports no error. A restart is the only
+/// recovery available without replacing the capture API.
+const AUDIO_STALL: Duration = Duration::from_millis(1_500);
+/// Minimum time between watchdog restarts, so a silent room does not spin.
+const AUDIO_RESTART_INTERVAL: Duration = Duration::from_secs(2);
 
 /// System audio capture for this Mac.
 #[derive(Debug)]
@@ -197,19 +205,19 @@ fn audio_thread(
         Arc::clone(&config.mode),
         Arc::clone(&timeline),
         bitrate_bps,
-        pause,
+        pause.clone(),
     )));
     let (first_tx, first_rx) = mpsc::channel();
     let stats = Arc::new(AudioStats::default());
     let (sample_tx, sample_rx) = mpsc::sync_channel::<(Vec<f32>, u64)>(64);
-    let delegate = Arc::new(SampleDelegate {
+    let delegate: Arc<dyn sys::CaptureDelegate> = Arc::new(SampleDelegate {
         samples: sample_tx,
         first: Mutex::new(Some(first_tx)),
         stats: Arc::clone(&stats),
         stop: Arc::clone(&config.stop),
         dropped: AtomicU64::new(0),
     });
-    let stream = match sys::AudioStream::start(display_id, delegate) {
+    let stream = match sys::AudioStream::start(display_id, &delegate) {
         Ok(stream) => stream,
         Err(error) => {
             report_start(ready, Err(error));
@@ -251,14 +259,51 @@ fn audio_thread(
             return;
         }
     }
+    let mut stream = Some(stream);
     let mut last_log = Instant::now();
+    let mut last_sample = Instant::now();
+    let mut last_restart = Instant::now()
+        .checked_sub(AUDIO_RESTART_INTERVAL)
+        .unwrap_or_else(Instant::now);
     while !config.stop.load(Ordering::Relaxed) {
+        let mut received = false;
         while let Ok((samples, pts_us)) = sample_rx.try_recv() {
+            received = true;
             if let Ok(mut pipeline) = pipeline.lock() {
                 pipeline.push(&samples, pts_us);
             }
         }
+        if received {
+            last_sample = Instant::now();
+        }
         std::thread::sleep(STOP_POLL);
+        let muted = pause
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed));
+        let mode = AudioMode::from_u8(config.mode.load(Ordering::Relaxed));
+        if !muted
+            && mode != AudioMode::Off
+            && (stream.is_none() || last_sample.elapsed() >= AUDIO_STALL)
+            && last_restart.elapsed() >= AUDIO_RESTART_INTERVAL
+        {
+            tracing::warn!(
+                silent_ms = last_sample.elapsed().as_millis(),
+                "system audio stopped delivering samples; restarting capture"
+            );
+            if let Some(current) = stream.take() {
+                current.stop();
+            }
+            match sys::AudioStream::start(display_id, &delegate) {
+                Ok(restarted) => {
+                    stream = Some(restarted);
+                    last_sample = Instant::now();
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not restart system audio capture");
+                }
+            }
+            last_restart = Instant::now();
+        }
         if last_log.elapsed() >= LOG_INTERVAL {
             last_log = Instant::now();
             tracing::debug!(
@@ -273,7 +318,9 @@ fn audio_thread(
             }
         }
     }
-    stream.stop();
+    if let Some(stream) = stream {
+        stream.stop();
+    }
 }
 
 /// Hands the start result back to [`MacAudioSource::start`].

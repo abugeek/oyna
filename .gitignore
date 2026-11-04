@@ -20,6 +20,8 @@ android-client/app/src/main/java/uniffi/
 archive/
 .claude/worktrees/
 .claude/settings.local.json
+.perch/
+graphify-out/
 
 # Per-platform schemas Tauri regenerates on every build.
 src-tauri/gen/schemas/macOS-schema.json

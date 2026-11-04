@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 4u
+#define OYNA_WIN_FFI_ABI_VERSION 5u
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -345,6 +345,8 @@ typedef struct OynaHostStatus {
     uint8_t reserved;
     uint32_t viewers;
     uint32_t trusted;
+    uint32_t files_received;  /* files saved since the host started */
+    uint32_t files_pending;   /* last transfer's count, until acked */
 } OynaHostStatus;
 
 void *oyna_host_start(const OynaHostConfig *config, int32_t *out_error);
@@ -354,6 +356,8 @@ int32_t oyna_host_status(const void *host, OynaHostStatus *out_status);
 int32_t oyna_host_allow_pairing(const void *host);
 int32_t oyna_host_close_pairing(const void *host);
 int32_t oyna_host_trusted(const void *host, uint32_t *out_count);
+/* Clear the pending file-received count after the shell shows it. */
+int32_t oyna_host_ack_files(const void *host);
 /* NUL-terminated engine error for the latest failure; writes at most
  * capacity-1 bytes plus the terminator. */
 int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);

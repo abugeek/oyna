@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version reported by `--help` and in the host's hello message.
-public let hostVersion = "0.3.4"
+public let hostVersion = "0.3.5"
 
 private let logFormatter: DateFormatter = {
     let formatter = DateFormatter()

@@ -21,7 +21,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 4);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 5);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -228,7 +228,7 @@ fn host_config_matches_the_header() {
 
 #[test]
 fn host_status_matches_the_header() {
-    assert_eq!(size_of::<OynaHostStatus>(), 16);
+    assert_eq!(size_of::<OynaHostStatus>(), 24);
     assert_eq!(align_of::<OynaHostStatus>(), 4);
     assert_eq!(offset_of!(OynaHostStatus, state), 0);
     assert_eq!(offset_of!(OynaHostStatus, port), 4);
@@ -236,4 +236,6 @@ fn host_status_matches_the_header() {
     assert_eq!(offset_of!(OynaHostStatus, reserved), 7);
     assert_eq!(offset_of!(OynaHostStatus, viewers), 8);
     assert_eq!(offset_of!(OynaHostStatus, trusted), 12);
+    assert_eq!(offset_of!(OynaHostStatus, files_received), 16);
+    assert_eq!(offset_of!(OynaHostStatus, files_pending), 20);
 }

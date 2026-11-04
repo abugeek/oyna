@@ -24,6 +24,9 @@ final class ViewerRenderer: @unchecked Sendable {
     private var keyframes: UInt64 = 0
     private var lastLog = Date()
     private var lastFailure = Date.distantPast
+    /// AV1: the sequence-header OBU the current format was built from, so a
+    /// mid-session change reconfigures instead of feeding stale OBUs.
+    private var av1SequenceHeader: Data?
 
     init() {
         contentLayer.backgroundColor = NSColor.black.cgColor
@@ -54,9 +57,33 @@ final class ViewerRenderer: @unchecked Sendable {
         }
     }
 
+    /// The stream width/height, needed for the AV1 format description.
+    /// `CMVideoFormatDescriptionCreate` takes them explicitly; H.264/HEVC
+    /// read them from the parameter sets instead.
+    func configure(codec: OynaStreamCore.VideoCodec, fps: Int, width: Int, height: Int) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if self.codec != codec {
+                self.resetDecoder()
+                self.codec = codec
+            }
+            self.fps = max(1, fps)
+            self.streamWidth = width
+            self.streamHeight = height
+            log("viewer: renderer configured \(codec.name) @\(fps) \(width)x\(height)")
+        }
+    }
+
+    private var streamWidth = 0
+    private var streamHeight = 0
+
     func push(_ data: Data, ptsUs: UInt64, keyframe: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
+            if self.codec == .av1 {
+                self.pushAv1(data, ptsUs: ptsUs, keyframe: keyframe)
+                return
+            }
             let nals = AnnexB.split(data)
             if self.format == nil {
                 guard keyframe || self.frames == 0, !nals.isEmpty else { return }
@@ -139,6 +166,159 @@ final class ViewerRenderer: @unchecked Sendable {
         }
     }
 
+    /// AV1 samples are OBU temporal units, not Annex-B. VideoToolbox wants the
+    /// OBUs as-is: no start codes, no length prefixes. The keyframe's sequence
+    /// header builds the `av1C` record the format description carries.
+    private func pushAv1(_ data: Data, ptsUs: UInt64, keyframe: Bool) {
+        if keyframe {
+            let header = Av1.sequenceHeader(data)
+            if format == nil || (header != nil && header != av1SequenceHeader) {
+                guard let header,
+                      let record = Av1.codecConfigurationRecord(sequenceHeaderObu: header)
+                else {
+                    noteFailure("AV1 keyframe has no usable sequence header")
+                    return
+                }
+                guard let newFormat = makeAv1Format(record: record) else { return }
+                format = newFormat
+                av1SequenceHeader = header
+                makeSession(newFormat)
+                log("viewer: AV1 decoder ready")
+            }
+        }
+        guard let format, let session else { return }
+        let encoded = Av1.sampleData(data)
+        guard let blockBuffer = Self.makeRawBlockBuffer(encoded) else {
+            noteFailure("AV1 block buffer creation failed")
+            return
+        }
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: CMTimeScale(fps)),
+            presentationTimeStamp: CMTime(value: Int64(ptsUs), timescale: 1_000_000),
+            decodeTimeStamp: .invalid
+        )
+        var sampleSize = encoded.count
+        var sampleBuffer: CMSampleBuffer?
+        let status = CMSampleBufferCreateReady(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: blockBuffer,
+            formatDescription: format,
+            sampleCount: 1,
+            sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1,
+            sampleSizeArray: &sampleSize,
+            sampleBufferOut: &sampleBuffer
+        )
+        guard status == noErr, let sampleBuffer else {
+            noteFailure("CMSampleBufferCreateReady failed: \(status)")
+            return
+        }
+        decode(sampleBuffer, ptsUs: ptsUs, keyframe: keyframe)
+    }
+
+    private func makeAv1Format(record: Data) -> CMVideoFormatDescription? {
+        let atoms: [CFString: Any] = ["av1C" as CFString: record]
+        let extensions: [CFString: Any] = [
+            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms,
+        ]
+        var description: CMVideoFormatDescription?
+        let status = CMVideoFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            codecType: codec.codecType,
+            width: Int32(streamWidth),
+            height: Int32(streamHeight),
+            extensions: extensions as CFDictionary,
+            formatDescriptionOut: &description
+        )
+        guard status == noErr, let description else {
+            noteFailure("AV1 format description failed: \(status)")
+            return nil
+        }
+        return description
+    }
+
+    private static func makeRawBlockBuffer(_ data: Data) -> CMBlockBuffer? {
+        guard !data.isEmpty else { return nil }
+        var block: CMBlockBuffer?
+        let status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: data.count,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: data.count,
+            flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &block
+        )
+        guard status == kCMBlockBufferNoErr, let block else { return nil }
+        var lengthAtOffset = 0
+        var totalLength = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        let pointerStatus = CMBlockBufferGetDataPointer(
+            block,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: &totalLength,
+            dataPointerOut: &pointer
+        )
+        guard pointerStatus == kCMBlockBufferNoErr, let pointer else { return nil }
+        data.copyBytes(
+            to: UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: UInt8.self),
+            count: data.count
+        )
+        return block
+    }
+
+    /// Decodes one sample buffer and presents the picture. Shared by the
+    /// Annex-B and AV1 paths; both hand VideoToolbox a ready sample.
+    private func decode(_ sampleBuffer: CMSampleBuffer, ptsUs: UInt64, keyframe: Bool) {
+        guard let session else { return }
+        let output = CVImageBox()
+        let decodeStatus = VTDecompressionSessionDecodeFrame(
+            session,
+            sampleBuffer: sampleBuffer,
+            flags: [],
+            infoFlagsOut: nil
+        ) { status, _, imageBuffer, _, _ in
+            output.status = status
+            output.image = imageBuffer
+        }
+        if decodeStatus != noErr {
+            noteFailure("VTDecompressionSessionDecodeFrame failed: \(decodeStatus)")
+            return
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(session)
+        guard output.status == noErr, let imageBuffer = output.image else {
+            noteFailure("decode produced no picture (\(output.status))")
+            return
+        }
+        var image: CGImage?
+        let imageStatus = VTCreateCGImageFromCVPixelBuffer(
+            imageBuffer,
+            options: nil,
+            imageOut: &image
+        )
+        guard imageStatus == noErr, let image else {
+            noteFailure("VTCreateCGImageFromCVPixelBuffer failed: \(imageStatus)")
+            return
+        }
+        if frames == 0 {
+            log("viewer: first picture \(image.width)x\(image.height) pts=\(ptsUs) key=\(keyframe)")
+        }
+        frames += 1
+        if keyframe { keyframes += 1 }
+        DispatchQueue.main.async { [weak self] in
+            self?.contentLayer.contents = image
+        }
+        let now = Date()
+        if now.timeIntervalSince(lastLog) >= 2 {
+            log("viewer: frames=\(frames) keyframes=\(keyframes)")
+            lastLog = now
+        }
+    }
+
     private func makeSession(_ format: CMVideoFormatDescription) {
         if let session {
             VTDecompressionSessionInvalidate(session)
@@ -166,14 +346,11 @@ final class ViewerRenderer: @unchecked Sendable {
         }
         session = nil
         format = nil
+        av1SequenceHeader = nil
         frames = 0
     }
 
     private func buildFormat(from nals: [Data], codec: OynaStreamCore.VideoCodec) -> CMVideoFormatDescription? {
-        guard codec != .av1 else {
-            noteFailure("AV1 is not wired into the Mac viewer yet")
-            return nil
-        }
         let parameterSets = codec.parameterSetTypes.compactMap { type in
             nals.first { $0.first.map(codec.nalType) == type }
         }
@@ -216,7 +393,7 @@ final class ViewerRenderer: @unchecked Sendable {
                         formatDescriptionOut: &description
                     )
                 case .av1:
-                    return -1
+                    return -1 // AV1 builds its format in makeAv1Format, never here.
                 }
             }
         }

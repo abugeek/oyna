@@ -71,9 +71,13 @@ Only the two shells and their FFI seams changed.
 - **Mac viewer audio is wired:** the FFI decodes the host's Opus to PCM and
   AVFoundation plays it (48 kHz stereo), verified from the Windows host at
   ~100 packets/s.
-- **File drop from the Mac viewer** is the remaining media gap; the Windows
-  viewer can send files to the Mac.
-- **AV1 in the Mac viewer** is not wired; HEVC/H.264 are.
+- **File drop between platforms is wired both ways:** the Windows viewer sends
+  files to `~/Downloads/Oyna` on macOS with quarantine, and the Mac viewer
+  sends files to `%USERPROFILE%\Downloads\Oyna` on Windows with the Mark of the
+  Web; the WinUI shell displays a received-files notification (oyna-win-ffi ABI 5).
+- **AV1 in the Mac viewer is wired:** VideoToolbox decodes AV1 OBU temporal units
+  via an `av1C` record extracted from the keyframe sequence header, matching
+  HEVC and H.264.
 - **Windows Hello only when a set of records actually changes**: a first-user
   Mac + PC store has nothing to introduce, so connecting asks nothing (covered
   by a test). The rig store also carries old revocations, so its first send

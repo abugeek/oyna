@@ -64,6 +64,7 @@ pub(crate) struct TrustedDeviceInfo {
     pub(crate) introduced: bool,
 }
 
+#[cfg(target_os = "windows")]
 fn device_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Oyna".to_string())
 }

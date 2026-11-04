@@ -9,6 +9,7 @@ use tauri::AppHandle;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) enum HookKeyEvent {
     #[serde(rename = "gesture")]
     Gesture { gesture: String },

@@ -247,6 +247,10 @@ async fn ask_line(prompt: &str, timeout: Duration) -> Option<String> {
 /// Whether stdin is a terminal, so a prompt can actually be answered.
 fn is_terminal() -> bool {
     use std::io::IsTerminal as _;
+
+    if cfg!(test) {
+        return false;
+    }
     std::io::stdin().is_terminal()
 }
 

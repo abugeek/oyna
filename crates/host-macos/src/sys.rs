@@ -60,8 +60,8 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration,
-    SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput, SCWindow,
+    SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent, SCStream,
+    SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput, SCWindow,
 };
 
 // Types that cross the `sys` boundary in shared signatures.
@@ -344,6 +344,9 @@ pub(crate) trait CaptureDelegate: Send + Sync {
     /// One sample buffer of either kind, straight from the capture queue.
     fn sample(&self, kind: SCStreamOutputType, sample: &CMSampleBuffer);
 
+    /// One still captured before the stream's first sample.
+    fn prime(&self, _buffer: &RetainedBuffer, _pts_us: u64) {}
+
     /// The stream stopped on its own (display unplugged, permission revoked).
     fn stopped(&self, message: &str);
 }
@@ -417,7 +420,7 @@ impl CaptureStream {
         height: u32,
         fps: u32,
         show_cursor: bool,
-        delegate: Arc<dyn CaptureDelegate>,
+        delegate: &Arc<dyn CaptureDelegate>,
     ) -> Result<Self, String> {
         let content = shareable_content()?;
         // SAFETY: The content object is alive for this function and the array
@@ -475,7 +478,7 @@ impl CaptureStream {
             )
         };
 
-        let output = CaptureOutput::new(delegate);
+        let output = CaptureOutput::new(Arc::clone(delegate));
         // SAFETY: `output` is retained by this struct for as long as the stream
         // can call it.
         let stream = unsafe {
@@ -531,6 +534,14 @@ impl CaptureStream {
                 })?;
         }
 
+        // A cold ScreenCaptureKit stream can take seconds to deliver its first
+        // complete frame on a still desktop, leaving a new viewer black. A
+        // screenshot is immediate; encode it before the stream starts so the
+        // first picture is the current screen. macOS 13 has no screenshot
+        // manager, and a refusal is not fatal: the stream still delivers.
+        if let Some((buffer, pts_us)) = screenshot_frame(&filter, &configuration) {
+            delegate.prime(&buffer, pts_us);
+        }
         start_capture(&stream)?;
 
         Ok(Self {
@@ -624,7 +635,7 @@ impl AudioStream {
     /// no display fails in the content lookup.
     pub(crate) fn start(
         display_id: CGDirectDisplayID,
-        delegate: Arc<dyn CaptureDelegate>,
+        delegate: &Arc<dyn CaptureDelegate>,
     ) -> Result<Self, String> {
         let content = shareable_content()?;
         // SAFETY: The content object is alive for this function and the array
@@ -677,7 +688,7 @@ impl AudioStream {
             )
         };
 
-        let output = CaptureOutput::new(delegate);
+        let output = CaptureOutput::new(Arc::clone(delegate));
         // SAFETY: `output` is retained by this struct for as long as the stream
         // can call it.
         let stream = unsafe {
@@ -764,6 +775,57 @@ fn responds_to_capture_resolution(configuration: &SCStreamConfiguration) -> bool
     // selector comes from `sel!`.
     unsafe {
         objc2::msg_send![configuration, respondsToSelector: objc2::sel!(setCaptureResolution:)]
+    }
+}
+
+/// One still of the display through `SCScreenshotManager`.
+///
+/// Returns the retained pixel buffer and its timestamp, or `None` on macOS 13
+/// (the class does not exist), when the screenshot fails, or after two seconds.
+pub(crate) fn screenshot_frame(
+    filter: &SCContentFilter,
+    configuration: &SCStreamConfiguration,
+) -> Option<(RetainedBuffer, u64)> {
+    objc2::runtime::AnyClass::get(c"SCScreenshotManager")?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let handler = block2::RcBlock::new(move |sample: *mut CMSampleBuffer, error: *mut NSError| {
+        let frame = NonNull::new(sample).and_then(|sample| {
+            // SAFETY: ScreenCaptureKit passes a live sample buffer to the
+            // completion handler; it is read only while the handler runs.
+            let sample = unsafe { sample.as_ref() };
+            if !sample_is_valid(sample) {
+                return None;
+            }
+            let pts_us = sample_pts_us(sample);
+            image_buffer(sample).map(|buffer| (RetainedBuffer(buffer), pts_us))
+        });
+        let _ = sender.send((frame, nserror_message(error)));
+    });
+    // SAFETY: The filter and configuration are live, and the completion
+    // handler outlives the call.
+    unsafe {
+        SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
+            filter,
+            configuration,
+            Some(&handler),
+        );
+    }
+    match receiver.recv_timeout(Duration::from_secs(2)) {
+        Ok((Some(frame), _)) => {
+            tracing::info!(
+                pts_us = frame.1,
+                "primed the capture stream with a screenshot"
+            );
+            Some(frame)
+        }
+        Ok((None, message)) => {
+            tracing::debug!(?message, "screenshot priming unavailable");
+            None
+        }
+        Err(error) => {
+            tracing::debug!(%error, "screenshot priming timed out");
+            None
+        }
     }
 }
 

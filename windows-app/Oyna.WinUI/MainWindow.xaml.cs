@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private bool _refreshing;
     private bool _quitting;
     private bool _shareBusy;
+    private uint _lastFilesPending;
 
     public MainWindow()
     {
@@ -442,6 +443,14 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
+        if (status.FilesPending > 0 && status.FilesPending != _lastFilesPending)
+        {
+            _lastFilesPending = status.FilesPending;
+            var noun = status.FilesPending == 1 ? "file" : "files";
+            FilesReceivedText.Text = $"Received {status.FilesPending} {noun} from a viewer. Saved in Downloads\\Oyna.";
+            FilesReceivedPanel.Visibility = Visibility.Visible;
+            Log.Write("host", $"received {status.FilesPending} files");
+        }
         switch (status.State)
         {
             case Native.HostRunning:
@@ -476,6 +485,37 @@ public sealed partial class MainWindow : Window
             Native.oyna_host_error(_host, pointer, (UIntPtr)buffer.Length);
         }
         return Encoding.UTF8.GetString(buffer).TrimEnd('\0');
+    }
+
+    private void ShowFiles_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads",
+            "Oyna");
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{folder}\"",
+                UseShellExecute = false,
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Write("host", $"show files failed: {ex.Message}");
+        }
+    }
+
+    private void DismissFiles_Click(object sender, RoutedEventArgs e)
+    {
+        FilesReceivedPanel.Visibility = Visibility.Collapsed;
+        _lastFilesPending = 0;
+        if (_host != IntPtr.Zero)
+        {
+            Native.oyna_host_ack_files(_host);
+        }
     }
 
     private void AllowPairing_Click(object sender, RoutedEventArgs e)

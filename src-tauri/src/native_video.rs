@@ -71,25 +71,18 @@ pub(crate) fn append_file_log(line: &str) {
         .create(true)
         .append(true)
         .open("/tmp/oyna-native.log")
+        && let Err(error) = writeln!(file, "{line}")
     {
-        if let Err(error) = writeln!(file, "{line}") {
-            tracing::warn!(?error, "writeln! failed");
-        }
+        tracing::warn!(?error, "writeln! failed");
     }
 }
 
 pub(crate) fn set_stream_codec(codec: &str) {
     #[cfg(target_os = "macos")]
     {
-        let id = if codec.eq_ignore_ascii_case("av1") {
-            3
-        } else if codec.eq_ignore_ascii_case("hevc") {
-            2
-        } else if codec.eq_ignore_ascii_case("h264") {
-            1
-        } else {
-            0
-        };
+        let id = u8::from(codec.eq_ignore_ascii_case("av1")) * 3
+            + u8::from(codec.eq_ignore_ascii_case("hevc")) * 2
+            + u8::from(codec.eq_ignore_ascii_case("h264"));
         STREAM_CODEC.store(id, Ordering::Relaxed);
     }
     #[cfg(target_os = "windows")]
@@ -376,11 +369,11 @@ mod imp {
         unsafe {
             oyna_native_video_stats(
                 handle as *mut c_void,
-                &mut frames,
-                &mut keyframes,
-                &mut failures,
-                &mut status,
-                &mut ready,
+                &raw mut frames,
+                &raw mut keyframes,
+                &raw mut failures,
+                &raw mut status,
+                &raw mut ready,
             );
         }
         NativeVideoStats {

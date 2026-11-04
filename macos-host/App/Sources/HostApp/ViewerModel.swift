@@ -282,7 +282,12 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     }
 
     func onInfo(info: ViewerStreamInfo) {
-        renderer.configure(codec: OynaStreamCore.VideoCodec(rawValue: info.codec) ?? .hevc, fps: Int(info.fps))
+        renderer.configure(
+            codec: OynaStreamCore.VideoCodec(rawValue: info.codec) ?? .hevc,
+            fps: Int(info.fps),
+            width: Int(info.width),
+            height: Int(info.height)
+        )
         Task { @MainActor [weak self] in
             self?.window?.update(info)
         }
