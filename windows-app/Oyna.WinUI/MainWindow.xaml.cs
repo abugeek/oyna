@@ -1,68 +1,80 @@
 using System.Collections.ObjectModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Reflection;
 using System.Text;
-using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 
 namespace Oyna.WinUI;
 
+/// <summary>
+/// Devices and This PC, plus Settings (native-experience.md §4). Sessions
+/// open in their own <see cref="SessionWindow"/>; adding a device opens a
+/// <see cref="PairingWindow"/>.
+/// </summary>
 public sealed partial class MainWindow : Window
 {
-    private readonly ObservableCollection<HostItem> _hosts = [];
-    private readonly DispatcherTimer _refreshTimer;
+    /// A device missing from this many scans in a row leaves Nearby. One
+    /// missed mDNS answer should not make a card blink.
+    private const int MissedScansBeforeGone = 2;
+
+    private readonly ObservableCollection<DeviceCard> _yours = [];
+    private readonly ObservableCollection<DeviceCard> _nearby = [];
+    private readonly Dictionary<string, Found> _found = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _missedScans = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seenThisScan = new(StringComparer.Ordinal);
+    private readonly DeviceMemory _memory;
+    private readonly DispatcherTimer _scanTimer;
     private readonly DispatcherTimer _hostTimer;
     private GCHandle _self;
     private IntPtr _discovery;
     private IntPtr _host;
-    private bool _refreshing;
+    private bool _scanning;
     private bool _quitting;
     private bool _shareBusy;
     private uint _lastFilesPending;
+    private int _lastHostState = -1;
 
     public MainWindow()
     {
+        _memory = DeviceMemory.Load();
         InitializeComponent();
         Title = "Oyna";
-        AppWindow.Resize(new SizeInt32(580, 900));
-        HostsList.ItemsSource = _hosts;
+        AppWindow.Resize(new SizeInt32(960, 680));
+        YoursGrid.ItemsSource = _yours;
+        NearbyGrid.ItemsSource = _nearby;
+
+        DeviceNameText.Text = Environment.MachineName;
+        VersionText.Text = $"Oyna {AppVersion()}";
+        DetailsToggle.IsOn = _memory.ShowDetails;
+        Nav.SelectedItem = DevicesNav;
+        ShowPlace(DevicesNav);
+        Rebuild();
 
         _self = GCHandle.Alloc(this);
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(25) };
-        _refreshTimer.Tick += (_, _) => _ = RefreshHostsAsync();
+        // Lists update by themselves (§3: no Refresh). Scans run only while
+        // the window is on screen.
+        _scanTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        _scanTimer.Tick += (_, _) => _ = ScanAsync();
         _hostTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _hostTimer.Tick += (_, _) => RefreshShareStatus();
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
-        RootGrid.Loaded += (_, _) =>
-        {
-            _refreshTimer.Start();
-            _ = RefreshHostsAsync();
-        };
+        RootGrid.Loaded += (_, _) => StartWatching();
 
         TrayIcon.Install(ShowFromTray, Quit);
         Log.Write("app", "main window created");
-    }
-
-    /// Gives each row one spoken label instead of the view-model type name.
-    private void HostsList_ContainerContentChanging(
-        ListViewBase sender,
-        ContainerContentChangingEventArgs args)
-    {
-        if (!args.InRecycleQueue && args.ItemContainer is ListViewItem row && args.Item is HostItem host)
-        {
-            AutomationProperties.SetName(row, host.AccessibleName);
-        }
     }
 
     internal void ShowFromTray()
     {
         AppWindow.Show();
         Activate();
+        StartWatching();
     }
 
     /// <summary>
@@ -84,15 +96,52 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task RefreshHostsAsync()
+    // ------------------------------------------------------------------
+    // Places
+    // ------------------------------------------------------------------
+
+    private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (_refreshing)
+        ShowPlace(args.SelectedItem as NavigationViewItem);
+    }
+
+    private void ShowPlace(NavigationViewItem? item)
+    {
+        var place = item ?? DevicesNav;
+        DevicesPlace.Visibility = place == DevicesNav ? Visibility.Visible : Visibility.Collapsed;
+        ThisPcPlace.Visibility = place == ThisPcNav ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPlace.Visibility = place == SettingsNav ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ------------------------------------------------------------------
+    // Devices: discovery
+    // ------------------------------------------------------------------
+
+    private void StartWatching()
+    {
+        if (_quitting)
         {
             return;
         }
-        _refreshing = true;
-        RefreshButton.IsEnabled = false;
-        StatusText.Text = "Looking for computers on your network…";
+        if (!_scanTimer.IsEnabled)
+        {
+            _scanTimer.Start();
+        }
+        _ = ScanAsync();
+    }
+
+    private void StopWatching()
+    {
+        _scanTimer.Stop();
+    }
+
+    private async Task ScanAsync()
+    {
+        if (_scanning || _quitting)
+        {
+            return;
+        }
+        _scanning = true;
         try
         {
             var previous = _discovery;
@@ -102,29 +151,46 @@ public sealed partial class MainWindow : Window
                 await Task.Run(() => Native.oyna_discovery_stop(previous));
             }
 
-            _hosts.Clear();
+            _seenThisScan.Clear();
             var handle = StartDiscovery(out var error);
             if (handle == IntPtr.Zero)
             {
-                StatusText.Text = $"Could not search the network: {Native.LastError()}";
+                LookingText.Text = "Oyna can't look for devices on this network right now.";
                 Log.Write("discovery", $"start failed ({error}): {Native.LastError()}");
                 return;
             }
             _discovery = handle;
             await Task.Delay(TimeSpan.FromSeconds(4));
-            StatusText.Text = _hosts.Count == 0
-                ? "No computers found. Make sure Oyna is open on the other Mac and both are on the same network."
-                : $"{_hosts.Count} computer{(_hosts.Count == 1 ? string.Empty : "s")} found.";
+
+            foreach (var name in _found.Keys.ToList())
+            {
+                if (_seenThisScan.Contains(name))
+                {
+                    _missedScans.Remove(name);
+                    continue;
+                }
+                var missed = _missedScans.GetValueOrDefault(name) + 1;
+                if (missed >= MissedScansBeforeGone)
+                {
+                    _found.Remove(name);
+                    _missedScans.Remove(name);
+                }
+                else
+                {
+                    _missedScans[name] = missed;
+                }
+            }
+            LookingText.Text = "Watching for devices";
+            Rebuild();
         }
         catch (Exception error)
         {
-            StatusText.Text = "The network search failed.";
+            LookingText.Text = "Oyna can't look for devices on this network right now.";
             Log.Write("discovery", error.ToString());
         }
         finally
         {
-            RefreshButton.IsEnabled = true;
-            _refreshing = false;
+            _scanning = false;
         }
     }
 
@@ -153,94 +219,236 @@ public sealed partial class MainWindow : Window
         var role = NativeStrings.FromUtf8(record->Role);
         var security = NativeStrings.FromUtf8(record->Security);
         var port = record->Port;
-        window.DispatcherQueue.TryEnqueue(() => window.AddHost(name, host, port, role, security));
+        window.DispatcherQueue.TryEnqueue(() => window.AddFound(name, host, port, role, security));
     }
 
-    private void AddHost(string name, string host, ushort port, string role, string security)
+    private void AddFound(string name, string host, ushort port, string role, string security)
     {
         if (string.IsNullOrWhiteSpace(host))
         {
             return;
         }
-        var item = _hosts.FirstOrDefault(
-            candidate => candidate.Host == host && candidate.Port == port);
-        if (item is not null)
+        var key = string.IsNullOrWhiteSpace(name) ? host : name.Trim();
+        // The same device can answer on IPv4 and IPv6; keep the IPv4 address
+        // when both arrive in one scan.
+        if (_seenThisScan.Contains(key) &&
+            _found.TryGetValue(key, out var earlier) &&
+            !earlier.Host.Contains(':') && host.Contains(':'))
         {
-            var index = _hosts.IndexOf(item);
-            _hosts[index] = new HostItem
+            return;
+        }
+        _seenThisScan.Add(key);
+        _missedScans.Remove(key);
+        _found[key] = new Found(host, port, role, security);
+        _memory.UpdateAddress(key, host, port);
+        Rebuild();
+    }
+
+    /// <summary>Recomputes both card lists from what was found and what you added.</summary>
+    private void Rebuild()
+    {
+        var details = _memory.ShowDetails;
+        var yours = new List<DeviceCard>();
+        foreach (var device in _memory.Devices)
+        {
+            if (_found.TryGetValue(device.Name, out var found))
             {
-                Name = name,
-                Host = host,
-                Port = port,
-                Role = role,
-                Security = security,
-            };
+                yours.Add(new DeviceCard
+                {
+                    Name = device.Name,
+                    Host = found.Host,
+                    Port = found.Port,
+                    Role = found.Role,
+                    Security = found.Security,
+                    IsKnown = true,
+                    IsNearby = true,
+                    ShowDetails = details,
+                });
+            }
+            else
+            {
+                yours.Add(new DeviceCard
+                {
+                    Name = device.Name,
+                    Host = device.Host,
+                    Port = device.Port,
+                    IsKnown = true,
+                    IsNearby = false,
+                    ShowDetails = details,
+                });
+            }
+        }
+        var nearby = _found
+            .Where(pair => !_memory.Contains(pair.Key))
+            .Select(pair => new DeviceCard
+            {
+                Name = pair.Key,
+                Host = pair.Value.Host,
+                Port = pair.Value.Port,
+                Role = pair.Value.Role,
+                Security = pair.Value.Security,
+                IsKnown = false,
+                IsNearby = true,
+                ShowDetails = details,
+            })
+            .ToList();
+
+        var byName = StringComparer.CurrentCultureIgnoreCase;
+        yours.Sort((left, right) => byName.Compare(left.Name, right.Name));
+        nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
+        Sync(_yours, yours);
+        Sync(_nearby, nearby);
+
+        YoursSection.Visibility = _yours.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NearbySection.Visibility = _nearby.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyPanel.Visibility = _yours.Count == 0 && _nearby.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    /// <summary>Brings <paramref name="list"/> to <paramref name="target"/> with few changes, so cards don't blink.</summary>
+    private static void Sync(ObservableCollection<DeviceCard> list, List<DeviceCard> target)
+    {
+        for (var index = 0; index < target.Count; index++)
+        {
+            var wanted = target[index];
+            if (index < list.Count && list[index].SameAs(wanted))
+            {
+                continue;
+            }
+            var at = -1;
+            for (var probe = index; probe < list.Count; probe++)
+            {
+                if (list[probe].Name == wanted.Name)
+                {
+                    at = probe;
+                    break;
+                }
+            }
+            if (at == index)
+            {
+                list[index] = wanted;
+            }
+            else if (at > index)
+            {
+                list.RemoveAt(at);
+                list.Insert(index, wanted);
+            }
+            else
+            {
+                list.Insert(index, wanted);
+            }
+        }
+        while (list.Count > target.Count)
+        {
+            list.RemoveAt(list.Count - 1);
+        }
+    }
+
+    private DeviceCard? FindCard(string name) =>
+        _yours.FirstOrDefault(card => card.Name == name) ??
+        _nearby.FirstOrDefault(card => card.Name == name);
+
+    // ------------------------------------------------------------------
+    // Devices: cards
+    // ------------------------------------------------------------------
+
+    /// Gives each card one spoken label and its right-click menu.
+    private void DeviceGrid_ContainerContentChanging(
+        ListViewBase sender,
+        ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not DeviceCard card)
+        {
             return;
         }
-        _hosts.Add(new HostItem
-        {
-            Name = name,
-            Host = host,
-            Port = port,
-            Role = role,
-            Security = security,
-        });
-        if (HostBox.Text.Length == 0 && _hosts.Count == 1)
-        {
-            HostBox.Text = host;
-            HostsList.SelectedIndex = 0;
-        }
+        AutomationProperties.SetName(args.ItemContainer, card.AccessibleName);
+        AutomationProperties.SetHelpText(args.ItemContainer, card.AccessibleHint);
+        args.ItemContainer.ContextFlyout = BuildCardMenu(card.Name);
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e)
+    private MenuFlyout BuildCardMenu(string name)
     {
-        _ = RefreshHostsAsync();
-    }
-
-    private void HostsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (HostsList.SelectedItem is HostItem item)
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
         {
-            HostBox.Text = item.Host;
-        }
-    }
-
-    private void HostBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        // Typing an address is the fallback when mDNS is blocked. Do not clear
-        // the selection: the user may be editing a host they picked.
-    }
-
-    private void Connect_Click(object sender, RoutedEventArgs e)
-    {
-        var address = HostBox.Text.Trim();
-        if (address.Length == 0)
-        {
-            StatusText.Text = "Enter a computer's address or pick one from the list.";
-            return;
-        }
-        var (host, port) = ParseAddress(address, HostsList.SelectedItem is HostItem picked ? picked.Port : (ushort)5901);
-
-        var selected = HostsList.SelectedItem as HostItem;
-        if (selected is not null && selected.LooksInsecure)
-        {
-            StatusText.Text = "That computer is running an old, insecure version. Update it.";
-            return;
-        }
-
-        var code = PairingCodeBox.Text.Trim();
-        var auth = AuthBox.SelectedIndex switch
-        {
-            1 => Native.AuthPinned,
-            2 => Native.AuthOneOff,
-            _ => code.Length > 0 ? Native.AuthPinned : Native.AuthDevice,
+            menu.Items.Clear();
+            var card = FindCard(name);
+            if (card is null)
+            {
+                return;
+            }
+            var primary = new MenuFlyoutItem { Text = card.IsKnown ? "Open" : "Add…" };
+            primary.Click += (_, _) => OpenOrAdd(card);
+            menu.Items.Add(primary);
+            if (!card.IsKnown && !card.NeedsUpdate)
+            {
+                var help = new MenuFlyoutItem { Text = "Help someone (view only)" };
+                help.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
+                menu.Items.Add(help);
+            }
+            if (card.IsKnown)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                var forget = new MenuFlyoutItem { Text = "Remove from this list" };
+                forget.Click += (_, _) =>
+                {
+                    _memory.Forget(card.Name);
+                    Rebuild();
+                };
+                menu.Items.Add(forget);
+            }
+            if (card.ShowDetails)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                menu.Items.Add(new MenuFlyoutItem
+                {
+                    Text = $"{card.Detail} · {card.Role} · {card.Security}",
+                    IsEnabled = false,
+                });
+            }
         };
-        if (auth == Native.AuthPinned && code.Length == 0)
+        return menu;
+    }
+
+    private void DeviceGrid_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is DeviceCard card)
         {
-            StatusText.Text = "Paste the pairing code shown in the host's Oyna menu.";
+            OpenOrAdd(card);
+        }
+    }
+
+    /// One primary action per card: open one of yours, add one nearby.
+    private void OpenOrAdd(DeviceCard card)
+    {
+        if (card.NeedsUpdate)
+        {
+            ShowDevicesInfo(
+                $"{card.Name} has an old version of Oyna. Update Oyna there, then open it again.",
+                InfoBarSeverity.Warning);
             return;
         }
+        if (card.IsKnown)
+        {
+            OpenDevice(card.Name, card.Host, card.Port, Native.AuthDevice, string.Empty);
+            return;
+        }
+        var name = card.Name;
+        var host = card.Host;
+        var port = card.Port;
+        var window = new PairingWindow(host, port, name, _ =>
+        {
+            _memory.Remember(name, host, port);
+            Rebuild();
+            ShowDevicesInfo($"{name} is added. Click it to open it.", InfoBarSeverity.Success);
+        });
+        window.Activate();
+        window.Start();
+    }
 
+    private void OpenDevice(string name, string host, ushort port, int auth, string code)
+    {
         var (codec, codecMask) = CodecBox.SelectedIndex switch
         {
             1 => (Native.CodecH264, (byte)0),
@@ -252,6 +460,7 @@ public sealed partial class MainWindow : Window
         {
             Host = host,
             Port = port,
+            DisplayName = name,
             Auth = auth,
             PairingCode = auth == Native.AuthPinned ? code : string.Empty,
             Width = 2560,
@@ -266,57 +475,16 @@ public sealed partial class MainWindow : Window
         window.Start();
     }
 
-    /// Pilot diagnostics: version, OS, state, log paths and the last few
-    /// error lines. Copied to the clipboard; nothing is uploaded.
-    private void Diagnostics_Click(object sender, RoutedEventArgs e)
+    private void ShowDevicesInfo(string message, InfoBarSeverity severity)
     {
-        var text = new StringBuilder();
-        var assembly = typeof(MainWindow).Assembly;
-        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion ?? assembly.GetName().Version?.ToString() ?? "unknown";
-        text.AppendLine($"Oyna {version}");
-        text.AppendLine($"Windows {Environment.OSVersion.VersionString}");
-        text.AppendLine($"ffi ABI {Native.oyna_win_ffi_abi_version()}");
-        text.AppendLine($"status: {StatusText.Text}");
-        text.AppendLine($"computers listed: {_hosts.Count}");
-        if (_host != IntPtr.Zero && Native.oyna_host_status(_host, out var host) == 0)
-        {
-            text.AppendLine($"sharing: state {host.State}, port {host.Port}, viewers {host.Viewers}, trusted {host.Trusted}");
-        }
-        else
-        {
-            text.AppendLine("sharing: off");
-        }
-        text.AppendLine($"logs: {Log.DirectoryPath} (winui.log)");
-        try
-        {
-            if (Log.FilePath.Length > 0 && File.Exists(Log.FilePath))
-            {
-                var recent = File.ReadLines(Log.FilePath)
-                    .Where(line => line.Contains("failed", StringComparison.OrdinalIgnoreCase)
-                        || line.Contains("error", StringComparison.OrdinalIgnoreCase)
-                        || line.Contains("[WARN]", StringComparison.OrdinalIgnoreCase))
-                    .TakeLast(20);
-                var errors = string.Join(Environment.NewLine, recent);
-                if (errors.Length > 0)
-                {
-                    text.AppendLine();
-                    text.AppendLine("--- recent problems ---");
-                    text.AppendLine(errors);
-                }
-            }
-        }
-        catch (IOException)
-        {
-            // Diagnostics must never be the reason a click fails.
-        }
-        var package = new DataPackage();
-        package.SetText(text.ToString());
-        Clipboard.SetContent(package);
-        Clipboard.Flush();
-        StatusText.Text = "Diagnostics copied to the clipboard.";
-        Log.Write("app", "diagnostics copied");
+        DevicesInfo.Severity = severity;
+        DevicesInfo.Message = message;
+        DevicesInfo.IsOpen = true;
     }
+
+    // ------------------------------------------------------------------
+    // This PC
+    // ------------------------------------------------------------------
 
     private async void ShareToggle_Toggled(object sender, RoutedEventArgs e)
     {
@@ -348,7 +516,7 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        ShareStatusText.Text = "Starting…";
+        ShareStatusText.Text = "Turning on…";
         ShareToggle.IsEnabled = false;
         try
         {
@@ -359,21 +527,21 @@ public sealed partial class MainWindow : Window
             });
             if (handle == IntPtr.Zero)
             {
-                ShareStatusText.Text = $"Could not share this PC: {Native.LastError()}";
+                ShareStatusText.Text = "Couldn't turn on sharing. Try again, or send a report from Settings.";
                 Log.Write("host", $"start failed ({error}): {Native.LastError()}");
                 ShareToggle.IsOn = false;
                 return;
             }
             _host = handle;
+            _lastHostState = -1;
             _hostTimer.Start();
             Autostart.Enable();
-            ShareStatusText.Text = "Sharing this PC. Approve each viewer when this PC asks.";
             Log.Write("host", "sharing started");
             RefreshShareStatus();
         }
         catch (Exception exception)
         {
-            ShareStatusText.Text = "Could not share this PC.";
+            ShareStatusText.Text = "Couldn't turn on sharing. Try again, or send a report from Settings.";
             Log.Write("host", exception.ToString());
             ShareToggle.IsOn = false;
         }
@@ -389,13 +557,12 @@ public sealed partial class MainWindow : Window
         _hostTimer.Stop();
         var handle = _host;
         _host = IntPtr.Zero;
-        AllowPairingButton.IsEnabled = false;
+        ShowSharingOff();
         if (handle == IntPtr.Zero)
         {
-            ShareStatusText.Text = "Not sharing.";
             return;
         }
-        ShareStatusText.Text = "Stopping…";
+        ShareStatusText.Text = "Turning off…";
         ShareToggle.IsEnabled = false;
         try
         {
@@ -404,18 +571,26 @@ public sealed partial class MainWindow : Window
                 Native.oyna_host_stop(handle);
                 Native.oyna_host_free(handle);
             });
-            ShareStatusText.Text = "Not sharing.";
+            ShowSharingOff();
             Log.Write("host", "sharing stopped");
         }
         catch (Exception exception)
         {
-            ShareStatusText.Text = "The host did not stop cleanly.";
+            ShareStatusText.Text = "Sharing didn't stop cleanly. Quit Oyna from the tray to be sure.";
             Log.Write("host", exception.ToString());
         }
         finally
         {
             ShareToggle.IsEnabled = true;
         }
+    }
+
+    private void ShowSharingOff()
+    {
+        ShareStatusText.Text = "Off. Your other devices can't see this PC.";
+        TrustedText.Text = "Turn on sharing to see the devices that can open this PC.";
+        AllowPairingButton.IsEnabled = false;
+        WatchingBadge.Visibility = Visibility.Collapsed;
     }
 
     private unsafe IntPtr StartHost(out int error)
@@ -446,33 +621,52 @@ public sealed partial class MainWindow : Window
         if (status.FilesPending > 0 && status.FilesPending != _lastFilesPending)
         {
             _lastFilesPending = status.FilesPending;
-            var noun = status.FilesPending == 1 ? "file" : "files";
-            FilesReceivedText.Text = $"Received {status.FilesPending} {noun} from a viewer. Saved in Downloads\\Oyna.";
-            FilesReceivedPanel.Visibility = Visibility.Visible;
+            FilesInfo.Message = status.FilesPending == 1
+                ? "1 file from your devices is in Downloads\\Oyna."
+                : $"{status.FilesPending} files from your devices are in Downloads\\Oyna.";
+            FilesInfo.IsOpen = true;
             Log.Write("host", $"received {status.FilesPending} files");
         }
+        var stateChanged = status.State != _lastHostState;
+        _lastHostState = status.State;
         switch (status.State)
         {
             case Native.HostRunning:
-                var viewers = status.Viewers == 1 ? "1 viewer" : $"{status.Viewers} viewers";
-                var trusted = status.Trusted == 1 ? "1 trusted device" : $"{status.Trusted} trusted devices";
-                var pairing = status.PairingOpen != 0
-                    ? " A new device can pair for two minutes."
-                    : string.Empty;
-                ShareStatusText.Text = $"Sharing this PC on port {status.Port}. {viewers}. {trusted}.{pairing}";
+                ShareStatusText.Text = status.Viewers switch
+                {
+                    0 => "On. This PC asks you before anyone sees it.",
+                    1 => "On. 1 device is watching now.",
+                    _ => $"On. {status.Viewers} devices are watching now.",
+                };
+                WatchingBadge.Value = (int)Math.Min(status.Viewers, 99);
+                WatchingBadge.Visibility = status.Viewers > 0 ? Visibility.Visible : Visibility.Collapsed;
+                var trusted = status.Trusted switch
+                {
+                    0 => "No devices can open this PC yet.",
+                    1 => "1 device can open this PC.",
+                    _ => $"{status.Trusted} devices can open this PC.",
+                };
+                TrustedText.Text = status.PairingOpen != 0
+                    ? $"{trusted} A new device can be added for two minutes."
+                    : trusted;
                 AllowPairingButton.IsEnabled = status.PairingOpen == 0;
                 break;
             case Native.HostFailed:
-                ShareStatusText.Text = $"Sharing stopped: {ReadHostError()}";
+                ShareStatusText.Text = "Sharing stopped. Turn it on again, or send a report from Settings.";
                 AllowPairingButton.IsEnabled = false;
+                WatchingBadge.Visibility = Visibility.Collapsed;
+                if (stateChanged)
+                {
+                    Log.Write("host", $"sharing failed: {ReadHostError()}");
+                }
                 break;
             case Native.HostStopping:
-                ShareStatusText.Text = "Stopping…";
+                ShareStatusText.Text = "Turning off…";
                 AllowPairingButton.IsEnabled = false;
+                WatchingBadge.Visibility = Visibility.Collapsed;
                 break;
             default:
-                ShareStatusText.Text = "Not sharing.";
-                AllowPairingButton.IsEnabled = false;
+                ShowSharingOff();
                 break;
         }
     }
@@ -508,9 +702,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void DismissFiles_Click(object sender, RoutedEventArgs e)
+    private void FilesInfo_CloseButtonClick(InfoBar sender, object args)
     {
-        FilesReceivedPanel.Visibility = Visibility.Collapsed;
         _lastFilesPending = 0;
         if (_host != IntPtr.Zero)
         {
@@ -522,38 +715,153 @@ public sealed partial class MainWindow : Window
     {
         if (_host == IntPtr.Zero)
         {
-            ShareStatusText.Text = "Turn sharing on first.";
+            TrustedText.Text = "Turn on sharing first.";
             return;
         }
         if (Native.oyna_host_allow_pairing(_host) == Native.Ok)
         {
-            ShareStatusText.Text = "A new device can pair for two minutes. Start the comparison on the other computer.";
+            TrustedText.Text = "A new device can be added for two minutes. Pick this PC on the other device now.";
             AllowPairingButton.IsEnabled = false;
             Log.Write("host", "pairing offer opened");
         }
         else
         {
-            ShareStatusText.Text = $"Could not open pairing: {Native.LastError()}";
+            TrustedText.Text = "Couldn't allow a new device. Try again.";
+            Log.Write("host", $"pairing offer failed: {Native.LastError()}");
         }
     }
 
+    // ------------------------------------------------------------------
+    // Settings
+    // ------------------------------------------------------------------
+
+    private void DetailsToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        _memory.ShowDetails = DetailsToggle.IsOn;
+        Rebuild();
+    }
+
+    /// Pilot report: version, OS, state, log paths and the last few error
+    /// lines. Copied to the clipboard; nothing is uploaded.
+    private void Diagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"Oyna {AppVersion()}");
+        text.AppendLine($"Windows {Environment.OSVersion.VersionString}");
+        text.AppendLine($"ffi ABI {Native.oyna_win_ffi_abi_version()}");
+        text.AppendLine($"devices: {_yours.Count} yours, {_nearby.Count} nearby, {_found.Count} found");
+        if (_host != IntPtr.Zero && Native.oyna_host_status(_host, out var host) == 0)
+        {
+            text.AppendLine($"sharing: state {host.State}, port {host.Port}, viewers {host.Viewers}, trusted {host.Trusted}");
+        }
+        else
+        {
+            text.AppendLine("sharing: off");
+        }
+        text.AppendLine($"logs: {Log.DirectoryPath} (winui.log)");
+        try
+        {
+            if (Log.FilePath.Length > 0 && File.Exists(Log.FilePath))
+            {
+                var recent = File.ReadLines(Log.FilePath)
+                    .Where(line => line.Contains("failed", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("error", StringComparison.OrdinalIgnoreCase)
+                        || line.Contains("[WARN]", StringComparison.OrdinalIgnoreCase))
+                    .TakeLast(20);
+                var errors = string.Join(Environment.NewLine, recent);
+                if (errors.Length > 0)
+                {
+                    text.AppendLine();
+                    text.AppendLine("--- recent problems ---");
+                    text.AppendLine(errors);
+                }
+            }
+        }
+        catch (IOException exception)
+        {
+            // The report must never be the reason a click fails.
+            Log.Write("app", $"report could not read the log: {exception.Message}");
+        }
+        var package = new DataPackage();
+        package.SetText(text.ToString());
+        Clipboard.SetContent(package);
+        Clipboard.Flush();
+        ReportText.Text = "Report copied. Paste it into an email or chat.";
+        ReportText.Visibility = Visibility.Visible;
+        Log.Write("app", "report copied");
+    }
+
+    /// Settings → Advanced → Open: a device discovery cannot see.
+    private void Connect_Click(object sender, RoutedEventArgs e)
+    {
+        var address = HostBox.Text.Trim();
+        if (address.Length == 0)
+        {
+            AdvancedStatusText.Text = "Enter the other device's address first.";
+            return;
+        }
+        var known = FoundAt(address);
+        var (host, port) = ParseAddress(address, known?.Value.Port ?? 5901);
+        if (known is { } match && match.Value.Security == "legacy")
+        {
+            AdvancedStatusText.Text = $"{match.Key} has an old version of Oyna. Update Oyna there first.";
+            return;
+        }
+
+        var code = PairingCodeBox.Text.Trim();
+        var auth = AuthBox.SelectedIndex switch
+        {
+            1 => Native.AuthPinned,
+            2 => Native.AuthOneOff,
+            _ => code.Length > 0 ? Native.AuthPinned : Native.AuthDevice,
+        };
+        if (auth == Native.AuthPinned && code.Length == 0)
+        {
+            AdvancedStatusText.Text = "Enter the long code shown on the other device.";
+            return;
+        }
+        AdvancedStatusText.Text = string.Empty;
+        // No display name: the developer path titles the session with the
+        // address, which connect-rig.ps1 looks for.
+        OpenDevice(string.Empty, host, port, auth, code);
+    }
+
+    /// Settings → Advanced → Add: compare codes with a device by address.
     private void Pair_Click(object sender, RoutedEventArgs e)
     {
         var address = HostBox.Text.Trim();
         if (address.Length == 0)
         {
-            StatusText.Text = "Pick a computer or type its address first.";
+            AdvancedStatusText.Text = "Enter the other device's address first.";
             return;
         }
-        var (host, port) = ParseAddress(address, HostsList.SelectedItem is HostItem picked ? picked.Port : (ushort)5901);
-        var window = new PairingWindow(host, port, paired =>
+        var known = FoundAt(address);
+        var (host, port) = ParseAddress(address, known?.Value.Port ?? 5901);
+        var window = new PairingWindow(host, port, known?.Key ?? host, peer =>
         {
-            StatusText.Text = $"Paired with {paired}. Choose it and connect.";
+            var name = known?.Key ?? (string.IsNullOrWhiteSpace(peer) ? host : peer);
+            _memory.Remember(name, host, port);
+            Rebuild();
+            AdvancedStatusText.Text = $"{name} is added. It is on the Devices page.";
             AuthBox.SelectedIndex = 0;
             PairingCodeBox.Text = string.Empty;
         });
         window.Activate();
         window.Start();
+    }
+
+    /// The device discovery found at this address, if any.
+    private KeyValuePair<string, Found>? FoundAt(string address)
+    {
+        var (host, _) = ParseAddress(address, 0);
+        foreach (var pair in _found)
+        {
+            if (string.Equals(pair.Value.Host, host, StringComparison.OrdinalIgnoreCase))
+            {
+                return pair;
+            }
+        }
+        return null;
     }
 
     /// <summary>Accept <c>host:port</c> as well as a bare host.</summary>
@@ -569,6 +877,18 @@ public sealed partial class MainWindow : Window
         return (trimmed, fallback);
     }
 
+    private static string AppVersion()
+    {
+        var assembly = typeof(MainWindow).Assembly;
+        return assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? assembly.GetName().Version?.ToString()
+            ?? "unknown";
+    }
+
+    // ------------------------------------------------------------------
+    // Window lifetime
+    // ------------------------------------------------------------------
+
     private void OnClosing(object sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
         if (_quitting)
@@ -577,6 +897,7 @@ public sealed partial class MainWindow : Window
         }
         args.Cancel = true;
         AppWindow.Hide();
+        StopWatching();
     }
 
     private void Quit()
@@ -587,7 +908,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        _refreshTimer.Stop();
+        _scanTimer.Stop();
         _hostTimer.Stop();
         if (_host != IntPtr.Zero)
         {
@@ -619,4 +940,7 @@ public sealed partial class MainWindow : Window
         Log.Write("app", "quit");
         Application.Current.Exit();
     }
+
+    /// <summary>What one discovery answer said about a device.</summary>
+    private readonly record struct Found(string Host, ushort Port, string Role, string Security);
 }

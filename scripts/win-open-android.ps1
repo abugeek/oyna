@@ -56,6 +56,21 @@ try {
         throw "Main window 'Oyna' not found"
     }
 
+    # The address fields live in Settings -> Advanced since the three-place layout.
+    $settingsNav = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($id, 'SettingsNav')))
+    if ($null -ne $settingsNav) {
+        $settingsNav.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 400
+    }
+    $advanced = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($id, 'AdvancedPanel')))
+    if ($null -ne $advanced) {
+        $advancedExpand = $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($advancedExpand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+            $advancedExpand.Expand()
+            Start-Sleep -Milliseconds 400
+        }
+    }
+
     # 2. Set HostBox
     $hostBoxCondition = New-Object System.Windows.Automation.PropertyCondition($id, 'HostBox')
     $hostBox = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $hostBoxCondition)
@@ -66,18 +81,18 @@ try {
     $valPattern.SetValue('192.168.1.10:5901')
     Start-Sleep -Milliseconds 200
 
-    # 3. Select One-off guest in AuthBox
+    # 3. Select Help someone (one-off) in AuthBox
     $authBoxCondition = New-Object System.Windows.Automation.PropertyCondition($id, 'AuthBox')
     $authBox = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $authBoxCondition)
     if ($null -ne $authBox) {
         $expandPattern = $authBox.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $expandPattern.Expand()
         Start-Sleep -Milliseconds 200
-        $item = $authBox.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($name, 'One-off guest (view only)')))
+        $item = $authBox.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($name, 'Help someone (view only)')))
         if ($null -ne $item) {
             $selPattern = $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
             $selPattern.Select()
-            Write-Log "Selected One-off guest in AuthBox"
+            Write-Log "Selected Help someone (one-off) in AuthBox"
         }
         $expandPattern.Collapse()
         Start-Sleep -Milliseconds 200

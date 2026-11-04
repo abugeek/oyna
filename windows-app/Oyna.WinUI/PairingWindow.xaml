@@ -18,7 +18,8 @@
         </Grid.RowDefinitions>
 
         <TextBlock
-            Text="Pair with this computer"
+            x:Name="HeadingText"
+            Text="Add this device?"
             Style="{StaticResource TitleTextBlockStyle}"
             AutomationProperties.HeadingLevel="Level1" />
         <TextBlock
@@ -26,10 +27,10 @@
             Grid.Row="1"
             Style="{StaticResource BodyTextBlockStyle}"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            AutomationProperties.Name="Pairing with" />
+            AutomationProperties.Name="Device" />
         <TextBlock
             Grid.Row="2"
-            Text="Compare this code and picture with the one on the Mac."
+            Text="Check that both screens show the same code and the same four shapes."
             TextWrapping="Wrap"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         <TextBlock
@@ -40,7 +41,7 @@
             FontWeight="Bold"
             HorizontalAlignment="Center"
             Text="000 000"
-            AutomationProperties.Name="Pairing code"
+            AutomationProperties.Name="Code"
             AutomationProperties.LiveSetting="Assertive"
             IsTextScaleFactorEnabled="True" />
         <Grid
@@ -48,14 +49,14 @@
             Grid.Row="4"
             HorizontalAlignment="Center"
             ColumnSpacing="10"
-            AutomationProperties.Name="Pairing picture" />
+            AutomationProperties.Name="Four shapes" />
         <TextBlock
             x:Name="StatusText"
             Grid.Row="5"
             TextWrapping="Wrap"
             VerticalAlignment="Top"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            AutomationProperties.Name="Pairing status"
+            AutomationProperties.Name="Status"
             AutomationProperties.LiveSetting="Polite" />
         <StackPanel
             Grid.Row="6"
@@ -64,16 +65,16 @@
             Spacing="8">
             <Button
                 x:Name="RejectButton"
-                Content="Codes don't match"
+                Content="No"
                 Click="Reject_Click"
-                AutomationProperties.Name="Codes do not match, reject pairing" />
+                AutomationProperties.Name="No, they are different" />
             <Button
                 x:Name="AcceptButton"
-                Content="Codes match"
+                Content="Yes, they match"
                 Style="{StaticResource AccentButtonStyle}"
                 Click="Accept_Click"
                 IsEnabled="False"
-                AutomationProperties.Name="Codes match, accept pairing" />
+                AutomationProperties.Name="Yes, they match" />
             <Button
                 x:Name="CloseButton"
                 Content="Close"

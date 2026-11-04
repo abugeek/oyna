@@ -75,7 +75,9 @@ public sealed partial class SessionWindow : Window
         }
         KeySink.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(InputLayer_KeyDown), true);
         KeySink.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(InputLayer_KeyUp), true);
-        Title = $"Oyna — {options.Host}:{options.Port}";
+        Title = options.DisplayName.Length > 0
+            ? $"Oyna — {options.DisplayName}"
+            : $"Oyna — {options.Host}:{options.Port}";
         AppWindow.Resize(new SizeInt32(1280, 800));
         AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;

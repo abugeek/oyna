@@ -11,10 +11,10 @@ using Windows.UI;
 namespace Oyna.WinUI;
 
 /// <summary>
-/// The comparison window for a pairing offer. The native side sends the six
-/// digits and the four-slot emblem; the person compares them with the Mac and
-/// answers. On success the host is in this device's trust store, so the next
-/// session uses the device identity.
+/// The comparison window for adding a device (F2). The native side sends the
+/// six digits and the four-slot emblem; the person compares them with the
+/// other screen and answers. On success the host is in this device's trust
+/// store, so the next session uses the device identity.
 /// </summary>
 public sealed partial class PairingWindow : Window
 {
@@ -32,18 +32,25 @@ public sealed partial class PairingWindow : Window
 
     private readonly string _host;
     private readonly ushort _port;
+    private readonly string _name;
     private readonly Action<string>? _onPaired;
     private readonly PairingState _state;
+    private string _peerName = string.Empty;
     private bool _started;
     private bool _answered;
 
-    internal PairingWindow(string host, ushort port, Action<string>? onPaired)
+    /// <param name="name">What the person calls the device; the address when it has no name.</param>
+    /// <param name="onPaired">Called with the name the other device gave during the comparison.</param>
+    internal PairingWindow(string host, ushort port, string name, Action<string>? onPaired)
     {
         _host = host;
         _port = port;
+        _name = string.IsNullOrWhiteSpace(name) ? host : name;
         _onPaired = onPaired;
         InitializeComponent();
-        Title = $"Pair with {host}";
+        // "Add " starts the title: pair-rig.ps1 finds the window by it.
+        Title = $"Add {_name}";
+        HeadingText.Text = $"Add {_name}?";
         AppWindow.Resize(new SizeInt32(520, 560));
         _state = new PairingState(this);
         _state.Handle = GCHandle.Alloc(_state);
@@ -57,8 +64,8 @@ public sealed partial class PairingWindow : Window
             return;
         }
         _started = true;
-        PeerText.Text = $"{_host}:{_port}";
-        StatusText.Text = "Asking the Mac to start the comparison…";
+        PeerText.Text = _name;
+        StatusText.Text = $"Asking {_name} to show a code…";
         var onRequest = (IntPtr)(delegate* unmanaged[Cdecl]<void*, byte*, byte*, byte*, byte*, void>)&OnPairingRequest;
         var onResult = (IntPtr)(delegate* unmanaged[Cdecl]<void*, int, byte*, void>)&OnPairingResult;
         var handle = Native.oyna_pairing_start(
@@ -72,7 +79,7 @@ public sealed partial class PairingWindow : Window
         if (handle == IntPtr.Zero)
         {
             var message = Native.LastError();
-            StatusText.Text = $"Could not start pairing: {message}";
+            StatusText.Text = $"Couldn't reach {_name}. Make sure Oyna is open on it, then try again.";
             Log.Write("pairing", $"start failed ({error}): {message}");
             ShowClose();
             return;
@@ -136,10 +143,14 @@ public sealed partial class PairingWindow : Window
 
     private void ShowComparison(string peer, string digits, byte[] shapes, byte[] colors)
     {
-        PeerText.Text = peer.Length == 0 ? $"{_host}:{_port}" : peer;
+        if (peer.Length > 0)
+        {
+            _peerName = peer;
+        }
+        PeerText.Text = peer.Length == 0 ? _name : peer;
         DigitsText.Text = digits.Length == 6 ? $"{digits[..3]} {digits[3..]}" : digits;
         // Plan 15 AX3: the reader hears the code, not just "text".
-        AutomationProperties.SetName(DigitsText, $"Pairing code {DigitsText.Text}");
+        AutomationProperties.SetName(DigitsText, $"Code {DigitsText.Text}");
         EmblemHost.Children.Clear();
         EmblemHost.ColumnDefinitions.Clear();
         for (var index = 0; index < 4; index++)
@@ -154,7 +165,7 @@ public sealed partial class PairingWindow : Window
             Grid.SetColumn(cell, index);
             EmblemHost.Children.Add(cell);
         }
-        StatusText.Text = "Do the code and picture match on both screens?";
+        StatusText.Text = "Same on both screens?";
         AcceptButton.IsEnabled = true;
         RejectButton.IsEnabled = true;
     }
@@ -195,12 +206,12 @@ public sealed partial class PairingWindow : Window
 
     private void Accept_Click(object sender, RoutedEventArgs e)
     {
-        Answer(Native.PairAccept, "Waiting for the Mac, then confirm this PC with Windows Hello…");
+        Answer(Native.PairAccept, $"Waiting for {_name}. Windows may ask you to confirm with Windows Hello…");
     }
 
     private void Reject_Click(object sender, RoutedEventArgs e)
     {
-        Answer(Native.PairReject, "Declined. The Mac was told the codes do not match.");
+        Answer(Native.PairReject, $"Not added. {_name} was told the codes are different.");
     }
 
     private void Answer(int choice, string message)
@@ -226,16 +237,16 @@ public sealed partial class PairingWindow : Window
         switch (status)
         {
             case Native.PairingPaired:
-                StatusText.Text = "Paired. Choose this computer and connect.";
-                _onPaired?.Invoke(_host);
-                Log.Write("pairing", $"paired with {_host}");
+                StatusText.Text = $"Added. {_name} is now one of your devices.";
+                _onPaired?.Invoke(_peerName);
+                Log.Write("pairing", $"paired with {_host}:{_port} ({_peerName})");
                 break;
             case Native.PairingDeclined:
-                StatusText.Text = detail.Length == 0 ? "The other device declined." : detail;
+                StatusText.Text = $"Not added. {_name} said no or the time ran out. Try again.";
                 Log.Write("pairing", $"declined: {detail}");
                 break;
             default:
-                StatusText.Text = detail.Length == 0 ? "Pairing failed." : detail;
+                StatusText.Text = $"Couldn't add {_name}. Try again.";
                 Log.Write("pairing", $"failed: {detail}");
                 break;
         }

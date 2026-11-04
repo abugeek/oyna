@@ -33,14 +33,20 @@ Run `windows-app\Oyna.WinUI\bin\x64\Release\net8.0-windows10.0.19041.0\Oyna.WinU
 ## Use
 
 1. Open Oyna on the Mac and choose **Pair a Device…**.
-2. On Windows, pick the Mac, press **Pair…**, and compare the six digits and
-   four-slot emblem. Answer **Codes match**, then approve the Windows Hello
-   prompt (that is how the host is written to this PC's trust store).
+2. On Windows, the Mac shows up under **Devices → Nearby**. Click its card and
+   compare the six digits and four-slot emblem. Answer **Yes, they match**,
+   then approve the Windows Hello prompt (that is how the host is written to
+   this PC's trust store).
    An offer lasts **two minutes** and works **once**. If pairing reports that
    the Mac closed the connection, the offer expired or was already used:
    choose **Pair a Device…** on the Mac again and retry within two minutes.
-3. Choose the Mac and press **Connect**. The first session can use **Pairing
-   code** for an old long code, or **One-off guest** for watch-only access.
+3. The Mac moves to **Your devices**; click its card to open it. Right-click a
+   nearby card → **Help someone (view only)** asks the other side for one-time,
+   view-only access. **Settings → Advanced** opens a device by address, with a
+   long code for older hosts, and pins the picture format (codec).
+
+The window has two places, **Devices** and **This PC** (the share switch and
+trusted devices), plus **Settings**; see `docs/design/native-experience.md` §4.
 
 Audio is 48 kHz stereo PCM through a WinUI `AudioGraph`; Opus waits for the
 native player in plan 04. Release builds exclude the video surface from screen

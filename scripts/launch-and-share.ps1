@@ -35,33 +35,15 @@ if ($null -eq $window) {
 }
 Write-Log ("window '{0}'" -f $window.Current.Name)
 
-# Find SharePanel
-$panelCondition = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'SharePanel')
-$expander = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $panelCondition)
-
-if ($null -eq $expander) {
-    Write-Log 'SharePanel not found by AutomationId, searching by Name'
-    $panelNameCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::NameProperty, 'Sharing options')
-    $expander = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $panelNameCondition)
-}
-
-if ($null -ne $expander) {
-    Write-Log 'Found SharePanel expander'
-    try {
-        $expPattern = $expander.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-        Write-Log ("Expander state: {0}" -f $expPattern.Current.ExpandCollapseState)
-        if ($expPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
-            $expPattern.Expand()
-            Write-Log 'Expanded SharePanel'
-            Start-Sleep -Milliseconds 500
-        }
-    } catch {
-        Write-Log ("Failed to expand SharePanel pattern: " + $_.Exception.Message)
-    }
+# The share switch lives on the This PC page since the three-place layout.
+$thisPcNav = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'ThisPcNav')))
+if ($null -ne $thisPcNav) {
+    $thisPcNav.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Write-Log 'Opened This PC'
+    Start-Sleep -Milliseconds 500
 } else {
-    Write-Log 'SharePanel expander not found'
+    Write-Log 'This PC navigation item not found'
 }
 
 # Now look for ShareToggle
@@ -99,7 +81,7 @@ $texts = $window.FindAll(
 foreach ($element in $texts) {
     if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text) {
         $value = $element.Current.Name
-        if ($value -and ($value -match 'Sharing|share|port|device|Not sharing|Starting|Approve')) {
+        if ($value -and ($value -match 'Sharing|share|device|Off|On\.|Turning|asks')) {
             Write-Log ("status text: {0}" -f $value)
         }
     }

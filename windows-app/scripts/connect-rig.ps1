@@ -35,6 +35,24 @@ function Find-ById($parent, [string]$id) {
     return $parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+
+function Open-Advanced($parent) {
+    # The address fields live in Settings -> Advanced since the three-place layout.
+    $settingsNav = Find-ById $parent 'SettingsNav'
+    if ($null -ne $settingsNav) {
+        $settingsNav.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 400
+    }
+    $advanced = Find-ById $parent 'AdvancedPanel'
+    if ($null -ne $advanced) {
+        $expand = $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+            $expand.Expand()
+            Start-Sleep -Milliseconds 400
+        }
+    }
+}
+
 function Find-Window([int]$processId, [string]$nameLike) {
     $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $condition = New-Object System.Windows.Automation.PropertyCondition(
@@ -57,6 +75,7 @@ try {
         Start-Sleep -Milliseconds 600
     }
 
+    Open-Advanced $main
     $address = Find-ById $main 'HostBox'
     $value = $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue('')
@@ -69,7 +88,7 @@ try {
         $expand = $authBox.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $expand.Expand()
         Start-Sleep -Milliseconds 300
-        $authName = if ($AuthMode -eq 'oneoff') { 'One-off guest (view only)' } else { 'This device (already paired)' }
+        $authName = if ($AuthMode -eq 'oneoff') { 'Help someone (view only)' } else { 'One of your devices' }
         $itemCondition = New-Object System.Windows.Automation.PropertyCondition(
             [System.Windows.Automation.AutomationElement]::NameProperty, $authName)
         $item = $authBox.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
@@ -98,7 +117,7 @@ try {
     $connect = Find-ById $main 'ConnectButton'
     if ($null -eq $connect) {
         $nameCondition = New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty, 'Connect')
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Open this device')
         $connect = $main.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $nameCondition)
     }
     if ($null -eq $connect) { Write-Log 'ConnectButton missing'; exit 1 }

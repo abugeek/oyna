@@ -30,6 +30,24 @@ function Find-ById($parent, [string]$id) {
     return $parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+
+function Open-Advanced($parent) {
+    # The address fields live in Settings -> Advanced since the three-place layout.
+    $settingsNav = Find-ById $parent 'SettingsNav'
+    if ($null -ne $settingsNav) {
+        $settingsNav.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 400
+    }
+    $advanced = Find-ById $parent 'AdvancedPanel'
+    if ($null -ne $advanced) {
+        $expand = $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+            $expand.Expand()
+            Start-Sleep -Milliseconds 400
+        }
+    }
+}
+
 function Find-Window([int]$processId, [string]$nameLike) {
     $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $condition = New-Object System.Windows.Automation.PropertyCondition(
@@ -54,7 +72,7 @@ try {
     Write-Log "main window: $($main.Current.Name)"
 
     # Close a pairing window left over from an earlier run.
-    $stale = Find-Window $process.Id 'Pair with*'
+    $stale = Find-Window $process.Id 'Add *'
     if ($null -ne $stale) {
         $staleClose = Find-ById $stale 'CloseButton'
         if ($null -ne $staleClose -and $staleClose.Current.IsEnabled) {
@@ -65,6 +83,7 @@ try {
         Start-Sleep -Milliseconds 400
     }
 
+    Open-Advanced $main
     $address = Find-ById $main 'HostBox'
     if ($null -eq $address) { Write-Log 'HostBox missing'; exit 1 }
     $value = $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
@@ -82,7 +101,7 @@ try {
     $pairing = $null
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         Start-Sleep -Milliseconds 300
-        $pairing = Find-Window $process.Id 'Pair with*'
+        $pairing = Find-Window $process.Id 'Add *'
         if ($null -ne $pairing) { break }
     }
     if ($null -eq $pairing) { Write-Log 'pairing window not found'; exit 1 }
