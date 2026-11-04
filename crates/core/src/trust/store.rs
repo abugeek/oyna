@@ -579,11 +579,24 @@ impl TrustStore {
         identity: &Identity,
         now: u64,
     ) -> Result<Vec<SignedRecord>, TrustError> {
-        if !self.has_pending_introductions(peer)? {
+        let Some(fingerprint) = self.introduction_fingerprint(peer)? else {
+            return Ok(Vec::new());
+        };
+        if self.sent.get(peer) == Some(&fingerprint) {
             return Ok(Vec::new());
         }
-        self.keystore.authenticate("Introduce your devices")?;
-        self.records_for_without_prompt(peer, identity, now)
+        match self.keystore.authenticate("Introduce your devices") {
+            Ok(()) => self.records_for_without_prompt(peer, identity, now),
+            Err(error) => {
+                // If the user denied or canceled the prompt (e.g. headless, away from
+                // host, or explicit cancel), record that we have already handled this
+                // fingerprint for this peer so back-to-back connections or reconnects
+                // do not re-prompt in a loop.
+                self.sent.insert(*peer, fingerprint);
+                let _ = self.persist();
+                Err(error.into())
+            }
+        }
     }
 
     /// Whether [`records_for`](Self::records_for) would send anything this

@@ -273,6 +273,26 @@ fn a_restarted_host_does_not_ask_to_unlock_again() {
 }
 
 #[test]
+fn when_the_unlock_is_denied_the_reconnect_does_not_prompt_again() {
+    let (mut a, b, _c) = trio();
+    let before = a.keystore.unlock_count();
+    a.keystore.set_unlock_denied(true);
+    let first = a.store.records_for(&b.key(), &a.identity, NOW);
+    assert!(first.is_err(), "unlock denied");
+    assert_eq!(a.keystore.unlock_count(), before + 1);
+
+    // Reconnect: must not prompt again
+    a.keystore.set_unlock_denied(false);
+    let second = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(second.is_empty(), "nothing sent on retry after cancel");
+    assert_eq!(
+        a.keystore.unlock_count(),
+        before + 1,
+        "and no second prompt"
+    );
+}
+
+#[test]
 fn introduced_device_inherits_the_introducers_permissions_with_a_notice() {
     let (mut a, mut b, c) = trio();
     // B only lets A view it, so C should get view only.

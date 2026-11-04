@@ -9,14 +9,44 @@
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public class AbuseWin {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT rect);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT point);
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+
+    public static IntPtr FindSessionWindow(uint pid) {
+        IntPtr sessionHwnd = IntPtr.Zero;
+        IntPtr fallbackHwnd = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint p;
+            GetWindowThreadProcessId(h, out p);
+            if (p == pid && IsWindowVisible(h)) {
+                var sb = new StringBuilder(512);
+                GetWindowText(h, sb, sb.Capacity);
+                string title = sb.ToString();
+                if (title.StartsWith("Oyna - ")) {
+                    sessionHwnd = h;
+                    return false;
+                }
+                if (title == "Oyna") {
+                    fallbackHwnd = h;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return sessionHwnd != IntPtr.Zero ? sessionHwnd : fallbackHwnd;
+    }
 }
 "@
 
@@ -32,8 +62,8 @@ $Move = 0x0001
 $Absolute = 0x8000
 
 $proc = Get-Process Oyna.WinUI -ErrorAction Stop | Select-Object -First 1
-$hwnd = $proc.MainWindowHandle
-if ($hwnd -eq [IntPtr]::Zero) { throw "Oyna.WinUI has no main window" }
+$hwnd = [AbuseWin]::FindSessionWindow($proc.Id)
+if ($hwnd -eq [IntPtr]::Zero) { throw "Oyna.WinUI has no visible window" }
 [void][AbuseWin]::SetForegroundWindow($hwnd)
 Start-Sleep -Milliseconds 400
 
