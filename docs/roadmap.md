@@ -40,7 +40,10 @@ Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
 
 ## Phase 2 — classroom casting
 
-Status: **design draft, awaiting owner approval.** Design:
+Status: **implemented on all platforms, awaiting the real-device rig pass (2026-11-06).**
+Code, wire messages and per-platform UI have landed; verification records are in
+`docs/verification/phase-2-*.md`. Windows, Android and iOS builds, and the
+classroom quality targets, still need a run on real devices. Design:
 [design/phase-2-effortless-connection.md](design/phase-2-effortless-connection.md)
 (adds an "effortless connection" track and sorts the Phase 1 carry-over).
 

@@ -99,43 +99,28 @@ fn check_macos_battery() -> bool {
 }
 
 #[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
 fn detect_power_status() -> bool {
-    #[repr(C)]
-    struct SystemPowerStatus {
-        ac_line_status: u8,
-        battery_flag: u8,
-        battery_life_percent: u8,
-        system_status_flag: u8,
-        battery_life_time: u32,
-        battery_full_life_time: u32,
-    }
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
-    extern "system" {
-        fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
-    }
-
-    let mut status = SystemPowerStatus {
-        ac_line_status: 255,
-        battery_flag: 255,
-        battery_life_percent: 255,
-        system_status_flag: 0,
-        battery_life_time: 0,
-        battery_full_life_time: 0,
+    let mut status = SYSTEM_POWER_STATUS {
+        ACLineStatus: 255,
+        BatteryFlag: 255,
+        BatteryLifePercent: 255,
+        SystemStatusFlag: 0,
+        BatteryLifeTime: 0,
+        BatteryFullLifeTime: 0,
     };
 
-    let ret = unsafe { GetSystemPowerStatus(&mut status) };
+    // SAFETY: `status` is a valid, writable SYSTEM_POWER_STATUS for the call.
+    let ret = unsafe { GetSystemPowerStatus(std::ptr::addr_of_mut!(status)) };
     if ret != 0 {
         // BatteryFlag: 128 means "No system battery" (e.g. desktop PC)
-        if status.battery_flag & 128 != 0 {
+        if status.BatteryFlag & 128 != 0 {
             return false;
         }
         // ACLineStatus: 0 = Offline (on battery), 1 = Online (AC), 255 = Unknown
-        if status.ac_line_status == 0 {
-            return true;
-        }
-        if status.ac_line_status == 1 {
-            return false;
-        }
+        return status.ACLineStatus == 0;
     }
     false
 }

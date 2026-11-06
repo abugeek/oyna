@@ -291,8 +291,8 @@ impl Presenter {
         let dropped = stats.frames.saturating_sub(stats.presented);
         crate::MediaPathStats {
             cpu_pixel_bytes: 0, // Direct3D 11 hardware decoder produces GPU NV12 texture -> 0 CPU bytes.
-            gpu_copies: if stats.presented > 0 { 1 } else { 0 }, // VideoProcessor -> SwapChain backbuffer.
-            blocking_waits: 0, // DXGI waitable swap chain / non-blocking push.
+            gpu_copies: u64::from(stats.presented > 0), // VideoProcessor -> SwapChain backbuffer.
+            blocking_waits: 0,  // DXGI waitable swap chain / non-blocking push.
             bitstream_bytes: 0,
             allocations: 0,
             frames_waiting_for_present: u32::try_from(stats.frames.saturating_sub(stats.decoded))

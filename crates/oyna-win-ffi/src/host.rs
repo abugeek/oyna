@@ -681,39 +681,43 @@ mod engine {
         }
 
         pub(super) fn cast_to(&self, target_str: &str) -> i32 {
-            let target: std::net::SocketAddr = match target_str.parse() {
-                Ok(addr) => addr,
-                Err(_) => {
-                    crate::strings::set_last_error("invalid target address for casting");
-                    return OYNA_ERROR_INVALID_ARGUMENT;
-                }
+            let Ok(target) = target_str.parse::<std::net::SocketAddr>() else {
+                crate::strings::set_last_error("invalid target address for casting");
+                return OYNA_ERROR_INVALID_ARGUMENT;
             };
             let (tx, rx) = watch::channel(false);
-            if let Ok(mut slot) = self.shared.cast_shutdown.lock() {
-                if let Some(old) = slot.replace(tx) {
-                    let _ = old.send(true);
-                }
+            if let Ok(mut slot) = self.shared.cast_shutdown.lock()
+                && let Some(old) = slot.replace(tx)
+                && old.send(true).is_err()
+            {
+                tracing::debug!("winui host: the previous cast had already ended");
             }
+            // The cast reuses this PC's device identity and trust, so a panel
+            // that was paired once is recognized without another prompt.
+            let device = self
+                .shared
+                .acceptor
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone());
             let args = HostArgs {
                 bind: "0.0.0.0".to_string(),
                 port: 0,
                 fps: 60,
                 bitrate_kbps: 50_000,
                 monitor: 1,
-                allow_plaintext_loopback: false,
+                log_input: false,
                 pairing_key_file: None,
-                device_dir: None,
-                allow_pairing: false,
-                pair_typed: false,
-                headless: false,
+                device,
                 opus: true,
                 audio_bitrate_kbps: 192,
                 audio_redundancy: 0,
+                encode_quality: true,
                 max_viewers: 1,
                 require_consent: false,
                 view_only: false,
-                log_input: false,
-                encode_quality: true,
+                headless: false,
+                approvals: None,
             };
             let observer = Arc::new(Observer(Arc::clone(&self.shared)));
             std::thread::Builder::new()
