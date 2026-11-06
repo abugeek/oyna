@@ -19,14 +19,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use oyna_host_engine::FileSinkSource;
 use oyna_host_engine::{
     AudioConfig, AudioHandle, AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
     Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FrameSink, HostClock,
     HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
     ViewerDecision, WakeSource, run_with_shutdown,
 };
-#[cfg(unix)]
-use oyna_host_engine::FileSinkSource;
 use oyna_pairing::{HostIdentity, accept_paired, open_paired};
 use oyna_protocol::{
     AudioEncoding, AudioMode, HEADER_SIZE, Hello, TYPE_ACK, TYPE_HELLO, audio_packet,
@@ -493,10 +493,9 @@ pub(crate) fn backends(
         files: {
             #[cfg(unix)]
             {
-                options
-                    .files_dir
-                    .as_ref()
-                    .map(|directory| Arc::new(RealFileSinks(directory.clone())) as Arc<dyn FileSinkSource>)
+                options.files_dir.as_ref().map(|directory| {
+                    Arc::new(RealFileSinks(directory.clone())) as Arc<dyn FileSinkSource>
+                })
             }
             #[cfg(not(unix))]
             {

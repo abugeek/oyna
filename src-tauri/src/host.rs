@@ -208,7 +208,7 @@ impl HostManager {
         req: StartHostRequest,
         window_hwnd: isize,
     ) -> Result<HostStatus, String> {
-        let mut guard = self.active_session.lock().await;
+        let guard = self.active_session.lock().await;
         if guard.is_some() {
             return Err("Host server is already running".to_string());
         }
