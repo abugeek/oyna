@@ -2,9 +2,10 @@
 
 **Date:** 2026-11-06, rig session on `abupc` (20:20–21:30 +05:00)
 **Branch:** `fix/phase2-windows-android` @ `108c38e5` + the fixes in §7
-**Status:** **Not complete.** Two device scenarios are MEASURED and pass, one is
-MEASURED and fails its target, one is MEASURED and fails outright, and the rest
-are NOT MEASURED. Nothing here is a PASS for a scenario that was not run.
+**Status:** **Not complete.** Of the 13 rows below, 3 are MEASURED (rig
+identity, pairing, single-touch back), 3 are FAILED (first frame, Wi-Fi drop
+reconnect, TCP fallback timing) and 7 are NOT MEASURED. Nothing here is a PASS
+for a scenario that was not run.
 
 Every claim below is one of:
 
