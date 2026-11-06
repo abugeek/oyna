@@ -54,6 +54,8 @@ class ConnectActivity : Activity() {
         val hostField = field(getString(R.string.console_address_hint), prefs.getString(KEY_HOST, "") ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         val portField = field(getString(R.string.console_port), prefs.getInt(KEY_PORT, DEFAULT_PORT).toString(), InputType.TYPE_CLASS_NUMBER)
         val pairingField = field(getString(R.string.console_pairing_hint), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+
+        applyScanData(intent?.data, hostField, portField, pairingField)
         val oneOffBox = android.widget.CheckBox(this).apply {
             text = getString(R.string.console_one_off)
             setTextColor(ConsoleStyle.text(context))
@@ -66,7 +68,24 @@ class ConnectActivity : Activity() {
                 var host = hostField.text.toString().trim()
                 var port = portField.text.toString().trim().toIntOrNull()
                 var code = pairingField.text.toString().trim()
-                if (host.startsWith("oyna://")) {
+                if (host.startsWith("oyna://p#") || host.contains("/p#")) {
+                    try {
+                        val parsed = uniffi.oyna_core_ffi.parseScanPayload(host)
+                        val primaryAddr = parsed.addresses.firstOrNull()
+                        if (primaryAddr != null) {
+                            val addrParts = primaryAddr.split(':')
+                            host = addrParts[0]
+                            if (addrParts.size > 1) {
+                                port = addrParts[1].toIntOrNull() ?: DEFAULT_PORT
+                            }
+                            if (code.isEmpty()) {
+                                code = hostField.text.toString().trim()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("ConnectActivity", "Could not parse scan QR payload: $e")
+                    }
+                } else if (host.startsWith("oyna://")) {
                     val invite = android.net.Uri.parse(host)
                     host = invite.host.orEmpty()
                     if (invite.port != -1) port = invite.port
@@ -127,6 +146,10 @@ class ConnectActivity : Activity() {
                 text = getString(R.string.console_share); ConsoleStyle.button(this)
                 setOnClickListener { startActivity(Intent(this@ConnectActivity, HostActivity::class.java)) }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(Button(this@ConnectActivity).apply {
+                text = getString(R.string.room_panel_open); ConsoleStyle.button(this)
+                setOnClickListener { startActivity(Intent(this@ConnectActivity, RoomPanelActivity::class.java)) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8.dp })
         }
         val expanded = resources.configuration.screenWidthDp >= 840
         val workspaces = LinearLayout(this).apply {
@@ -270,6 +293,37 @@ class ConnectActivity : Activity() {
                 if (erased) recreate()
             }
         }, "oyna-forget").start()
+    }
+
+    private fun applyScanData(
+        data: android.net.Uri?,
+        hostField: EditText,
+        portField: EditText,
+        pairingField: EditText,
+    ) {
+        if (data == null) return
+        val raw = data.toString()
+        if (raw.startsWith("oyna://p#") || raw.contains("/p#")) {
+            try {
+                val parsed = uniffi.oyna_core_ffi.parseScanPayload(raw)
+                val primaryAddr = parsed.addresses.firstOrNull()
+                if (primaryAddr != null) {
+                    val parts = primaryAddr.split(':')
+                    hostField.setText(parts[0])
+                    if (parts.size > 1) {
+                        portField.setText(parts[1])
+                    }
+                }
+                pairingField.setText(raw)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not parse QR scan URL from intent: $e")
+            }
+        } else if (raw.startsWith("oyna://")) {
+            val host = data.host.orEmpty()
+            if (host.isNotEmpty()) hostField.setText(host)
+            if (data.port != -1) portField.setText(data.port.toString())
+            data.getQueryParameter("code")?.let { pairingField.setText(it) }
+        }
     }
 
     override fun onDestroy() {

@@ -223,6 +223,23 @@ object DeviceCore {
         }
     }
 
+    /** Returns or creates the Core instance scoped to Room panel operation (Phase 2 D2/D3). */
+    fun getRoom(context: Context, roomName: String = "Room 204"): Core {
+        roomCore?.let { return it }
+        return synchronized(this) {
+            roomCore ?: Core(
+                AndroidPlatformKeyStore(),
+                context.filesDir.resolve("room").apply { mkdirs() }.absolutePath,
+                StoreMode.ROOM,
+                roomName,
+                Platform.ANDROID,
+            ).also {
+                roomCore = it
+                Log.i(TAG, "room core opened as ${it.thisDevice().name}")
+            }
+        }
+    }
+
     /**
      * Deletes everything this app keeps about its identity, after a fresh
      * presence check (plan 14 D).

@@ -82,4 +82,26 @@
     <string name="forget_everything_confirm">This deletes this phone’s Oyna identity, every pairing and all saved settings, and puts the app back to first run. Other devices keep a stale entry for this phone until you remove it there.</string>
     <string name="forget_everything_done">Everything forgotten</string>
     <string name="forget_everything_cancelled">Nothing was deleted</string>
+    <string name="room_panel_title">Room Panel</string>
+    <string name="room_panel_open">Open Room Panel</string>
+    <string name="room_panel_default_name">Room 204</string>
+    <string name="room_panel_idle_subtitle">Cast from Oyna on your laptop</string>
+    <string name="room_panel_listening_status">Ready to cast · Listening on port %1$d</string>
+    <string name="room_panel_admin_lock">Admin Lock</string>
+    <string name="room_panel_admin_pin_prompt">Enter Room Admin PIN</string>
+    <string name="room_panel_admin_pin_wrong">Incorrect Admin PIN</string>
+    <string name="room_panel_admin_settings">Room Settings</string>
+    <string name="room_panel_rename">Room Name</string>
+    <string name="room_panel_clear_pairings">Clear Room Pairings</string>
+    <string name="room_panel_clear_pairings_confirm">Forget all paired laptops for this room?</string>
+    <string name="room_panel_clear_pairings_done">All room pairings forgotten</string>
+    <string name="room_panel_change_pin">Change Admin PIN</string>
+    <string name="room_panel_require_pin_pairing">Require PIN for new pairings</string>
+    <string name="room_panel_casting_from">Casting: %1$s</string>
+    <string name="room_panel_second_caster_title">Switch Cast?</string>
+    <string name="room_panel_second_caster_message">%1$s wants to cast. Accept to end current cast by %2$s.</string>
+    <string name="room_panel_accept">Accept</string>
+    <string name="room_panel_decline">Decline</string>
+    <string name="room_panel_paused">Cast Paused by Laptop</string>
+    <string name="room_panel_disconnect">Disconnect Cast</string>
 </resources>
