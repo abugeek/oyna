@@ -23,7 +23,7 @@ Every claim below is one of:
 | 3 | 1 s Wi-Fi drop recovery ×10 | **FAILED** (as reconnect) — 3885–6970 ms, median 4873 ms, against a 300 ms target. This measures **reconnect after a radio drop**, not packet-loss recovery | `wifi-drop-reconnect.csv` |
 | 4 | 2.4 GHz p95 ≤ 60 ms, no >200 ms freeze at 3 % loss | **NOT MEASURED** — no frame was ever presented (§3), so there is no presentation clock to analyse; loss was never injected | — |
 | 5 | Paused panel < 20 kbps over ≥ 30 s | **NOT MEASURED** — pause needs a live video session; the decoder failure means there is no video to pause | — |
-| 6 | Pairing: code + emblems match on both screens | **MEASURED** — two independent runs, exact match, pairing completed once | `screens/pairing-*`, `logs/pairing-host.log`, `logs/pairing-phone.logcat` |
+| 6 | Pairing: code + emblems match on both screens | **MEASURED** — three runs, exact match every time; one completed end to end | `screens/pairing-*`, `logs/pairing-host.log`, `logs/phone-trust-store.txt` |
 | 6b | Scan-to-pair by camera from a QR | **NOT MEASURED** — no app renders a QR (see §6) | — |
 | 7 | Touch-back, single touch | **MEASURED** — phone tap → host injected pointer at the mapped coordinate | `logs/touch-input-host.log` |
 | 7b | Touch-back, multi-touch | **NOT MEASURED** — `adb shell input` cannot synthesise a two-pointer gesture; no root/`sendevent` path on this device | — |
@@ -159,28 +159,51 @@ digits and the four emblems. Viewer: the phone's pairing sheet, opened by the
 `oyna://` link. Both screens were screenshotted in the same session and
 compared.
 
-**Run A — code `657 408`**
+Three runs were made. Each is listed with exactly the artifacts that belong to
+it; the host log committed here covers run 2 only, because the host was
+restarted between runs and its log file is truncated on start.
+
+**Run 1 — code `657 408`, 20:54 local**
 
 * PC dialog: `hexagon red · triangle yellow · plus pink · star pink`
   (`screens/pairing-pc-dialog-657408.png`)
 * Phone sheet: red hexagon, yellow triangle, pink plus, pink star
   (`screens/pairing-phone-657408.png`)
-* **Exact match.** Accepted on both sides; the host completed:
-  `device paired peer=192.168.1.10:39126 device=dev#f4ac8d`
-  (`logs/pairing-host.log`). The phone stored the host: its
-  `files/device/trust.sealed` is 3696 bytes, written 21:00, up from 211 bytes
-  at 10:41 (`logs/phone-trust-store.txt`).
+* **Exact match.** Both sides accepted and the host reported the device paired
+  at 20:56:18. That host log line was overwritten by the next host start and is
+  **not** committed, so this run's completion rests on the screenshots only.
 
-**Run B — code `128 057`**
+**Run 2 — code `786 114`, 20:58 local**
+
+* PC dialog: `hexagon red · circle orange · circle blue · triangle yellow`
+  (`screens/pairing-pc-dialog-786114.png`)
+* Phone sheet: code `786 114` (`screens/pairing-phone-786114.png`)
+* **Exact match, completed end to end.** The committed host log shows the whole
+  sequence (`logs/pairing-host.log`):
+
+  ```
+  15:58:35.421861Z INFO  oyna_device::host: pairing offer opened
+  15:58:43.851346Z DEBUG oyna_device::runtime: pairing comparison ready; waiting for the person
+  15:59:25.396168Z DEBUG oyna_device::runtime: pairing comparison answered answered="accept"
+  15:59:31.048629Z DEBUG oyna_device::runtime: pairing confirmation reply received
+  15:59:37.555730Z INFO  oyna_device::keystore_windows: Windows Hello answered the device unlock result=UserConsentVerificationResult(0)
+  15:59:37.558777Z INFO  oyna_host_engine::engine: device paired peer=192.168.1.10:39126 device=dev#f4ac8d
+  ```
+
+  The phone stored the host: `files/device/trust.sealed` is 3696 bytes written
+  21:00, up from 211 bytes at 10:41 (`logs/phone-trust-store.txt`).
+
+**Run 3 — code `128 057`, 21:27 local**
 
 * PC dialog: `plus violet · hexagon orange · star green · square pink`
   (`screens/pairing-pc-dialog-128057.png`)
 * Phone sheet: violet plus, orange hexagon, green star, pink square
   (`screens/pairing-phone-128057.png`)
-* **Exact match.** This run stopped at the host's Windows Hello PIN prompt
+* **Exact match**, but this run stopped at the host's Windows Hello PIN prompt
   (`asking for the Windows Hello device unlock reason="Add a device"`), which
-  needs the owner's PIN; the trust write did not complete. Run A had already
-  auto-verified the same step (`result=UserConsentVerificationResult(0)`).
+  needs the owner's PIN. The trust write did not complete. Run 2 had
+  auto-verified the same step (`result=UserConsentVerificationResult(0)`), so
+  the Hello check is a real gate on the host, not a formality.
 
 **QR scan is NOT MEASURED.** No app in this repository renders a QR: the WinUI
 pairing sheet shows digits and emblems only (`windows-app/Oyna.WinUI/PairingSheet.xaml`),
@@ -387,8 +410,9 @@ All under `docs/verification/data/phase-2-hardware-2026-11-06/`:
 | `logs/tcp-fallback.logcat` | the three UDP stalls and the TCP fallback |
 | `logs/host-session.log` | full host log for the session (pairing, sessions, input, transport) |
 | `logs/pairing-host.log` | host pairing lines including `device paired … device=dev#f4ac8d` |
-| `logs/pairing-phone.logcat` | phone-side log for the run-B attempt (startup only; run B stopped at the host's PIN prompt) |
-| `logs/phone-trust-store.txt` | phone `trust.sealed` 211 → 3696 bytes after run A, plus the host's store |
+| `logs/pairing-phone.logcat` | phone-side log for run 3 (startup only; run 3 stopped at the host's PIN prompt) |
+| `logs/phone-trust-store.txt` | phone `trust.sealed` 211 → 3696 bytes after run 2, plus the host's store |
 | `logs/touch-input-host.log` | injected pointer events from phone taps |
-| `screens/pairing-pc-dialog-657408.png`, `screens/pairing-phone-657408.png` | run A, both screens |
-| `screens/pairing-pc-dialog-128057.png`, `screens/pairing-phone-128057.png` | run B, both screens |
+| `screens/pairing-pc-dialog-657408.png`, `screens/pairing-phone-657408.png` | run 1, both screens |
+| `screens/pairing-pc-dialog-786114.png`, `screens/pairing-phone-786114.png` | run 2, both screens |
+| `screens/pairing-pc-dialog-128057.png`, `screens/pairing-phone-128057.png` | run 3, both screens |
