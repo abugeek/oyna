@@ -36,7 +36,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 oyna-protocol = { path = "../protocol" }
 oyna-host-engine = { path = "../host" }
 oyna-transport = { path = "../oyna-transport" }

@@ -23,9 +23,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     #[cfg(target_os = "windows")]
     {
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .init();
+        // RUST_LOG wins when set (e.g. `RUST_LOG=debug` for pairing
+        // diagnostics on the rig); the default stays at INFO. Without
+        // `env-filter` the subscriber could not read the variable at all.
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        tracing_subscriber::fmt().with_env_filter(filter).init();
         if let Some(args) = parse_wgc_worker_args() {
             capture::run_wgc_worker(
                 args.monitor,

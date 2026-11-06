@@ -25,3 +25,8 @@
 *.h264 binary
 *.hevc binary
 *.mp4 binary
+
+# Conformance fixtures are generated as LF and byte-compared by tests
+# (crates/oyna-transport/tests/oyn1_vectors.rs): never let a Windows checkout
+# turn them into CRLF.
+tests/conformance/*.json text eol=lf

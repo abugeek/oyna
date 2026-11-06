@@ -442,7 +442,6 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
             try {
                 socket.tcpNoDelay = true
                 val rawInput = socket.getInputStream()
-                val rawOutput = socket.getOutputStream()
                 val firstByte = rawInput.read()
                 if (firstByte < 0) {
                     socket.close()
@@ -451,14 +450,20 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                 val pbi = PushbackInputStream(rawInput, 1)
                 pbi.unread(firstByte)
 
-                val (input: InputStream, output: OutputStream, peerKey: ByteArray?) = if (firstByte == 0x16) {
-                    // TLS ClientHello: establish mutual TLS with laptop
+                val (input: InputStream, output: OutputStream, peerKey: ByteArray) = if (firstByte == 0x16) {
+                    // TLS ClientHello: the caster's dial_and_serve connects and
+                    // writes its TLS ClientHello before anything else, so this
+                    // socket is the server side of that mutual TLS handshake.
                     val session = CoreTls.accept(core, socket, pbi)
-                    val tin = TlsInput(socket, session)
-                    val tout = TlsOutput(socket, session)
-                    Triple(tin, tout, session.peerPublicKey())
+                    Triple(TlsInput(socket, session), TlsOutput(socket, session), session.peerPublicKey())
                 } else {
-                    Triple(pbi, rawOutput, null)
+                    // A caster that does not open with a TLS ClientHello has no
+                    // device identity: a host never serves plaintext (the CLI
+                    // --allow-plaintext-loopback rig flag is bound to
+                    // 127.0.0.1), so refuse rather than admit an anonymous one.
+                    Log.w(TAG, "cast connection rejected: first byte 0x%02x is not a TLS ClientHello".format(firstByte))
+                    socket.close()
+                    return@withContext
                 }
 
                 // OYN1 reverse role handshake read:
@@ -466,7 +471,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                 val remoteName = socket.inetAddress.hostName ?: "Laptop"
                 val caster = RoomCasterInfo(
                     name = remoteName,
-                    publicKey = peerKey ?: ByteArray(32) { 0 },
+                    publicKey = peerKey,
                     deviceId = ByteArray(8) { 0 },
                     platform = Platform.UNKNOWN,
                 )
@@ -529,8 +534,11 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
         payload[1] = 1
         // codec = 0 (H264)
         payload[2] = 0
-        // flags = 0
-        payload[3] = 0
+        // HELLO_FLAG_ROLE_REVERSE (0x08): the panel sends this hello first on
+        // the caster's dial-out connection (phase-2-reverse-dial-out-casting.md,
+        // crates/protocol/src/capabilities.rs); without it the hello reads as a
+        // normal viewer-initiated one.
+        payload[3] = 0x08
         // width (u16)
         payload[4] = (width shr 8).toByte()
         payload[5] = (width and 0xff).toByte()
