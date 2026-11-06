@@ -488,10 +488,20 @@ pub(crate) fn backends(
             .then(|| Arc::new(FakeAudio) as Arc<dyn AudioSource>),
         audio_mute: None,
         clipboard,
-        files: options
-            .files_dir
-            .as_ref()
-            .map(|directory| Arc::new(RealFileSinks(directory.clone())) as Arc<dyn FileSinkSource>),
+        files: {
+            #[cfg(unix)]
+            {
+                options
+                    .files_dir
+                    .as_ref()
+                    .map(|directory| Arc::new(RealFileSinks(directory.clone())) as Arc<dyn FileSinkSource>)
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = &options.files_dir;
+                None
+            }
+        },
         advertiser: None,
         clock,
         prompter: options
