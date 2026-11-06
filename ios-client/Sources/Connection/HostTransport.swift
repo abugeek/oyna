@@ -120,6 +120,27 @@ actor HostTransport {
         }
     }
 
+    /// Runs scan-to-pair after scanning the host's QR code (Phase 2 N8).
+    func pairScan(qrUrl: String) async throws {
+        try await waitReady()
+        do {
+            _ = try await AsyncCoreTls.pairScan(
+                qrUrl: qrUrl,
+                core: CoreDevice.shared,
+                readRecord: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.receiveRecord()
+                },
+                writeRecord: { [weak self] data in
+                    guard let self else { throw CancellationError() }
+                    try await self.sendRaw(data)
+                }
+            )
+        } catch {
+            throw ClientError.authentication
+        }
+    }
+
     private func waitReady() async throws {
         let timer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(8)); await self?.expire() }

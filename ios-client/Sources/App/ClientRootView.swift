@@ -49,5 +49,8 @@ struct ClientRootView: View {
             default: session.releaseInput()
             }
         }
+        .onOpenURL { url in
+            session.handleOpenUrl(url)
+        }
     }
 }

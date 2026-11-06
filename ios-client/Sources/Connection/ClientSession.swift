@@ -23,6 +23,7 @@ final class ClientSession {
     private(set) var pairedCount = 0
     @ObservationIgnored private var pairingAnswer: CheckedContinuation<CorePairingChoice, Never>?
     private(set) var status = "Disconnected"
+    private(set) var isPaused = false
     private(set) var stream: StreamDescription?
     private(set) var decodedFrames = 0
     private(set) var reconnectCount = 0
@@ -335,12 +336,17 @@ final class ClientSession {
         isConnecting = true
         status = "Pairing…"
         errorMessage = nil
+        let isScanMode = pairingCode.contains("/p#") || pairingCode.hasPrefix("oyna://p#")
         connectionTask = Task {
             do {
                 let transport = try HostTransport(settings: settings)
                 defer { Task { await transport.close() } }
-                try await transport.pair { [weak self] shown in
-                    await self?.askPairing(shown) ?? .reject
+                if isScanMode {
+                    try await transport.pairScan(qrUrl: pairingCode)
+                } else {
+                    try await transport.pair { [weak self] shown in
+                        await self?.askPairing(shown) ?? .reject
+                    }
                 }
                 isConnecting = false
                 status = "Paired"
@@ -350,6 +356,29 @@ final class ClientSession {
                 isConnecting = false
                 status = "Disconnected"
                 errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
+            }
+        }
+    }
+
+    /// Handles an incoming oyna:// deep link, e.g. from a camera scan of a QR code (Phase 2 N8).
+    func handleOpenUrl(_ url: URL) {
+        let raw = url.absoluteString
+        if raw.hasPrefix("oyna://p#") || raw.contains("/p#") {
+            do {
+                let parsed = try parseScanPayload(url: raw)
+                if let first = parsed.addresses.first {
+                    let parts = first.split(separator: ":")
+                    if let host = parts.first {
+                        settings.host = String(host)
+                        if parts.count > 1, let port = Int(parts[1]) {
+                            settings.port = port
+                        }
+                    }
+                }
+                pairingCode = raw
+                pair()
+            } catch {
+                errorMessage = "Invalid pairing QR code: \(error.localizedDescription)"
             }
         }
     }
@@ -583,6 +612,34 @@ final class ClientSession {
         pointerEnded()
         dragLock = false
         enqueue(keyboard.releaseAll())
+    }
+
+    /// Sets or toggles host streaming pause state (Phase 2 D5).
+    func setPaused(_ paused: Bool) {
+        isPaused = paused
+        enqueue([.pause(paused)])
+        logger.info("session pause toggled: \(paused)")
+    }
+
+    func togglePause() {
+        setPaused(!isPaused)
+    }
+
+    /// Switches video delivery to TLS TCP fallback (Phase 2 D7).
+    func triggerTcpFallback() {
+        enqueue([.fallbackTcp()])
+        notice = "Using a slower connection."
+        logger.info("switched session to TCP fallback")
+    }
+
+    /// Multi-touch contact injection to host (Phase 2 D5).
+    func sendTouch(id: UInt32, x: UInt16, y: UInt16, action: UInt8, pressure: UInt16 = 512) {
+        enqueue([.touch(id: id, x: x, y: y, action: action, pressure: pressure)])
+    }
+
+    /// Stylus pen contact injection to host (Phase 2 D5).
+    func sendPen(x: UInt16, y: UInt16, pressure: UInt16 = 512, action: UInt8 = 0) {
+        enqueue([.pen(x: x, y: y, pressure: pressure, action: action)])
     }
 
     private func saveErrorDiagnostics(_ error: Error) {

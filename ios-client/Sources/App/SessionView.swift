@@ -32,6 +32,19 @@ struct SessionView: View {
                         .transition(.opacity)
                 }
 
+                if session.isPaused {
+                    ZStack {
+                        Color.black.opacity(0.4).ignoresSafeArea()
+                        Text("Paused")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 12)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .transition(.opacity)
+                }
+
                 if controlsVisible {
                     capsule
                         .padding(.top, 8)
@@ -79,6 +92,13 @@ struct SessionView: View {
                 }
                 Menu {
                     ViewerControls(session: session)
+                    Button(session.isPaused ? "Resume video" : "Pause video",
+                           systemImage: session.isPaused ? "play.fill" : "pause.fill") {
+                        session.togglePause()
+                    }
+                    Button("Use TCP connection", systemImage: "network") {
+                        session.triggerTcpFallback()
+                    }
                     if session.features.audio {
                         Button(session.settings.audio ? "Mute sound" : "Play sound",
                                systemImage: session.settings.audio ? "speaker.slash" : "speaker.wave.2") {

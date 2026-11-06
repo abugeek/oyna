@@ -79,4 +79,39 @@ public struct OYN1Packet: Sendable, Equatable {
         payload.appendBE(keysym)
         return Self(kind: 5, payload: payload)
     }
+
+    /// Multi-touch contact packet (Phase 2 D5).
+    public static func touch(id: UInt32, x: UInt16, y: UInt16, action: UInt8,
+                             pressure: UInt16 = 512, majorAxis: UInt16 = 10, minorAxis: UInt16 = 10) -> Self {
+        var payload = Data()
+        payload.appendBE(id)
+        payload.appendBE(x)
+        payload.appendBE(y)
+        payload.append(contentsOf: [action, 0])
+        payload.appendBE(pressure)
+        payload.appendBE(majorAxis)
+        payload.appendBE(minorAxis)
+        return Self(kind: 34, payload: payload)
+    }
+
+    /// Stylus pen packet (Phase 2 D5).
+    public static func pen(x: UInt16, y: UInt16, pressure: UInt16 = 512,
+                           tiltX: Int8 = 0, tiltY: Int8 = 0, buttons: UInt8 = 0, action: UInt8 = 0) -> Self {
+        var payload = Data()
+        payload.appendBE(x)
+        payload.appendBE(y)
+        payload.appendBE(pressure)
+        payload.append(contentsOf: [UInt8(bitPattern: tiltX), UInt8(bitPattern: tiltY), buttons, action, 0, 0])
+        return Self(kind: 35, payload: payload)
+    }
+
+    /// Pause or resume streaming control packet (Phase 2 D5).
+    public static func pause(_ paused: Bool) -> Self {
+        control(24, value: paused ? 1 : 0)
+    }
+
+    /// Fallback to TCP media stream packet (Phase 2 D7).
+    public static func fallbackTcp() -> Self {
+        control(25)
+    }
 }

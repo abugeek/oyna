@@ -104,7 +104,8 @@ public final class AsyncCoreTls: @unchecked Sendable {
     }
 
     /// Runs the pairing exchange from the viewer side.
-    public static func pair(        core: CoreDevice,
+    public static func pair(
+        core: CoreDevice,
         readRecord: @escaping @Sendable () async throws -> Data,
         writeRecord: @escaping @Sendable (Data) async throws -> Void,
         prompt: @escaping @Sendable (CoreConfirmation) async -> CorePairingChoice
@@ -117,6 +118,24 @@ public final class AsyncCoreTls: @unchecked Sendable {
         )
         try await link.handshake()
         try await link.pairAsViewer(core: core, prompt: prompt)
+        return link
+    }
+
+    /// Runs the scan-to-pair exchange from the viewer side using the scanned QR payload URL (Phase 2 N8).
+    public static func pairScan(
+        qrUrl: String,
+        core: CoreDevice,
+        readRecord: @escaping @Sendable () async throws -> Data,
+        writeRecord: @escaping @Sendable (Data) async throws -> Void
+    ) async throws -> AsyncCoreTls {
+        let session = try core.startClient(pairing: true)
+        let link = AsyncCoreTls(
+            session: session,
+            readRecord: readRecord,
+            writeRecord: writeRecord
+        )
+        try await link.handshake()
+        try await link.pairScanAsViewer(qrUrl: qrUrl, core: core)
         return link
     }
 
@@ -237,6 +256,22 @@ public final class AsyncCoreTls: @unchecked Sendable {
                     try await writeFrame(out)
                 }
             }
+        }
+        try core.finishPairing(start.session)
+    }
+
+    private func pairScanAsViewer(
+        qrUrl: String,
+        core: CoreDevice
+    ) async throws {
+        let start = try core.core.beginPairingScanInitiator(
+            channelBinding: session.pairingBinding(),
+            payloadUrl: qrUrl
+        )
+        try await writeFrame(start.message)
+        let response = try await readFrame()
+        if let confirm = try start.session.handleMessage(message: response) {
+            try await writeFrame(confirm)
         }
         try core.finishPairing(start.session)
     }
