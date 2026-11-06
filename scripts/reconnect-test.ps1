@@ -60,6 +60,21 @@ try {
             break
         }
 
+        # The address fields live in Settings -> Advanced since the three-place layout.
+        $settingsNav = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($id, 'SettingsNav')))
+        if ($null -ne $settingsNav) {
+            $settingsNav.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            Start-Sleep -Milliseconds 400
+        }
+        $advanced = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($id, 'AdvancedPanel')))
+        if ($null -ne $advanced) {
+            $advancedExpand = $advanced.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($advancedExpand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+                $advancedExpand.Expand()
+                Start-Sleep -Milliseconds 400
+            }
+        }
+
         # 2. Set HostBox
         $hostBoxCondition = New-Object System.Windows.Automation.PropertyCondition($id, 'HostBox')
         $hostBox = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $hostBoxCondition)

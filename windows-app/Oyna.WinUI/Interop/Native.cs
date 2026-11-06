@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 7;
+    internal const uint AbiVersionExpected = 8;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -57,6 +57,15 @@ internal static unsafe class Native
     internal const int PairAccept = 0;
     internal const int PairReject = 1;
     internal const int PairEnterCode = 2;
+
+    // ABI 6: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
+    internal const int PromptConsent = 0;
+    internal const int PromptPairing = 1;
+    internal const int PromptDeny = 0;
+    internal const int PromptViewOnly = 1;
+    internal const int PromptControl = 2;
+    internal const int PromptNo = 0;
+    internal const int PromptYes = 1;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_win_ffi_abi_version();
@@ -108,6 +117,16 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_cast_to(IntPtr host, [MarshalAs(UnmanagedType.LPUTF8Str)] string target);
+
+    /// <summary>
+    /// on_prompt: (user_data, id, kind, peer, digits, shapes, colors);
+    /// on_cancel: (user_data, id). Both run on an engine thread.
+    /// </summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_set_prompt_callbacks(IntPtr onPrompt, IntPtr onCancel, void* userData);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_answer_prompt(uint id, int answer);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_identity_open(
@@ -392,11 +411,12 @@ internal struct HostStatus
     public int State;
     public ushort Port;
     public byte PairingOpen;
-    public byte Reserved;
+    public byte Paused;
     public uint Viewers;
     public uint Trusted;
     public uint FilesReceived;
     public uint FilesPending;
+    public uint Controlling;
 }
 
 [StructLayout(LayoutKind.Sequential)]

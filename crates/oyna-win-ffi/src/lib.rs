@@ -47,6 +47,7 @@ mod identity;
 mod logging;
 mod pairing;
 mod presenter;
+mod prompts;
 mod session;
 mod strings;
 
@@ -76,6 +77,11 @@ pub use presenter::{
     oyna_presenter_set_relative, oyna_presenter_set_visible, oyna_presenter_stats,
     oyna_presenter_supported, oyna_presenter_swap_chain,
 };
+pub use prompts::{
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO,
+    OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback,
+    OynaHostPromptCancelCallback, oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
+};
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
     OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaNoticeCallback,
@@ -104,7 +110,10 @@ pub use session::{
 /// files to `%USERPROFILE%\Downloads\Oyna`.
 /// Version 6 added touch, pen, pause, pre-connect activation, and cast-to controls (Phase 2 D1/D5/D8).
 /// Version 7 added speculative pre-connect on card hover and standby pool cancellation (Phase 2 D8).
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 7;
+/// Version 8 added the shell's own prompts (`oyna_host_set_prompt_callbacks`,
+/// `oyna_host_answer_prompt`), a real host-wide pause (`oyna_host_set_paused`), and `paused` and
+/// `controlling` in `OynaHostStatus` for the sharing banner.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 8;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

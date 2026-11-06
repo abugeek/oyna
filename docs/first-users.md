@@ -35,22 +35,29 @@ time. That is expected; the steps below say how to get past the warning.
 
 1. On the **Mac**: Oyna menu → **Pair a Device…**. A window with a six-digit
    code and four colored shapes opens; it is valid for two minutes.
-2. On the **PC**: select the Mac in the list (or type its address) and press
-   **Pair…**.
+2. On the **PC**: the Mac appears under **Devices → Nearby** by itself.
+   Click its card. (If it never appears: **Settings → Advanced**, type its
+   address and press **Add…**.)
 3. Both screens show a code and four shapes. Compare them: the digits must
    match and the shapes must have the same order and colors.
-4. Press **Pair** on the Mac and **Codes match, accept pairing** on the PC.
-5. Select the Mac and press **Connect**.
+4. Press **Pair** on the Mac and **Yes, They Match** on the PC.
+5. The Mac moves to **Your devices**. Click its card to open it.
 
 ## 4. Share this PC, view it on the Mac
 
-1. On the **PC**: open **Share this PC** at the bottom of the window and turn
-   **Let other devices see this screen** on. Windows asks you to approve each
-   viewer; that dialog is the protection, not an error.
-2. Press **Allow a new device…**. This opens the two-minute pairing offer.
+1. On the **PC**: open **This PC** in the left column and turn **Share this
+   PC** on. A device you haven't added has to ask first: Oyna shows a full
+   sheet, "A device you haven't added wants to see your screen", with
+   **Allow Viewing** and **Don't Allow** (**Allow Control Too** appears after
+   ten seconds). That sheet is the protection, not an error. While someone
+   watches, a small banner at the top of the screen has **Pause** and
+   **Stop**.
+2. Under **Trusted devices**, press **Allow a new device…**. This opens the
+   two-minute pairing offer.
 3. On the **Mac**: Oyna menu → **Devices…**, press **Refresh**, select the PC,
    and press **Pair…**.
-4. Compare the six digits and four shapes on both screens and accept on both.
+4. The PC shows **Add <the Mac's name>?** with the six digits and four
+   shapes. Compare them with the Mac and press **Yes, They Match** on both.
    The PC asks for **Windows Hello (PIN)** once, to save the Mac as a trusted
    device.
 5. Back in **Devices…**, select the PC and press **Connect**. The session
@@ -76,15 +83,17 @@ while sharing.
   recording silence; the endpoint name is in the PC's `ffi.log`.
 - An **unknown device** gets a consent prompt, ten seconds of view-only time,
   and a separate per-file prompt; it is never saved unless someone pairs it.
-- To remove a device: Mac menu → **Trusted Devices…** → Revoke, or the PC's
-  **Share this PC** panel for the trusted count. macOS asks for your password
+- To remove a device: Mac menu → **Trusted Devices…** → Revoke. The PC's
+  **This PC** page shows how many devices it trusts; removing one there is not
+  built yet. On the PC's **Devices** page, right-click a card →
+  **Remove from this list** forgets the card only. macOS asks for your password
   (this Mac mini has no Touch ID sensor).
 
 ## Troubleshooting
 
 | Symptom | Try |
 |---|---|
-| The Mac is not in the PC's list, or the PC is not in the Mac's Devices window | Both on the same network; press **Refresh**; or type the address (`System Settings → Network` on the Mac). A guest Wi-Fi that blocks mDNS needs the address. |
+| The Mac is not on the PC's Devices page, or the PC is not in the Mac's Devices window | Both on the same network; the lists update by themselves every few seconds. Otherwise type the address (PC: **Settings → Advanced**; Mac: `System Settings → Network` shows it). A guest Wi-Fi that blocks mDNS needs the address. |
 | `AccessDenied` on connect | The device was revoked. Pair again. |
 | "That computer is running an old, insecure version" | Update the other app from the latest installer. |
 | Black or frozen screen on the PC viewer | Screen Recording is missing on the Mac. Oyna menu shows **Permissions** and a **Grant Screen Recording…** button. |
@@ -96,12 +105,12 @@ while sharing.
 
 ## Diagnostics
 
-Both apps have **Copy diagnostics**:
+Both apps can copy a short report:
 
 - **Mac:** Oyna menu → **Copy Diagnostics…** (state, permissions, log paths and
   the last 30 lines of the host log).
-- **PC:** the **Copy diagnostics** button under the computer list (version, OS,
-  state, log paths and the recent error lines).
+- **PC:** **Settings → Help → Send a report…** (version, OS, state, log paths
+  and the recent error lines).
 
 Paste the text into a message when something goes wrong. Nothing is uploaded.
 

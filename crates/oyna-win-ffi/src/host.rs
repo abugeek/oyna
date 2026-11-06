@@ -6,11 +6,10 @@
 //! for the "Share this PC" UI: whether it is running, the port, how many
 //! viewers are connected, and how many devices are trusted.
 //!
-//! Consent and pairing prompts stay where they were: the engine's native
-//! message boxes (`windows-host/src/consent.rs`), so a person who shares this
-//! PC sees the same question whether the host was started by this UI or by
-//! `oyna-win-host`. Opening the two-minute pairing offer is the one action the
-//! shell drives.
+//! Consent and pairing prompts are the engine's native message boxes
+//! (`windows-host/src/consent.rs`) unless the shell registers prompt callbacks
+//! (`prompts.rs`, ABI 6); the WinUI app does, and shows its own sheets. The
+//! shell also opens the two-minute pairing offer and pauses sharing.
 //!
 //! # Threading
 //!
@@ -69,8 +68,9 @@ pub struct OynaHostStatus {
     pub port: u16,
     /// Whether a new device may pair right now.
     pub pairing_open: u8,
-    /// Reserved, always zero.
-    pub reserved: u8,
+    /// Whether sharing is paused (`oyna_host_set_paused`). ABI 6; was a
+    /// reserved zero byte before.
+    pub paused: u8,
     /// Viewers connected now.
     pub viewers: u32,
     /// Devices in this PC's trust store.
@@ -80,6 +80,8 @@ pub struct OynaHostStatus {
     /// Files the last completed transfer saved. The shell clears this by
     /// calling `oyna_host_ack_files` after it shows the notification.
     pub files_pending: u32,
+    /// Viewers connected now that may also control this PC. ABI 6.
+    pub controlling: u32,
 }
 
 /// The opaque host handle.
@@ -217,6 +219,21 @@ pub unsafe extern "C" fn oyna_host_trusted(host: *const OynaHost, out_count: *mu
     OYNA_OK
 }
 
+/// Pause or resume every session: viewers keep the last picture and hear
+/// nothing until resumed. Stopping the host clears the pause.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_set_paused(host: *const OynaHost, paused: i32) -> i32 {
+    if host.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
+    }
+    // SAFETY: the caller promises a live handle.
+    unsafe { (*host).inner.set_paused(paused != 0) }
+}
+
 /// Clear the pending file-received count after the shell shows it.
 ///
 /// # Safety
@@ -261,20 +278,6 @@ pub unsafe extern "C" fn oyna_host_error(
         *buffer.add(length) = 0;
     }
     OYNA_OK
-}
-
-/// Pause or resume video encoding and transmission from this host (Phase 2 D5).
-///
-/// # Safety
-///
-/// `host` must be null or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn oyna_host_set_paused(host: *mut OynaHost, paused: i32) -> i32 {
-    if host.is_null() {
-        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
-    }
-    // SAFETY: caller promises a live handle.
-    unsafe { (*host).inner.set_paused(paused != 0) }
 }
 
 /// Check whether this host is currently paused.
@@ -349,13 +352,14 @@ mod engine {
         state: AtomicI32,
         detail: Mutex<String>,
         viewers: AtomicU32,
+        /// Each connected viewer and whether it may control, for the banner.
+        sessions: Mutex<Vec<(std::net::SocketAddr, bool)>>,
         acceptor: Mutex<Option<Arc<HostAcceptor>>>,
         shutdown: Mutex<Option<watch::Sender<bool>>>,
         cast_shutdown: Mutex<Option<watch::Sender<bool>>>,
         port: u16,
         files_received: AtomicU32,
         files_pending: AtomicU32,
-        paused: std::sync::atomic::AtomicBool,
     }
 
     impl Shared {
@@ -379,6 +383,9 @@ mod engine {
     impl HostObserver for Observer {
         fn session_started(&self, peer: std::net::SocketAddr, can_control: bool) {
             let viewers = self.0.viewers.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Ok(mut sessions) = self.0.sessions.lock() {
+                sessions.push((peer, can_control));
+            }
             tracing::info!(%peer, can_control, viewers, "winui host: viewer connected");
         }
 
@@ -408,6 +415,11 @@ mod engine {
                     Ok(_) => break,
                     Err(observed) => current = observed,
                 }
+            }
+            if let Ok(mut sessions) = self.0.sessions.lock()
+                && let Some(index) = sessions.iter().position(|(address, _)| *address == peer)
+            {
+                sessions.swap_remove(index);
             }
             tracing::info!(%peer, "winui host: viewer left");
         }
@@ -460,18 +472,20 @@ mod engine {
             state: AtomicI32::new(OYNA_HOST_STOPPED),
             detail: Mutex::new(String::new()),
             viewers: AtomicU32::new(0),
+            sessions: Mutex::new(Vec::new()),
             acceptor: Mutex::new(Some(acceptor.clone())),
             shutdown: Mutex::new(None),
             cast_shutdown: Mutex::new(None),
             port,
             files_received: AtomicU32::new(0),
             files_pending: AtomicU32::new(0),
-            paused: std::sync::atomic::AtomicBool::new(false),
         });
 
         if config.allow_pairing != 0 {
             acceptor.open_pairing_offer();
         }
+        // A new share never starts paused.
+        oyna_windows_host::pause::set_paused(false);
 
         let args = HostArgs {
             bind: "0.0.0.0".to_string(),
@@ -574,6 +588,13 @@ mod engine {
             if self.shared.state.load(Ordering::SeqCst) != OYNA_HOST_FAILED {
                 self.shared.set_state(OYNA_HOST_STOPPED, "");
             }
+            oyna_windows_host::pause::set_paused(false);
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn set_paused(&self, paused: bool) -> i32 {
+            oyna_windows_host::pause::set_paused(paused);
+            OYNA_OK
         }
 
         #[allow(clippy::unused_self)]
@@ -582,11 +603,15 @@ mod engine {
             out.state = state;
             out.port = self.shared.port;
             out.pairing_open = u8::from(self.pairing_open());
-            out.reserved = 0;
+            out.paused = u8::from(oyna_windows_host::pause::is_paused());
             out.viewers = self.shared.viewers.load(Ordering::SeqCst);
             out.trusted = u32::try_from(self.trusted()).unwrap_or(u32::MAX);
             out.files_received = self.shared.files_received.load(Ordering::SeqCst);
             out.files_pending = self.shared.files_pending.load(Ordering::SeqCst);
+            out.controlling = self.shared.sessions.lock().map_or(0, |sessions| {
+                let count = sessions.iter().filter(|(_, control)| *control).count();
+                u32::try_from(count).unwrap_or(u32::MAX)
+            });
         }
 
         #[allow(clippy::unused_self)]
@@ -650,13 +675,9 @@ mod engine {
             self.shared.detail()
         }
 
-        pub(super) fn set_paused(&self, paused: bool) -> i32 {
-            self.shared.paused.store(paused, Ordering::Release);
-            OYNA_OK
-        }
-
+        #[allow(clippy::unused_self)]
         pub(super) fn is_paused(&self) -> bool {
-            self.shared.paused.load(Ordering::Acquire)
+            oyna_windows_host::pause::is_paused()
         }
 
         pub(super) fn cast_to(&self, target_str: &str) -> i32 {
@@ -807,11 +828,17 @@ mod engine {
             out.state = super::OYNA_HOST_STOPPED;
             out.port = 0;
             out.pairing_open = 0;
-            out.reserved = 0;
+            out.paused = 0;
             out.viewers = 0;
             out.trusted = 0;
             out.files_received = 0;
             out.files_pending = 0;
+            out.controlling = 0;
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn set_paused(&self, _paused: bool) -> i32 {
+            OYNA_ERROR_NOT_AVAILABLE
         }
 
         #[allow(clippy::unused_self)]
@@ -835,11 +862,6 @@ mod engine {
         #[allow(clippy::unused_self)]
         pub(super) fn error_detail(&self) -> String {
             "sharing this PC is Windows-only".to_string()
-        }
-
-        #[allow(clippy::unused_self)]
-        pub(super) fn set_paused(&self, _paused: bool) -> i32 {
-            OYNA_OK
         }
 
         #[allow(clippy::unused_self)]

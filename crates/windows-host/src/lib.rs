@@ -22,6 +22,8 @@ pub mod files;
 pub mod host;
 #[cfg(target_os = "windows")]
 pub mod opus;
+#[cfg(target_os = "windows")]
+pub mod pause;
 pub mod protocol;
 pub mod wake;
 pub mod wifi;

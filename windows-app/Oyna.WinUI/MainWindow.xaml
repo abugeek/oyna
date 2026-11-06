@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    The main window has two places, Devices and This PC, plus Settings
+    (docs/design/native-experience.md §4). The session is its own window
+    (SessionWindow). Every visible string follows the §3 word list; the
+    technical bits live in Settings → Advanced.
+-->
 <Window
     x:Class="Oyna.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -7,208 +13,443 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
-    <Grid x:Name="RootGrid" Padding="24" RowSpacing="16">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="RecastAccelerator_Invoked" />
-        </Grid.KeyboardAccelerators>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="BaseAlt" />
+    </Window.SystemBackdrop>
 
-        <StackPanel Spacing="4">
-            <TextBlock
-                Text="Oyna"
-                Style="{StaticResource TitleTextBlockStyle}"
-                AutomationProperties.HeadingLevel="Level1" />
-            <TextBlock
-                x:Name="StatusText"
-                Text="Looking for computers on your network…"
-                Style="{StaticResource BodyTextBlockStyle}"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                TextWrapping="Wrap"
-                AutomationProperties.Name="Discovery status"
-                AutomationProperties.LiveSetting="Polite" />
-            <Expander
-                x:Name="FirstRunHelp"
-                Header="First time? Pick a direction"
-                HorizontalAlignment="Stretch"
-                IsExpanded="True"
-                AutomationProperties.Name="First-time setup">
-                <StackPanel Spacing="6" Padding="0,4,0,6">
-                    <TextBlock TextWrapping="Wrap" Text="To watch the Mac from here: install Oyna on the Mac, then select it below, press Pair…, and compare the six digits and four shapes." />
-                    <TextBlock TextWrapping="Wrap" Text="To watch this PC from the Mac: turn on “Share this PC” below, press “Allow a new device…”, then pair from the Mac's Oyna menu → Devices…" />
-                    <TextBlock TextWrapping="Wrap" Text="Both apps can share and view. The Mac needs Screen Recording to share and Accessibility to be controlled." />
+    <NavigationView
+        x:Name="Nav"
+        PaneDisplayMode="Left"
+        OpenPaneLength="200"
+        IsBackButtonVisible="Collapsed"
+        IsSettingsVisible="False"
+        SelectionChanged="Nav_SelectionChanged"
+        AutomationProperties.Name="Oyna">
+        <NavigationView.KeyboardAccelerators>
+            <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="RecastAccelerator_Invoked" />
+        </NavigationView.KeyboardAccelerators>
+        <NavigationView.Resources>
+            <!-- One device: picture area, name and one status line. -->
+            <DataTemplate x:Key="DeviceCardTemplate" x:DataType="local:DeviceCard">
+                <Grid
+                    Width="240"
+                    Height="156"
+                    CornerRadius="8"
+                    Opacity="{x:Bind CardOpacity}"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border
+                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                        Opacity="{x:Bind ThumbnailOpacity}" />
+                    <FontIcon
+                        Glyph="{x:Bind Glyph}"
+                        FontSize="34"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                        AutomationProperties.AccessibilityView="Raw" />
+                    <Grid Grid.Row="1" Padding="12,8" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="1">
+                            <TextBlock
+                                Text="{x:Bind Name}"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap" />
+                            <TextBlock
+                                Text="{x:Bind StatusLine}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap" />
+                            <TextBlock
+                                Text="{x:Bind Detail}"
+                                Visibility="{x:Bind DetailVisibility}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                IsTextSelectionEnabled="False" />
+                        </StackPanel>
+                        <Border
+                            Grid.Column="1"
+                            Visibility="{x:Bind NearbyTagVisibility}"
+                            VerticalAlignment="Center"
+                            CornerRadius="10"
+                            Padding="8,2"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                            <TextBlock Text="Nearby" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Border>
+                    </Grid>
+                </Grid>
+            </DataTemplate>
+
+            <Style x:Key="PlaceCardStyle" TargetType="Border">
+                <Setter Property="Padding" Value="16" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            </Style>
+        </NavigationView.Resources>
+
+        <NavigationView.MenuItems>
+            <NavigationViewItem
+                x:Name="DevicesNav"
+                Content="Devices"
+                AutomationProperties.AutomationId="DevicesNav">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE7F4;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+            <NavigationViewItem
+                x:Name="ThisPcNav"
+                Content="This PC"
+                AutomationProperties.AutomationId="ThisPcNav">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE977;" />
+                </NavigationViewItem.Icon>
+                <NavigationViewItem.InfoBadge>
+                    <InfoBadge x:Name="WatchingBadge" Visibility="Collapsed" />
+                </NavigationViewItem.InfoBadge>
+            </NavigationViewItem>
+        </NavigationView.MenuItems>
+
+        <!-- Settings is a footer item rather than the built-in one so the
+             rig scripts can reach it by AutomationId. -->
+        <NavigationView.FooterMenuItems>
+            <NavigationViewItem
+                x:Name="SettingsNav"
+                Content="Settings"
+                AutomationProperties.AutomationId="SettingsNav">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE713;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.FooterMenuItems>
+
+        <Grid x:Name="RootGrid">
+            <!-- ============ Devices ============ -->
+            <ScrollViewer x:Name="DevicesPlace">
+                <StackPanel Padding="32,28,32,32" Spacing="20">
                     <TextBlock
+                        Text="Devices"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        AutomationProperties.HeadingLevel="Level1" />
+
+                    <InfoBar
+                        x:Name="DevicesInfo"
+                        IsOpen="False"
+                        IsClosable="True"
+                        AutomationProperties.LiveSetting="Polite"
+                        AutomationProperties.AutomationId="DevicesInfo" />
+
+                    <!-- No devices yet: say what to do and keep watching (F1 step 2). -->
+                    <StackPanel
+                        x:Name="EmptyPanel"
+                        HorizontalAlignment="Center"
+                        MaxWidth="400"
+                        Padding="0,48,0,0"
+                        Spacing="12">
+                        <FontIcon
+                            Glyph="&#xE7F4;"
+                            FontSize="48"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock
+                            Text="Open Oyna on your other device"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            HorizontalAlignment="Center"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Text="Both devices need to be on the same Wi-Fi. It will appear here by itself."
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Center"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                            <ProgressRing IsActive="True" Width="16" Height="16" />
+                            <TextBlock
+                                x:Name="LookingText"
+                                Text="Looking nearby…"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel x:Name="YoursSection" Spacing="10" Visibility="Collapsed">
+                        <TextBlock
+                            Text="Your devices"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            AutomationProperties.HeadingLevel="Level2" />
+                        <GridView
+                            x:Name="YoursGrid"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            ItemClick="DeviceGrid_ItemClick"
+                            ContainerContentChanging="DeviceGrid_ContainerContentChanging"
+                            ItemTemplate="{StaticResource DeviceCardTemplate}"
+                            AutomationProperties.Name="Your devices"
+                            AutomationProperties.AutomationId="YoursGrid" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="NearbySection" Spacing="10" Visibility="Collapsed">
+                        <TextBlock
+                            Text="Nearby"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            AutomationProperties.HeadingLevel="Level2" />
+                        <GridView
+                            x:Name="NearbyGrid"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            ItemClick="DeviceGrid_ItemClick"
+                            ContainerContentChanging="DeviceGrid_ContainerContentChanging"
+                            ItemTemplate="{StaticResource DeviceCardTemplate}"
+                            AutomationProperties.Name="Nearby devices"
+                            AutomationProperties.AutomationId="NearbyGrid" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ============ This PC ============ -->
+            <ScrollViewer x:Name="ThisPcPlace" Visibility="Collapsed">
+                <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
+                    <TextBlock
+                        Text="This PC"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        AutomationProperties.HeadingLevel="Level1" />
+
+                    <!-- Whether this PC is shared, and one switch. -->
+                    <Border
+                        x:Name="SharePanel"
+                        Style="{StaticResource PlaceCardStyle}"
+                        AutomationProperties.AutomationId="SharePanel">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="Share this PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    x:Name="ShareStatusText"
+                                    Text="Off. Your other devices can't see this PC."
+                                    TextWrapping="Wrap"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    AutomationProperties.Name="Sharing status"
+                                    AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="ShareToggle"
+                                Grid.Column="1"
+                                MinWidth="0"
+                                OnContent="On"
+                                OffContent="Off"
+                                Toggled="ShareToggle_Toggled"
+                                AutomationProperties.Name="Share this PC"
+                                AutomationProperties.AutomationId="ShareToggle" />
+                        </Grid>
+                    </Border>
+
+                    <InfoBar
+                        x:Name="FilesInfo"
+                        IsOpen="False"
+                        IsClosable="True"
+                        Severity="Success"
+                        Title="Files arrived"
+                        CloseButtonClick="FilesInfo_CloseButtonClick"
+                        AutomationProperties.LiveSetting="Polite"
+                        AutomationProperties.AutomationId="FilesInfo">
+                        <InfoBar.ActionButton>
+                            <Button
+                                x:Name="ShowFilesButton"
+                                Content="Show in File Explorer"
+                                Click="ShowFiles_Click"
+                                AutomationProperties.AutomationId="ShowFilesButton" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+
+                    <!-- With whom: the devices this PC trusts, and the way to add one. -->
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="10">
+                            <TextBlock
+                                Text="Trusted devices"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                AutomationProperties.HeadingLevel="Level2" />
+                            <TextBlock
+                                x:Name="TrustedText"
+                                Text="Turn on sharing to see the devices that can open this PC."
+                                TextWrapping="Wrap"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                AutomationProperties.LiveSetting="Polite" />
+                            <Button
+                                x:Name="AllowPairingButton"
+                                Content="Allow a new device…"
+                                Click="AllowPairing_Click"
+                                IsEnabled="False"
+                                AutomationProperties.Name="Allow a new device"
+                                AutomationProperties.AutomationId="AllowPairingButton" />
+                            <Button
+                                x:Name="CastToRoomButton"
+                                Content="Cast to Room…"
+                                Click="CastToRoom_Click"
+                                AutomationProperties.Name="Cast to a classroom panel"
+                                AutomationProperties.AutomationId="CastToRoomButton" />
+                            <TextBlock
+                                Text="To add this PC from another device, choose Allow a new device, then pick this PC on the other device within two minutes and check that both screens show the same code."
+                                TextWrapping="Wrap"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock
+                        Text="This PC asks you before anyone sees it. While sharing is on, Oyna shares this PC again when you sign in."
                         TextWrapping="Wrap"
                         Style="{StaticResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="Full guide: first-users.md in the release folder." />
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
-            </Expander>
-        </StackPanel>
+            </ScrollViewer>
 
-        <ListView
-            x:Name="HostsList"
-            Grid.Row="1"
-            SelectionMode="Single"
-            SelectionChanged="HostsList_SelectionChanged"
-            AutomationProperties.Name="Computers on your network"
-            AutomationProperties.HelpText="Use the up and down arrows to choose a computer."
-            ContainerContentChanging="HostsList_ContainerContentChanging">
-            <ListView.ItemTemplate>
-                <DataTemplate>
-                    <StackPanel Padding="0,8" Spacing="2">
-                        <TextBlock Text="{Binding Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock
-                            Text="{Binding Detail}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    </StackPanel>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
-
-        <StackPanel Grid.Row="2" Spacing="10">
-            <TextBox
-                x:Name="HostBox"
-                Header="Address"
-                PlaceholderText="192.168.1.10"
-                TextChanged="HostBox_TextChanged"
-                AutomationProperties.Name="Host address"
-                AutomationProperties.AutomationId="HostBox" />
-            <TextBox
-                x:Name="PairingCodeBox"
-                Header="Pairing code (first time only)"
-                PlaceholderText="Paste the code from the host's Oyna menu"
-                TextWrapping="Wrap"
-                AutomationProperties.Name="Pairing code"
-                AutomationProperties.AutomationId="PairingCodeBox" />
-            <ComboBox
-                x:Name="AuthBox"
-                Header="Sign in as"
-                SelectedIndex="0"
-                AutomationProperties.Name="Sign in as"
-                AutomationProperties.AutomationId="AuthBox">
-                <ComboBoxItem Content="This device (already paired)" />
-                <ComboBoxItem Content="Pairing code" />
-                <ComboBoxItem Content="One-off guest (view only)" />
-            </ComboBox>
-            <ComboBox
-                x:Name="CodecBox"
-                Header="Video codec"
-                SelectedIndex="2"
-                AutomationProperties.Name="Video codec"
-                AutomationProperties.AutomationId="CodecBox">
-                <ComboBoxItem Content="Automatic" />
-                <ComboBoxItem Content="H.264" />
-                <ComboBoxItem Content="HEVC" />
-                <ComboBoxItem Content="AV1" />
-            </ComboBox>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button
-                    x:Name="RefreshButton"
-                    Content="Refresh"
-                    Click="Refresh_Click"
-                    AutomationProperties.Name="Refresh the computer list"
-                    AutomationProperties.AutomationId="RefreshButton" />
-                <Button
-                    x:Name="PairButton"
-                    Content="Pair…"
-                    Click="Pair_Click"
-                    AutomationProperties.Name="Pair with a computer"
-                    AutomationProperties.AutomationId="PairButton" />
-                <Button
-                    x:Name="ConnectButton"
-                    Content="Connect"
-                    Style="{StaticResource AccentButtonStyle}"
-                    Click="Connect_Click"
-                    AutomationProperties.Name="Connect to the selected computer"
-                    AutomationProperties.AutomationId="ConnectButton" />
-                <Button
-                    x:Name="DiagnosticsButton"
-                    Content="Copy diagnostics"
-                    Click="Diagnostics_Click"
-                    AutomationProperties.Name="Copy diagnostics to the clipboard"
-                    AutomationProperties.AutomationId="DiagnosticsButton" />
-            </StackPanel>
-        </StackPanel>
-
-        <Expander
-            x:Name="SharePanel"
-            Grid.Row="3"
-            HorizontalAlignment="Stretch"
-            AutomationProperties.Name="Sharing options"
-            AutomationProperties.AutomationId="SharePanel">
-            <Expander.Header>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon Glyph="&#xE7F4;" FontSize="14" />
-                    <TextBlock Text="Share this PC" />
-                </StackPanel>
-            </Expander.Header>
-            <StackPanel Spacing="10" Padding="0,4,0,8">
-                <ToggleSwitch
-                    x:Name="ShareToggle"
-                    Header="Let other devices see this screen"
-                    OnContent="Sharing"
-                    OffContent="Off"
-                    Toggled="ShareToggle_Toggled"
-                    AutomationProperties.Name="Share this PC"
-                    AutomationProperties.AutomationId="ShareToggle" />
-                <TextBlock
-                    x:Name="ShareStatusText"
-                    Text="Not sharing."
-                    TextWrapping="Wrap"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    AutomationProperties.Name="Sharing status"
-                    AutomationProperties.LiveSetting="Polite" />
-                <StackPanel
-                    x:Name="FilesReceivedPanel"
-                    Orientation="Horizontal"
-                    Spacing="8"
-                    Visibility="Collapsed">
+            <!-- ============ Settings ============ -->
+            <ScrollViewer x:Name="SettingsPlace" Visibility="Collapsed">
+                <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                     <TextBlock
-                        x:Name="FilesReceivedText"
-                        TextWrapping="Wrap"
-                        VerticalAlignment="Center"
-                        AutomationProperties.Name="Files received"
-                        AutomationProperties.LiveSetting="Polite" />
-                    <Button
-                        x:Name="ShowFilesButton"
-                        Content="Show in Explorer"
-                        Click="ShowFiles_Click"
-                        AutomationProperties.Name="Show received files in Explorer"
-                        AutomationProperties.AutomationId="ShowFilesButton" />
-                    <Button
-                        x:Name="DismissFilesButton"
-                        Content="Dismiss"
-                        Click="DismissFiles_Click"
-                        AutomationProperties.Name="Dismiss the files received notice"
-                        AutomationProperties.AutomationId="DismissFilesButton" />
+                        Text="Settings"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        AutomationProperties.HeadingLevel="Level1" />
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="DeviceNameText" IsTextSelectionEnabled="True" />
+                            <TextBlock
+                                Text="Your other devices see this name. Change it in Windows Settings → System → About."
+                                TextWrapping="Wrap"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Help" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock
+                                Text="Copies a short report to the clipboard: the version and recent problems, nothing from your screen. Paste it into an email or chat to send it."
+                                TextWrapping="Wrap"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Button
+                                x:Name="DiagnosticsButton"
+                                Content="Send a report…"
+                                Click="Diagnostics_Click"
+                                AutomationProperties.AutomationId="DiagnosticsButton" />
+                            <TextBlock
+                                x:Name="ReportText"
+                                TextWrapping="Wrap"
+                                Visibility="Collapsed"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="VersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <ToggleSwitch
+                                x:Name="DetailsToggle"
+                                Header="Show technical details"
+                                Toggled="DetailsToggle_Toggled"
+                                AutomationProperties.AutomationId="DetailsToggle" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Advanced: the developer path (N6). Open a device that
+                         does not appear by itself, and pin the picture format. -->
+                    <Expander
+                        x:Name="AdvancedPanel"
+                        Header="Advanced"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        AutomationProperties.Name="Advanced"
+                        AutomationProperties.AutomationId="AdvancedPanel">
+                        <StackPanel Spacing="10" Padding="0,4,0,8">
+                            <TextBlock
+                                Text="Open a device by address"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                AutomationProperties.HeadingLevel="Level2" />
+                            <TextBlock
+                                Text="For a device that doesn't appear by itself on the Devices page."
+                                TextWrapping="Wrap"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBox
+                                x:Name="HostBox"
+                                Header="Address"
+                                PlaceholderText="192.168.1.10"
+                                AutomationProperties.Name="Address"
+                                AutomationProperties.AutomationId="HostBox" />
+                            <TextBox
+                                x:Name="PairingCodeBox"
+                                Header="Long code (older devices only)"
+                                TextWrapping="Wrap"
+                                AutomationProperties.Name="Long code"
+                                AutomationProperties.AutomationId="PairingCodeBox" />
+                            <ComboBox
+                                x:Name="AuthBox"
+                                Header="Open as"
+                                SelectedIndex="0"
+                                AutomationProperties.Name="Open as"
+                                AutomationProperties.AutomationId="AuthBox">
+                                <ComboBoxItem Content="One of your devices" />
+                                <ComboBoxItem Content="With the long code" />
+                                <ComboBoxItem Content="Help someone (view only)" />
+                            </ComboBox>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="PairButton"
+                                    Content="Add…"
+                                    Click="Pair_Click"
+                                    AutomationProperties.Name="Add this device"
+                                    AutomationProperties.AutomationId="PairButton" />
+                                <Button
+                                    x:Name="ConnectButton"
+                                    Content="Open"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Click="Connect_Click"
+                                    AutomationProperties.Name="Open this device"
+                                    AutomationProperties.AutomationId="ConnectButton" />
+                            </StackPanel>
+                            <TextBlock
+                                x:Name="AdvancedStatusText"
+                                TextWrapping="Wrap"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                AutomationProperties.LiveSetting="Polite" />
+
+                            <ComboBox
+                                x:Name="CodecBox"
+                                Header="Picture format"
+                                SelectedIndex="2"
+                                Margin="0,12,0,0"
+                                AutomationProperties.Name="Picture format"
+                                AutomationProperties.AutomationId="CodecBox">
+                                <ComboBoxItem Content="Automatic" />
+                                <ComboBoxItem Content="H.264" />
+                                <ComboBoxItem Content="HEVC" />
+                                <ComboBoxItem Content="AV1" />
+                            </ComboBox>
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
-                <TextBlock
-                    TextWrapping="Wrap"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="Each viewer asks you for approval on this PC before it sees anything. Pair a device from the other computer's Oyna menu, then choose 'Allow a new device' here." />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button
-                        x:Name="AllowPairingButton"
-                        Content="Allow a new device…"
-                        Click="AllowPairing_Click"
-                        IsEnabled="False"
-                        AutomationProperties.Name="Allow a new device to pair with this PC"
-                        AutomationProperties.AutomationId="AllowPairingButton" />
-                    <Button
-                        x:Name="CastToRoomButton"
-                        Content="Cast to Room…"
-                        Click="CastToRoom_Click"
-                        AutomationProperties.Name="Cast this PC to a classroom or room panel"
-                        AutomationProperties.AutomationId="CastToRoomButton" />
-                </StackPanel>
-            </StackPanel>
-        </Expander>
-    </Grid>
+            </ScrollViewer>
+        </Grid>
+    </NavigationView>
 </Window>

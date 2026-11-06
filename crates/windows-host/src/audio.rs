@@ -593,6 +593,10 @@ impl CapturePipeline {
                     let anchor = self.pending_anchor_us.unwrap_or(now);
                     let pts = self.clock.stamp(anchor, CHUNK_FRAMES);
                     self.pending_anchor_us = Some(anchor.saturating_add(CHUNK_DURATION_US));
+                    // Paused: keep the clock running, send nothing.
+                    if crate::pause::is_paused() {
+                        continue;
+                    }
                     let encoded = if current == AudioMode::Opus {
                         self.opus.encode(&pcm)
                     } else {

@@ -75,6 +75,8 @@ impl DisplaySource for WindowsDisplay {
         sink: Arc<dyn FrameSink>,
     ) -> Result<Box<dyn CaptureHandle>, String> {
         let monitor = monitor(config.display_index)?;
+        // The sharing banner's Pause drops frames here (crate::pause).
+        let sink = crate::pause::pausing_sink(sink, &config.force_keyframe);
         let flags = Arc::new(CaptureFlags {
             stop: config.stop,
             force_keyframe: config.force_keyframe,

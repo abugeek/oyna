@@ -1,0 +1,142 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Oyna.WinUI;
+
+/// <summary>
+/// What the Devices page remembers between launches: the devices you added
+/// and the "Show technical details" switch. Kept in
+/// %LOCALAPPDATA%\OynaData beside the device identity, outside the Velopack
+/// install root, so an update keeps it. The trust itself lives in the native
+/// trust store; this is only the list of cards.
+/// </summary>
+internal sealed class DeviceMemory
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private readonly string _path;
+    private Stored _stored = new();
+
+    private DeviceMemory(string path)
+    {
+        _path = path;
+    }
+
+    internal IReadOnlyList<RememberedDevice> Devices => _stored.Devices;
+
+    internal bool ShowDetails
+    {
+        get => _stored.ShowDetails;
+        set
+        {
+            if (_stored.ShowDetails == value)
+            {
+                return;
+            }
+            _stored.ShowDetails = value;
+            Save();
+        }
+    }
+
+    internal static DeviceMemory Load()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var memory = new DeviceMemory(Path.Combine(local, "OynaData", "devices.json"));
+        try
+        {
+            if (File.Exists(memory._path))
+            {
+                var text = File.ReadAllText(memory._path);
+                memory._stored = JsonSerializer.Deserialize<Stored>(text, JsonOptions) ?? new Stored();
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // A damaged file loses the card list, not the trust: the devices
+            // show up again as Nearby and open without a new comparison.
+            Log.Write("devices", $"could not read {memory._path}: {error.Message}");
+            memory._stored = new Stored();
+        }
+        return memory;
+    }
+
+    internal bool Contains(string name) =>
+        _stored.Devices.Any(device => device.Name == name);
+
+    internal void Remember(string name, string host, ushort port)
+    {
+        var existing = _stored.Devices.FindIndex(device => device.Name == name);
+        if (existing >= 0)
+        {
+            var device = _stored.Devices[existing];
+            if (device.Host == host && device.Port == port)
+            {
+                return;
+            }
+            _stored.Devices[existing] = new RememberedDevice { Name = name, Host = host, Port = port };
+        }
+        else
+        {
+            _stored.Devices.Add(new RememberedDevice { Name = name, Host = host, Port = port });
+        }
+        Save();
+    }
+
+    /// <summary>Updates the address of a device you added; ignores others.</summary>
+    internal void UpdateAddress(string name, string host, ushort port)
+    {
+        if (Contains(name))
+        {
+            Remember(name, host, port);
+        }
+    }
+
+    internal void Forget(string name)
+    {
+        if (_stored.Devices.RemoveAll(device => device.Name == name) > 0)
+        {
+            Save();
+        }
+    }
+
+    private void Save()
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+            var temporary = _path + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(_stored, JsonOptions));
+            File.Move(temporary, _path, overwrite: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("devices", $"could not save {_path}: {error.Message}");
+        }
+    }
+
+    private sealed class Stored
+    {
+        [JsonPropertyName("devices")]
+        public List<RememberedDevice> Devices { get; set; } = [];
+
+        [JsonPropertyName("showDetails")]
+        public bool ShowDetails { get; set; }
+    }
+}
+
+internal sealed class RememberedDevice
+{
+    public string Name { get; set; } = string.Empty;
+
+    public string Host { get; set; } = string.Empty;
+
+    public ushort Port { get; set; } = 5901;
+}

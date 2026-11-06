@@ -7,6 +7,9 @@ internal sealed class SessionOptions
 
     public ushort Port { get; init; } = 5901;
 
+    /// <summary>What the window title calls the device; the address when empty.</summary>
+    public string DisplayName { get; init; } = string.Empty;
+
     public int Auth { get; init; } = Native.AuthDevice;
 
     public string PairingCode { get; init; } = string.Empty;

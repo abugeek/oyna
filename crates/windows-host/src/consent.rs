@@ -7,6 +7,8 @@
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Duration;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -24,6 +26,120 @@ pub enum Decision {
     /// Viewer may watch only.
     ViewOnly,
     Deny,
+}
+
+/// A prompt the shell shows in its own window instead of a message box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellPrompt {
+    /// Someone asks to see this PC (F5). `peer` is the network address, for
+    /// logs and technical details only.
+    Consent { peer: SocketAddr },
+    /// Another device wants to add this PC (F2, the host's half).
+    Pairing {
+        peer_name: String,
+        digits: String,
+        shapes: [u8; 4],
+        colors: [u8; 4],
+    },
+}
+
+/// Shell answer to [`ShellPrompt::Consent`]: refuse.
+pub const ANSWER_DENY: i32 = 0;
+/// Shell answer to [`ShellPrompt::Consent`]: watch only.
+pub const ANSWER_VIEW_ONLY: i32 = 1;
+/// Shell answer to [`ShellPrompt::Consent`]: watch, and control after the delay.
+pub const ANSWER_CONTROL: i32 = 2;
+/// Shell answer to [`ShellPrompt::Pairing`]: the codes differ.
+pub const ANSWER_NO: i32 = 0;
+/// Shell answer to [`ShellPrompt::Pairing`]: the codes match.
+pub const ANSWER_YES: i32 = 1;
+
+/// A shell that shows prompts itself (the WinUI app). Answers come back
+/// through [`answer`]; the waiting and the timeouts stay here.
+pub trait PromptShell: Send + Sync {
+    /// Shows the prompt. `false` means it could not, and the message box is
+    /// used instead.
+    fn show(&self, id: u32, prompt: &ShellPrompt) -> bool;
+
+    /// The prompt timed out: close it. A late answer is ignored.
+    fn cancel(&self, id: u32);
+}
+
+static SHELL: RwLock<Option<Arc<dyn PromptShell>>> = RwLock::new(None);
+static PENDING: Mutex<Vec<(u32, mpsc::Sender<i32>)>> = Mutex::new(Vec::new());
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+/// Routes prompts to `shell`, or back to message boxes with `None`.
+pub fn set_shell(shell: Option<Arc<dyn PromptShell>>) {
+    match SHELL.write() {
+        Ok(mut slot) => *slot = shell,
+        Err(error) => tracing::error!(%error, "prompt shell slot is poisoned"),
+    }
+}
+
+/// Delivers the shell's answer to prompt `id`. `false` when nobody is waiting
+/// (it timed out, or was already answered).
+pub fn answer(id: u32, value: i32) -> bool {
+    let sender = take_pending(id);
+    sender.is_some_and(|sender| sender.send(value).is_ok())
+}
+
+fn take_pending(id: u32) -> Option<mpsc::Sender<i32>> {
+    let mut pending = match PENDING.lock() {
+        Ok(pending) => pending,
+        Err(error) => {
+            tracing::error!(%error, "pending prompts are poisoned");
+            return None;
+        }
+    };
+    let index = pending
+        .iter()
+        .position(|(pending_id, _)| *pending_id == id)?;
+    Some(pending.swap_remove(index).1)
+}
+
+/// What asking the shell came to.
+enum ShellOutcome {
+    /// No shell, or it could not show the prompt: use the message box.
+    NoShell,
+    /// Nobody answered in time; the prompt was cancelled.
+    TimedOut,
+    Answered(i32),
+}
+
+/// Asks the shell, if one is registered, and waits up to `timeout`.
+fn ask_shell(prompt: &ShellPrompt, timeout: Duration) -> ShellOutcome {
+    let shell = match SHELL.read() {
+        Ok(slot) => slot.clone(),
+        Err(error) => {
+            tracing::error!(%error, "prompt shell slot is poisoned; using a message box");
+            None
+        }
+    };
+    let Some(shell) = shell else {
+        return ShellOutcome::NoShell;
+    };
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel();
+    match PENDING.lock() {
+        Ok(mut pending) => pending.push((id, tx)),
+        Err(error) => {
+            tracing::error!(%error, "pending prompts are poisoned; using a message box");
+            return ShellOutcome::NoShell;
+        }
+    }
+    if !shell.show(id, prompt) {
+        drop(take_pending(id));
+        tracing::warn!("the shell could not show a prompt; using a message box");
+        return ShellOutcome::NoShell;
+    }
+    if let Ok(value) = rx.recv_timeout(timeout) {
+        ShellOutcome::Answered(value)
+    } else {
+        drop(take_pending(id));
+        shell.cancel(id);
+        ShellOutcome::TimedOut
+    }
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -58,6 +174,16 @@ pub fn ask_remember(peer: SocketAddr) -> bool {
 }
 
 pub fn ask(peer: SocketAddr) -> Decision {
+    match ask_shell(&ShellPrompt::Consent { peer }, PROMPT_TIMEOUT) {
+        ShellOutcome::Answered(ANSWER_CONTROL) => return Decision::Control,
+        ShellOutcome::Answered(ANSWER_VIEW_ONLY) => return Decision::ViewOnly,
+        ShellOutcome::Answered(_) => return Decision::Deny,
+        ShellOutcome::TimedOut => {
+            tracing::warn!(%peer, "consent sheet timed out; refusing viewer");
+            return Decision::Deny;
+        }
+        ShellOutcome::NoShell => {}
+    }
     let title = format!("Oyna connection request ({peer})");
     let title_wide = wide(&title);
     let body = wide(&format!(
@@ -166,6 +292,20 @@ pub fn ask_pairing(peer_name: &str, digits: &str, shapes: &[u8; 4], colors: &[u8
     const COLOR_NAMES: [&str; 8] = [
         "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "red",
     ];
+    let prompt = ShellPrompt::Pairing {
+        peer_name: peer_name.to_owned(),
+        digits: digits.to_owned(),
+        shapes: *shapes,
+        colors: *colors,
+    };
+    match ask_shell(&prompt, PAIRING_TIMEOUT) {
+        ShellOutcome::Answered(answer) => return answer == ANSWER_YES,
+        ShellOutcome::TimedOut => {
+            tracing::warn!("pairing sheet timed out; declining");
+            return false;
+        }
+        ShellOutcome::NoShell => {}
+    }
     let title_wide = wide("Pair a new device");
     let grouped = if digits.len() == 6 {
         format!("{} {}", &digits[..3], &digits[3..])
