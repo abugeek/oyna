@@ -74,7 +74,10 @@ class PairingSheet(
         dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         dialog.behavior.skipCollapsed = true
         dialog.behavior.isDraggable = false
-        dialog.setContentView(column)
+        val scroll = androidx.core.widget.NestedScrollView(activity).apply {
+            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        dialog.setContentView(scroll)
         compare()
         dialog.show()
     }
