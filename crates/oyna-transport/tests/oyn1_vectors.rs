@@ -12,6 +12,7 @@ fn checked_in_vectors_match_the_generator() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/oyn1-vectors.json");
     let checked_in = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let checked_in = checked_in.replace("\r\n", "\n");
     assert_eq!(
         checked_in,
         vectors::render(),
