@@ -455,7 +455,16 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                     // writes its TLS ClientHello before anything else, so this
                     // socket is the server side of that mutual TLS handshake.
                     val session = CoreTls.accept(core, socket, pbi)
-                    Triple(TlsInput(socket, session), TlsOutput(socket, session), session.peerPublicKey())
+                    val key = session.peerPublicKey()
+                    if (key == null) {
+                        // Mutual TLS always carries a device certificate; a
+                        // session without one has no identity to admit, so
+                        // refuse rather than substitute a zeroed key.
+                        Log.w(TAG, "cast connection rejected: TLS session has no peer certificate")
+                        socket.close()
+                        return@withContext
+                    }
+                    Triple(TlsInput(socket, session), TlsOutput(socket, session), key)
                 } else {
                     // A caster that does not open with a TLS ClientHello has no
                     // device identity: a host never serves plaintext (the CLI

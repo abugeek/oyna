@@ -1,0 +1,181 @@
+--------- beginning of main
+11-06 21:26:07.398 I/Oyna    ( 7064): 2.4 GHz Wi-Fi association; using UDP media
+11-06 21:26:07.674 I/Oyna    ( 7064): low-latency Wi-Fi lock acquired
+11-06 21:26:07.862 I/Oyna    ( 7064): device core opened as TFY-LX1
+11-06 21:26:07.962 I/Oyna    ( 7064): start 192.168.1.5:5901
+11-06 21:26:08.021 I/Oyna    ( 7064): OYN2 UDP listening on 48006 session=1963710243
+11-06 21:26:08.026 I/Oyna    ( 7064): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
+11-06 21:26:08.043 I/Oyna    ( 7064): ack kind=2 size=41
+11-06 21:26:08.044 I/Oyna    ( 7064): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
+11-06 21:26:08.045 I/Oyna    ( 7064): OYN2 UDP punch sent to 192.168.1.5:16298 from 48006
+11-06 21:26:08.047 I/Oyna    ( 7064): no trust records to send
+11-06 21:26:08.098 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:08.114 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:11.055 W/Oyna    ( 7064): UDP stalled (no UDP datagrams for 3000 ms); attempt=1 fallback=false
+11-06 21:26:11.062 E/Oyna    ( 7064): socket error: Socket closed
+11-06 21:26:12.120 I/Oyna    ( 7064): OYN2 UDP listening on 38256 session=1315547740
+11-06 21:26:12.120 I/Oyna    ( 7064): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
+11-06 21:26:12.138 I/Oyna    ( 7064): ack kind=2 size=41
+11-06 21:26:12.138 I/Oyna    ( 7064): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
+11-06 21:26:12.142 I/Oyna    ( 7064): no trust records to send
+11-06 21:26:12.142 I/Oyna    ( 7064): OYN2 UDP punch sent to 192.168.1.5:16300 from 38256
+11-06 21:26:12.185 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:12.200 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:15.151 W/Oyna    ( 7064): UDP stalled (no UDP datagrams for 3000 ms); attempt=2 fallback=false
+11-06 21:26:15.157 E/Oyna    ( 7064): socket error: Socket closed
+11-06 21:26:16.214 I/Oyna    ( 7064): OYN2 UDP listening on 39571 session=238028535
+11-06 21:26:16.214 I/Oyna    ( 7064): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
+11-06 21:26:16.229 I/Oyna    ( 7064): ack kind=2 size=41
+11-06 21:26:16.229 I/Oyna    ( 7064): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
+11-06 21:26:16.232 I/Oyna    ( 7064): no trust records to send
+11-06 21:26:16.233 I/Oyna    ( 7064): OYN2 UDP punch sent to 192.168.1.5:16302 from 39571
+11-06 21:26:16.280 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:16.281 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:19.239 W/Oyna    ( 7064): UDP stalled (no UDP datagrams for 3000 ms); attempt=3 fallback=true
+11-06 21:26:19.244 E/Oyna    ( 7064): socket error: Socket closed
+11-06 21:26:20.312 I/Oyna    ( 7064): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2
+11-06 21:26:20.324 I/Oyna    ( 7064): ack kind=2 size=25
+11-06 21:26:20.328 I/Oyna    ( 7064): no trust records to send
+11-06 21:26:20.377 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:20.380 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:26:20.648 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:20.691 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:20.743 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:20.743 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:20.793 W/Oyna    ( 7064): decoder failure
+11-06 21:26:20.793 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:20.793 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:20.793 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:21.394 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:21.421 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:21.463 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:21.463 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:21.838 W/Oyna    ( 7064): decoder failure
+11-06 21:26:21.838 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:21.840 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:21.840 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:22.293 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:22.326 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:22.365 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:22.365 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:22.393 W/Oyna    ( 7064): decoder failure
+11-06 21:26:22.393 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:22.397 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:22.397 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:23.017 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:23.050 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:23.082 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:23.082 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:23.570 W/Oyna    ( 7064): decoder failure
+11-06 21:26:23.570 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:23.572 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:23.572 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:24.106 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:24.138 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:24.180 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:24.180 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:24.634 W/Oyna    ( 7064): decoder failure
+11-06 21:26:24.634 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:24.637 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:24.637 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:25.086 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:25.118 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:25.158 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:25.158 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:25.720 W/Oyna    ( 7064): decoder failure
+11-06 21:26:25.720 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:25.723 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:25.723 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:26.292 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:26.328 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:26.359 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:26.359 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:26.744 W/Oyna    ( 7064): decoder failure
+11-06 21:26:26.744 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:26.747 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:26.747 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:26.912 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:26.946 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:26.979 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:26.979 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:27.358 W/Oyna    ( 7064): decoder failure
+11-06 21:26:27.358 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:27.360 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:27.360 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:27.860 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:27.892 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:27.923 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:27.923 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:28.049 W/Oyna    ( 7064): repeated radio stalls; bluetooth=false 2.4GHz=true
+11-06 21:26:28.388 W/Oyna    ( 7064): decoder failure
+11-06 21:26:28.388 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:28.390 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:28.390 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:29.056 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:29.088 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:29.123 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:29.123 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:29.509 W/Oyna    ( 7064): decoder failure
+11-06 21:26:29.509 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:29.511 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:29.511 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:30.061 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:30.095 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:30.133 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:30.133 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:30.534 W/Oyna    ( 7064): decoder failure
+11-06 21:26:30.534 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:30.536 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:30.536 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:31.191 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:31.227 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:31.261 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:31.261 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:31.533 W/Oyna    ( 7064): decoder failure
+11-06 21:26:31.533 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:31.536 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:31.536 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:32.241 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:32.260 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:32.296 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:32.296 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:32.686 W/Oyna    ( 7064): decoder failure
+11-06 21:26:32.686 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:32.689 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:32.689 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:33.347 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:33.379 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:33.417 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:33.417 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:33.810 W/Oyna    ( 7064): decoder failure
+11-06 21:26:33.810 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:33.812 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:33.812 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:34.381 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:34.411 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:34.452 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:34.452 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:34.841 W/Oyna    ( 7064): decoder failure
+11-06 21:26:34.841 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:34.843 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:34.843 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:35.141 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:35.176 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:35.215 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:35.215 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:35.449 W/Oyna    ( 7064): decoder failure
+11-06 21:26:35.449 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:35.452 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:35.452 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:35.952 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:35.984 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:36.020 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:36.020 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:36.486 W/Oyna    ( 7064): decoder failure
+11-06 21:26:36.486 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:36.488 W/Oyna    ( 7064): decoder stop failed
+11-06 21:26:36.488 W/Oyna    ( 7064): java.lang.IllegalStateException
+11-06 21:26:37.064 I/Oyna    ( 7064): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:26:37.098 I/Oyna    ( 7064): decoder configured HEVC 1920x1080@60
+11-06 21:26:37.135 W/Oyna    ( 7064): decoder output failed
+11-06 21:26:37.135 W/Oyna    ( 7064): java.lang.IllegalStateException

@@ -1,0 +1,18 @@
+# phone trust store after the successful pairing (run A, 2026-11-06 21:00 local)
+# captured 2026-11-06T16:32:22Z
+total 18
+drwx------ 2 u0_a248 u0_a248 3452 2026-11-06 21:00 .
+drwxrwx--x 4 u0_a248 u0_a248 3452 2026-11-06 21:16 ..
+-rw------- 1 u0_a248 u0_a248   60 2026-11-06 10:41 advertising.sealed
+-rw------- 1 u0_a248 u0_a248  111 2026-11-06 10:41 identity.sealed
+-rw------- 1 u0_a248 u0_a248 3696 2026-11-06 21:00 trust.sealed
+
+# the host's own trust store (PC), for comparison
+Name               Length LastWriteTime       
+----               ------ -------------       
+advertising.sealed    324 11/2/2026 5:17:32 AM
+identity.sealed       375 11/2/2026 5:17:32 AM
+trust.sealed         4365 11/6/2026 9:29:40 PM
+
+
+

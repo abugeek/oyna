@@ -1,0 +1,164 @@
+﻿### captured 2026-11-06T20:23:08.7438082+05:00 on abupc by abdul
+
+=== systeminfo ===
+
+Host Name:                     ABUPC
+OS Name:                       Microsoft Windows 11 Pro
+OS Version:                    10.0.26300 N/A Build 26300
+OS Manufacturer:               Microsoft Corporation
+OS Configuration:              Standalone Workstation
+OS Build Type:                 Multiprocessor Free
+Registered Owner:              abdullohabdupattaev2002@gmail.com
+Registered Organization:       N/A
+Product ID:                    00330-80000-00000-AA194
+Original Install Date:         5/3/2026, 12:59:17 AM
+System Boot Time:              11/6/2026, 8:38:38 AM
+System Manufacturer:           ASUS
+System Model:                  System Product Name
+System Type:                   x64-based PC
+Processor(s):                  1 Processor(s) Installed.
+                               [01]: AMD64 Family 26 Model 68 Stepping 0 AuthenticAMD ~4700 Mhz
+BIOS Version:                  American Megatrends Inc. 3854, 4/3/2026
+Windows Directory:             C:\WINDOWS
+System Directory:              C:\WINDOWS\system32
+Boot Device:                   \Device\HarddiskVolume2
+System Locale:                 en-us;English (United States)
+Input Locale:                  en-us;English (United States)
+Time Zone:                     (UTC+05:00) Ashgabat, Tashkent
+Total Physical Memory:         32,416 MB
+Available Physical Memory:     19,049 MB
+Virtual Memory: Max Size:      40,608 MB
+Virtual Memory: Available:     24,778 MB
+Virtual Memory: In Use:        15,830 MB
+Page File Location(s):         C:\pagefile.sys
+Domain:                        WORKGROUP
+Logon Server:                  \\ABUPC
+Hotfix(s):                     6 Hotfix(s) Installed.
+                               [01]: KB5127694
+                               [02]: KB5054156
+                               [03]: KB5078674
+                               [04]: KB5121794
+                               [05]: KB5127648
+                               [06]: KB5127647
+Network Card(s):               3 NIC(s) Installed.
+                               [01]: Realtek Gaming 2.5GbE Family Controller
+                                     Connection Name: Ethernet
+                                     DHCP Enabled:    Yes
+                                     DHCP Server:     192.168.1.1
+                                     IP address(es)
+                                     [01]: 192.168.1.5
+                               [02]: Wintun Userspace Tunnel
+                                     Connection Name: Tailscale
+                                     DHCP Enabled:    No
+                                     IP address(es)
+                                     [01]: 100.73.140.34
+                                     [02]: fe80::dcb8:e263:24d1:a730
+                                     [03]: fd7a:115c:a1e0::9f2b:8c23
+                               [03]: Realtek 8852BE Wireless LAN WiFi 6 PCI-E NIC
+                                     Connection Name: Wi-Fi
+                                     Status:          Media disconnected
+Virtualization-based security: Status: Running
+                               Required Security Properties:
+                                     Base Virtualization Support
+                               Available Security Properties:
+                                     Base Virtualization Support
+                                     Secure Boot
+                                     DMA Protection
+                                     Secure Memory Overwrite
+                                     UEFI Code Readonly
+                                     SMM Security Mitigations 1.0
+                                     Mode Based Execution Control
+                               Services Configured:
+                                     Hypervisor enforced Code Integrity
+                               Services Running:
+                                     Hypervisor enforced Code Integrity
+                               App Control for Business policy: Enforced
+                               App Control for Business user mode policy: Off
+                               Security Features Enabled:
+Hyper-V Requirements:          A hypervisor has been detected. Features required for Hyper-V will not be displayed.
+
+=== wmic cpu get name ===
+
+=== wmic path win32_VideoController get name,driverversion ===
+
+=== nvidia-smi ===
+Fri Nov  6 20:23:10 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 621.01                 KMD Version: 621.01        CUDA UMD Version: 13.5     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                  Driver-Model | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 5070      WDDM  |   00000000:01:00.0  On |                  N/A |
+|  0%   28C    P8             12W /  300W |    1307MiB /  12227MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1288    C+G   C:\Windows\System32\dwm.exe           N/A      |
+|    0   N/A  N/A            4984    C+G   ...ifacts\publish\Oyna.WinUI.exe      N/A      |
+|    0   N/A  N/A            6440    C+G   ....0.4314.58\msedgewebview2.exe      N/A      |
+|    0   N/A  N/A            8524    C+G   ...lpaper_engine\wallpaper64.exe      N/A      |
+|    0   N/A  N/A            9676    C+G   C:\Windows\explorer.exe               N/A      |
+|    0   N/A  N/A            9692    C+G   ...indows\System32\ShellHost.exe      N/A      |
+|    0   N/A  N/A           10400    C+G   ...2txyewy\CrossDeviceResume.exe      N/A      |
+|    0   N/A  N/A           11792    C+G   ..._cw5n1h2txyewy\SearchHost.exe      N/A      |
+|    0   N/A  N/A           11828    C+G   ...y\StartMenuExperienceHost.exe      N/A      |
+|    0   N/A  N/A           15716    C+G   ...App_cw5n1h2txyewy\LockApp.exe      N/A      |
+|    0   N/A  N/A           16216    C+G   ...mba6cd70vzyy\ArmouryCrate.exe      N/A      |
+|    0   N/A  N/A           16876    C+G   ...IA App\CEF\NVIDIA Overlay.exe      N/A      |
+|    0   N/A  N/A           18592    C+G   ...5n1h2txyewy\TextInputHost.exe      N/A      |
+|    0   N/A  N/A           19940    C+G   ...IA App\CEF\NVIDIA Overlay.exe      N/A      |
+|    0   N/A  N/A           21328    C+G   ...Chrome\Application\chrome.exe      N/A      |
+|    0   N/A  N/A           21972    C+G   ...Chrome\Application\chrome.exe      N/A      |
++-----------------------------------------------------------------------------------------+
+
+=== nvidia-smi -L ===
+GPU 0: NVIDIA GeForce RTX 5070 (UUID: GPU-4cb3bc65-05a8-af67-3536-14af73597a8b)
+
+=== Get-CimInstance Win32_Processor (wmic absent on this build) ===
+
+
+Name                      : AMD Ryzen 7 9800X3D 8-Core Processor           
+NumberOfCores             : 8
+NumberOfLogicalProcessors : 16
+MaxClockSpeed             : 4700
+Manufacturer              : AuthenticAMD
+
+
+
+
+=== Get-CimInstance Win32_VideoController ===
+
+
+Name          : NVIDIA GeForce RTX 5070
+DriverVersion : 32.0.16.2101
+DriverDate    : 10/19/2026 5:00:00 AM
+AdapterRAM    : 4293918720
+
+
+
+
+=== Get-CimInstance Win32_ComputerSystem / BaseBoard ===
+
+
+Manufacturer : ASUSTeK COMPUTER INC.
+Product      : PRIME X670-P WIFI
+Version      : Rev 1.xx
+
+
+
+
+=== power plan ===
+Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+=== router 192.168.1.1 identity ===
+=== arp for router ===
+
+Interface: 192.168.1.5 --- 0x11
+  Internet Address      Physical Address      Type
+  192.168.1.1           54-c2-50-c1-98-b0     dynamic   
