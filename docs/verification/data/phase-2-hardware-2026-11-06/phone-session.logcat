@@ -1,0 +1,255 @@
+11-06 12:56:42.891  1110 10994 I ActivityTaskManager: ActivityRecord info: ActivityInfo{240e92e oyna.abugeek.mobile.MainActivity}
+11-06 12:56:43.035  1110  2402 D HwActivityManagerServiceEx: getPackageNameForPid callingAppId: 1000
+11-06 12:56:43.037  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:43.037  1110  2402 D HwActivityManagerServiceEx: getPackageNameForPid callingAppId: 1000
+11-06 12:56:43.039  1110  2402 D HwActivityManagerServiceEx: notifyAppToTop pid:21256, enable:1
+11-06 12:56:43.039  1110  2402 D HwActivityManagerServiceEx: notifyAppToTop pid:11054, enable:0
+11-06 12:56:43.418 21256 21256 I Oyna    : 2.4 GHz Wi-Fi association; using UDP media
+11-06 12:56:43.615  1110  2402 D HwActivityManagerServiceEx: getPackageNameForPid callingAppId: 1000
+11-06 12:56:43.615  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:43.615  1110  2402 D HwActivityManagerServiceEx: getPackageNameForPid callingAppId: 1000
+11-06 12:56:43.616  1110  2402 D HwActivityManagerServiceEx: notifyAppToTop pid:21256, enable:1
+11-06 12:56:43.669  1110  2402 D HwActivityManagerServiceEx: getPackageNameForPid callingAppId: 1000
+11-06 12:56:43.698 21256 21256 I Oyna    : low-latency Wi-Fi lock acquired
+11-06 12:56:43.837 21256 21256 I Oyna    : policy start 1920x1080@60 H.264 CQ84 8000kbps
+11-06 12:56:43.987 21256 21256 I Oyna    : device core opened as TFY-LX1
+11-06 12:56:44.045 21256 21256 I Oyna    : start 192.168.1.5:5901
+11-06 12:56:44.103 21256 21373 W Oyna    : pairing required
+11-06 12:56:44.103 21256 21373 W Oyna    : oyna.abugeek.mobile.StreamClient$PairingRequiredException: pair this device with the host first
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.StreamClient.connectOnce(StreamClient.kt:859)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.StreamClient.connectionLoop(StreamClient.kt:686)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.StreamClient.access$connectionLoop(StreamClient.kt:54)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.StreamClient$start$1.invokeSuspend(StreamClient.kt:423)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:124)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:798)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)
+11-06 12:56:44.103 21256 21373 W Oyna    : Caused by: java.io.IOException: TLS handshake: session: TLS: invalid peer certificate: ApplicationVerificationFailure
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.CoreTls.connect(CoreTls.kt:47)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.StreamClient.connectOnce(StreamClient.kt:840)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	... 11 more
+11-06 12:56:44.103 21256 21373 W Oyna    : Caused by: uniffi.oyna_core_ffi.CoreException$Session: session: TLS: invalid peer certificate: ApplicationVerificationFailure
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterTypeCoreError.read(oyna_core_ffi.kt:6446)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterTypeCoreError.read(oyna_core_ffi.kt:6435)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverter.liftFromRustBuffer(oyna_core_ffi.kt:198)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterTypeCoreError.liftFromRustBuffer(oyna_core_ffi.kt:6435)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterTypeCoreError.liftFromRustBuffer(oyna_core_ffi.kt:6435)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterRustBuffer.lift(oyna_core_ffi.kt:215)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterTypeCoreError.lift(oyna_core_ffi.kt:6435)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.FfiConverterTypeCoreError.lift(oyna_core_ffi.kt:6435)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.CoreException$ErrorHandler.lift(oyna_core_ffi.kt:6428)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.CoreException$ErrorHandler.lift(oyna_core_ffi.kt:6427)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.Oyna_core_ffiKt.uniffiCheckCallStatus(oyna_core_ffi.kt:282)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.Oyna_core_ffiKt.access$uniffiCheckCallStatus(oyna_core_ffi.kt:1)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at uniffi.oyna_core_ffi.TlsSession.receive(oyna_core_ffi.kt:7486)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.CoreTls.pump(CoreTls.kt:150)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.CoreTls.pump$default(CoreTls.kt:130)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.CoreTls.connect(CoreTls.kt:45)
+11-06 12:56:44.103 21256 21373 W Oyna    : 	... 12 more
+11-06 12:56:44.154  1133  1250 I SurfaceFlinger: createLayer layername: Surface(name=d721549 InputMethod)/@0x2a6bb6f - animation-leash of insets_animation type: EffectLayer address = 0xb4000079e26fb240
+11-06 12:56:44.235  1110  2402 E AwareLog: CpuProcessInherit: files null 
+11-06 12:56:44.493  1133  1133 I Layer   : [reparent] [Surface(name=d721549 InputMethod)/@0x2a6bb6f - animation-leash of insets_animation#42178] newParent is null [0xb4000079e26fb240]
+11-06 12:56:44.510  1133  1133 I Layer   : ~Layer layername: Surface(name=d721549 InputMethod)/@0x2a6bb6f - animation-leash of insets_animation#42178 address = 0xb4000079e26fb240
+11-06 12:56:44.510  1133  1133 I SurfaceFlinger: [onLayerDestroyed] [Surface(name=d721549 InputMethod)/@0x2a6bb6f - animation-leash of insets_animation#42178] address:0xb4000079e26fb240 has destroyed
+11-06 12:56:45.047 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:45.775  1110  2402 E AwareLog: AwareMem_MemoryUtils: trim Memory illegal arg exception, proc:21045 userId:-2 level:40 fromAware:true,error: java.lang.IllegalArgumentException: Unknown process: 21045
+11-06 12:56:46.050 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:47.055 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:48.062 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:49.067 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:50.073 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:51.079 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:52.083 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:53.088 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:54.092 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:55.098 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:55.536  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:55.536  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:55.536  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:55.536  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:55.940  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079382403, currentTxPackets: 20293, currentTxFailed: 0, currentRxBytes: 1458630446, currentRxPackets: 14594414
+11-06 12:56:56.102 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:57.039  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:57.039  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:57.039  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:57.039  1110  2402 E RtgSchedIpcFile: setCommandByIoctl not opened
+11-06 12:56:57.105 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:58.110 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:56:58.964  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079382403, currentTxPackets: 20293, currentTxFailed: 0, currentRxBytes: 1458630446, currentRxPackets: 14594414
+11-06 12:56:59.117 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:00.122 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:01.126 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:01.985  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079382403, currentTxPackets: 20293, currentTxFailed: 0, currentRxBytes: 1458630446, currentRxPackets: 14594414
+11-06 12:57:02.131 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:03.136 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:04.141 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:05.012  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079382403, currentTxPackets: 20293, currentTxFailed: 0, currentRxBytes: 1458630446, currentRxPackets: 14594414
+11-06 12:57:05.147 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:06.153 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:07.156 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:08.038  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079382403, currentTxPackets: 20293, currentTxFailed: 0, currentRxBytes: 1458630446, currentRxPackets: 14594414
+11-06 12:57:08.161 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:09.165 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:10.170 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:11.175 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:12.184 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:13.189 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:14.193 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:15.198 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:15.600 21256 21256 E Oyna    : device pairing failed
+11-06 12:57:15.600 21256 21256 E Oyna    : java.net.SocketTimeoutException: Read timed out
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at java.net.SocketInputStream.socketRead0(Native Method)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at java.net.SocketInputStream.socketRead(SocketInputStream.java:118)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at java.net.SocketInputStream.read(SocketInputStream.java:173)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at java.net.SocketInputStream.read(SocketInputStream.java:143)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at java.net.SocketInputStream.read(SocketInputStream.java:129)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at oyna.abugeek.mobile.TlsInput.read(CoreTls.kt:338)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at oyna.abugeek.mobile.CoreTls.readFrame(CoreTls.kt:299)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at oyna.abugeek.mobile.CoreTls.pair(CoreTls.kt:193)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at oyna.abugeek.mobile.CoreTls$pair$1.invokeSuspend(Unknown Source:18)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:124)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:798)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)
+11-06 12:57:15.600 21256 21256 E Oyna    : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)
+11-06 12:57:15.685  1133  2664 I SurfaceFlinger: createLayer layername: Surface(name=ba01408 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity)/@0x4aa1a4c - animation-leash of window_animation type: EffectLayer address = 0xb4000079e26fb240
+11-06 12:57:15.955  1133  1133 I Layer   : [reparent] [Surface(name=ba01408 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity)/@0x4aa1a4c - animation-leash of window_animation#42193] newParent is null [0xb4000079e26fb240]
+11-06 12:57:15.956  1133  1133 I Layer   : ~Layer layername: Surface(name=ba01408 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity)/@0x4aa1a4c - animation-leash of window_animation#42193 address = 0xb4000079e26fb240
+11-06 12:57:15.956  1133  1133 I SurfaceFlinger: [onLayerDestroyed] [Surface(name=ba01408 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity)/@0x4aa1a4c - animation-leash of window_animation#42193] address:0xb4000079e26fb240 has destroyed
+11-06 12:57:16.071  1133  2664 I SurfaceControl: SurfaceControl 0xb4000078f4338240
+11-06 12:57:16.088  1133  1133 I SurfaceControl: ~SurfaceControl 0xb4000078f4338240
+11-06 12:57:16.202 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:17.206 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:18.211 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:19.217 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:20.223 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:21.228 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:22.233 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:23.239 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:24.244 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:25.252 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:26.258 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:27.264 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:28.269 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:29.275 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:29.703  1110  2402 I CollectDataProc: [activity restore]  com.google.android.gsf [killed reason] ignore
+11-06 12:57:30.280 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:31.285 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:32.291 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:33.297 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:34.303 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:35.308 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:36.313 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:37.319 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:38.325 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:39.331 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:40.337 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:41.343 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:42.348 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:43.353 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:44.360 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:45.366 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:46.372 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:47.377 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:48.382 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:49.385 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:50.391 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:51.398 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:52.405 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:53.410 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:54.415 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:55.420 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:56.427 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:57.432 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:58.437 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:57:59.441 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:00.446 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:01.451 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:02.456 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:03.461 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:04.467 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:05.472 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:06.477 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:07.483 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:08.488 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:09.494 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:10.498 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:11.504 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:12.509 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:13.514 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:14.518 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:15.523 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:16.529 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:17.534 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:18.541 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:19.547 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:20.552 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:21.559 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:22.564 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:23.571 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:24.577 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:25.583 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:26.588 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:27.593 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:28.599 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:29.604 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:30.609 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:31.615 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:32.620 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:33.625 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:34.630 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:35.637 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:36.642 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:37.648 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:38.653 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:39.658 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:40.663 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:41.669 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:42.675 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:43.680 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:44.684 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:45.689 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:46.695 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:47.702 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:48.707 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:49.713 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:50.717 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:51.722 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:52.727 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:53.734 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:54.740 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:55.745 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:56.750 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:57.756 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:58.761 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:58:59.767 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:00.772 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:01.777 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:02.782 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:02.977  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -55, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079402409, currentTxPackets: 20375, currentTxFailed: 0, currentRxBytes: 1458646799, currentRxPackets: 14594504
+11-06 12:59:03.787 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:04.792 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:05.798 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:06.002  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079402409, currentTxPackets: 20375, currentTxFailed: 0, currentRxBytes: 1458646799, currentRxPackets: 14594504
+11-06 12:59:06.804 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:07.809 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:08.815 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:09.029  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079402409, currentTxPackets: 20375, currentTxFailed: 0, currentRxBytes: 1458646799, currentRxPackets: 14594504
+11-06 12:59:09.819 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:10.825 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:11.832 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:12.052  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -55, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079402409, currentTxPackets: 20375, currentTxFailed: 0, currentRxBytes: 1458646799, currentRxPackets: 14594504
+11-06 12:59:12.837 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:13.842 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:14.847 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:15.077  1110  2524 I WifiNl80211Manager: Noise: 0, Snr: -1, Chload: 0, rssi: -54, txBitrate: 96, rxBitrate: 96, frequency: 2462, UlDelay: 0, currentTxBytes: 1079402409, currentTxPackets: 20375, currentTxFailed: 0, currentRxBytes: 1458646799, currentRxPackets: 14594504
+11-06 12:59:15.852 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:16.858 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 
+11-06 12:59:17.863 21256 21256 I OynaStats: ? arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 

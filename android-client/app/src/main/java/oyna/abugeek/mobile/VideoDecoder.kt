@@ -299,6 +299,11 @@ class VideoDecoder(
                         inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
                         telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         decoded++
+                        if (decoded == 1L) {
+                            // Rig instrumentation: marks the first presented frame so
+                            // first-frame latency can be measured from logcat alone.
+                            Log.i(TAG, "firstFrame pts=${info.presentationTimeUs}")
+                        }
                         if (decoded % 600L == 0L) {
                             Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs} jitterBuffer=${clock.currentDelayMs}ms")
                         }

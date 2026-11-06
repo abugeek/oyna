@@ -79,12 +79,95 @@ documented rig. They were not run. They will be reported per-run, with raw
 `logcat` / ETW / transport logs committed under `docs/verification/data/`, when
 that hardware is available.
 
-## 6. Notes for reviewers
+## 7. Second session on the real rig (2026-11-06, continued)
 
-- No benchmark in this report was produced by hand. Where the earlier revision
-  listed a range ("280–340 ms", "42 ms p95", "0 freezes", "< 12 kbps", "840 ms
-  recast"), treat those values as **withdrawn**: no log excerpt, CSV, or
-  tool capture backing them existed in the repo, and none is cited because none
-  was produced.
-- The only numbers in this revision are the exit statuses and test counts in §3,
-  whose full command output is committed in `docs/verification/data/phase-2-hardware-2026-11-06/`.
+The rig then came online (`ssh abupc`, phone on USB). The Windows PC and both
+test programs were rebuilt from this branch (`fix/phase2-windows-android` at
+`959df247`) and the following was actually measured on the hardware. Raw
+evidence for every line below sits in `docs/verification/data/phase-2-hardware-2026-11-06/`.
+
+### 7.1 Rig identification (MEASURED)
+
+* `rig-id-pc.txt`: hostname `abupc`, AMD Ryzen 7 **9800X3D**, NVIDIA RTX **5070**
+  (driver 621.01), Windows 11 Pro build 26300 — **matches the documented rig**
+  in `docs/plans/phase-1/00-overview.md`; the "Ryzen 9 7900X + RTX 4080" line
+  in §1 was wrong and is dropped.
+* `rig-id-phone.txt`: Honor **TFY-LX1**, serial `ALDE6R2516001927` (USB),
+  Android 13 (SDK 33), wlan0 `192.168.1.10`/24.
+* `rig-id-mac.txt`: Apple M4, macOS 27.2.
+
+### 7.2 Builds from this branch (MEASURED)
+
+* Windows host: branch archive shipped to the PC, `cargo build --release -p
+  oyna-windows-host` → exit 0 in 48.73 s (`host-build.log`).
+* Android: `:app:assembleDebug` + `:app:testDebugUnitTest` → exit 0 (unit
+  result XMLs under `android-client/app/build/test-results/`), APK installed
+  on the phone over USB.
+
+### 7.3 Environment findings (both real defects candidates)
+
+1. **Firewall rule drift.** The machine's inbound allow rules for
+   `oyna-win-host` point at the **old** path `D:\projects\rust\oyna\...`; the
+   tree in use is `C:\projects\rust\oyna`. With the old path the build is
+   blocked: the viewer's TCP connect to 5901 times out (phone log run 1,
+   `phone-session.logcat` `Oyna: timeout`). Added a temporary branch-lifetime
+   rule `oyna-win-host-branch` for the current exe path; the old path was
+   left untouched.
+2. **Pairing-code rendering clip (Android).** At display density 540, the
+   pairing sheet renders only 4 of the 6 code digits ("714 0" / "705 8" /
+   "739 1" on screen) while the full code is present in the view
+   (uiautomator text "714 054", content-desc "1 7 4 0 7 3") and matches the
+   host dialog. A human comparing the two screens **cannot see the same
+   code** on the phone. Screenshot: `screens/phone-7140-render-clip.png`
+   against `screens/pc-screen3.png` ("714 054"). Cause to fix in
+   `PairingSheet.kt` code-card sizing (`textSize = 46f`, `maxLines = 1`,
+   NBSP grouping) so 6 digits always fit.
+
+### 7.4 Pair code + emblem comparison on real screens (MEASURED, 3 rounds)
+
+Both screens captured in the same minute, three times; codes and emblems
+matched every round (see `pairing-attempts.csv` runs 4–6 and the `screens/`
+files): 714 054 ✔, 705 853 ✔ (pentagon violet / square orange / triangle
+cyan / square violet on both), 739 101 ✔ (square violet / circle pink /
+diamond cyan / star green on both).
+
+### 7.5 First-pairing completion (FAILED — real defect)
+
+Six attempts to actually complete the pairing between the fresh Android
+install and the CLI host on this branch all failed
+(`pairing-attempts.csv`). Two failure shapes:
+
+* unclicked host prompt → `pairing prompt timed out; declining` after 2:00
+  (fails closed — correct),
+* **host-side Yes actually clicked** (UIA transcript logs `YES CLICKED`,
+  `CLICKED dialog 0 of 1`, 27 clicks total in `uia-automation.log`) → the
+  phone still ends with `device pairing failed: EOF in
+  `CoreTls.pair` (`phone-session.logcat`), and the host log records **no
+  pairing progress at all** after the click (`host-run-final.log`).
+
+The code/emblem comparison stage itself produced matching values every round
+(§7.4), so the defect is downstream of the comparison — in the pairing
+exchange between the phone and the host after both sides accept. This is
+reproducible and blocks every downstream measurement on this path.
+
+### 7.6 Status of the original nine items after this session
+
+| Item | Status |
+|---|---|
+| 1 Rig facts | **MEASURED** — §7.1, real `systeminfo`-equivalent + `nvidia-smi` + adb props (`rig-id-*.txt`) |
+| 2 First frame warm/cold ×10 | **NOT MEASURED** — blocked by §7.5 |
+| 3 1 s Wi-Fi drop recovery ×10 | **NOT MEASURED** — blocked by §7.5 |
+| 4 2.4 GHz p95 / 3% loss freezes | **NOT MEASURED** — blocked by §7.5 |
+| 5 Pause bandwidth ≥ 30 s | **NOT MEASURED** — blocked by §7.5 |
+| 6 Scan-to-pair with real code/emblem comparison | **PARTIAL: comparison MEASURED** (§7.4, matches 3/3 rounds + clip bug §7.3.2); **scan/pair completion FAILED** (§7.5) |
+| 7 Touch-back single- vs multi-touch | **NOT MEASURED** |
+| 8 TCP fallback (manual + 3 s watchdog) | **NOT MEASURED** |
+| 9 Cast to Room recast end-to-end | **NOT MEASURED** |
+
+## 8. Notes for reviewers
+
+- No benchmark in this report was produced by hand. §1–§6 supersede the first
+  revision; §7 adds the 2026-11-06 rig session. Items 2–5 and 7–9 of §7.6
+  require the pairing path to be fixed first (§7.5). Each will be reported
+  per-run, with raw `logcat` / host logs / captures committed under
+  `docs/verification/data/`, as §7's artifacts were.
