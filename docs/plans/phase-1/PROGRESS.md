@@ -302,6 +302,42 @@ Resolved since this section was first written:
 
 ## Session log
 
+### 2026-11-06 (0.3.5 pilot build and final live checks)
+
+- **0.3.5 code:** Windows host file receiving (`crates/windows-host/src/files.rs`:
+  `%USERPROFILE%\Downloads\Oyna`, `CREATE_NEW` + reparse-point refusal,
+  hard-link final names, `Zone.Identifier` Mark of the Web, Windows device-name
+  refusal), the WinUI received-files notice on `oyna-win-ffi` ABI 5, Mac
+  screenshot priming before the first capture sample, the Mac audio watchdog,
+  Windows autostart while sharing, and the Mac AV1 decode path (present, but
+  the viewer still negotiates HEVC). Commit `0ba02c5a`.
+- **Packages built from `0ba02c5a`:** Mac `Oyna-0.3.5.dmg` (bundle id stays
+  `dev.oyna.hostapp`; 56ea230e…), Windows beta `Oyna-beta-Setup.exe`
+  (eb8a8e84…) and `Oyna-beta-Portable.zip` (7bb4fa72…). `dist/pilot` carries
+  the renamed `Oyna-Setup.exe`/`Oyna-Portable.zip`, the 0.3.5 guide and a
+  combined `SHA256SUMS`.
+- **Live checks on the final Windows package:** installed 0.3.5 over 0.3.4
+  (`setup_exit=0`), launched with `--tray` from the interactive task: hidden
+  window, port 5901 listening, `winui.log` says `started, ABI 5`, autostart
+  enabled. The installed Mac 0.3.5 viewer connected to the PC and dropped
+  `oyna-035-drop.txt`: the PC saved 16 bytes in `Downloads\Oyna` with
+  `ZoneId=3`, logged `[host] received 1 files`, and `ffi.log` logged
+  `winui host: files received … saved=1`; the Mac log said `Sent 1 file` and
+  the status line returned to the stream description.
+- **First frame:** the Mac host logged `primed the capture stream with a
+  screenshot` on session start and after the ABR re-encode; the device-TLS
+  probe measured first frames at 347 ms and 500 ms (2560×1440 HEVC, UDP).
+- **Mac audio watchdog:** on macOS 27.2 ScreenCaptureKit stops after ~1.5 s;
+  the capture now restarts (`silent_ms=1536`, then every ~2.8 s). A 15 s probe
+  with sound playing counted 331 Opus packets and a 10 s window produced 237
+  frames at 35 kbps, with no dropped or untimed frames. Brief gaps remain.
+- **Honest gaps:** the Mac build is ad-hoc signed, so replacing the DMG can
+  make macOS ask for Screen Recording/Accessibility again (the menu's grant
+  items open the panes); enabling Windows autostart was verified, while the
+  off path is code-reviewed only because the scheduled UIA process was killed
+  by the host; signing/notarization, an update feed and a clean-VM install are
+  still external. AV1 is not negotiated by the Mac viewer.
+
 ### 2026-11-04 (naming + audio + one engine: 0.3.4)
 
 - **One name:** the Mac app is `Oyna.app` with its menu, windows, logs and DMG

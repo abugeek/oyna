@@ -1,9 +1,10 @@
-//! Temporary rig probe: connect to a host with this PC's real device identity.
+//! Device-TLS rig probe: connect to a host with this machine's real identity.
 //!
 //! `cargo run -p oyna-viewer --example device_probe -- <device-dir> <host:port>`
 //!
-//! Prints the first-frame latency and the audio packet count, then closes.
-//! Delete after the rig check.
+//! Prints the first-frame latency and the audio packet count, then closes. The
+//! probe opens the platform key store, so it runs on the machine whose identity
+//! is being tested (Windows today).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
