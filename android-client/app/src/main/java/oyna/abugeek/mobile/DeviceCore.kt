@@ -268,7 +268,7 @@ object DeviceCore {
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             .takeIf { it.containsAlias("oyna-host-identity-v2") }
             ?.deleteEntry("oyna-host-identity-v2") }
-        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing")) {
+        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings")) {
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
         unlockTimestamp = 0

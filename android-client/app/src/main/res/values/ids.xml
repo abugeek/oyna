@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The two places in the navigation bar (native-experience.md §4). -->
+    <item name="place_devices" type="id" />
+    <item name="place_this_device" type="id" />
+</resources>

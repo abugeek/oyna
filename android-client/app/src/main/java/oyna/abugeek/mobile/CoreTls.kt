@@ -238,7 +238,8 @@ internal object CoreTls {
                 digits = confirmation.digits,
                 shapes = confirmation.emblemShapes,
                 colors = confirmation.emblemColors,
-                peerName = "a device",
+                // The responder learns the name only when pairing finishes.
+                peerName = "",
             ),
         )
         when (choice) {

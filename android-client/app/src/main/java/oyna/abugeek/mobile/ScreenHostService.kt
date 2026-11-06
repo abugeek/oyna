@@ -1,6 +1,5 @@
 package oyna.abugeek.mobile
 
-import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -41,7 +40,7 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -90,23 +89,29 @@ class ScreenHostService : Service() {
 
     /** Answers already given this sharing session, by viewer address, so a reconnect is not asked again. */
     private val approvals = ConcurrentHashMap<String, String>()
-    private val consentAnswers = ConcurrentHashMap<Int, SynchronousQueue<String>>()
     private val consentIds = AtomicInteger(1)
+    /** The pairing sheet a device adding this phone is answering, ended after the exchange. */
+    @Volatile private var hostPairingSheet: PairingSheet? = null
     private val consentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val id = intent.getIntExtra(EXTRA_CONSENT_ID, 0)
             val answer = intent.getStringExtra(EXTRA_CONSENT_ANSWER) ?: return
-            consentAnswers[id]?.offer(answer)
-            getSystemService(NotificationManager::class.java).cancel(CONSENT_NOTIFICATION_BASE + id)
+            answerConsent(context, id, answer)
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_PAUSE, ACTION_RESUME -> {
+                setPaused(intent.action == ACTION_PAUSE)
+                return START_NOT_STICKY
+            }
         }
         if (running.get()) return START_NOT_STICKY
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -127,16 +132,51 @@ class ScreenHostService : Service() {
 
     private fun startInForeground() {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW))
-        manager.createNotificationChannel(NotificationChannel(CONSENT_CHANNEL, "Viewer requests", NotificationManager.IMPORTANCE_HIGH))
-        val notification = Notification.Builder(this, CHANNEL)
-            .setContentTitle("Oyna is sharing this screen")
-            .setContentText("Viewers on your network can ask to watch. Stop sharing to end.")
-            .setSmallIcon(R.drawable.ic_stat_oyna)
-            .setOngoing(true)
-            .build()
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.host_channel_sharing), NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CONSENT_CHANNEL, getString(R.string.host_channel_requests), NotificationManager.IMPORTANCE_HIGH))
         // Android 14+ requires the mediaProjection type before the projection is created.
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        startForeground(NOTIFICATION_ID, sharingNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+    }
+
+    /** The sharing banner (F10): always shows Pause or Resume, and Stop with no confirmation. */
+    private fun sharingNotification(): Notification {
+        fun action(label: Int, action: String, code: Int) = Notification.Action.Builder(
+            Icon.createWithResource(this, R.drawable.ic_stat_oyna),
+            getString(label),
+            PendingIntent.getService(this, code, Intent(this, ScreenHostService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE),
+        ).build()
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, ConnectActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle(getString(if (isPaused) R.string.host_notification_paused_title else R.string.host_notification_title))
+            .setContentText(getString(if (isPaused) R.string.host_notification_paused_text else R.string.host_notification_text))
+            .setSmallIcon(R.drawable.ic_stat_oyna)
+            .setColor(getColor(R.color.console_accent))
+            .setOngoing(true)
+            .setContentIntent(open)
+            .addAction(
+                if (isPaused) action(R.string.sharing_resume, ACTION_RESUME, 2) else action(R.string.sharing_pause, ACTION_PAUSE, 1),
+            )
+            .addAction(action(R.string.sharing_stop, ACTION_STOP, 3))
+            .build()
+    }
+
+    /**
+     * Pause freezes what viewers see on the last frame and ignores their input;
+     * nothing is disconnected. Resume sends a fresh keyframe.
+     */
+    private fun setPaused(paused: Boolean) {
+        if (!running.get() || isPaused == paused) return
+        isPaused = paused
+        Log.i(TAG, if (paused) "sharing paused" else "sharing resumed")
+        if (!paused) {
+            synchronized(clientLock) { gop.clear() }
+            requestKeyframe()
+        }
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, sharingNotification())
     }
 
     private fun settings() = getSharedPreferences(HostActivity.PREFS, Context.MODE_PRIVATE)
@@ -186,7 +226,7 @@ class ScreenHostService : Service() {
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         audio = PlaybackAudioCapture(this, projection, streamStartUs) { opus, ptsUs ->
             val session = synchronized(clientLock) { client }
-            if (session != null && session.ready && session.audioOn) {
+            if (session != null && session.ready && session.audioOn && !isPaused) {
                 session.sender?.sendAudio(opus, ptsUs, PlaybackAudioCapture.SAMPLE_RATE, 2, PlaybackAudioCapture.FRAME_US)
             }
         }
@@ -368,6 +408,8 @@ class ScreenHostService : Service() {
                     Log.w(TAG, "pairing failed for $peer: ${error.message}")
                     false
                 }
+                hostPairingSheet?.finish(paired)
+                hostPairingSheet = null
                 Log.i(TAG, if (paired) "paired with $peer" else "pairing refused")
                 return
             }
@@ -378,11 +420,15 @@ class ScreenHostService : Service() {
                 Log.i(TAG, "one-off access request from an unknown device at $peer")
                 val consent = settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true)
                 val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+                // A viewer reconnects when its quality settles; one answer covers
+                // this requester until sharing stops, so the person is asked once.
+                val approvalKey = key?.joinToString("") { "%02x".format(it) }?.let { "once:$it" }
                 val answer = if (consent) {
-                    askOwner(peer.toString())
+                    approvalKey?.let { approvals[it] } ?: askOwner(null)
                 } else {
                     if (globalViewOnly) "watch" else "control"
                 }
+                if (answer != ANSWER_REFUSE && approvalKey != null) approvals[approvalKey] = answer
                 if (answer == "refuse") {
                     Log.w(TAG, "owner refused one-off access from $peer")
                     return
@@ -468,7 +514,7 @@ class ScreenHostService : Service() {
             }
             if (trustedName == null) {
                 if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) && !oneOff) {
-                    val answer = approvals[address] ?: askOwner(address)
+                    val answer = approvals[address] ?: askOwner(null)
                     if (answer == "refuse") {
                         session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
                         socket.close()
@@ -588,93 +634,88 @@ class ScreenHostService : Service() {
      * permission; without it the viewer is refused rather than let in unseen.
      */
     private fun askPairingComparison(comparison: PairingComparison): PairingChoice {
-        val activity = DeviceCore.activity() ?: return PairingChoice.Reject
+        val activity = DeviceCore.activity()?.takeUnless { it.isFinishing || it.isDestroyed } ?: return PairingChoice.Reject
         val latch = java.util.concurrent.CountDownLatch(1)
         var choice: PairingChoice = PairingChoice.Reject
-        activity.runOnUiThread {
-            val digits = if (comparison.digits.length == 6) {
-                "${comparison.digits.substring(0, 3)} ${comparison.digits.substring(3)}"
-            } else {
-                comparison.digits
-            }
-            val emblem = EmblemSlotsView(
-                activity,
-                comparison.shapes.map { it.toInt() },
-                comparison.colors.map { it.toInt() },
-            ).apply {
-                layoutParams = android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { gravity = android.view.Gravity.CENTER }
-            }
-            val body = android.widget.LinearLayout(activity).apply {
-                orientation = android.widget.LinearLayout.VERTICAL
-                gravity = android.view.Gravity.CENTER
-                setPadding(24, 12, 24, 12)
-                addView(android.widget.TextView(activity).apply {
-                    text = digits
-                    textSize = 34f
-                    typeface = android.graphics.Typeface.MONOSPACE
-                    setTextColor(activity.getColor(R.color.console_accent))
-                    gravity = android.view.Gravity.CENTER
-                })
-                addView(emblem)
-            }
-            AlertDialog.Builder(activity)
-                .setTitle("Compare the codes")
-                .setMessage("Check that this code and emblem match the other device. Only pair if they are identical.")
-                .setView(body)
-                .setPositiveButton("They match") { _, _ ->
-                    choice = PairingChoice.Accept
-                    latch.countDown()
-                }
-                .setNegativeButton("They do not match") { _, _ ->
-                    choice = PairingChoice.Reject
-                    latch.countDown()
-                }
-                .setOnCancelListener {
-                    choice = PairingChoice.Reject
-                    latch.countDown()
-                }
-                .show()
+        val sheet = PairingSheet(activity, comparison, null) {
+            choice = it
+            latch.countDown()
         }
+        hostPairingSheet = sheet
+        sheet.show()
         if (!latch.await(120, TimeUnit.SECONDS)) {
+            sheet.finish(false)
             return PairingChoice.Reject
         }
         return choice
     }
 
-    private fun askOwner(peer: String): String {
+    /**
+     * F5: asks the person holding the phone. A full-screen sheet when Oyna is
+     * on screen, and always a heads-up notification (tapping it opens the same
+     * sheet). "Allow control too" is offered only after [CONTROL_DELAY_MS]. No
+     * answer within 25 seconds refuses; without the notification permission and
+     * with Oyna in the background, the request is refused rather than let in unseen.
+     *
+     * [name] is null for a device that did not say who it is.
+     */
+    private fun askOwner(name: String?): String {
         val id = consentIds.getAndIncrement()
-        val queue = SynchronousQueue<String>()
+        // Not a SynchronousQueue: an answer given while no one is waiting must not be lost.
+        val queue = LinkedBlockingQueue<String>(1)
         consentAnswers[id] = queue
-        fun action(label: String, answer: String): Notification.Action {
+        val askedAt = SystemClock.elapsedRealtime()
+        val label = name ?: getString(R.string.consent_someone)
+        val sheet = Intent(this, ConsentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .setData(Uri.parse("oyna://consent-sheet/$id"))
+            .putExtra(ConsentActivity.EXTRA_ID, id)
+            .putExtra(ConsentActivity.EXTRA_NAME, label)
+            .putExtra(ConsentActivity.EXTRA_ASKED_AT, askedAt)
+        fun action(labelId: Int, answer: String): Notification.Action {
             // Android merges PendingIntents whose Intents differ only by extras, so each
             // answer needs its own data URI as well as its own request code.
             val intent = Intent(ACTION_CONSENT).setPackage(packageName)
                 .setData(Uri.parse("oyna://consent/$id/$answer"))
                 .putExtra(EXTRA_CONSENT_ID, id).putExtra(EXTRA_CONSENT_ANSWER, answer)
             val pending = PendingIntent.getBroadcast(
-                this, id * 4 + listOf("control", "remember", "watch", "refuse").indexOf(answer), intent,
+                this, id * 4 + listOf(ANSWER_CONTROL, ANSWER_WATCH, ANSWER_REFUSE).indexOf(answer), intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            return Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_view), label, pending).build()
+            return Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_oyna), getString(labelId), pending).build()
         }
-        val notification = Notification.Builder(this, CONSENT_CHANNEL)
-            .setContentTitle("$peer wants to view this screen")
-            .setContentText("Allow control (from 10 seconds), watch only, remember, or refuse. Refuses in 25 seconds.")
-            .setSmallIcon(R.drawable.ic_stat_oyna)
-            .setTimeoutAfter(26_000)
-            .setCategory(Notification.CATEGORY_CALL)
-            .addAction(action("Allow control", "control"))
-            .addAction(action("Remember", "remember"))
-            .addAction(action("Watch only", "watch"))
-            .addAction(action("Refuse", "refuse"))
-            .build()
+        fun notification(withControl: Boolean): Notification {
+            val open = PendingIntent.getActivity(this, id, sheet, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            return Notification.Builder(this, CONSENT_CHANNEL)
+                .setContentTitle(getString(R.string.consent_title, label))
+                .setContentText(getString(R.string.consent_warning))
+                .setStyle(Notification.BigTextStyle().bigText(getString(R.string.consent_warning)))
+                .setSmallIcon(R.drawable.ic_stat_oyna)
+                .setTimeoutAfter(CONSENT_TIMEOUT_MS + 1_000)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(open)
+                .setOnlyAlertOnce(true)
+                .addAction(action(R.string.consent_watch, ANSWER_WATCH))
+                .apply { if (withControl) addAction(action(R.string.consent_control, ANSWER_CONTROL)) }
+                .addAction(action(R.string.consent_refuse, ANSWER_REFUSE))
+                .build()
+        }
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(CONSENT_NOTIFICATION_BASE + id, notification)
+        // Oyna on screen: show the full sheet at once. Otherwise a heads-up
+        // notification, whose tap opens the same sheet.
+        val visible = (DeviceCore.activity() as? androidx.lifecycle.LifecycleOwner)
+            ?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+        val opened = visible && runCatching { startActivity(sheet) }
+            .onFailure { Log.w(TAG, "consent sheet could not open", it) }.isSuccess
+        if (!opened) manager.notify(CONSENT_NOTIFICATION_BASE + id, notification(withControl = false))
         return try {
-            queue.poll(25, TimeUnit.SECONDS) ?: "refuse"
+            queue.poll(CONTROL_DELAY_MS, TimeUnit.MILLISECONDS) ?: run {
+                if (!opened && consentAnswers.containsKey(id)) {
+                    manager.notify(CONSENT_NOTIFICATION_BASE + id, notification(withControl = true))
+                }
+                queue.poll(CONSENT_TIMEOUT_MS - CONTROL_DELAY_MS, TimeUnit.MILLISECONDS)
+            } ?: ANSWER_REFUSE
         } finally {
             consentAnswers.remove(id)
             manager.cancel(CONSENT_NOTIFICATION_BASE + id)
@@ -795,6 +836,8 @@ class ScreenHostService : Service() {
     }
 
     private fun deliver(frame: ByteArray, keyframe: Boolean, ptsUs: Long) {
+        // Paused: viewers keep the last picture; nothing new leaves the phone.
+        if (isPaused) return
         synchronized(clientLock) {
             val withConfig = if (keyframe && !startsWithParameterSets(frame)) (codecConfig ?: ByteArray(0)) + frame else frame
             if (keyframe) gop.clear()
@@ -859,6 +902,7 @@ class ScreenHostService : Service() {
 
     override fun onDestroy() {
         isSharing = false
+        isPaused = false
         running.set(false)
         settings().unregisterOnSharedPreferenceChangeListener(viewOnlyListener)
         runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener) }
@@ -885,7 +929,7 @@ class ScreenHostService : Service() {
         @Volatile var controlAt = 0L
 
         fun canControl(): Boolean =
-            !viewOnly && (controlAt == 0L || SystemClock.elapsedRealtime() >= controlAt)
+            !viewOnly && !isPaused && (controlAt == 0L || SystemClock.elapsedRealtime() >= controlAt)
         @Volatile var audioOn = false
         @Volatile var address = ""
         var sender: Oyn2Sender? = null
@@ -969,7 +1013,28 @@ class ScreenHostService : Service() {
     companion object {
         @Volatile var isSharing = false
             private set
+        /** True while viewers see a frozen picture (F10 Pause). */
+        @Volatile var isPaused = false
+            private set
         const val ACTION_STOP = "oyna.abugeek.mobile.STOP_HOST"
+        const val ACTION_PAUSE = "oyna.abugeek.mobile.PAUSE_HOST"
+        const val ACTION_RESUME = "oyna.abugeek.mobile.RESUME_HOST"
+        const val ANSWER_WATCH = "watch"
+        const val ANSWER_CONTROL = "control"
+        const val ANSWER_REFUSE = "refuse"
+        /** "Allow control too" appears this long after the request (F5). */
+        const val CONTROL_DELAY_MS = 10_000L
+        private const val CONSENT_TIMEOUT_MS = 25_000L
+        private val consentAnswers = ConcurrentHashMap<Int, LinkedBlockingQueue<String>>()
+
+        fun isConsentPending(id: Int) = consentAnswers.containsKey(id)
+
+        /** Delivers an answer from the consent sheet or a notification action. */
+        fun answerConsent(context: Context, id: Int, answer: String) {
+            val taken = consentAnswers[id]?.offer(answer) == true
+            Log.i(TAG, "consent $id answered $answer${if (taken) "" else " (too late)"}")
+            context.getSystemService(NotificationManager::class.java).cancel(CONSENT_NOTIFICATION_BASE + id)
+        }
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
         private const val ACTION_CONSENT = "oyna.abugeek.mobile.CONSENT"
