@@ -161,13 +161,10 @@ mod probe {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
-    {
-        probe::run()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(())
-    }
+    probe::run()
 }
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
