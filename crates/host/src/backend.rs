@@ -243,6 +243,20 @@ pub trait InputSink: Send {
     /// X11 keysym press or release.
     fn key(&mut self, down: bool, keysym: u32);
 
+    /// Multi-touch contact injection (Phase 2 D5).
+    /// Default implementation maps active contact to absolute pointer.
+    fn touch(&mut self, event: &oyna_protocol::TouchEvent) {
+        let buttons = u8::from(event.action == 0 || event.action == 1);
+        self.pointer(buttons, event.x, event.y);
+    }
+
+    /// Pen digitizer injection (Phase 2 D5).
+    /// Default implementation maps active tip/hover to pointer.
+    fn pen(&mut self, event: &oyna_protocol::PenEvent) {
+        let buttons = u8::from(event.action == 0 || event.action == 1);
+        self.pointer(buttons, event.x, event.y);
+    }
+
     /// Releases every key and button this session still holds.
     fn release_all(&mut self);
 }
@@ -351,6 +365,50 @@ pub trait AudioSource: Send + Sync {
     fn start(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String>;
 }
 
+/// A guard holding an active mute on the default output device.
+///
+/// Drops automatically when the session terminates or audio stops.
+pub trait MuteGuard: Send {
+    /// Explicitly restore the saved audio state (or it will restore on drop).
+    fn restore(&mut self);
+}
+
+/// Controls host speaker / audio output muting during active casting or streaming (Plan 18 SC4 / Phase 2 D5).
+pub trait AudioMuteControl: Send + Sync {
+    /// Records current mute/volume state and mutes the default output device.
+    /// Returns a guard that restores the previous state when dropped or restored.
+    ///
+    /// # Errors
+    ///
+    /// A message describing why the output device could not be muted.
+    fn mute(&self) -> Result<Box<dyn MuteGuard>, String>;
+
+    /// Restores any un-restored state left over from a previous host crash or sudden kill.
+    ///
+    /// # Errors
+    ///
+    /// A message when leftover state cannot be read or restored.
+    fn restore_leftover(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A mute controller that does nothing, for tests or platforms without output control.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoopAudioMute;
+
+struct NoopMuteGuard;
+
+impl MuteGuard for NoopMuteGuard {
+    fn restore(&mut self) {}
+}
+
+impl AudioMuteControl for NoopAudioMute {
+    fn mute(&self) -> Result<Box<dyn MuteGuard>, String> {
+        Ok(Box::new(NoopMuteGuard))
+    }
+}
+
 /// What to advertise over mDNS.
 #[derive(Debug, Clone, Copy)]
 pub struct AdvertiseInfo<'a> {
@@ -432,6 +490,8 @@ pub struct Backends {
     pub input: Arc<dyn InputSource>,
     /// System audio, when the platform has it.
     pub audio: Option<Arc<dyn AudioSource>>,
+    /// Host speaker / audio output muting during casting/streaming.
+    pub audio_mute: Option<Arc<dyn AudioMuteControl>>,
     /// Host clipboard.
     pub clipboard: Arc<dyn Clipboard>,
     /// Incoming file transfers, when the platform can receive them.
@@ -457,6 +517,7 @@ impl fmt::Debug for Backends {
         formatter
             .debug_struct("Backends")
             .field("audio", &self.audio.is_some())
+            .field("audio_mute", &self.audio_mute.is_some())
             .field("files", &self.files.is_some())
             .field("advertiser", &self.advertiser.is_some())
             .field("power", &self.power.is_some())

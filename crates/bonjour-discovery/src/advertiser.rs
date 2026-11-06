@@ -61,12 +61,14 @@ impl Advertisement<'_> {
 pub struct HostAdvertiser {
     daemon: ServiceDaemon,
     registered_fullnames: Vec<String>,
+    broadcast_responder: Option<crate::broadcast::BroadcastResponder>,
 }
 
 impl std::fmt::Debug for HostAdvertiser {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostAdvertiser")
             .field("registered_fullnames", &self.registered_fullnames)
+            .field("broadcast_responder", &self.broadcast_responder)
             .finish_non_exhaustive()
     }
 }
@@ -98,14 +100,34 @@ impl HostAdvertiser {
         let fullname = service.get_fullname().to_string();
         daemon.register(service).map_err(|e| e.to_string())?;
 
+        let broadcast_responder = crate::broadcast::BroadcastResponder::start(
+            crate::broadcast::OYNA_DISCOVERY_PORT,
+            crate::broadcast::BroadcastAdvertisement {
+                port: advertisement.port,
+                rid: advertisement.rid.map(rid_hex),
+                role: advertisement.role.to_string(),
+                state: advertisement.state.to_string(),
+            },
+        )
+        .map_err(|e| {
+            tracing::debug!(
+                ?e,
+                "could not start UDP broadcast responder on 5909; continuing with mDNS"
+            );
+            e
+        })
+        .ok();
+
         Ok(Self {
             daemon,
             registered_fullnames: vec![fullname],
+            broadcast_responder,
         })
     }
 
     /// Unregisters all advertised services.
     pub fn unregister(&mut self) {
+        self.broadcast_responder.take();
         for fullname in &self.registered_fullnames {
             if let Err(error) = self.daemon.unregister(fullname) {
                 tracing::debug!(?error, "daemon.unregister failed");

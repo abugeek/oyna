@@ -11,7 +11,7 @@
 use std::io;
 
 /// Why the host refused the session in its `helloAck`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejection {
     /// Another viewer owns the host, or the host person declined.
     Busy,
@@ -20,6 +20,8 @@ pub enum Rejection {
     Unsupported,
     /// The host called the request malformed.
     BadRequest,
+    /// Another trusted client owns the host, but the requester may take over (Phase 2 D9 / SC3).
+    InUse { holder: String },
     /// A status this build does not name.
     Unknown(u8),
 }
@@ -27,11 +29,14 @@ pub enum Rejection {
 impl Rejection {
     /// Map the `helloAck` status byte.
     #[must_use]
-    pub const fn from_status(status: u8) -> Self {
+    pub fn from_status(status: u8) -> Self {
         match status {
             1 => Self::Busy,
             2 => Self::Unsupported,
             3 => Self::BadRequest,
+            4 => Self::InUse {
+                holder: "another device".to_string(),
+            },
             other => Self::Unknown(other),
         }
     }
@@ -45,6 +50,9 @@ impl std::fmt::Display for Rejection {
                 formatter.write_str("the host could not start the requested codec")
             }
             Self::BadRequest => formatter.write_str("the host rejected the request as malformed"),
+            Self::InUse { holder } => {
+                write!(formatter, "the host is in use by {holder}")
+            }
             Self::Unknown(status) => {
                 write!(formatter, "the host refused the session (status {status})")
             }

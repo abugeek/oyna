@@ -77,6 +77,14 @@ pub enum PacketType {
     InputSeq = 28,
     /// Host to trusted device: the 32-byte advertising key (plan 14, type 29).
     AdvKey = 29,
+    /// Multi-touch contact event from a touch screen or classroom panel (type 34, Phase 2 D5).
+    Touch = 34,
+    /// Pen event with pressure, tilt, and buttons from a tablet or panel (type 35, Phase 2 D5).
+    Pen = 35,
+    /// Host to viewer: short-lived 32-byte resumption token (type 36, Phase 2 D8 / SC2).
+    ResumeToken = 36,
+    /// Viewer to host: resumption request carrying the 32-byte token (type 37, Phase 2 D8 / SC2).
+    Resume = 37,
 }
 
 impl PacketType {
@@ -121,6 +129,10 @@ impl PacketType {
             Self::CursorShape => "cursorShape",
             Self::InputSeq => "inputSeq",
             Self::AdvKey => "advKey",
+            Self::Touch => "touch",
+            Self::Pen => "pen",
+            Self::ResumeToken => "resumeToken",
+            Self::Resume => "resume",
         }
     }
 
@@ -159,6 +171,10 @@ impl PacketType {
             27 => Some(Self::CursorShape),
             28 => Some(Self::InputSeq),
             29 => Some(Self::AdvKey),
+            34 => Some(Self::Touch),
+            35 => Some(Self::Pen),
+            36 => Some(Self::ResumeToken),
+            37 => Some(Self::Resume),
             _ => None,
         }
     }
@@ -216,6 +232,14 @@ pub const TYPE_FILE_CANCEL: u8 = PacketType::FileCancel.wire_id();
 pub const TYPE_FILE_DONE: u8 = PacketType::FileDone.wire_id();
 /// Plan 14: host → trusted device, the 32-byte advertising key.
 pub const TYPE_ADV_KEY: u8 = PacketType::AdvKey.wire_id();
+/// Multi-touch contact event (Phase 2 D5).
+pub const TYPE_TOUCH: u8 = PacketType::Touch.wire_id();
+/// Pen digitizer event (Phase 2 D5).
+pub const TYPE_PEN: u8 = PacketType::Pen.wire_id();
+/// Host to viewer: short-lived 32-byte resumption token (Phase 2 D8 / SC2).
+pub const TYPE_RESUME_TOKEN: u8 = PacketType::ResumeToken.wire_id();
+/// Viewer to host: resumption request carrying the 32-byte token (Phase 2 D8 / SC2).
+pub const TYPE_RESUME: u8 = PacketType::Resume.wire_id();
 
 /// Decoded OYN1 header.
 ///

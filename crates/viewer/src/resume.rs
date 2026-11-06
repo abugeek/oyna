@@ -199,10 +199,13 @@ async fn run(
             // A blackholed network can accept a TCP connection and then say
             // nothing; bound the attempt so the budget stays honest.
             let attempt_budget = plan.remaining(Instant::now()).min(RESUME_ATTEMPT_TIMEOUT);
+            let mut attempt_request = request.clone();
+            let token = shared.take_resume_token();
+            attempt_request.resume_token = token;
             let opened = tokio::select! {
                 biased;
                 _ = stop.changed() => return,
-                opened = tokio::time::timeout(attempt_budget, runtime.open_session(&request)) => opened,
+                opened = tokio::time::timeout(attempt_budget, runtime.open_session(&attempt_request)) => opened,
             };
             match opened {
                 Ok(Ok(opened)) => {
@@ -222,11 +225,18 @@ async fn run(
                     break;
                 }
                 Err(_elapsed) => {
+                    if let Some(tok) = token {
+                        shared.save_resume_token(tok);
+                    }
                     tracing::debug!(attempt, ?attempt_budget, "the resume attempt timed out");
                     while drops.try_recv().is_ok() {}
                 }
                 Ok(Err(error)) => {
-                    if !is_transient(&error) {
+                    if is_transient(&error) {
+                        if let Some(tok) = token {
+                            shared.save_resume_token(tok);
+                        }
+                    } else {
                         tracing::warn!(%error, attempt, "the resume was refused");
                         shared.finish(&CloseReason::Disconnected(format!(
                             "the session could not be resumed: {error}"
@@ -254,7 +264,9 @@ fn is_transient(error: &ViewerError) -> bool {
         | ViewerError::Authentication { .. }
         | ViewerError::Handshake { .. } => true,
         // The host may still be releasing the old session's slot.
-        ViewerError::Rejected { reason } => matches!(reason, Rejection::Busy),
+        ViewerError::Rejected { reason } => {
+            matches!(reason, Rejection::Busy | Rejection::InUse { .. })
+        }
         _ => false,
     }
 }

@@ -97,6 +97,7 @@ pub async fn run_with_shutdown_observer(
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
     observer: Arc<dyn HostObserver>,
 ) -> Result<(), String> {
+    let _wifi_guard = crate::wifi::enable_media_streaming_mode();
     oyna_host_engine::run_with_shutdown(
         engine_config(&args),
         windows_backends(observer),
@@ -105,12 +106,50 @@ pub async fn run_with_shutdown_observer(
     .await
 }
 
+/// Dials out to a remote panel or viewer and serves this PC's screen (Phase 2 D1).
+pub async fn cast_to(target: std::net::SocketAddr, args: HostArgs) -> Result<(), String> {
+    cast_to_observer(target, args, Arc::new(NoopObserver)).await
+}
+
+/// Like [`cast_to`], with a shutdown receiver.
+pub async fn cast_to_with_shutdown(
+    target: std::net::SocketAddr,
+    args: HostArgs,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
+    cast_to_observer_with_shutdown(target, args, Arc::new(NoopObserver), shutdown_rx).await
+}
+
+/// Like [`cast_to`], with an observer the caller supplies.
+pub async fn cast_to_observer(
+    target: std::net::SocketAddr,
+    args: HostArgs,
+    observer: Arc<dyn HostObserver>,
+) -> Result<(), String> {
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    cast_to_observer_with_shutdown(target, args, observer, rx).await
+}
+
+/// Like [`cast_to_observer`], with a shutdown receiver.
+pub async fn cast_to_observer_with_shutdown(
+    target: std::net::SocketAddr,
+    args: HostArgs,
+    observer: Arc<dyn HostObserver>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
+    let _wifi_guard = crate::wifi::enable_media_streaming_mode();
+    let config = Arc::new(engine_config(&args));
+    let backends = Arc::new(windows_backends(observer));
+    oyna_host_engine::dial_and_serve_with_shutdown(target, config, backends, shutdown_rx).await
+}
+
 /// The Windows implementations of every backend the engine needs.
 fn windows_backends(observer: Arc<dyn HostObserver>) -> Backends {
     Backends {
         display: Arc::new(WindowsDisplay),
         input: Arc::new(WindowsInput),
         audio: Some(Arc::new(WindowsAudio)),
+        audio_mute: Some(Arc::new(crate::audio_output::WindowsAudioOutputMute::new())),
         clipboard: Arc::new(WindowsClipboard),
         // Plan 06 M6: `%USERPROFILE%\Downloads\Oyna`, written with
         // `CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` and marked with the
@@ -121,9 +160,9 @@ fn windows_backends(observer: Arc<dyn HostObserver>) -> Backends {
         prompter: Arc::new(WindowsPrompter),
         observer,
         // Plan 17 WK1 is the Mac host's; Windows keeps its current sleep
-        // behaviour. Wake-on-LAN for Windows hosts is Phase 2.
+        // behaviour. Wake-on-LAN for Windows hosts (Phase 2 Track B).
         power: None,
-        wake: None,
+        wake: Some(Arc::new(crate::wake::WindowsWake)),
         permissions: None,
     }
 }

@@ -26,6 +26,7 @@ oyna-device = { path = "../device" }
 oyna-viewer = { path = "../viewer" }
 oyna-bonjour-discovery = { path = "../bonjour-discovery" }
 oyna-transport = { path = "../oyna-transport" }
+oyna-protocol = { path = "../protocol" }
 oyna-pairing = { path = "../pairing" }
 opus-decoder = "0.1.1"
 uniffi = "0.32"

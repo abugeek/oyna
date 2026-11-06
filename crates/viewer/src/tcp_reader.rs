@@ -216,7 +216,12 @@ fn dispatch(
                 return;
             }
             match std::str::from_utf8(payload) {
-                Ok(text) => sink.on_notice(text),
+                Ok(text) => {
+                    sink.on_notice(text);
+                    if text.starts_with("Taken over by ") || text.starts_with("Cast switched to ") {
+                        shared.finish(&CloseReason::HostClosed);
+                    }
+                }
                 Err(error) => tracing::warn!(%error, "notice payload is not UTF-8"),
             }
         }
@@ -311,6 +316,12 @@ fn dispatch(
                 bytes = payload.len(),
                 "ignoring a one-off approval request; approvals belong to the pairing UI"
             );
+        }
+        PacketType::ResumeToken => {
+            if let Ok(token) = oyna_protocol::decode_resume_token(payload) {
+                tracing::info!("received fast resume token from host (Phase 2 D8 / SC2)");
+                shared.save_resume_token(token);
+            }
         }
         _ => {}
     }

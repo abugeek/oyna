@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 5u
+#define OYNA_WIN_FFI_ABI_VERSION 7u
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -189,6 +189,22 @@ typedef struct OynaMetrics {
     uint64_t pongs;
 } OynaMetrics;
 
+typedef struct OynaMediaPathStats {
+    uint64_t cpu_pixel_bytes;
+    uint64_t gpu_copies;
+    uint64_t blocking_waits;
+    uint64_t bitstream_bytes;
+    uint64_t allocations;
+    uint32_t frames_waiting_for_present;
+    uint32_t reserved;
+    uint64_t dropped_frames;
+    uint64_t audio_underruns;
+    double decode_ms;
+    double present_latency_ms;
+    double present_jitter_ms;
+    uint64_t presentation_gaps;
+} OynaMediaPathStats;
+
 typedef struct OynaFileProgress {
     uint32_t transfer_id;
     /* 0 offering, 1 sending, 2 finished, 3 no transfer. */
@@ -229,6 +245,7 @@ int32_t oyna_session_disconnect(void *session);
 void oyna_session_free(void *session);
 int32_t oyna_session_state(const void *session);
 int32_t oyna_session_metrics(const void *session, OynaMetrics *out_metrics);
+int32_t oyna_session_media_path_stats(const void *session, OynaMediaPathStats *out_stats);
 
 /* Input. x/y are stream pixels for absolute events; the DLL scales them to
  * the host's pointer space. OYNA_MOUSE_RELATIVE carries signed u16 deltas. */
@@ -257,6 +274,25 @@ int32_t oyna_session_request_keyframe(void *session);
 int32_t oyna_session_set_audio(void *session, int32_t enabled, int32_t opus);
 int32_t oyna_session_set_bitrate(void *session, uint32_t bitrate_kbps);
 int32_t oyna_session_select_display(void *session, uint32_t display_id);
+
+/* Multi-touch and stylus contact injection (Phase 2 D5). */
+int32_t oyna_session_send_touch(void *session, uint32_t touch_id, uint16_t x,
+                                uint16_t y, uint8_t action, uint16_t pressure,
+                                uint16_t major_axis, uint16_t minor_axis);
+int32_t oyna_session_send_pen(void *session, uint16_t x, uint16_t y,
+                              uint16_t pressure, int8_t tilt_x, int8_t tilt_y,
+                              uint8_t buttons, uint8_t action);
+
+/* Pause control (Phase 2 D5). */
+int32_t oyna_session_set_paused(void *session, int32_t paused);
+int32_t oyna_session_is_paused(const void *session, int32_t *out_paused);
+
+/* Pre-connect & Fast connect (Phase 2 D8). */
+int32_t oyna_session_is_preconnected(const void *session, int32_t *out_preconnected);
+int32_t oyna_session_activate(void *session);
+int32_t oyna_session_trigger_tcp_fallback(void *session);
+int32_t oyna_session_pre_connect(const OynaConnectRequest *request, const void *identity);
+int32_t oyna_session_cancel_pre_connect(void);
 
 
 
@@ -361,6 +397,14 @@ int32_t oyna_host_ack_files(const void *host);
 /* NUL-terminated engine error for the latest failure; writes at most
  * capacity-1 bytes plus the terminator. */
 int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);
+
+/* Host pause control (Phase 2 D5). */
+int32_t oyna_host_set_paused(void *host, int32_t paused);
+int32_t oyna_host_is_paused(const void *host, int32_t *out_paused);
+
+/* Reverse dial-out classroom casting (Phase 2 D1). Dials target address
+ * (e.g. "192.168.1.50:5901") and serves stream to panel. */
+int32_t oyna_host_cast_to(void *host, const char *target);
 
 #ifdef __cplusplus
 }

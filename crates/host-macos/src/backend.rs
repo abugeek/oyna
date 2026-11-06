@@ -61,6 +61,7 @@ pub fn mac_backends_with_audio(
         display,
         input,
         audio,
+        audio_mute: Some(Arc::new(crate::audio_output::MacAudioOutputMute::new())),
         clipboard: Arc::new(MacClipboard),
         // Incoming files land in ~/Downloads/Oyna. Advertised only when that
         // folder can actually be prepared, so a viewer never sees a `files`

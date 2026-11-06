@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 
 use crate::ProtocolError;
 use crate::capabilities::{
-    HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, SESSION_KEYS,
+    HELLO_FLAG_DELAY_GRADIENT, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT,
+    HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, SESSION_KEYS,
+    UPLINK_DELAY_GRADIENT,
 };
 use crate::header::{PacketType, packet};
 
@@ -27,6 +29,8 @@ pub const ACK_STATUS_BUSY: u8 = 1;
 pub const ACK_STATUS_UNSUPPORTED: u8 = 2;
 /// Hello acknowledgement status for "the request was malformed".
 pub const ACK_STATUS_BAD_REQUEST: u8 = 3;
+/// Hello acknowledgement status for "another trusted client owns the host; may take over" (Phase 2 D9 / SC3).
+pub const ACK_STATUS_IN_USE: u8 = 4;
 
 /// Client hello request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,11 +160,35 @@ impl Hello {
         self.flags & HELLO_SESSION_KEYS != 0
     }
 
+    /// Whether the dial-and-serve role flip flag is set (Phase 2 D1).
+    #[must_use]
+    pub fn is_role_reverse(self) -> bool {
+        self.flags & HELLO_FLAG_ROLE_REVERSE != 0
+    }
+
+    /// Whether the takeover request flag is set (Phase 2 D9 / SC3).
+    #[must_use]
+    pub fn is_takeover(self) -> bool {
+        self.flags & HELLO_FLAG_TAKEOVER != 0
+    }
+
+    /// Whether the client supports delay-gradient congestion control (Phase 2 D7).
+    #[must_use]
+    pub fn wants_delay_gradient(self) -> bool {
+        self.flags & HELLO_FLAG_DELAY_GRADIENT != 0
+    }
+
     /// The client asked the host to match the display refresh rate to `fps`
     /// (hello flag bit 0).
     #[must_use]
     pub fn wants_match_refresh(self) -> bool {
         self.flags & HELLO_FLAG_MATCH_REFRESH != 0
+    }
+
+    /// Whether the client wants to pre-connect on hover and warm encoder (Phase 2 D8).
+    #[must_use]
+    pub fn wants_preconnect(self) -> bool {
+        self.flags & HELLO_FLAG_PRECONNECT != 0
     }
 
     /// The hello carries a usable OYN2 UDP endpoint.
@@ -172,7 +200,7 @@ impl Hello {
 }
 
 /// Host hello acknowledgement.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HelloAck {
     pub status: u8,
     pub codec: u8,
@@ -190,6 +218,8 @@ pub struct HelloAck {
     pub uplink_flags: u8,
     /// Present exactly when [`AckUplinkFlags::SESSION_KEYS`] is set.
     pub session_nonce: Option<[u8; SESSION_NONCE_LEN]>,
+    /// Device name of the active session holder when status is `ACK_STATUS_IN_USE` (Phase 2 D9 / SC3).
+    pub holder_name: Option<alloc::string::String>,
 }
 
 impl HelloAck {
@@ -233,6 +263,20 @@ impl HelloAck {
         } else {
             None
         };
+        let trailing_start = if SESSION_KEYS & uplink_flags != 0 {
+            HELLO_ACK_UPLINK_OFFSET + 1 + SESSION_NONCE_LEN
+        } else if payload.len() > HELLO_ACK_UPLINK_OFFSET {
+            HELLO_ACK_UPLINK_OFFSET + 1
+        } else {
+            payload.len()
+        };
+        let holder_name = if payload.len() > trailing_start {
+            core::str::from_utf8(&payload[trailing_start..])
+                .ok()
+                .map(alloc::string::ToString::to_string)
+        } else {
+            None
+        };
         Ok(Self {
             status: payload[0],
             codec: payload[1],
@@ -247,7 +291,14 @@ impl HelloAck {
             udp_source_port,
             uplink_flags,
             session_nonce,
+            holder_name,
         })
+    }
+
+    /// Whether the host agreed to delay-gradient congestion control (Phase 2 D7).
+    #[must_use]
+    pub fn uses_delay_gradient(&self) -> bool {
+        self.uplink_flags & UPLINK_DELAY_GRADIENT != 0
     }
 
     /// Encode the acknowledgement payload.
@@ -272,6 +323,9 @@ impl HelloAck {
         if let Some(nonce) = self.session_nonce {
             payload.extend_from_slice(&nonce);
         }
+        if let Some(holder) = &self.holder_name {
+            payload.extend_from_slice(holder.as_bytes());
+        }
         payload
     }
 
@@ -280,6 +334,28 @@ impl HelloAck {
     pub fn packet(&self) -> Vec<u8> {
         packet(PacketType::HelloAck.wire_id(), 0, &self.encode_payload())
     }
+}
+
+/// Encode an `IN_USE` acknowledgement with the current holder's device name (Phase 2 D9 / SC3).
+#[must_use]
+pub fn hello_ack_in_use(holder_name: &str) -> Vec<u8> {
+    HelloAck {
+        status: ACK_STATUS_IN_USE,
+        codec: 0,
+        width: 0,
+        height: 0,
+        fps: 0,
+        display_id: 0,
+        point_width: 0.0,
+        point_height: 0.0,
+        transport: 0,
+        input_space: 1,
+        udp_source_port: 0,
+        uplink_flags: 0,
+        session_nonce: None,
+        holder_name: Some(alloc::string::ToString::to_string(holder_name)),
+    }
+    .packet()
 }
 
 /// Encode a successful hello acknowledgement with the Windows input space.
@@ -349,6 +425,7 @@ pub fn hello_ack_with_nonce(
         udp_source_port,
         uplink_flags,
         session_nonce: session_nonce.copied(),
+        holder_name: None,
     }
     .packet()
 }

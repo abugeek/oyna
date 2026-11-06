@@ -58,8 +58,9 @@ pub use discovery::{
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
     OynaHostConfig, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
-    oyna_host_close_pairing, oyna_host_error, oyna_host_free, oyna_host_start, oyna_host_status,
-    oyna_host_stop, oyna_host_trusted,
+    oyna_host_cast_to, oyna_host_close_pairing, oyna_host_error, oyna_host_free,
+    oyna_host_is_paused, oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop,
+    oyna_host_trusted,
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
@@ -77,14 +78,17 @@ pub use presenter::{
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
-    OynaFileProgress, OynaInfoCallback, OynaMetrics, OynaNoticeCallback, OynaSession,
-    OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback,
-    oyna_session_cancel_files, oyna_session_connect, oyna_session_disconnect,
-    oyna_session_file_detail, oyna_session_file_progress, oyna_session_free, oyna_session_metrics,
-    oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
-    oyna_session_send_clipboard, oyna_session_send_files, oyna_session_send_key,
-    oyna_session_send_pointer, oyna_session_set_audio, oyna_session_set_bitrate,
-    oyna_session_state,
+    OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaNoticeCallback,
+    OynaSession, OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback,
+    oyna_session_activate, oyna_session_cancel_files, oyna_session_cancel_pre_connect,
+    oyna_session_connect, oyna_session_disconnect, oyna_session_file_detail,
+    oyna_session_file_progress, oyna_session_free, oyna_session_is_paused,
+    oyna_session_is_preconnected, oyna_session_media_path_stats, oyna_session_metrics,
+    oyna_session_pre_connect, oyna_session_request_clipboard, oyna_session_request_keyframe,
+    oyna_session_select_display, oyna_session_send_clipboard, oyna_session_send_files,
+    oyna_session_send_key, oyna_session_send_pen, oyna_session_send_pointer,
+    oyna_session_send_touch, oyna_session_set_audio, oyna_session_set_bitrate,
+    oyna_session_set_paused, oyna_session_state, oyna_session_trigger_tcp_fallback,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
@@ -98,7 +102,9 @@ pub use session::{
 /// Version 5 added file-received counts to `OynaHostStatus` and
 /// `oyna_host_ack_files`, so the shell can tell the person a viewer sent
 /// files to `%USERPROFILE%\Downloads\Oyna`.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 5;
+/// Version 6 added touch, pen, pause, pre-connect activation, and cast-to controls (Phase 2 D1/D5/D8).
+/// Version 7 added speculative pre-connect on card hover and standby pool cancellation (Phase 2 D8).
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 7;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

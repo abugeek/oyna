@@ -20,7 +20,7 @@
 //! `oyna_host_status` and `oyna_host_trusted` are cheap and callable from any
 //! thread.
 
-use std::ffi::c_char;
+use std::ffi::{CStr, c_char};
 
 use crate::strings::fail_message;
 use crate::{OYNA_ERROR_INVALID_ARGUMENT, OYNA_OK};
@@ -263,6 +263,60 @@ pub unsafe extern "C" fn oyna_host_error(
     OYNA_OK
 }
 
+/// Pause or resume video encoding and transmission from this host (Phase 2 D5).
+///
+/// # Safety
+///
+/// `host` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_set_paused(host: *mut OynaHost, paused: i32) -> i32 {
+    if host.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
+    }
+    // SAFETY: caller promises a live handle.
+    unsafe { (*host).inner.set_paused(paused != 0) }
+}
+
+/// Check whether this host is currently paused.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `out_paused` must point to a writable `i32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_is_paused(host: *const OynaHost, out_paused: *mut i32) -> i32 {
+    if host.is_null() || out_paused.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host and out_paused are required",
+        );
+    }
+    // SAFETY: caller promises valid pointers.
+    let is_paused = unsafe { (*host).inner.is_paused() };
+    // SAFETY: caller promises a writable i32 pointer.
+    unsafe {
+        *out_paused = i32::from(is_paused);
+    }
+    OYNA_OK
+}
+
+/// Reverse dial-out to cast this PC's screen to a room panel (Phase 2 D1).
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `target` must be a NUL-terminated UTF-8 address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_cast_to(host: *mut OynaHost, target: *const c_char) -> i32 {
+    if host.is_null() || target.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host and target are required");
+    }
+    // SAFETY: caller promises a live, NUL-terminated C string.
+    let Ok(target_str) = (unsafe { CStr::from_ptr(target) }).to_str() else {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "target must be valid UTF-8");
+    };
+    // SAFETY: caller promises a live handle.
+    unsafe { (*host).inner.cast_to(target_str) }
+}
+
 #[cfg(windows)]
 mod engine {
     use std::ffi::CStr;
@@ -297,9 +351,11 @@ mod engine {
         viewers: AtomicU32,
         acceptor: Mutex<Option<Arc<HostAcceptor>>>,
         shutdown: Mutex<Option<watch::Sender<bool>>>,
+        cast_shutdown: Mutex<Option<watch::Sender<bool>>>,
         port: u16,
         files_received: AtomicU32,
         files_pending: AtomicU32,
+        paused: std::sync::atomic::AtomicBool,
     }
 
     impl Shared {
@@ -406,9 +462,11 @@ mod engine {
             viewers: AtomicU32::new(0),
             acceptor: Mutex::new(Some(acceptor.clone())),
             shutdown: Mutex::new(None),
+            cast_shutdown: Mutex::new(None),
             port,
             files_received: AtomicU32::new(0),
             files_pending: AtomicU32::new(0),
+            paused: std::sync::atomic::AtomicBool::new(false),
         });
 
         if config.allow_pairing != 0 {
@@ -501,6 +559,12 @@ mod engine {
             {
                 tracing::warn!("winui host: the engine had already stopped");
             }
+            if let Ok(mut slot) = self.shared.cast_shutdown.lock()
+                && let Some(sender) = slot.take()
+                && sender.send(true).is_err()
+            {
+                tracing::warn!("winui host: the cast engine had already stopped");
+            }
             if let Ok(mut slot) = self.thread.lock()
                 && let Some(thread) = slot.take()
                 && thread.join().is_err()
@@ -584,6 +648,77 @@ mod engine {
         #[allow(clippy::unused_self)]
         pub(super) fn error_detail(&self) -> String {
             self.shared.detail()
+        }
+
+        pub(super) fn set_paused(&self, paused: bool) -> i32 {
+            self.shared.paused.store(paused, Ordering::Release);
+            OYNA_OK
+        }
+
+        pub(super) fn is_paused(&self) -> bool {
+            self.shared.paused.load(Ordering::Acquire)
+        }
+
+        pub(super) fn cast_to(&self, target_str: &str) -> i32 {
+            let target: std::net::SocketAddr = match target_str.parse() {
+                Ok(addr) => addr,
+                Err(_) => {
+                    crate::strings::set_last_error("invalid target address for casting");
+                    return OYNA_ERROR_INVALID_ARGUMENT;
+                }
+            };
+            let (tx, rx) = watch::channel(false);
+            if let Ok(mut slot) = self.shared.cast_shutdown.lock() {
+                if let Some(old) = slot.replace(tx) {
+                    let _ = old.send(true);
+                }
+            }
+            let args = HostArgs {
+                bind: "0.0.0.0".to_string(),
+                port: 0,
+                fps: 60,
+                bitrate_kbps: 50_000,
+                monitor: 1,
+                allow_plaintext_loopback: false,
+                pairing_key_file: None,
+                device_dir: None,
+                allow_pairing: false,
+                pair_typed: false,
+                headless: false,
+                opus: true,
+                audio_bitrate_kbps: 192,
+                audio_redundancy: 0,
+                max_viewers: 1,
+                require_consent: false,
+                view_only: false,
+                log_input: false,
+                encode_quality: true,
+            };
+            let observer = Arc::new(Observer(Arc::clone(&self.shared)));
+            std::thread::Builder::new()
+                .name("oyna.winui.cast".to_string())
+                .spawn(move || {
+                    let runtime = match tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(2)
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(rt) => rt,
+                        Err(e) => {
+                            tracing::error!(?e, "failed to build tokio runtime for cast");
+                            return;
+                        }
+                    };
+                    if let Err(e) =
+                        runtime.block_on(oyna_windows_host::cast_to_observer_with_shutdown(
+                            target, args, observer, rx,
+                        ))
+                    {
+                        tracing::warn!(?e, "cast-to session ended with error");
+                    }
+                })
+                .ok();
+            OYNA_OK
         }
 
         fn pairing_open(&self) -> bool {
@@ -700,6 +835,21 @@ mod engine {
         #[allow(clippy::unused_self)]
         pub(super) fn error_detail(&self) -> String {
             "sharing this PC is Windows-only".to_string()
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn set_paused(&self, _paused: bool) -> i32 {
+            OYNA_OK
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn is_paused(&self) -> bool {
+            false
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn cast_to(&self, _target: &str) -> i32 {
+            OYNA_ERROR_NOT_AVAILABLE
         }
     }
 }

@@ -11,11 +11,14 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use oyna_device::{DeviceRuntime, connect_legacy, connect_once, connect_session};
+use oyna_device::{
+    Accepted, DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
+    connect_legacy, connect_once, connect_session,
+};
 use oyna_pairing::{PairingKey, open_paired};
 use oyna_protocol::{
-    ACK_STATUS_UNSUPPORTED, HELLO_FLAG_MATCH_REFRESH, HELLO_SESSION_KEYS, Hello, HelloAck,
-    SESSION_NONCE_LEN, TYPE_ACK,
+    ACK_STATUS_UNSUPPORTED, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT,
+    HELLO_FLAG_ROLE_REVERSE, HELLO_SESSION_KEYS, Hello, HelloAck, SESSION_NONCE_LEN, TYPE_ACK,
 };
 use oyna_transport::codec::{self, Codec, CodecSet};
 use oyna_transport::{Receiver, UPLINK_NACK};
@@ -78,6 +81,7 @@ impl CodecRequest {
 }
 
 /// Everything a shell decides before a session opens.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectRequest {
     /// Host name or address.
@@ -102,6 +106,14 @@ pub struct ConnectRequest {
     pub match_refresh: bool,
     /// Where to carry video.
     pub media: MediaTransport,
+    /// Ask to take over an in-use session (Phase 2 D9 / plan 18).
+    pub takeover: bool,
+    /// Resume token from a previous connection (Phase 2 D8 / plan 18).
+    pub resume_token: Option<[u8; oyna_protocol::RESUME_TOKEN_LEN]>,
+    /// Pre-connect on hover to warm the host encoder (Phase 2 D8).
+    pub preconnect: bool,
+    /// Reverse dial-out path where the host dials out to this viewer/panel (Phase 2 D1).
+    pub role_reverse: bool,
 }
 
 impl ConnectRequest {
@@ -121,6 +133,63 @@ impl ConnectRequest {
             quality: 72,
             match_refresh: false,
             media: MediaTransport::Tcp,
+            takeover: false,
+            resume_token: None,
+            preconnect: false,
+            role_reverse: false,
+        }
+    }
+
+    /// A request suited for a receiver/panel accepting an inbound cast.
+    #[must_use]
+    pub fn for_cast(width: u16, height: u16, fps: u16) -> Self {
+        Self {
+            host: String::new(),
+            port: 0,
+            auth: Auth::Device,
+            codec: CodecRequest::Offer(CodecSet::ALL),
+            width,
+            height,
+            fps,
+            bitrate_kbps: 20_000,
+            quality: 72,
+            match_refresh: false,
+            media: MediaTransport::Tcp,
+            takeover: false,
+            resume_token: None,
+            preconnect: false,
+            role_reverse: true,
+        }
+    }
+}
+
+/// A pre-connected standby session awaiting activation.
+pub(crate) struct PreconnectedEntry {
+    pub(crate) key: (String, u16),
+    pub(crate) session: OpenedSession,
+    pub(crate) created_at: std::time::Instant,
+}
+
+#[derive(Default)]
+pub(crate) struct PreconnectPool {
+    entry: std::sync::Mutex<Option<PreconnectedEntry>>,
+}
+
+static SHARED_PRECONNECT_POOL: std::sync::LazyLock<Arc<PreconnectPool>> =
+    std::sync::LazyLock::new(|| Arc::new(PreconnectPool::default()));
+
+impl std::fmt::Debug for PreconnectPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreconnectPool").finish_non_exhaustive()
+    }
+}
+
+impl PreconnectPool {
+    pub(crate) fn cancel(&self) {
+        if let Ok(mut guard) = self.entry.lock()
+            && let Some(_entry) = guard.take()
+        {
+            tracing::debug!("cancelled pre-connected session");
         }
     }
 }
@@ -133,26 +202,36 @@ impl ConnectRequest {
 pub struct ViewerRuntime {
     device: Option<Arc<DeviceRuntime>>,
     resume: ResumePolicy,
+    preconnect_pool: Arc<PreconnectPool>,
 }
 
 impl ViewerRuntime {
     /// A viewer without an identity: only [`Auth::Plain`] and
     /// [`Auth::Pinned`] are possible, and pinned codes cannot be upgraded.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             device: None,
             resume: ResumePolicy::PLAN_18,
+            preconnect_pool: Arc::clone(&SHARED_PRECONNECT_POOL),
         }
     }
 
     /// A viewer with this device's identity and trust store.
     #[must_use]
-    pub const fn with_device(device: Arc<DeviceRuntime>) -> Self {
+    pub fn with_device(device: Arc<DeviceRuntime>) -> Self {
         Self {
             device: Some(device),
             resume: ResumePolicy::PLAN_18,
+            preconnect_pool: Arc::clone(&SHARED_PRECONNECT_POOL),
         }
+    }
+
+    /// A runtime with an isolated pre-connect pool (e.g. for deterministic testing).
+    #[must_use]
+    pub fn with_isolated_preconnect_pool(mut self) -> Self {
+        self.preconnect_pool = Arc::new(PreconnectPool::default());
+        self
     }
 
     /// The same runtime with another resume policy.
@@ -189,13 +268,195 @@ impl ViewerRuntime {
     ///
     /// Any [`ViewerError`]: the socket, the TLS identity, a refusal, or an
     /// acknowledgement that is not OYN1.
+    /// Open a session, completing the handshake before returning.
+    ///
+    /// If an active pre-connected standby session is present in the pool (< 3.0 s old),
+    /// it is reused and activated immediately, eliminating cold-start connection latency.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ViewerError`]: the socket, the TLS identity, a refusal, or an
+    /// acknowledgement that is not OYN1.
     pub async fn connect(
         &self,
         request: &ConnectRequest,
         sink: Arc<dyn SessionSink>,
     ) -> Result<SessionHandle, ViewerError> {
-        let opened = self.open_session(request).await?;
-        Ok(session::start(self.clone(), request.clone(), opened, sink))
+        let key = (request.host.clone(), request.port);
+        let mut pre_opened = None;
+        if let Ok(mut guard) = self.preconnect_pool.entry.lock()
+            && let Some(entry) = guard.as_ref()
+            && entry.key == key
+            && entry.created_at.elapsed() < Duration::from_millis(3000)
+        {
+            pre_opened = guard.take().map(|e| e.session);
+        }
+
+        let (opened, from_preconnect) = match pre_opened {
+            Some(session) => {
+                tracing::info!(
+                    host = %request.host,
+                    port = request.port,
+                    "using warmed pre-connected session (Phase 2 D8)"
+                );
+                (session, true)
+            }
+            None => (self.open_session(request).await?, false),
+        };
+
+        let mut final_req = request.clone();
+        if from_preconnect {
+            final_req.preconnect = true;
+        }
+
+        let handle = session::start(self.clone(), final_req, opened, sink);
+        if from_preconnect && !request.preconnect {
+            handle.activate();
+        }
+        Ok(handle)
+    }
+
+    /// Pre-connect to a host in standby mode (Phase 2 D8).
+    ///
+    /// The host initializes capture and its hardware encoder, caches an initial
+    /// warm keyframe, and pauses output awaiting activation.
+    ///
+    /// Pre-connect is disabled if the device is running on battery power to preserve battery life.
+    ///
+    /// Standby sessions automatically expire and close after 3.0 s if not activated.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ViewerError`] encountered during handshake.
+    pub async fn pre_connect(&self, request: &ConnectRequest) -> Result<bool, ViewerError> {
+        if crate::power::is_on_battery() {
+            tracing::debug!("skipping pre-connect: device is running on battery");
+            return Ok(false);
+        }
+
+        let key = (request.host.clone(), request.port);
+        if let Ok(guard) = self.preconnect_pool.entry.lock()
+            && let Some(entry) = guard.as_ref()
+            && entry.key == key
+            && entry.created_at.elapsed() < Duration::from_millis(3000)
+        {
+            return Ok(true);
+        }
+
+        self.cancel_pre_connect();
+
+        let mut pre_req = request.clone();
+        pre_req.preconnect = true;
+        let opened = self.open_session(&pre_req).await?;
+
+        let pool_clone = Arc::clone(&self.preconnect_pool);
+        let key_clone = key.clone();
+        if let Ok(mut guard) = self.preconnect_pool.entry.lock() {
+            *guard = Some(PreconnectedEntry {
+                key,
+                session: opened,
+                created_at: std::time::Instant::now(),
+            });
+        }
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(3000)).await;
+            if let Ok(mut guard) = pool_clone.entry.lock()
+                && let Some(entry) = guard.as_ref()
+                && entry.key == key_clone
+                && entry.created_at.elapsed() >= Duration::from_millis(3000)
+            {
+                tracing::debug!("preconnect session expired after 3.0 s; dropping");
+                let _ = guard.take();
+            }
+        });
+
+        Ok(true)
+    }
+
+    /// Cancels any active pre-connected standby session.
+    pub fn cancel_pre_connect(&self) {
+        self.preconnect_pool.cancel();
+    }
+
+    /// Accepts an incoming reverse-dial connection from a casting host (Phase 2 D1).
+    ///
+    /// The laptop dials out to the panel over mutual TLS, authenticates with its device identity,
+    /// and then roles reverse: the panel sends `Hello` with `HELLO_FLAG_ROLE_REVERSE`,
+    /// and the laptop serves its screen and audio while receiving touch/pen inputs.
+    pub(crate) async fn accept_cast_session(
+        &self,
+        stream: TcpStream,
+        request: &ConnectRequest,
+    ) -> Result<OpenedSession, ViewerError> {
+        let Some(device) = self.device.as_ref() else {
+            return Err(ViewerError::NoIdentity {
+                action: "accepting an inbound cast session",
+            });
+        };
+
+        let acceptor = HostAcceptor::new(Arc::clone(device), None, Arc::new(RejectPairingPrompt));
+
+        self.accept_cast_session_with_acceptor(stream, &acceptor, request)
+            .await
+    }
+
+    /// Accepts an incoming reverse-dial connection using a caller-provided acceptor.
+    pub(crate) async fn accept_cast_session_with_acceptor(
+        &self,
+        stream: TcpStream,
+        acceptor: &HostAcceptor,
+        request: &ConnectRequest,
+    ) -> Result<OpenedSession, ViewerError> {
+        let connect_start = std::time::Instant::now();
+        let peer_ip = stream.peer_addr().ok().map(|p| p.ip());
+        let address = peer_ip.map_or_else(|| "inbound_cast".to_string(), |ip| ip.to_string());
+
+        let connected = accept_cast_transport(acceptor, stream, &address).await?;
+        let mut req = request.clone();
+        req.role_reverse = true;
+
+        match self
+            .open_connected(connected, &req, req.codec, connect_start, &address)
+            .await
+        {
+            Ok(opened) => Ok(opened),
+            Err(OpenError::Unsupported) => Err(ViewerError::Rejected {
+                reason: Rejection::Unsupported,
+            }),
+            Err(OpenError::Failed(err)) => Err(err),
+        }
+    }
+
+    /// Accepts an incoming cast connection and starts the viewer session (Phase 2 D1).
+    pub async fn accept_cast(
+        &self,
+        stream: TcpStream,
+        request: &ConnectRequest,
+        sink: Arc<dyn SessionSink>,
+    ) -> Result<SessionHandle, ViewerError> {
+        let mut req = request.clone();
+        req.role_reverse = true;
+        let opened = self.accept_cast_session(stream, &req).await?;
+        let handle = session::start(self.clone(), req, opened, sink);
+        Ok(handle)
+    }
+
+    /// Accepts an incoming cast connection using a caller-provided acceptor and starts the viewer session.
+    pub async fn accept_cast_with_acceptor(
+        &self,
+        stream: TcpStream,
+        acceptor: &HostAcceptor,
+        request: &ConnectRequest,
+        sink: Arc<dyn SessionSink>,
+    ) -> Result<SessionHandle, ViewerError> {
+        let mut req = request.clone();
+        req.role_reverse = true;
+        let opened = self
+            .accept_cast_session_with_acceptor(stream, acceptor, &req)
+            .await?;
+        let handle = session::start(self.clone(), req, opened, sink);
+        Ok(handle)
     }
 
     /// The codec fallback ladder, once. The resumer calls it again on every
@@ -230,33 +491,48 @@ impl ViewerRuntime {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn open(
         &self,
         request: &ConnectRequest,
         codec: CodecRequest,
     ) -> Result<OpenedSession, OpenError> {
+        let connect_start = std::time::Instant::now();
         let address = format!("{}:{}", request.host, request.port);
-        let one_off = matches!(request.auth, Auth::OneOff);
         let connected = self
             .connect_transport(request, &address)
             .await
             .map_err(OpenError::Failed)?;
+        self.open_connected(connected, request, codec, connect_start, &address)
+            .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn open_connected(
+        &self,
+        connected: Connected,
+        request: &ConnectRequest,
+        codec: CodecRequest,
+        connect_start: std::time::Instant,
+        address: &str,
+    ) -> Result<OpenedSession, OpenError> {
+        let one_off = matches!(request.auth, Auth::OneOff);
         let authenticated = connected.media_token.is_some();
         let peer_ip = connected.peer_ip;
+
+        let wifi_guard = crate::wifi_windows::enable_media_streaming_mode();
 
         let (udp_socket, udp_port, session_id) = if request.media == MediaTransport::Udp {
             let socket = UdpSocket::bind(("0.0.0.0", 0))
                 .await
                 .map_err(|source| ViewerError::Connect {
-                    address: address.clone(),
+                    address: address.to_string(),
                     source,
                 })
                 .map_err(OpenError::Failed)?;
             let port = socket
                 .local_addr()
                 .map_err(|source| ViewerError::Connect {
-                    address: address.clone(),
+                    address: address.to_string(),
                     source,
                 })
                 .map_err(OpenError::Failed)?
@@ -268,43 +544,81 @@ impl ViewerRuntime {
 
         let (mut read_half, mut write_half) = tokio::io::split(connected.stream);
         let (desired, mask) = codec.hello_codecs();
-        let hello = Hello {
-            version: 1,
-            codec: desired,
-            flags: (if authenticated && udp_port.is_some() {
-                HELLO_SESSION_KEYS
-            } else {
-                0
-            }) | (if request.match_refresh {
-                HELLO_FLAG_MATCH_REFRESH
-            } else {
-                0
-            }),
-            width: request.width,
-            height: request.height,
-            fps: request.fps,
-            bitrate_kbps: request.bitrate_kbps,
-            // The Tauri client clamps the optional quality byte to 95.
-            quality: request.quality.min(95),
-            codec_mask: mask,
-            udp_port,
-            udp_session: udp_port.map(|_| session_id),
-        };
-        tracing::debug!(
-            %address,
-            codec = desired,
-            mask,
-            udp = udp_port.is_some(),
-            "sending hello"
-        );
-        write_half
-            .write_all(&hello.packet())
-            .await
-            .map_err(|source| ViewerError::Connect {
-                address: address.clone(),
-                source,
-            })
-            .map_err(OpenError::Failed)?;
+        let flags = (if authenticated && udp_port.is_some() {
+            HELLO_SESSION_KEYS
+        } else {
+            0
+        }) | (if request.match_refresh {
+            HELLO_FLAG_MATCH_REFRESH
+        } else {
+            0
+        }) | (if request.takeover {
+            oyna_protocol::HELLO_FLAG_TAKEOVER
+        } else {
+            0
+        }) | (if udp_port.is_some() {
+            oyna_protocol::HELLO_FLAG_DELAY_GRADIENT
+        } else {
+            0
+        }) | (if request.preconnect {
+            HELLO_FLAG_PRECONNECT
+        } else {
+            0
+        }) | (if request.role_reverse {
+            HELLO_FLAG_ROLE_REVERSE
+        } else {
+            0
+        });
+
+        if let Some(token) = request.resume_token {
+            tracing::debug!(
+                %address,
+                udp = udp_port.is_some(),
+                "sending resume request"
+            );
+            let packet =
+                oyna_protocol::resume_packet(&token, flags, udp_port, udp_port.map(|_| session_id));
+            write_half
+                .write_all(&packet)
+                .await
+                .map_err(|source| ViewerError::Connect {
+                    address: address.to_string(),
+                    source,
+                })
+                .map_err(OpenError::Failed)?;
+        } else {
+            let hello = Hello {
+                version: 1,
+                codec: desired,
+                flags,
+                width: request.width,
+                height: request.height,
+                fps: request.fps,
+                bitrate_kbps: request.bitrate_kbps,
+                // The Tauri client clamps the optional quality byte to 95.
+                quality: request.quality.min(95),
+                codec_mask: mask,
+                udp_port,
+                udp_session: udp_port.map(|_| session_id),
+            };
+            tracing::debug!(
+                %address,
+                codec = desired,
+                mask,
+                udp = udp_port.is_some(),
+                takeover = request.takeover,
+                role_reverse = request.role_reverse,
+                "sending hello"
+            );
+            write_half
+                .write_all(&hello.packet())
+                .await
+                .map_err(|source| ViewerError::Connect {
+                    address: address.to_string(),
+                    source,
+                })
+                .map_err(OpenError::Failed)?;
+        }
 
         let budget = if one_off {
             ONE_OFF_HANDSHAKE_TIMEOUT
@@ -315,13 +629,13 @@ impl ViewerRuntime {
             .await
             .map_err(|_| {
                 OpenError::Failed(ViewerError::Handshake {
-                    address: address.clone(),
+                    address: address.to_owned(),
                     detail: "the host did not answer the handshake".to_owned(),
                 })
             })?
             .map_err(|error| {
                 OpenError::Failed(ViewerError::Handshake {
-                    address: address.clone(),
+                    address: address.to_owned(),
                     detail: error.to_string(),
                 })
             })?;
@@ -333,11 +647,19 @@ impl ViewerRuntime {
         }
         let ack = HelloAck::decode(&payload).map_err(|error| {
             OpenError::Failed(ViewerError::Handshake {
-                address: address.clone(),
+                address: address.to_owned(),
                 detail: error.to_string(),
             })
         })?;
         if ack.status != 0 {
+            if ack.status == oyna_protocol::ACK_STATUS_IN_USE {
+                let holder = ack
+                    .holder_name
+                    .unwrap_or_else(|| "another device".to_owned());
+                return Err(OpenError::Failed(ViewerError::Rejected {
+                    reason: Rejection::InUse { holder },
+                }));
+            }
             return Err(OpenError::Failed(ViewerError::Rejected {
                 reason: Rejection::from_status(ack.status),
             }));
@@ -345,7 +667,7 @@ impl ViewerRuntime {
 
         let codec = Codec::from_wire(ack.codec).ok_or_else(|| {
             OpenError::Failed(ViewerError::Handshake {
-                address: address.clone(),
+                address: address.to_owned(),
                 detail: format!("the host chose an unknown codec {}", ack.codec),
             })
         })?;
@@ -354,7 +676,7 @@ impl ViewerRuntime {
             1 => InputSpace::DesktopPoints,
             other => {
                 return Err(OpenError::Failed(ViewerError::Handshake {
-                    address: address.clone(),
+                    address: address.to_owned(),
                     detail: format!("the host sent an unknown input space {other}"),
                 }));
             }
@@ -364,6 +686,8 @@ impl ViewerRuntime {
         } else {
             MediaTransport::Tcp
         };
+        let connect_duration_ms =
+            u32::try_from(connect_start.elapsed().as_millis()).unwrap_or(u32::MAX);
         let info = StreamInfo {
             width: ack.width,
             height: ack.height,
@@ -377,6 +701,8 @@ impl ViewerRuntime {
             input_space,
             udp_source_port: ack.udp_source_port,
             uplink_nack: ack.uplink_flags & UPLINK_NACK != 0,
+            tls_resumed: connected.tls_resumed,
+            connect_duration_ms,
         };
         tracing::info!(
             %address,
@@ -395,7 +721,7 @@ impl ViewerRuntime {
                 let receiver = new_receiver(session_id, connected.media_token, session_nonce)
                     .map_err(|error| {
                         OpenError::Failed(ViewerError::Handshake {
-                            address: address.clone(),
+                            address: address.to_owned(),
                             detail: format!("media keys: {error}"),
                         })
                     })?;
@@ -414,11 +740,23 @@ impl ViewerRuntime {
                     connected.media_token.as_ref(),
                     session_nonce.as_ref(),
                 );
+                let qos_guard = match (peer_ip, ack.udp_source_port) {
+                    (Some(ip), port) if port != 0 => {
+                        let dest = std::net::SocketAddr::new(ip, port);
+                        crate::qos_windows::apply_qwave_marking(
+                            &socket,
+                            dest,
+                            crate::qos_windows::QosTrafficType::AudioVideo,
+                        )
+                    }
+                    _ => None,
+                };
                 Some(UdpSession {
                     socket,
                     receiver,
                     uplink_target,
                     ack_opener,
+                    _qos_guard: qos_guard,
                 })
             }
             _ => None,
@@ -431,6 +769,7 @@ impl ViewerRuntime {
             udp,
             device: self.device.clone(),
             host_key: connected.host_key,
+            wifi_guard,
         })
     }
 
@@ -506,9 +845,75 @@ impl ViewerRuntime {
                     media_token: Some(secrets.media_secret),
                     media_nonce: Some(secrets.media_nonce),
                     encrypted: true,
+                    tls_resumed: false,
                 })
             }
         }
+    }
+}
+
+struct RejectPairingPrompt;
+
+impl PairingPrompt for RejectPairingPrompt {
+    fn confirm<'a>(
+        &'a self,
+        _request: PairingRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PairingAnswer> + Send + 'a>> {
+        Box::pin(async { PairingAnswer::Reject })
+    }
+}
+
+async fn accept_cast_transport(
+    acceptor: &HostAcceptor,
+    stream: TcpStream,
+    address: &str,
+) -> Result<Connected, ViewerError> {
+    let accepted = acceptor
+        .accept(stream)
+        .await
+        .map_err(|error| ViewerError::Authentication {
+            address: address.to_string(),
+            detail: error.to_string(),
+        })?;
+
+    match accepted {
+        Accepted::Session(session) => {
+            let permissions = session.peer.permissions;
+            if !permissions.contains(oyna_core::Permissions::CAST)
+                && !permissions.contains(oyna_core::Permissions::VIEW)
+            {
+                return Err(ViewerError::Authentication {
+                    address: address.to_string(),
+                    detail: format!("peer {} is not authorized for casting", session.peer.name),
+                });
+            }
+            let peer_ip = session.stream.get_ref().0.peer_addr().ok().map(|p| p.ip());
+            Ok(Connected {
+                stream: Box::new(session.stream),
+                peer_ip,
+                host_key: Some(session.peer.public_key),
+                media_token: Some(session.media_secret),
+                media_nonce: Some(session.media_nonce),
+                encrypted: true,
+                tls_resumed: session.resumed,
+            })
+        }
+        Accepted::OneOff(one_off) => {
+            let peer_ip = one_off.stream.get_ref().0.peer_addr().ok().map(|p| p.ip());
+            Ok(Connected {
+                stream: Box::new(one_off.stream),
+                peer_ip,
+                host_key: None,
+                media_token: Some(one_off.media_secret),
+                media_nonce: Some(one_off.media_nonce),
+                encrypted: true,
+                tls_resumed: false,
+            })
+        }
+        Accepted::Paired(_) | Accepted::Legacy(_) => Err(ViewerError::Authentication {
+            address: address.to_string(),
+            detail: "unexpected connection type during cast accept".to_string(),
+        }),
     }
 }
 
@@ -526,6 +931,8 @@ struct Connected {
     media_nonce: Option<[u8; SESSION_NONCE_LEN]>,
     /// Whether the control stream is TLS.
     encrypted: bool,
+    /// Whether this session resumed via a TLS 1.3 session ticket.
+    tls_resumed: bool,
 }
 
 enum OpenError {
@@ -563,6 +970,7 @@ async fn connect_plain(address: &str) -> Result<Connected, ViewerError> {
         media_token: None,
         media_nonce: None,
         encrypted: false,
+        tls_resumed: false,
     })
 }
 
@@ -586,6 +994,7 @@ async fn connect_device(
         media_token: Some(secrets.media_secret),
         media_nonce: Some(secrets.media_nonce),
         encrypted: true,
+        tls_resumed: secrets.resumed,
     })
 }
 
@@ -625,6 +1034,7 @@ async fn connect_pinned(
             media_token: Some(*key.token()),
             media_nonce: None,
             encrypted: true,
+            tls_resumed: false,
         });
     }
 
@@ -646,6 +1056,7 @@ async fn connect_pinned(
         media_token: Some(*key.token()),
         media_nonce: None,
         encrypted: true,
+        tls_resumed: false,
     })
 }
 

@@ -71,6 +71,8 @@ mod files;
 mod input;
 mod input_udp;
 mod metrics;
+pub mod power;
+pub mod qos_windows;
 mod quality;
 pub mod resume;
 mod session;
@@ -78,6 +80,7 @@ mod sink;
 mod tcp_reader;
 mod udp_reader;
 pub mod wake;
+pub mod wifi_windows;
 
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
 pub use error::{Rejection, ViewerError};
@@ -87,7 +90,8 @@ pub use files::{
     LocalPathError, TransferOutcome, TransferState,
 };
 pub use input::{InputMode, InputStats, PointerEvent};
-pub use metrics::StreamMetricsSnapshot;
+pub use metrics::{MediaPathStats, StreamMetricsSnapshot};
+pub use power::{is_mains_powered, is_on_battery, set_test_battery_override};
 pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;

@@ -47,6 +47,8 @@ pub mod annexb;
 #[cfg(target_os = "macos")]
 pub mod audio;
 #[cfg(target_os = "macos")]
+pub mod audio_output;
+#[cfg(target_os = "macos")]
 pub mod backend;
 #[cfg(target_os = "macos")]
 mod capture;

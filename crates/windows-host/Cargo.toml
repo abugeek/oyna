@@ -55,9 +55,13 @@ nvenc = "0.1.0"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_QoS",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
-    "Win32_Storage_FileSystem",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_UI_WindowsAndMessaging",
@@ -71,6 +75,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
@@ -82,6 +87,7 @@ windows = { version = "0.62.2", features = [
 [dev-dependencies]
 # Independent pure-Rust decoder, used only to check the encoder's output.
 opus-decoder = "0.1.1"
+tempfile = "3"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

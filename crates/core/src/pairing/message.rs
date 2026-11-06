@@ -17,6 +17,7 @@ const TAG_RESPONSE: u8 = 2;
 const TAG_REVEAL: u8 = 3;
 const TAG_CONFIRM: u8 = 4;
 const TAG_REJECT: u8 = 5;
+const TAG_SCAN_PROOF: u8 = 6;
 
 /// One pairing message.
 #[derive(Clone, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub enum Message {
         /// The sender's operating system, shown next to its name.
         platform: u8,
         commitment: [u8; 32],
+        /// Optional offer id when initiating via scan to pair.
+        offer_id: Option<[u8; 8]>,
     },
     /// Responder to initiator: identity, ephemeral key and random value.
     Response {
@@ -46,6 +49,8 @@ pub enum Message {
     Confirm { signature: [u8; SIGNATURE_LEN] },
     /// "My person rejected, or the codes did not match."
     Reject,
+    /// Scanner to host: proves the phone saw the one-time secret on the host's screen.
+    ScanProof { mac: [u8; 32] },
 }
 
 impl std::fmt::Debug for Message {
@@ -56,6 +61,7 @@ impl std::fmt::Debug for Message {
             Self::Reveal { .. } => "Reveal",
             Self::Confirm { .. } => "Confirm",
             Self::Reject => "Reject",
+            Self::ScanProof { .. } => "ScanProof",
         };
         f.debug_struct("Message")
             .field("kind", &kind)
@@ -83,6 +89,7 @@ impl Message {
                 name,
                 platform,
                 commitment,
+                offer_id,
             } => {
                 out.push(TAG_COMMIT);
                 out.extend_from_slice(public_key);
@@ -90,6 +97,9 @@ impl Message {
                 out.extend_from_slice(commitment);
                 push_name(&mut out, name);
                 out.push(*platform);
+                if let Some(id) = offer_id {
+                    out.extend_from_slice(id);
+                }
             }
             Self::Response {
                 public_key,
@@ -114,6 +124,10 @@ impl Message {
                 out.extend_from_slice(signature);
             }
             Self::Reject => out.push(TAG_REJECT),
+            Self::ScanProof { mac } => {
+                out.push(TAG_SCAN_PROOF);
+                out.extend_from_slice(mac);
+            }
         }
         out
     }
@@ -125,13 +139,26 @@ impl Message {
             return Err(PairingError::Malformed("version"));
         }
         let message = match reader.byte()? {
-            TAG_COMMIT => Self::Commit {
-                public_key: reader.array()?,
-                ephemeral: reader.array()?,
-                commitment: reader.array()?,
-                name: reader.name()?,
-                platform: reader.byte()?,
-            },
+            TAG_COMMIT => {
+                let public_key = reader.array()?;
+                let ephemeral = reader.array()?;
+                let commitment = reader.array()?;
+                let name = reader.name()?;
+                let platform = reader.byte()?;
+                let offer_id = if reader.0.len() >= 8 {
+                    Some(reader.array()?)
+                } else {
+                    None
+                };
+                Self::Commit {
+                    public_key,
+                    ephemeral,
+                    name,
+                    platform,
+                    commitment,
+                    offer_id,
+                }
+            }
             TAG_RESPONSE => Self::Response {
                 public_key: reader.array()?,
                 ephemeral: reader.array()?,
@@ -146,6 +173,9 @@ impl Message {
                 signature: reader.array()?,
             },
             TAG_REJECT => Self::Reject,
+            TAG_SCAN_PROOF => Self::ScanProof {
+                mac: reader.array()?,
+            },
             _ => return Err(PairingError::Malformed("message tag")),
         };
         if !reader.0.is_empty() {

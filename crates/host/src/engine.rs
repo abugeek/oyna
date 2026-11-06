@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use oyna_core::{Permissions, Platform};
 use oyna_device::{Accepted, ApprovalHub, HostAcceptor};
@@ -19,11 +19,15 @@ use oyna_pairing::{AUTH_TIMEOUT, HostIdentity, accept_paired};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
-use crate::admission::{ONE_OFF_CONTROL_DELAY, ViewerSlot, admit_and_serve};
+use crate::admission::{
+    ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot, admit_and_serve_with_continuity,
+};
 use crate::backend::{AdvertiseInfo, Backends};
 use crate::prompter::OneOffDecision;
-use crate::session::{MediaKeys, TrustSync};
+use crate::resume::ResumeTokenStore;
+use crate::session::{self, MediaKeys, TrustSync};
 use crate::streams::StreamSecrets;
+use crate::takeover::{ActiveSessionInfo, SessionCoordinator};
 
 /// Everything the engine needs from the command line that is not a backend.
 #[derive(Clone)]
@@ -129,6 +133,14 @@ pub async fn run_with_shutdown(
         view_only = config.view_only,
         "host arguments"
     );
+
+    // Plan 18 SC4: restore any output mute state left over after a host crash.
+    if let Some(audio_mute) = backends.audio_mute.as_ref()
+        && let Err(error) = audio_mute.restore_leftover()
+    {
+        tracing::warn!(%error, "failed to restore leftover speaker mute state from previous run");
+    }
+
     let listener = TcpListener::bind((config.bind.as_str(), config.port))
         .await
         .map_err(|error| format!("bind {}:{}: {error}", config.bind, config.port))?;
@@ -208,6 +220,8 @@ pub async fn run_with_shutdown(
     let config = Arc::new(config);
     let backends = Arc::new(backends);
     let active_viewers = Arc::new(AtomicUsize::new(0));
+    let coordinator = Arc::new(SessionCoordinator::new());
+    let resume_tokens = Arc::new(ResumeTokenStore::new());
     let result = loop {
         tokio::select! {
             accept_res = listener.accept() => {
@@ -223,6 +237,8 @@ pub async fn run_with_shutdown(
                 let connection_backends = Arc::clone(&backends);
                 let connection_pairing = pairing.clone();
                 let connection_active = Arc::clone(&active_viewers);
+                let connection_coordinator = Arc::clone(&coordinator);
+                let connection_resume_tokens = Arc::clone(&resume_tokens);
                 tokio::spawn(async move {
                     let result = handle_connection(
                         stream,
@@ -231,6 +247,8 @@ pub async fn run_with_shutdown(
                         &connection_backends,
                         connection_pairing,
                         connection_active,
+                        connection_coordinator,
+                        connection_resume_tokens,
                     )
                     .await;
                     if let Err(error) = result {
@@ -329,6 +347,7 @@ fn per_stream_secrets(
     Some(StreamSecrets::new(secret, nonce))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     stream: TcpStream,
     peer: SocketAddr,
@@ -336,6 +355,8 @@ async fn handle_connection(
     backends: &Arc<Backends>,
     pairing: Option<Arc<HostIdentity>>,
     active_viewers: Arc<AtomicUsize>,
+    coordinator: Arc<SessionCoordinator>,
+    resume_tokens: Arc<ResumeTokenStore>,
 ) -> Result<(), String> {
     // Reserve a slot before the TLS/hello exchange so clients beyond the cap
     // cannot race the others into the capture/encoder setup.
@@ -348,7 +369,9 @@ async fn handle_connection(
         return match device.accept(stream).await {
             Ok(Accepted::Session(session)) => {
                 let permissions = session.peer.permissions;
-                if !permissions.contains(Permissions::VIEW) {
+                if !permissions.contains(Permissions::VIEW)
+                    && !permissions.contains(Permissions::CAST)
+                {
                     tracing::warn!(%peer, device = %device_tag(&session.peer.public_key), "trusted device may not view this screen");
                     return Err("the device lacks the view permission".to_string());
                 }
@@ -368,12 +391,18 @@ async fn handle_connection(
                     peer_key: session.peer.public_key,
                     approvals: config.approvals.clone(),
                 };
+                let session_info = ActiveSessionInfo {
+                    peer_name: session.peer.name.clone(),
+                    peer_key: session.peer.public_key,
+                    is_owner: session.peer.kind == oyna_core::DeviceKind::Personal,
+                    is_room: session.peer.kind == oyna_core::DeviceKind::Room,
+                };
                 // Plan 16 MD2: the extra display streams seal with keys from
                 // this connection's exporter. Deriving them now, while the
                 // TlsStream is still in hand, is why the engine can offer
                 // `multiDisplay` only to sessions that can actually use it.
                 let stream_secrets = per_stream_secrets(|stream_id| session.stream_keys(stream_id));
-                admit_and_serve(
+                admit_and_serve_with_continuity(
                     session.stream,
                     peer,
                     config,
@@ -389,6 +418,10 @@ async fn handle_connection(
                     None,
                     Some(&trust),
                     true,
+                    Some(&coordinator),
+                    Some(&resume_tokens),
+                    Some(session_info),
+                    Some(&active_viewers),
                 )
                 .await
             }
@@ -401,7 +434,27 @@ async fn handle_connection(
                         tracing::info!(%peer, "paired client authenticated with the pairing code");
                     }
                 }
-                admit_and_serve(
+                let session_info = legacy.upgraded.as_ref().map(|upgraded| {
+                    let trusted = device
+                        .runtime()
+                        .trust()
+                        .lock()
+                        .ok()
+                        .and_then(|t| t.device(&upgraded.public_key).cloned());
+                    let is_owner = trusted
+                        .as_ref()
+                        .is_some_and(|d| d.kind == oyna_core::DeviceKind::Personal);
+                    let is_room = trusted
+                        .as_ref()
+                        .is_some_and(|d| d.kind == oyna_core::DeviceKind::Room);
+                    ActiveSessionInfo {
+                        peer_name: upgraded.name.clone(),
+                        peer_key: upgraded.public_key,
+                        is_owner,
+                        is_room,
+                    }
+                });
+                admit_and_serve_with_continuity(
                     legacy.stream,
                     peer,
                     config,
@@ -420,6 +473,10 @@ async fn handle_connection(
                     None,
                     None,
                     true,
+                    Some(&coordinator),
+                    Some(&resume_tokens),
+                    session_info,
+                    Some(&active_viewers),
                 )
                 .await
             }
@@ -498,7 +555,7 @@ async fn handle_connection(
                 let slot = ViewerSlot::acquire(&active_viewers, slots);
                 tokio::time::timeout(
                     Duration::from_secs(3_600),
-                    admit_and_serve(
+                    admit_and_serve_with_continuity(
                         one.stream,
                         peer,
                         config,
@@ -517,6 +574,10 @@ async fn handle_connection(
                         allow_control.then_some(ONE_OFF_CONTROL_DELAY),
                         None,
                         false,
+                        Some(&coordinator),
+                        Some(&resume_tokens),
+                        None,
+                        Some(&active_viewers),
                     ),
                 )
                 .await
@@ -543,7 +604,7 @@ async fn handle_connection(
             Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
             Err(_) => return Err("paired handshake timed out".to_string()),
         };
-        admit_and_serve(
+        admit_and_serve_with_continuity(
             stream,
             peer,
             config,
@@ -560,10 +621,14 @@ async fn handle_connection(
             None,
             None,
             true,
+            Some(&coordinator),
+            Some(&resume_tokens),
+            None,
+            Some(&active_viewers),
         )
         .await
     } else {
-        admit_and_serve(
+        admit_and_serve_with_continuity(
             stream,
             peer,
             config,
@@ -575,7 +640,122 @@ async fn handle_connection(
             None,
             None,
             true,
+            Some(&coordinator),
+            Some(&resume_tokens),
+            None,
+            Some(&active_viewers),
         )
         .await
+    }
+}
+
+/// Dials a remote panel/viewer and serves this host's screen and audio to it (Phase 2 D1).
+///
+/// In classroom and enterprise environments where laptops block inbound connections,
+/// the laptop dials out to the panel over mutual TLS, authenticates with its device identity,
+/// and then reverses roles: the laptop serves the stream on that connection.
+pub async fn dial_and_serve(
+    target: SocketAddr,
+    config: Arc<EngineConfig>,
+    backends: Arc<Backends>,
+) -> Result<(), String> {
+    let (_tx, rx) = watch::channel(false);
+    dial_and_serve_with_shutdown(target, config, backends, rx).await
+}
+
+/// Runs [`dial_and_serve`] until `shutdown_rx` signals true.
+pub async fn dial_and_serve_with_shutdown(
+    target: SocketAddr,
+    config: Arc<EngineConfig>,
+    backends: Arc<Backends>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), String> {
+    if *shutdown_rx.borrow() {
+        return Ok(());
+    }
+
+    // Plan 18 SC4: restore any output mute state left over after a host crash.
+    if let Some(audio_mute) = backends.audio_mute.as_ref()
+        && let Err(error) = audio_mute.restore_leftover()
+    {
+        tracing::warn!(%error, "failed to restore leftover speaker mute state from previous run");
+    }
+
+    let stream = tokio::select! {
+        res = TcpStream::connect(target) => res.map_err(|e| format!("dial {target}: {e}"))?,
+        () = async {
+            while shutdown_rx.changed().await.is_ok() {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        } => return Ok(()),
+    };
+    if let Err(e) = stream.set_nodelay(true) {
+        tracing::debug!(?e, "stream.set_nodelay failed");
+    }
+
+    let device = config
+        .device
+        .clone()
+        .ok_or_else(|| "device identity required for casting".to_string())?;
+
+    let (tls, secrets) = tokio::select! {
+        res = oyna_device::connect_session(stream, device.runtime()) => {
+            res.map_err(|e| format!("TLS connect session to {target}: {e}"))?
+        }
+        () = async {
+            while shutdown_rx.changed().await.is_ok() {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        } => return Ok(()),
+    };
+
+    let permissions = device
+        .runtime()
+        .trust()
+        .lock()
+        .map_err(|e| format!("trust store poisoned: {e}"))?
+        .device(&secrets.host_key)
+        .map_or(Permissions::ROOM, |d| d.permissions);
+
+    if !permissions.contains(Permissions::CAST) && !permissions.contains(Permissions::VIEW) {
+        return Err(format!("peer is not authorized for casting: {target}"));
+    }
+
+    tracing::info!(%target, "dial-and-serve mutual TLS established; serving stream");
+
+    let trust = TrustSync {
+        runtime: Arc::clone(device.runtime()),
+        peer_key: secrets.host_key,
+        approvals: config.approvals.clone(),
+    };
+
+    let keys = MediaKeys {
+        token: Some(&secrets.media_secret),
+        nonce: Some(&secrets.media_nonce),
+        streams: None,
+    };
+
+    let allow_control =
+        permissions.contains(Permissions::TOUCH_BACK) || permissions.contains(Permissions::CONTROL);
+    let access = ViewerAccess::new(!allow_control, Instant::now());
+
+    tokio::select! {
+        res = session::serve_client(tls, target, &config, &backends, access, keys, Some(&trust)) => {
+            res
+        }
+        () = async {
+            while shutdown_rx.changed().await.is_ok() {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        } => {
+            tracing::info!(%target, "dial-and-serve terminated by shutdown signal");
+            Ok(())
+        }
     }
 }

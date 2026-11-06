@@ -11,9 +11,18 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 oyna-policy = { path = "../stream-policy" }
 reed-solomon-erasure.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 ring = "0.17"
 socket2 = "0.6"
 jni = { version = "0.21.1", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_QoS",
+    "Win32_NetworkManagement_WiFi",
+] }
 
 [dev-dependencies]
 criterion.workspace = true

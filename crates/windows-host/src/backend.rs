@@ -182,6 +182,32 @@ impl InputSink for WindowsInputSink {
         self.0.inject_key(down, keysym, &ALLOWED);
     }
 
+    fn touch(&mut self, event: &oyna_protocol::TouchEvent) {
+        self.0.inject_touch(
+            event.touch_id,
+            event.x,
+            event.y,
+            event.action,
+            event.pressure,
+            event.major_axis,
+            event.minor_axis,
+            &ALLOWED,
+        );
+    }
+
+    fn pen(&mut self, event: &oyna_protocol::PenEvent) {
+        self.0.inject_pen(
+            event.x,
+            event.y,
+            event.pressure,
+            event.tilt_x,
+            event.tilt_y,
+            event.buttons,
+            event.action,
+            &ALLOWED,
+        );
+    }
+
     fn release_all(&mut self) {
         self.0.release_all();
     }

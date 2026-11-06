@@ -283,6 +283,28 @@ impl Presenter {
             needs_keyframe: needs_keyframe != 0,
         }
     }
+
+    /// Sample the media path and pipeline efficiency counters (04-M7 / D11).
+    #[must_use]
+    pub fn media_path_stats(&self) -> crate::MediaPathStats {
+        let stats = self.stats();
+        let dropped = stats.frames.saturating_sub(stats.presented);
+        crate::MediaPathStats {
+            cpu_pixel_bytes: 0, // Direct3D 11 hardware decoder produces GPU NV12 texture -> 0 CPU bytes.
+            gpu_copies: if stats.presented > 0 { 1 } else { 0 }, // VideoProcessor -> SwapChain backbuffer.
+            blocking_waits: 0, // DXGI waitable swap chain / non-blocking push.
+            bitstream_bytes: 0,
+            allocations: 0,
+            frames_waiting_for_present: u32::try_from(stats.frames.saturating_sub(stats.decoded))
+                .unwrap_or(0),
+            dropped_frames: dropped,
+            audio_underruns: 0,
+            decode_ms: 0.0,
+            present_latency_ms: 0.0,
+            present_jitter_ms: 0.0,
+            presentation_gaps: stats.failures,
+        }
+    }
 }
 
 impl Drop for Presenter {

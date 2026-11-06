@@ -63,7 +63,15 @@ pub struct InputInjector {
     screen_height: u32,
     last_button_mask: u8,
     pressed_keys: HashSet<PressedKey>,
+    #[cfg(target_os = "windows")]
+    touch_device: Option<windows_sys::Win32::UI::Controls::HSYNTHETICPOINTERDEVICE>,
+    #[cfg(target_os = "windows")]
+    pen_device: Option<windows_sys::Win32::UI::Controls::HSYNTHETICPOINTERDEVICE>,
 }
+
+// SAFETY: HSYNTHETICPOINTERDEVICE is an opaque Windows kernel handle;
+// transferring ownership across threads is safe.
+unsafe impl Send for InputInjector {}
 
 impl InputInjector {
     /// Create a new injector bound to a specific monitor's virtual desktop coordinates.
@@ -75,6 +83,10 @@ impl InputInjector {
             screen_height,
             last_button_mask: 0,
             pressed_keys: HashSet::new(),
+            #[cfg(target_os = "windows")]
+            touch_device: None,
+            #[cfg(target_os = "windows")]
+            pen_device: None,
         }
     }
 
@@ -541,11 +553,218 @@ impl InputInjector {
         self.pressed_keys.clear();
         self.last_button_mask = 0;
     }
+
+    /// Inject a multi-touch contact event (Phase 2 D5).
+    ///
+    /// On Windows, this synthesizes real touch contacts using `InjectSyntheticPointerInput`.
+    /// If synthetic pointer input fails or is unavailable, it cleanly falls back to mouse emulation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn inject_touch(
+        &mut self,
+        touch_id: u32,
+        x: u16,
+        y: u16,
+        action: u8,
+        pressure: u16,
+        major_axis: u16,
+        minor_axis: u16,
+        permission: &GuestPermission,
+    ) {
+        if !permission.allow_mouse {
+            return;
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::Foundation::{POINT, RECT};
+            use windows_sys::Win32::UI::Controls::{
+                CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO,
+            };
+            use windows_sys::Win32::UI::Input::Pointer::{
+                InjectSyntheticPointerInput, POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN,
+                POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                PT_TOUCH, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_PRESSURE,
+            };
+
+            if self.touch_device.is_none() {
+                // SAFETY: CreateSyntheticPointerDevice is a standard Win32 API.
+                let dev =
+                    unsafe { CreateSyntheticPointerDevice(PT_TOUCH, 10, POINTER_FEEDBACK_DEFAULT) };
+                if !dev.is_null() {
+                    self.touch_device = Some(dev);
+                }
+            }
+
+            if let Some(dev) = self.touch_device {
+                let abs_x = self.screen_x + i32::from(x).min(self.screen_width as i32 - 1);
+                let abs_y = self.screen_y + i32::from(y).min(self.screen_height as i32 - 1);
+
+                let flags = match action {
+                    0 => POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                    2 => POINTER_FLAG_UP,
+                    3 => POINTER_FLAG_UP | POINTER_FLAG_CANCELED,
+                    _ => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                };
+
+                let half_w = i32::from(major_axis) / 2;
+                let half_h = i32::from(minor_axis) / 2;
+
+                // SAFETY: zeroed POINTER_TYPE_INFO is valid before assigning union fields.
+                let mut info: POINTER_TYPE_INFO = unsafe { std::mem::zeroed() };
+                info.r#type = PT_TOUCH;
+                info.Anonymous.touchInfo.pointerInfo.pointerType = PT_TOUCH;
+                info.Anonymous.touchInfo.pointerInfo.pointerId = touch_id;
+                info.Anonymous.touchInfo.pointerInfo.ptPixelLocation = POINT { x: abs_x, y: abs_y };
+                info.Anonymous.touchInfo.pointerInfo.pointerFlags = flags;
+                info.Anonymous.touchInfo.touchMask =
+                    TOUCH_MASK_CONTACTAREA | if pressure > 0 { TOUCH_MASK_PRESSURE } else { 0 };
+                info.Anonymous.touchInfo.pressure = u32::from(pressure);
+                info.Anonymous.touchInfo.rcContact = RECT {
+                    left: abs_x - half_w,
+                    top: abs_y - half_h,
+                    right: abs_x + half_w,
+                    bottom: abs_y + half_h,
+                };
+
+                // SAFETY: dev is a valid pointer device and info is initialized.
+                let success = unsafe { InjectSyntheticPointerInput(dev, &info, 1) };
+                if success != 0 {
+                    return;
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (touch_id, pressure, major_axis, minor_axis);
+        }
+
+        // Fallback to mouse emulation
+        match action {
+            0 => self.inject_pointer(1, x, y, permission),
+            1 => self.inject_pointer(self.last_button_mask, x, y, permission),
+            _ => self.inject_pointer(0, x, y, permission),
+        }
+    }
+
+    /// Inject a digitizer pen event with pressure, tilt, and buttons (Phase 2 D5).
+    ///
+    /// On Windows, this synthesizes real pen input using `InjectSyntheticPointerInput`.
+    /// If synthetic pointer input fails or is unavailable, it cleanly falls back to mouse emulation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn inject_pen(
+        &mut self,
+        x: u16,
+        y: u16,
+        pressure: u16,
+        tilt_x: i8,
+        tilt_y: i8,
+        buttons: u8,
+        action: u8,
+        permission: &GuestPermission,
+    ) {
+        if !permission.allow_mouse {
+            return;
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::Foundation::POINT;
+            use windows_sys::Win32::UI::Controls::{
+                CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO,
+            };
+            use windows_sys::Win32::UI::Input::Pointer::{
+                InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
+                POINTER_FLAG_INRANGE, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_MASK_PRESSURE, PEN_MASK_TILT_X,
+                PEN_MASK_TILT_Y, PT_PEN,
+            };
+
+            if self.pen_device.is_none() {
+                // SAFETY: CreateSyntheticPointerDevice is a standard Win32 API.
+                let dev =
+                    unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) };
+                if !dev.is_null() {
+                    self.pen_device = Some(dev);
+                }
+            }
+
+            if let Some(dev) = self.pen_device {
+                let abs_x = self.screen_x + i32::from(x).min(self.screen_width as i32 - 1);
+                let abs_y = self.screen_y + i32::from(y).min(self.screen_height as i32 - 1);
+
+                let flags = match action {
+                    0 => POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                    2 => POINTER_FLAG_UP,
+                    3 => POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE,
+                    _ => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                };
+
+                let mut pen_flags = 0;
+                if (buttons & 1) != 0 {
+                    pen_flags |= PEN_FLAG_BARREL;
+                }
+                if (buttons & 2) != 0 {
+                    pen_flags |= PEN_FLAG_ERASER;
+                }
+
+                // SAFETY: zeroed POINTER_TYPE_INFO is valid before assigning union fields.
+                let mut info: POINTER_TYPE_INFO = unsafe { std::mem::zeroed() };
+                info.r#type = PT_PEN;
+                info.Anonymous.penInfo.pointerInfo.pointerType = PT_PEN;
+                info.Anonymous.penInfo.pointerInfo.pointerId = 0;
+                info.Anonymous.penInfo.pointerInfo.ptPixelLocation = POINT { x: abs_x, y: abs_y };
+                info.Anonymous.penInfo.pointerInfo.pointerFlags = flags;
+                info.Anonymous.penInfo.penMask =
+                    PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
+                info.Anonymous.penInfo.pressure = u32::from(pressure);
+                info.Anonymous.penInfo.tiltX = i32::from(tilt_x);
+                info.Anonymous.penInfo.tiltY = i32::from(tilt_y);
+                info.Anonymous.penInfo.penFlags = pen_flags;
+
+                // SAFETY: dev is a valid pointer device and info is initialized.
+                let success = unsafe { InjectSyntheticPointerInput(dev, &info, 1) };
+                if success != 0 {
+                    return;
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (pressure, tilt_x, tilt_y, buttons);
+        }
+
+        // Fallback to mouse emulation
+        match action {
+            0 => self.inject_pointer(1, x, y, permission),
+            1 => self.inject_pointer(self.last_button_mask, x, y, permission),
+            _ => self.inject_pointer(0, x, y, permission),
+        }
+    }
 }
 
 impl Drop for InputInjector {
     fn drop(&mut self) {
         self.release_all();
+        #[cfg(target_os = "windows")]
+        // SAFETY: dev is a non-null synthetic pointer device handle created with CreateSyntheticPointerDevice.
+        unsafe {
+            if let Some(dev) = self.touch_device.take()
+                && !dev.is_null()
+            {
+                windows_sys::Win32::UI::Controls::DestroySyntheticPointerDevice(dev);
+            }
+            if let Some(dev) = self.pen_device.take()
+                && !dev.is_null()
+            {
+                windows_sys::Win32::UI::Controls::DestroySyntheticPointerDevice(dev);
+            }
+        }
     }
 }
 
@@ -748,5 +967,40 @@ mod tests {
         injector.update_bounds(1920, 0, 2560, 1440);
         assert_eq!(injector.screen_x, 1920);
         assert_eq!(injector.screen_width, 2560);
+    }
+
+    #[test]
+    fn test_injector_touch_and_pen_fallbacks() {
+        let mut injector = InputInjector::new(0, 0, 1920, 1080);
+        let perm = GuestPermission::default();
+
+        // Touch down, move, up
+        injector.inject_touch(1, 100, 200, 0, 512, 10, 10, &perm);
+        assert_eq!(injector.last_button_mask, 1);
+        injector.inject_touch(1, 120, 220, 1, 512, 10, 10, &perm);
+        assert_eq!(injector.last_button_mask, 1);
+        injector.inject_touch(1, 120, 220, 2, 0, 0, 0, &perm);
+        assert_eq!(injector.last_button_mask, 0);
+
+        // Pen hover, down, move, up
+        injector.inject_pen(300, 400, 0, 0, 0, 0, 3, &perm);
+        assert_eq!(injector.last_button_mask, 0);
+        injector.inject_pen(300, 400, 800, 10, -5, 0, 0, &perm);
+        assert_eq!(injector.last_button_mask, 1);
+        injector.inject_pen(310, 410, 800, 10, -5, 0, 1, &perm);
+        assert_eq!(injector.last_button_mask, 1);
+        injector.inject_pen(310, 410, 0, 0, 0, 0, 2, &perm);
+        assert_eq!(injector.last_button_mask, 0);
+
+        // Permissions block injection
+        let denied = GuestPermission {
+            allow_mouse: false,
+            allow_keyboard: true,
+            allow_clipboard: true,
+        };
+        injector.inject_touch(2, 50, 50, 0, 512, 10, 10, &denied);
+        assert_eq!(injector.last_button_mask, 0);
+        injector.inject_pen(50, 50, 512, 0, 0, 0, 0, &denied);
+        assert_eq!(injector.last_button_mask, 0);
     }
 }

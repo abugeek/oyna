@@ -31,7 +31,7 @@ use rustls::{ClientConfig, ConnectionCommon, ServerConfig, SideData};
 
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
 use crate::pairing::EXPORTER_LABEL;
-pub use resumption::{RESUMPTION_CAPACITY, Resumption, TICKET_LIFETIME};
+pub use resumption::{ExportedServerTicket, RESUMPTION_CAPACITY, Resumption, TICKET_LIFETIME};
 pub use stream::{SessionRole, StreamSession};
 pub use verify::{PeerPolicy, PeerVerification};
 

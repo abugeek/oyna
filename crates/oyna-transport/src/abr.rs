@@ -33,6 +33,8 @@ pub struct ReceiverReport {
     pub decode_queue: u16,
     /// Playout queue depth.
     pub playout_queue: u16,
+    /// One-way transit delay variation (gradient) across the report window in microseconds.
+    pub delay_gradient_us: i32,
 }
 
 /// Resolution rungs relative to the negotiated video size. A 720p session
@@ -141,6 +143,8 @@ pub enum AbrReason {
 /// The first report input that made a report severe, in check order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbrTrigger {
+    /// Delay gradient above the severe threshold (+15 ms queue buildup).
+    DelayGradient,
     /// Post-repair loss above the severe threshold.
     Loss,
     /// NACK requests above the severe threshold.
@@ -252,7 +256,9 @@ impl AbrController {
             0
         };
 
-        let trigger = if loss_per_mille > 80 {
+        let trigger = if has_media && report.delay_gradient_us > 15_000 {
+            Some(AbrTrigger::DelayGradient)
+        } else if loss_per_mille > 80 {
             Some(AbrTrigger::Loss)
         } else if nack_per_mille > 150 {
             Some(AbrTrigger::Nack)
@@ -266,8 +272,10 @@ impl AbrController {
             None
         };
         let severe = trigger.is_some();
-        let decrease =
-            severe && (self.previous_severe || loss_per_mille >= IMMEDIATE_DECREASE_LOSS_PER_MILLE);
+        let decrease = severe
+            && (self.previous_severe
+                || loss_per_mille >= IMMEDIATE_DECREASE_LOSS_PER_MILLE
+                || report.delay_gradient_us >= 25_000);
         self.previous_severe = severe;
         // iPhone Wi-Fi pings sit at 15-25 ms while idle (radio power save), so
         // a 15 ms bound kept the controller from ever climbing back.
@@ -282,7 +290,8 @@ impl AbrController {
             && report.rtt_ms < 30
             && report.arrival_gap_p95_ms < 50
             && report.decode_queue <= DECODE_QUEUE_CLEAN_MAX
-            && report.playout_queue <= 4;
+            && report.playout_queue <= 4
+            && report.delay_gradient_us <= 5_000;
 
         // Stress must stay clearly above the clean bound, or a 30 fps frame
         // cadence counts as both. 120 ms is several missed frames.
@@ -292,7 +301,8 @@ impl AbrController {
         // four consecutive reports at 8 % loss (or equivalent NACK/gap/queue
         // pressure) instead of two at 5 %.
         let stress = has_media
-            && (loss_per_mille >= 80
+            && (report.delay_gradient_us > 30_000
+                || loss_per_mille >= 80
                 || nack_per_mille >= 200
                 || rtt_floor_ms > 80
                 || report.arrival_gap_p95_ms > 200
@@ -465,6 +475,7 @@ mod tests {
             arrival_gap_p95_ms: 7,
             decode_queue: 1,
             playout_queue: 3,
+            delay_gradient_us: 0,
         }
     }
 
@@ -878,5 +889,67 @@ mod tests {
         assert!(AbrConfig::new(10, 5, 7, Duration::ZERO, 2).is_err());
         assert!(AbrConfig::new(10, 20, 5, Duration::ZERO, 2).is_err());
         assert!(AbrConfig::new(10, 20, 15, Duration::ZERO, 1).is_err());
+    }
+
+    #[test]
+    fn delay_gradient_triggers_severe_and_decreases_bitrate() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            delay_gradient_us: 20_000,
+            ..clean_report()
+        };
+        let first = controller.update(report, Instant::now());
+        assert_eq!(first.trigger, Some(AbrTrigger::DelayGradient));
+        assert_eq!(first.reason, AbrReason::Hold);
+
+        let second = controller.update(report, Instant::now() + Duration::from_millis(100));
+        assert_eq!(second.trigger, Some(AbrTrigger::DelayGradient));
+        assert_eq!(second.reason, AbrReason::Decrease);
+        assert_eq!(second.target_bitrate_bps, 36_000_000);
+    }
+
+    #[test]
+    fn rapid_delay_gradient_triggers_immediate_decrease() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            delay_gradient_us: 26_000,
+            ..clean_report()
+        };
+        let decision = controller.update(report, Instant::now());
+        assert_eq!(decision.trigger, Some(AbrTrigger::DelayGradient));
+        assert_eq!(decision.reason, AbrReason::Decrease);
+        assert_eq!(decision.target_bitrate_bps, 36_000_000);
+    }
+
+    #[test]
+    fn positive_delay_gradient_blocks_recovery() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        let degrading = ReceiverReport {
+            delay_gradient_us: 8_000,
+            ..clean_report()
+        };
+        for index in 0..5 {
+            let decision = controller.update(degrading, start + Duration::from_millis(index * 200));
+            assert_eq!(decision.reason, AbrReason::Hold);
+        }
+        assert_eq!(controller.target_bitrate_bps(), 40_000_000);
+    }
+
+    #[test]
+    fn stable_delay_gradient_allows_clean_recovery() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        let stable = ReceiverReport {
+            delay_gradient_us: 1_000,
+            ..clean_report()
+        };
+        for index in 0..3 {
+            let decision = controller.update(stable, start + Duration::from_millis(index * 100));
+            assert_eq!(decision.reason, AbrReason::Hold);
+        }
+        let decision = controller.update(stable, start + Duration::from_millis(600));
+        assert_eq!(decision.reason, AbrReason::Increase);
+        assert_eq!(decision.target_bitrate_bps, 42_000_000);
     }
 }

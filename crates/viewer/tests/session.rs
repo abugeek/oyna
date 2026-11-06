@@ -361,3 +361,137 @@ async fn a_rejected_codec_falls_back_to_h264() {
     handle.close();
     host.stop().await;
 }
+
+#[tokio::test]
+async fn preconnect_disabled_on_battery_power() {
+    let host = support::start_host(support::HostOptions::default()).await;
+    let request = ConnectRequest::new("127.0.0.1", host.port);
+    let runtime = ViewerRuntime::new();
+
+    // When running on battery power, pre-connect must decline speculation to save battery
+    let _guard = oyna_viewer::set_test_battery_override(true);
+    let preconnected = runtime
+        .pre_connect(&request)
+        .await
+        .expect("pre_connect call");
+    assert!(!preconnected, "pre-connect must be refused when on battery");
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn preconnect_warms_encoder_and_activates_on_connect() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let host = support::start_host(support::HostOptions::default()).await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let mut request = ConnectRequest::new("127.0.0.1", host.port);
+    request.width = 640;
+    request.height = 360;
+    request.fps = 30;
+
+    let runtime = ViewerRuntime::new();
+
+    // 1. Speculative hover: starts pre-connect on mains power
+    let preconnected = runtime
+        .pre_connect(&request)
+        .await
+        .expect("pre_connect call");
+    assert!(preconnected, "pre-connect must succeed on mains power");
+
+    // 2. User clicks connect within 3s: reuses pre-connected session & activates it
+    let handle = runtime
+        .connect(
+            &request,
+            Arc::clone(&sink) as Arc<dyn oyna_viewer::SessionSink>,
+        )
+        .await
+        .expect("connect succeeds using pre-connected session");
+
+    // The keyframe flushed from the warm encoder reaches the sink promptly
+    sink.wait_for("warmed keyframe after activation", |seen| {
+        seen.video.iter().any(|frame| frame.keyframe)
+    })
+    .await;
+
+    handle.close();
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn preconnect_cancels_cleanly_on_demand() {
+    let _guard = oyna_viewer::set_test_battery_override(false);
+    let host = support::start_host(support::HostOptions::default()).await;
+    let request = ConnectRequest::new("127.0.0.1", host.port);
+    let runtime = ViewerRuntime::new();
+
+    let preconnected = runtime
+        .pre_connect(&request)
+        .await
+        .expect("pre_connect call");
+    assert!(preconnected);
+
+    // Cancel pre-connection (e.g. mouse left device card)
+    runtime.cancel_pre_connect();
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn pause_and_resume_stream_toggles_video_transmission() {
+    let host = support::start_host(support::HostOptions::default()).await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let mut request = ConnectRequest::new("127.0.0.1", host.port);
+    request.width = 640;
+    request.height = 360;
+    request.fps = 30;
+
+    let runtime = ViewerRuntime::new();
+    let handle = runtime
+        .connect(
+            &request,
+            Arc::clone(&sink) as Arc<dyn oyna_viewer::SessionSink>,
+        )
+        .await
+        .expect("connect succeeds");
+
+    assert!(!handle.is_paused(), "session begins unpaused");
+
+    // Wait for at least 3 frames to arrive
+    sink.wait_for("initial video frames", |seen| seen.video.len() >= 3)
+        .await;
+
+    // Pause the stream
+    handle.set_paused(true);
+    assert!(handle.is_paused(), "handle reflects paused state");
+
+    // Give time for control message to reach host and pause transmission
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let count_while_paused = sink.snapshot().video.len();
+
+    // Sleep an additional interval: during pause, no new frames should be produced
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let count_after_wait = sink.snapshot().video.len();
+    assert_eq!(
+        count_while_paused, count_after_wait,
+        "host must not transmit video frames while paused"
+    );
+
+    // Resume the stream
+    handle.set_paused(false);
+    assert!(!handle.is_paused(), "handle reflects resumed state");
+
+    // Host should resume and emit a forced keyframe
+    sink.wait_for("frames after resume", |seen| {
+        seen.video.len() > count_while_paused
+    })
+    .await;
+
+    let resumed_frames = &sink.snapshot().video[count_while_paused..];
+    assert!(
+        resumed_frames.iter().any(|f| f.keyframe),
+        "resuming must deliver a fresh keyframe"
+    );
+
+    handle.close();
+    host.stop().await;
+}

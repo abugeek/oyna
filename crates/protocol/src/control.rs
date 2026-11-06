@@ -23,6 +23,14 @@ pub const CONTROL_AUDIO: u8 = 21;
 pub const CONTROL_SELECT_DISPLAY: u8 = 22;
 /// Control command: read the host clipboard.
 pub const CONTROL_CLIPBOARD_READ: u8 = 23;
+/// Control command: pause (`1`) or resume (`0`) video/audio streaming (Phase 2 D5).
+pub const CONTROL_PAUSE: u8 = 24;
+/// Control command: switch media video delivery to TCP fallback (Phase 2 D7).
+pub const CONTROL_FALLBACK_TCP: u8 = 25;
+/// Control command: mute (`1`) or unmute (`0`) host speakers while casting (Plan 18 SC4 / Phase 2 D5).
+pub const CONTROL_SPEAKER_MUTE: u8 = 26;
+/// Control command: activate pre-connected session (Phase 2 D8).
+pub const CONTROL_ACTIVATE: u8 = 27;
 
 /// Named control commands.
 #[repr(u8)]
@@ -35,6 +43,10 @@ pub enum ControlCommand {
     Audio = 21,
     SelectDisplay = 22,
     ClipboardRead = 23,
+    Pause = 24,
+    FallbackTcp = 25,
+    SpeakerMute = 26,
+    Activate = 27,
 }
 
 impl ControlCommand {
@@ -55,6 +67,10 @@ impl ControlCommand {
             21 => Some(Self::Audio),
             22 => Some(Self::SelectDisplay),
             23 => Some(Self::ClipboardRead),
+            24 => Some(Self::Pause),
+            25 => Some(Self::FallbackTcp),
+            26 => Some(Self::SpeakerMute),
+            27 => Some(Self::Activate),
             _ => None,
         }
     }
@@ -85,6 +101,8 @@ pub enum AckStatus {
     Unsupported = 2,
     /// The request was malformed.
     BadRequest = 3,
+    /// Another client owns the host, but the requester is trusted and can take over (Phase 2 D9 / SC3).
+    InUse = 4,
 }
 
 impl AckStatus {
@@ -102,6 +120,7 @@ impl AckStatus {
             1 => Some(Self::Busy),
             2 => Some(Self::Unsupported),
             3 => Some(Self::BadRequest),
+            4 => Some(Self::InUse),
             _ => None,
         }
     }
@@ -295,6 +314,7 @@ pub struct FeedbackEvent {
     pub arrival_gap_p95_ms: u32,
     pub decode_queue: u16,
     pub playout_queue: u16,
+    pub delay_gradient_us: i32,
 }
 
 impl FeedbackEvent {
@@ -312,6 +332,11 @@ impl FeedbackEvent {
                 actual: payload.len(),
             });
         }
+        let delay_gradient_us = if payload.len() >= 32 {
+            read_i32(payload, 28).ok_or(no_room(payload))?
+        } else {
+            0
+        };
         Ok(Self {
             received_packets: read_u32(payload, 0).ok_or(no_room(payload))?,
             lost_packets: read_u32(payload, 4).ok_or(no_room(payload))?,
@@ -321,6 +346,7 @@ impl FeedbackEvent {
             arrival_gap_p95_ms: read_u32(payload, 20).ok_or(no_room(payload))?,
             decode_queue: read_u16(payload, 24).ok_or(no_room(payload))?,
             playout_queue: read_u16(payload, 26).ok_or(no_room(payload))?,
+            delay_gradient_us,
         })
     }
 
@@ -330,10 +356,10 @@ impl FeedbackEvent {
         Self::decode(payload).ok()
     }
 
-    /// Encode the 28-byte receiver report.
+    /// Encode the receiver report (28 bytes legacy, 32 bytes with delay gradient).
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let mut payload = Vec::with_capacity(28);
+        let mut payload = Vec::with_capacity(if self.delay_gradient_us != 0 { 32 } else { 28 });
         payload.extend_from_slice(&self.received_packets.to_be_bytes());
         payload.extend_from_slice(&self.lost_packets.to_be_bytes());
         payload.extend_from_slice(&self.nack_requests.to_be_bytes());
@@ -342,6 +368,9 @@ impl FeedbackEvent {
         payload.extend_from_slice(&self.arrival_gap_p95_ms.to_be_bytes());
         payload.extend_from_slice(&self.decode_queue.to_be_bytes());
         payload.extend_from_slice(&self.playout_queue.to_be_bytes());
+        if self.delay_gradient_us != 0 {
+            payload.extend_from_slice(&self.delay_gradient_us.to_be_bytes());
+        }
         payload
     }
 }
@@ -370,6 +399,12 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     let slice = bytes.get(offset..offset + 4)?;
     let value: [u8; 4] = slice.try_into().ok()?;
     Some(u32::from_be_bytes(value))
+}
+
+fn read_i32(bytes: &[u8], offset: usize) -> Option<i32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    let value: [u8; 4] = slice.try_into().ok()?;
+    Some(i32::from_be_bytes(value))
 }
 
 #[cfg(test)]
@@ -443,9 +478,29 @@ mod tests {
         assert_eq!(event.arrival_gap_p95_ms, 6);
         assert_eq!(event.decode_queue, 7);
         assert_eq!(event.playout_queue, 8);
+        assert_eq!(event.delay_gradient_us, 0);
         assert_eq!(event.encode(), payload);
         let frame = feedback_packet(&event);
         assert_eq!(frame[4], PacketType::Feedback.wire_id());
         assert_eq!(&frame[HEADER_SIZE..], payload.as_slice());
+    }
+
+    #[test]
+    fn feedback_with_delay_gradient_roundtrips() {
+        let event = FeedbackEvent {
+            received_packets: 100,
+            lost_packets: 1,
+            nack_requests: 1,
+            fec_recovered_packets: 0,
+            rtt_ms: 12,
+            arrival_gap_p95_ms: 15,
+            decode_queue: 2,
+            playout_queue: 1,
+            delay_gradient_us: 14_500,
+        };
+        let encoded = event.encode();
+        assert_eq!(encoded.len(), 32);
+        let decoded = FeedbackEvent::decode(&encoded).expect("decoded");
+        assert_eq!(decoded, event);
     }
 }

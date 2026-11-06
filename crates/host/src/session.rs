@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 use crate::admission::ViewerAccess;
 use crate::backend::{
     AudioConfig, AudioOutput, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink,
+    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink, MuteGuard,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -43,14 +43,18 @@ use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 use crate::permissions::HostAction;
 use crate::prompter::FilePrompt;
+use crate::resume::ResumeTokenStore;
 use crate::still::{RefineStep, StillRefiner};
 use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams, Share, StreamContext, StreamSecrets};
+use crate::takeover::{ActiveSessionInfo, SessionCoordinator};
 
 /// Plan 16 types 31 and 33. `oyna_protocol` has the `PacketType` variants but
 /// no free `TYPE_*` constants for them yet; read them from the enum so the two
 /// spellings cannot drift apart.
 const TYPE_STREAM_OPEN: u8 = protocol::PacketType::StreamOpen as u8;
 const TYPE_STREAM_CLOSE: u8 = protocol::PacketType::StreamClose as u8;
+const TYPE_TOUCH: u8 = protocol::PacketType::Touch as u8;
+const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
 
 /// The media keys one session may derive from.
 ///
@@ -119,6 +123,12 @@ pub(crate) struct MediaSink {
     /// Host-clock timestamp of the newest encoded frame, for the still-screen
     /// refinement pass (plan 07 M2).
     last_encoded_us: Arc<AtomicU64>,
+    /// Paused state: when true, video frames are suppressed (Phase 2 D5).
+    paused: Arc<AtomicBool>,
+    /// Fallback state: when true, video frames are sent over TLS TCP instead of UDP (Phase 2 D7).
+    fallback_tcp: Arc<AtomicBool>,
+    /// Cached initial keyframe produced while encoder was warming during pre-connect (Phase 2 D8).
+    warm_keyframe: Mutex<Option<(Vec<u8>, u32, u64)>>,
 }
 
 impl MediaSink {
@@ -128,6 +138,8 @@ impl MediaSink {
         codec: u8,
         force_keyframe: Arc<AtomicBool>,
         last_encoded_us: Arc<AtomicU64>,
+        paused: Arc<AtomicBool>,
+        fallback_tcp: Arc<AtomicBool>,
     ) -> Self {
         Self {
             sender,
@@ -139,6 +151,9 @@ impl MediaSink {
             last_dropped_frames: AtomicU64::new(0),
             parameter_sets: Mutex::new(HashMap::new()),
             last_encoded_us,
+            paused,
+            fallback_tcp,
+            warm_keyframe: Mutex::new(None),
         }
     }
 
@@ -146,6 +161,34 @@ impl MediaSink {
     /// timing and video packet.
     pub(crate) fn arm(&self) {
         self.ready.store(true, Ordering::Release);
+    }
+
+    /// Switches this session's video stream from OYN2 UDP to TLS TCP (Phase 2 D7).
+    pub(crate) fn enable_tcp_fallback(&self) {
+        self.fallback_tcp.store(true, Ordering::Relaxed);
+        self.force_keyframe.store(true, Ordering::Relaxed);
+    }
+
+    /// Flushes the warm keyframe encoded during pre-connect (Phase 2 D8).
+    pub(crate) fn flush_warm_keyframe(&self) -> bool {
+        let warm = self.warm_keyframe.lock().ok().and_then(|mut g| g.take());
+        let Some((data, pts_u32, pts_us)) = warm else {
+            return false;
+        };
+        let use_udp = self.sender.is_some() && !self.fallback_tcp.load(Ordering::Relaxed);
+        if use_udp {
+            if let Some(sender) = &self.sender
+                && let Err(error) = sender.send_frame(&data, pts_u32, true)
+            {
+                tracing::debug!(?error, "failed to send flushed warm keyframe over UDP");
+            }
+        } else if let Err(error) = self
+            .write_tx
+            .try_send(protocol::video_packet(pts_us, true, &data))
+        {
+            tracing::debug!(?error, "failed to send flushed warm keyframe over TCP");
+        }
+        true
     }
 
     fn note_sender_drops(&self) {
@@ -162,18 +205,38 @@ impl MediaSink {
 
 impl FrameSink for MediaSink {
     fn on_encoded(&self, frame: EncodedFrame<'_>) {
+        if self.paused.load(Ordering::Relaxed) {
+            // Keep encoder warm during pre-connect (Phase 2 D8).
+            if frame.keyframe {
+                let augmented = ensure_parameter_sets(
+                    &self.parameter_sets,
+                    frame.data,
+                    frame.keyframe,
+                    self.codec,
+                );
+                let data = augmented.as_deref().unwrap_or(frame.data);
+                let pts_u32 = u32::try_from(frame.pts_us).unwrap_or(0);
+                if let Ok(mut guard) = self.warm_keyframe.lock() {
+                    *guard = Some((data.to_vec(), pts_u32, frame.pts_us));
+                }
+            }
+            return;
+        }
         self.last_encoded_us
             .store(frame.send_host_us, Ordering::Relaxed);
         let augmented =
             ensure_parameter_sets(&self.parameter_sets, frame.data, frame.keyframe, self.codec);
         let data = augmented.as_deref().unwrap_or(frame.data);
         let pts_u32 = u32::try_from(frame.pts_us).unwrap_or(0);
-        if let Some(sender) = &self.sender {
-            self.note_sender_drops();
-            if let Err(error) = sender.send_frame(data, pts_u32, frame.keyframe) {
-                tracing::debug!(?error, "OYN2 sender queue rejected a frame");
+        let use_udp = self.sender.is_some() && !self.fallback_tcp.load(Ordering::Relaxed);
+        if use_udp {
+            if let Some(sender) = &self.sender {
+                self.note_sender_drops();
+                if let Err(error) = sender.send_frame(data, pts_u32, frame.keyframe) {
+                    tracing::debug!(?error, "OYN2 sender queue rejected a frame");
+                }
+                self.note_sender_drops();
             }
-            self.note_sender_drops();
         } else if let Err(error) =
             self.write_tx
                 .try_send(protocol::video_packet(frame.pts_us, frame.keyframe, data))
@@ -224,6 +287,30 @@ pub(crate) async fn serve_client<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_client_with_continuity(
+        stream, peer, config, backends, access, keys, trust, None, None, None, None,
+    )
+    .await
+}
+
+/// Serves one admitted viewer with session continuity (fast resume & takeover support).
+#[allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
+pub(crate) async fn serve_client_with_continuity<S>(
+    stream: S,
+    peer: SocketAddr,
+    config: &EngineConfig,
+    backends: &Backends,
+    access: ViewerAccess,
+    keys: MediaKeys<'_>,
+    trust: Option<&TrustSync>,
+    coordinator: Option<&Arc<SessionCoordinator>>,
+    resume_tokens: Option<&Arc<ResumeTokenStore>>,
+    session_info: Option<ActiveSessionInfo>,
+    initial_hello: Option<Hello>,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let local_client =
         peer.ip().is_loopback() || oyna_bonjour_discovery::get_local_ip_set().contains(&peer.ip());
     if local_client {
@@ -259,13 +346,72 @@ where
         }
     });
 
-    let (kind, payload) = read_packet(&mut read_half)
-        .await
-        .map_err(|error| format!("read hello: {error}"))?;
-    if kind != TYPE_HELLO {
-        return Err(format!("expected hello, got packet type {kind}"));
-    }
-    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    let (_registration, mut takeover_rx, mut notice_rx) = match (coordinator, session_info.clone())
+    {
+        (Some(coord), Some(info)) => {
+            let (reg, rx, n_rx) = coord.register(info);
+            (Some(reg), Some(rx), Some(n_rx))
+        }
+        _ => (None, None, None),
+    };
+
+    let (hello, is_resumed) = if let Some(h) = initial_hello {
+        (h, false)
+    } else {
+        let (kind, payload) = read_packet(&mut read_half)
+            .await
+            .map_err(|error| format!("read hello or resume: {error}"))?;
+        match kind {
+            TYPE_HELLO => {
+                let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+                (hello, false)
+            }
+            protocol::TYPE_RESUME => {
+                let resume = oyna_protocol::ResumeRequest::decode(&payload)
+                    .map_err(|error| format!("malformed resume request: {error}"))?;
+                let peer_key = trust
+                    .map(|t| t.peer_key)
+                    .or_else(|| session_info.as_ref().map(|i| i.peer_key));
+                let valid = resume_tokens.is_some_and(|tokens| {
+                    peer_key.is_some_and(|key| tokens.verify_and_consume(&resume.token, &key))
+                });
+                if !valid {
+                    send_ack(
+                        &packet_tx,
+                        ACK_STATUS_BAD_REQUEST,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0.0,
+                        0.0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await;
+                    return Err("invalid or expired resume token".to_string());
+                }
+                tracing::info!(%peer, "fast resume token accepted; restoring session");
+                let hello = Hello {
+                    version: 1,
+                    codec: 0,
+                    flags: resume.flags,
+                    width: 0,
+                    height: 0,
+                    fps: 0,
+                    bitrate_kbps: 0,
+                    quality: 0,
+                    codec_mask: None,
+                    udp_port: resume.udp_port,
+                    udp_session: resume.udp_session,
+                };
+                (hello, true)
+            }
+            other => return Err(format!("expected hello or resume, got packet type {other}")),
+        }
+    };
     tracing::info!(
         version = hello.version,
         codec = hello.codec,
@@ -276,7 +422,8 @@ where
         bitrate_kbps = hello.bitrate_kbps,
         quality = hello.quality,
         udp = hello.use_udp(),
-        "client hello"
+        is_resumed,
+        "client session initialized"
     );
     if hello.version != 1 {
         send_ack(
@@ -305,13 +452,23 @@ where
         .power
         .as_ref()
         .map(crate::power::SessionPower::hold);
-    let chosen = codec::select(
-        ClientRequest {
-            desired_wire: hello.codec,
-            mask: hello.codec_mask,
-        },
-        host_codecs,
-    );
+    let chosen = if is_resumed && hello.codec == 0 {
+        codec::select(
+            ClientRequest {
+                desired_wire: 1,
+                mask: Some(0xff),
+            },
+            host_codecs,
+        )
+    } else {
+        codec::select(
+            ClientRequest {
+                desired_wire: hello.codec,
+                mask: hello.codec_mask,
+            },
+            host_codecs,
+        )
+    };
     let Some(chosen) = chosen else {
         send_ack(
             &packet_tx,
@@ -417,6 +574,7 @@ where
             queue_frames: 4,
             max_datagram_size: MAX_DATAGRAM_SIZE,
             heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+            delay_gradient: hello.wants_delay_gradient(),
         };
         let created = match (media_token, session_nonce.as_ref()) {
             (Some(token), Some(nonce)) => {
@@ -444,6 +602,11 @@ where
             } else {
                 0
             }
+            | if hello.wants_delay_gradient() {
+                protocol::UPLINK_DELAY_GRADIENT
+            } else {
+                0
+            }
     } else {
         0
     };
@@ -452,8 +615,16 @@ where
     if session_nonce.is_some() {
         tracing::info!(%peer, "OYN2 media sealed with a per-session key");
     }
-    let force_keyframe = Arc::new(AtomicBool::new(false));
+    let is_preconnect = hello.wants_preconnect();
+    if is_preconnect {
+        tracing::info!(%peer, "viewer opened pre-connect session; warming encoder (Phase 2 D8)");
+    }
+    let force_keyframe = Arc::new(AtomicBool::new(is_resumed || is_preconnect));
     let last_encoded_us = Arc::new(AtomicU64::new(0));
+    let paused = Arc::new(AtomicBool::new(is_preconnect));
+    let mut preconnect_deadline =
+        is_preconnect.then(|| tokio::time::Instant::now() + Duration::from_millis(3500));
+    let fallback_tcp = Arc::new(AtomicBool::new(false));
     // The capture increments this for every frame whose content changed; the
     // still detector runs on its own timer (see below) and reads it.
     let motion_frames = Arc::new(AtomicU64::new(0));
@@ -463,6 +634,8 @@ where
         codec,
         Arc::clone(&force_keyframe),
         Arc::clone(&last_encoded_us),
+        Arc::clone(&paused),
+        Arc::clone(&fallback_tcp),
     ));
     send_ack_with_nonce(
         &packet_tx,
@@ -480,6 +653,18 @@ where
         session_nonce.as_ref(),
     )
     .await;
+
+    // Issue and send single-use fast resume token to trusted viewer (Phase 2 D8 / SC2).
+    let peer_key = trust
+        .map(|t| t.peer_key)
+        .or_else(|| session_info.as_ref().map(|i| i.peer_key));
+    if let (Some(tokens), Some(key)) = (resume_tokens, peer_key) {
+        let new_token = tokens.issue(key);
+        let token_pkt = oyna_protocol::resume_token_packet(&new_token);
+        if let Err(error) = packet_tx.send(token_pkt).await {
+            tracing::debug!(?error, "failed to send resume token");
+        }
+    }
     // Signed introductions and revocations go right after the ack, before any
     // video. Receiving never needs an unlock; sending does, which is why a
     // failure is non-fatal for the session.
@@ -581,6 +766,9 @@ where
             .audio
             .as_ref()
             .is_some_and(|audio| audio.opus_available());
+    // Plan 18 SC4 / Phase 2 D5: host laptop speaker mute guard while casting/streaming audio.
+    let mut speaker_mute_guard: Option<Box<dyn MuteGuard>> = None;
+    let mut speaker_mute_enabled = true;
     // Incoming files: one sink per session, opened before the capabilities are
     // sent so a destination this Mac cannot use is advertised as "no files"
     // rather than failing halfway through a transfer.
@@ -635,7 +823,7 @@ where
             force_keyframe: Arc::clone(&force_keyframe),
             motion_frames: Arc::clone(&motion_frames),
         },
-        sink,
+        sink.clone() as Arc<dyn FrameSink>,
     ) {
         Ok(mut handle) => {
             // A viewer that attaches to a still desktop must get a decodable
@@ -775,9 +963,51 @@ where
         })
     };
     let result = loop {
-        let (kind, payload) = match read_packet(&mut read_half).await {
-            Ok(packet) => packet,
-            Err(error) => break Err(format!("read packet: {error}")),
+        let (kind, payload) = tokio::select! {
+            () = async {
+                match preconnect_deadline {
+                    Some(dl) => tokio::time::sleep_until(dl).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                tracing::info!(%peer, "pre-connect session timed out without activation (3.5s); freeing warm encoder");
+                break Ok(());
+            }
+            takeover = async {
+                match &mut takeover_rx {
+                    Some(rx) => rx.await.ok(),
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(msg) = takeover {
+                    tracing::info!(%peer, message = %msg, "session taken over (Phase 2 D9)");
+                    let notice = protocol::packet(protocol::TYPE_NOTICE, 0, msg.as_bytes());
+                    if let Err(error) = packet_tx.send(notice).await {
+                        tracing::debug!(?error, "failed to send takeover notice");
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    break Ok(());
+                }
+                std::future::pending().await
+            }
+            notice = async {
+                match &mut notice_rx {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(msg) = notice {
+                    let packet = protocol::packet(protocol::TYPE_NOTICE, 0, msg.as_bytes());
+                    if let Err(error) = packet_tx.send(packet).await {
+                        tracing::debug!(?error, "failed to send session notice");
+                    }
+                }
+                continue;
+            }
+            packet = read_packet(&mut read_half) => match packet {
+                Ok(packet) => packet,
+                Err(error) => break Err(format!("read packet: {error}")),
+            }
         };
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
@@ -954,6 +1184,21 @@ where
                                     "client audio: {}{route}",
                                     mode.name()
                                 );
+                                // Plan 18 SC4 / Phase 2 D5: mute laptop speakers when casting audio,
+                                // restore when client turns audio off.
+                                if mode == AudioMode::Off {
+                                    speaker_mute_guard = None;
+                                } else if speaker_mute_enabled
+                                    && speaker_mute_guard.is_none()
+                                    && let Some(muter) = backends.audio_mute.as_ref()
+                                {
+                                    match muter.mute() {
+                                        Ok(guard) => speaker_mute_guard = Some(guard),
+                                        Err(error) => {
+                                            tracing::warn!(%error, "failed to mute host audio output");
+                                        }
+                                    }
+                                }
                             }
                         }
                         CONTROL_CLIPBOARD_READ if access.allows(HostAction::ClipboardRead, now) => {
@@ -982,6 +1227,47 @@ where
                                 );
                             }
                         }
+                        oyna_protocol::CONTROL_PAUSE => {
+                            let is_paused = event.value != 0;
+                            paused.store(is_paused, Ordering::Relaxed);
+                            tracing::info!(%peer, is_paused, "session pause toggled");
+                            if !is_paused {
+                                force_keyframe.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        oyna_protocol::CONTROL_FALLBACK_TCP => {
+                            tracing::info!(%peer, "viewer requested TCP video fallback (Phase 2 D7)");
+                            sink.enable_tcp_fallback();
+                            force_keyframe.store(true, Ordering::Relaxed);
+                        }
+                        oyna_protocol::CONTROL_ACTIVATE => {
+                            tracing::info!(%peer, "pre-connected viewer activated session (Phase 2 D8)");
+                            preconnect_deadline = None;
+                            paused.store(false, Ordering::Release);
+                            sink.flush_warm_keyframe();
+                            force_keyframe.store(true, Ordering::Relaxed);
+                            if let Some(c) = capture.as_deref_mut() {
+                                c.request_keyframe();
+                            }
+                        }
+                        oyna_protocol::CONTROL_SPEAKER_MUTE => {
+                            let should_mute = event.value != 0;
+                            speaker_mute_enabled = should_mute;
+                            tracing::info!(%peer, should_mute, "session speaker mute toggled");
+                            if !should_mute {
+                                speaker_mute_guard = None;
+                            } else if audio_mode.load(Ordering::Relaxed) != AudioMode::Off as u8
+                                && speaker_mute_guard.is_none()
+                                && let Some(muter) = backends.audio_mute.as_ref()
+                            {
+                                match muter.mute() {
+                                    Ok(guard) => speaker_mute_guard = Some(guard),
+                                    Err(error) => {
+                                        tracing::warn!(%error, "failed to mute host audio output");
+                                    }
+                                }
+                            }
+                        }
                         command => {
                             // The three controls that retarget the encoder are
                             // applied per command, so each one's row in the
@@ -1005,6 +1291,40 @@ where
                                 );
                             }
                         }
+                    }
+                }
+            }
+            TYPE_TOUCH => {
+                if let Ok(event) = oyna_protocol::TouchEvent::decode(&payload) {
+                    if log_input {
+                        tracing::debug!(
+                            %peer,
+                            touch_id = event.touch_id,
+                            x = event.x,
+                            y = event.y,
+                            action = event.action,
+                            "input: touch"
+                        );
+                    }
+                    if access.allows(HostAction::PointerInput, Instant::now()) {
+                        lock_input(&input).0.touch(&event);
+                    }
+                }
+            }
+            TYPE_PEN => {
+                if let Ok(event) = oyna_protocol::PenEvent::decode(&payload) {
+                    if log_input {
+                        tracing::debug!(
+                            %peer,
+                            x = event.x,
+                            y = event.y,
+                            pressure = event.pressure,
+                            action = event.action,
+                            "input: pen"
+                        );
+                    }
+                    if access.allows(HostAction::PointerInput, Instant::now()) {
+                        lock_input(&input).0.pen(&event);
                     }
                 }
             }
@@ -1228,6 +1548,7 @@ where
                         gap_p95_ms = event.arrival_gap_p95_ms,
                         decode_queue = event.decode_queue,
                         playout_queue = event.playout_queue,
+                        delay_gradient_us = event.delay_gradient_us,
                         "receiver report"
                     );
                     let report = ReceiverReport {
@@ -1239,6 +1560,7 @@ where
                         arrival_gap_p95_ms: event.arrival_gap_p95_ms,
                         decode_queue: event.decode_queue,
                         playout_queue: event.playout_queue,
+                        delay_gradient_us: event.delay_gradient_us,
                     };
                     match sender.feedback(report) {
                         Ok(decision) if decision.changed => {
@@ -1320,6 +1642,9 @@ where
     audio_stop.store(true, Ordering::Relaxed);
     if let Some(audio) = audio_capture {
         audio.stop();
+    }
+    if let Some(mut guard) = speaker_mute_guard.take() {
+        guard.restore();
     }
     // A transfer that was still running when the session ended: delete the
     // partial file now, and again through the sink's `Drop` if this is skipped.

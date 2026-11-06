@@ -39,6 +39,7 @@ pub struct Fragmenter {
     encoders: HashMap<(u8, u8), FecEncoder>,
     /// `K + M` shard buffers reused across groups.
     shard_buffers: Vec<Vec<u8>>,
+    enable_send_time: bool,
 }
 
 impl Fragmenter {
@@ -73,6 +74,7 @@ impl Fragmenter {
             next_group_id: 0,
             encoders: HashMap::new(),
             shard_buffers: Vec::new(),
+            enable_send_time: false,
         })
     }
 
@@ -86,6 +88,18 @@ impl Fragmenter {
     #[must_use]
     pub const fn parity_shards(&self) -> u8 {
         self.config.parity_shards
+    }
+
+    /// Enables or disables stamping departure timestamps on media packets (OYN2).
+    pub fn enable_send_time(&mut self, enable: bool) {
+        if self.enable_send_time != enable {
+            self.enable_send_time = enable;
+            if enable && self.payload_size > 4 {
+                self.payload_size = self.payload_size.saturating_sub(4);
+            } else if !enable {
+                self.payload_size = self.payload_size.saturating_add(4);
+            }
+        }
     }
 
     /// Changes the parity shard count for subsequent frames.
@@ -200,6 +214,7 @@ impl Fragmenter {
                     fec_parity_count: self.config.parity_shards,
                     payload_len,
                     frame_checksum: checksum,
+                    send_time_us: if self.enable_send_time { Some(0) } else { None },
                 };
                 packets.push(header.encode(shard)?);
                 self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -237,6 +252,7 @@ impl Fragmenter {
                     fec_parity_count: self.config.parity_shards,
                     payload_len,
                     frame_checksum: checksum,
+                    send_time_us: if self.enable_send_time { Some(0) } else { None },
                 };
                 packets.push(header.encode(shard)?);
                 self.next_sequence = self.next_sequence.wrapping_add(1);

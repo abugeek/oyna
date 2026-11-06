@@ -259,6 +259,8 @@ async fn a_reconnect_resumes_tls_and_still_reports_the_same_keys() {
         tls.read_exact(&mut buf).await.unwrap();
     }
     assert_eq!(tls.get_ref().1.handshake_kind(), Some(HandshakeKind::Full));
+    assert!(!first.resumed);
+    assert!(!session.resumed);
     assert!(
         tls.get_ref().1.tls13_tickets_received() > 0,
         "the host issued resumption tickets"
@@ -285,11 +287,13 @@ async fn a_reconnect_resumes_tls_and_still_reports_the_same_keys() {
         Some(HandshakeKind::Resumed),
         "the viewer's second handshake resumes"
     );
+    assert!(resumed.resumed);
     assert_eq!(
         session.stream.get_ref().1.handshake_kind(),
         Some(HandshakeKind::Resumed),
         "the host's second handshake resumes too"
     );
+    assert!(session.resumed);
     assert_eq!(
         resumed.host_key.as_slice(),
         host_dev.runtime.identity().public_key(),
@@ -304,6 +308,111 @@ async fn a_reconnect_resumes_tls_and_still_reports_the_same_keys() {
         resumed.media_secret, first.media_secret,
         "a resumed session derives fresh media keys"
     );
+}
+
+#[tokio::test]
+async fn server_tickets_persist_across_host_restart_and_resume() {
+    use rustls::HandshakeKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let keystore = Arc::new(MemoryKeyStore::new());
+    let host_runtime = Arc::new(
+        DeviceRuntime::open(
+            dir.path(),
+            Arc::clone(&keystore) as Arc<dyn oyna_core::KeyStore>,
+            StoreMode::Personal,
+            "Study PC",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    let host_person = Person::new(true);
+    let host = Arc::new(HostAcceptor::new(
+        Arc::clone(&host_runtime),
+        None,
+        Arc::clone(&host_person) as Arc<dyn PairingPrompt>,
+    ));
+
+    let viewer = dev("Laptop");
+    let viewer_person = Person::new(true);
+    host.open_pairing_offer();
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let _peer = pair_with(
+        TcpStream::connect(address).await.unwrap(),
+        &viewer.runtime,
+        &*viewer_person,
+    )
+    .await
+    .unwrap();
+    served.await.unwrap().unwrap();
+
+    // Connection 1: Full handshake, issue tickets
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let (mut tls, first) =
+        connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+            .await
+            .unwrap();
+    let Accepted::Session(mut session) = served.await.unwrap().unwrap() else {
+        panic!("expected a session");
+    };
+    let mut buf = [0u8; 1];
+    for _ in 0..20 {
+        if tls.get_ref().1.tls13_tickets_received() > 0 {
+            break;
+        }
+        session.stream.write_all(b"b").await.unwrap();
+        tls.read_exact(&mut buf).await.unwrap();
+    }
+    assert_eq!(tls.get_ref().1.handshake_kind(), Some(HandshakeKind::Full));
+    assert!(!first.resumed);
+    assert!(!session.resumed);
+    drop((tls, session));
+
+    // Persist tickets to disk before restart
+    host_runtime.persist_tickets(dir.path()).unwrap();
+    drop(host);
+    drop(host_runtime);
+
+    // Re-open host runtime from disk
+    let restarted_host_runtime = Arc::new(
+        DeviceRuntime::open(
+            dir.path(),
+            keystore,
+            StoreMode::Personal,
+            "Study PC",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    assert!(restarted_host_runtime.resumption().server_tickets() > 0);
+    let restarted_host = Arc::new(HostAcceptor::new(
+        Arc::clone(&restarted_host_runtime),
+        None,
+        host_person as Arc<dyn PairingPrompt>,
+    ));
+
+    // Connection 2: Resumed handshake across restart!
+    let (listener, address) = listen().await;
+    let served = accept_one(&restarted_host, listener);
+    let (tls, resumed) =
+        connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+            .await
+            .unwrap();
+    let Accepted::Session(session) = served.await.unwrap().unwrap() else {
+        panic!("expected a session");
+    };
+    assert_eq!(
+        tls.get_ref().1.handshake_kind(),
+        Some(HandshakeKind::Resumed)
+    );
+    assert!(resumed.resumed);
+    assert_eq!(
+        session.stream.get_ref().1.handshake_kind(),
+        Some(HandshakeKind::Resumed)
+    );
+    assert!(session.resumed);
 }
 
 #[tokio::test]
@@ -450,6 +559,34 @@ async fn a_shown_code_can_be_typed_on_the_other_device() {
         Accepted::Paired(_)
     ));
     assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+}
+
+#[tokio::test]
+async fn scan_pairing_pairs_without_comparing_codes() {
+    let (host_dev, phone) = (dev("Study PC"), dev("Aziza's iPhone"));
+    let host_person = Person::new(true);
+    let host = host_of(&host_dev, &host_person);
+
+    let (listener, address) = listen().await;
+    let payload = host
+        .open_scan_offer(vec![address.to_string()], None)
+        .unwrap();
+
+    let served = accept_one(&host, listener);
+    let peer = pair_with_scan(
+        TcpStream::connect(address).await.unwrap(),
+        &phone.runtime,
+        payload,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(peer.name, "Study PC");
+    assert!(matches!(
+        served.await.unwrap().unwrap(),
+        Accepted::Paired(_)
+    ));
+    assert!(trusts(&host_dev, &phone) && trusts(&phone, &host_dev));
 }
 
 #[tokio::test]

@@ -3265,6 +3265,7 @@ dependencies = [
  "mdns-sd",
  "oyna-core",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]
@@ -3275,6 +3276,7 @@ version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "oyna-transport",
+ "qrcode",
  "rcgen",
  "ring",
  "rustls",
@@ -3284,6 +3286,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -3292,6 +3295,7 @@ version = "1.0.0"
 dependencies = [
  "oyna-core",
  "oyna-pairing",
+ "sha2",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
@@ -3306,6 +3310,7 @@ dependencies = [
  "oyna-pairing",
  "ring",
  "rustls",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -3343,6 +3348,7 @@ dependencies = [
  "oyna-pairing",
  "oyna-protocol",
  "oyna-transport",
+ "rand",
  "serde_json",
  "tokio",
  "tracing",
@@ -3360,6 +3366,7 @@ dependencies = [
  "oyna-host-engine",
  "oyna-host-macos",
  "oyna-pairing",
+ "oyna-protocol",
  "oyna-transport",
  "oyna-viewer",
  "thiserror 1.0.69",
@@ -3399,6 +3406,7 @@ dependencies = [
  "oyna-transport",
  "ring",
  "security-framework 3.7.0",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3498,9 +3506,11 @@ dependencies = [
  "oyna-input-injector",
  "oyna-mac-input-bridge",
  "oyna-pairing",
+ "oyna-protocol",
  "oyna-screen-capture",
  "oyna-stream",
  "oyna-transport",
+ "oyna-viewer",
  "oyna-windows-host",
  "serde",
  "serde_json",
@@ -3525,6 +3535,8 @@ dependencies = [
  "serde_json",
  "socket2 0.6.5",
  "thiserror 1.0.69",
+ "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3544,6 +3556,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3569,6 +3582,7 @@ name = "oyna-win-presenter"
 version = "1.0.0"
 dependencies = [
  "cc",
+ "serde",
 ]
 
 [[package]]
@@ -3588,6 +3602,7 @@ dependencies = [
  "oyna-transport",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -3993,6 +4008,12 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"

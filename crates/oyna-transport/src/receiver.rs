@@ -47,6 +47,8 @@ pub struct Receiver {
     replay: ReplayWindow,
     last_arrival: Option<Instant>,
     gaps_us: VecDeque<u32>,
+    started_at: Option<Instant>,
+    delays_us: VecDeque<i32>,
     received_packets: u32,
     lost_packets: u32,
     nack_requests: u32,
@@ -150,6 +152,8 @@ impl Receiver {
             replay: ReplayWindow::default(),
             last_arrival: None,
             gaps_us: VecDeque::with_capacity(GAP_WINDOW),
+            started_at: None,
+            delays_us: VecDeque::with_capacity(GAP_WINDOW),
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
@@ -169,6 +173,8 @@ impl Receiver {
             replay: ReplayWindow::default(),
             last_arrival: None,
             gaps_us: VecDeque::with_capacity(GAP_WINDOW),
+            started_at: None,
+            delays_us: VecDeque::with_capacity(GAP_WINDOW),
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
@@ -234,6 +240,16 @@ impl Receiver {
             return Ok(None);
         }
         self.note_arrival(now);
+        if let Some(send_time_us) = header.send_time_us {
+            let start = *self.started_at.get_or_insert(now);
+            let elapsed = now.saturating_duration_since(start).as_micros();
+            let recv_time_us = u32::try_from(elapsed & u128::from(u32::MAX)).unwrap_or(0);
+            let transit_delay = recv_time_us.wrapping_sub(send_time_us).cast_signed();
+            if self.delays_us.len() == GAP_WINDOW {
+                self.delays_us.pop_front();
+            }
+            self.delays_us.push_back(transit_delay);
+        }
         self.received_packets = self.received_packets.saturating_add(1);
         match self.assembler.ingest(header, payload)? {
             Ingest::Frame(frame) => Ok(Some(frame)),
@@ -332,11 +348,13 @@ impl Receiver {
     /// transport does not own the WebCodecs queue. The UI can supply them in a
     /// later feedback revision.
     pub fn report(&mut self, _now: Instant) -> ReceiverReport {
+        let delay_gradient_us = self.delay_gradient_us();
+        let fec_recovered_packets = self.assembler.take_fec_recovered();
         let report = ReceiverReport {
             received_packets: self.received_packets,
             lost_packets: self.lost_packets,
             nack_requests: self.nack_requests,
-            fec_recovered_packets: 0,
+            fec_recovered_packets,
             // The NACK repair time is not reported here: it includes any time
             // the client radio was unavailable (e.g. Bluetooth coexistence),
             // and the ABR treats RTT as congestion and would cut quality for
@@ -345,12 +363,34 @@ impl Receiver {
             arrival_gap_p95_ms: self.arrival_gap_p95_ms(),
             decode_queue: 0,
             playout_queue: 0,
+            delay_gradient_us,
         };
         self.received_packets = 0;
         self.lost_packets = 0;
         self.nack_requests = 0;
         self.gaps_us.clear();
+        self.delays_us.clear();
         report
+    }
+
+    fn delay_gradient_us(&self) -> i32 {
+        let count = self.delays_us.len();
+        if count < 2 {
+            return 0;
+        }
+        let k = (count / 4).max(1);
+        let start_sum: i64 = self.delays_us.iter().take(k).map(|&d| i64::from(d)).sum();
+        let end_sum: i64 = self
+            .delays_us
+            .iter()
+            .rev()
+            .take(k)
+            .map(|&d| i64::from(d))
+            .sum();
+        let k_i64 = i64::try_from(k).unwrap_or(1);
+        let d_start = start_sum / k_i64;
+        let d_end = end_sum / k_i64;
+        i32::try_from(d_end - d_start).unwrap_or(if d_end > d_start { i32::MAX } else { i32::MIN })
     }
 
     fn note_arrival(&mut self, now: Instant) {
@@ -871,5 +911,72 @@ mod tests {
         );
         let next = receiver.report(start + Duration::from_millis(200));
         assert_eq!(next.nack_requests, 0);
+    }
+
+    #[test]
+    fn computes_delay_gradient_from_stamped_packets() {
+        let mut receiver = Receiver::new(10);
+        let start = Instant::now();
+        let payload = vec![0xaa; 20];
+        let checksum = crate::packet::frame_checksum(&payload);
+
+        // First 4 packets sent at send_time 0, arriving at delay ~5ms (5,000 us)
+        for i in 0..4 {
+            let header = PacketHeader {
+                packet_type: PacketType::Video,
+                flags: 0,
+                session_id: 10,
+                sequence: i,
+                frame_id: 1,
+                pts_us: 0,
+                frame_size: 20,
+                fragment_index: i as u16,
+                fragment_count: 8,
+                fec_group_id: 0,
+                fec_index: i as u8,
+                fec_data_count: 8,
+                fec_parity_count: 0,
+                payload_len: 20,
+                frame_checksum: checksum,
+                send_time_us: Some(i * 1_000),
+            };
+            let datagram = header.encode(&payload).unwrap();
+            let arrival = start + Duration::from_micros(u64::from(i * 1_000 + 5_000));
+            receiver.ingest_datagram(&datagram, arrival).unwrap();
+        }
+
+        // Next 4 packets sent, but delayed by network queue: arriving at delay ~25ms (25,000 us)
+        for i in 4..8 {
+            let header = PacketHeader {
+                packet_type: PacketType::Video,
+                flags: 0,
+                session_id: 10,
+                sequence: i,
+                frame_id: 1,
+                pts_us: 0,
+                frame_size: 20,
+                fragment_index: i as u16,
+                fragment_count: 8,
+                fec_group_id: 0,
+                fec_index: i as u8,
+                fec_data_count: 8,
+                fec_parity_count: 0,
+                payload_len: 20,
+                frame_checksum: checksum,
+                send_time_us: Some(i * 1_000),
+            };
+            let datagram = header.encode(&payload).unwrap();
+            let arrival = start + Duration::from_micros(u64::from(i * 1_000 + 25_000));
+            receiver.ingest_datagram(&datagram, arrival).unwrap();
+        }
+
+        let report = receiver.report(start + Duration::from_millis(100));
+        assert_eq!(report.received_packets, 8);
+        // Delay increased from 5,000 us to 25,000 us -> gradient should be ~20,000 us
+        assert_eq!(report.delay_gradient_us, 20_000);
+
+        // Next report should reset to 0
+        let next_report = receiver.report(start + Duration::from_millis(200));
+        assert_eq!(next_report.delay_gradient_us, 0);
     }
 }

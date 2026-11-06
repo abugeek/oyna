@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -59,12 +60,16 @@ const TYPE_APPROVAL: u8 = 19;
 const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
 const CONTROL_CLIPBOARD_READ: u8 = 23;
+const CONTROL_PAUSE: u8 = 24;
+const CONTROL_ACTIVATE: u8 = 27;
 const CLIPBOARD_LIMIT: usize = 65_536;
 const CAPABILITIES_LIMIT: usize = 32_768;
 const NOTICE_LIMIT: usize = 2_048;
 
 const HELLO_FLAG_MATCH_REFRESH: u8 = 0x01;
 const HELLO_FLAG_UDP: u8 = 0x02;
+const HELLO_FLAG_TAKEOVER: u8 = oyna_protocol::HELLO_FLAG_TAKEOVER;
+const HELLO_FLAG_PRECONNECT: u8 = 0x40;
 
 const UDP_RECEIVE_BUFFER: usize = 2_048;
 const UDP_LOSS_ENV: &str = "OYNASTREAM_UDP_LOSS_PERCENT";
@@ -218,6 +223,30 @@ pub(crate) struct StreamInfo {
     pub pointer_in_points: bool,
     pub codec: String,
     pub transport: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_resumed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_resumed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_duration_ms: Option<u32>,
+}
+
+/// Media path efficiency counters and pipeline latencies (04-M7 / D11).
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MediaPathStats {
+    pub cpu_pixel_bytes: u64,
+    pub gpu_copies: u64,
+    pub blocking_waits: u64,
+    pub bitstream_bytes: u64,
+    pub allocations: u64,
+    pub frames_waiting_for_present: u32,
+    pub dropped_frames: u64,
+    pub audio_underruns: u64,
+    pub decode_ms: f64,
+    pub present_latency_ms: f64,
+    pub present_jitter_ms: f64,
+    pub presentation_gaps: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -237,6 +266,8 @@ pub(crate) struct StreamMetricsSnapshot {
     /// p95 of the per-report loss percentages, in percent. This exposes short
     /// bursts that an aggregate average would hide.
     pub packet_loss_p95_pct: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_path: Option<MediaPathStats>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -391,6 +422,7 @@ impl StreamMetricsState {
             capture_age_p95_ms: f64::from(p95_of(&self.capture_age_samples)) / 1_000.0,
             packet_loss_pct,
             packet_loss_p95_pct,
+            media_path: None,
         }
     }
 }
@@ -413,6 +445,7 @@ struct Connection {
     udp_reader: Option<JoinHandle<()>>,
     clock_reader: JoinHandle<()>,
     metrics: MetricsHandle,
+    paused: Arc<AtomicBool>,
 }
 
 /// Stream id used by the full-screen OynaStream overlay. Only this stream may
@@ -431,10 +464,17 @@ struct ActiveStreamHost {
     task: tokio::task::JoinHandle<()>,
 }
 
+struct PreconnectedSession {
+    address: String,
+    opened: OpenedSession,
+    created_at: Instant,
+}
+
 #[derive(Default)]
 pub(crate) struct StreamManager {
     inner: Mutex<HashMap<String, Connection>>,
     windows_host: std::sync::Mutex<Option<ActiveStreamHost>>,
+    preconnected: Arc<Mutex<Option<PreconnectedSession>>>,
 }
 
 impl std::fmt::Debug for StreamManager {
@@ -457,6 +497,25 @@ impl Drop for StreamManager {
             host.task.abort();
         }
     }
+}
+
+type CachedTokenEntry = ([u8; 32], Instant);
+type ResumeTokenMap = HashMap<String, CachedTokenEntry>;
+
+static RESUME_TOKEN_CACHE: OnceLock<StdMutex<ResumeTokenMap>> = OnceLock::new();
+
+fn resume_token_cache() -> &'static StdMutex<ResumeTokenMap> {
+    RESUME_TOKEN_CACHE.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn take_cached_resume_token(address: &str) -> Option<[u8; 32]> {
+    let mut cache = resume_token_cache().lock().ok()?;
+    if let Some((token, created_at)) = cache.remove(address)
+        && created_at.elapsed() < Duration::from_secs(60)
+    {
+        return Some(token);
+    }
+    None
 }
 
 fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
@@ -599,6 +658,13 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
     }
     let status = payload[0];
     if status != 0 {
+        if status == oyna_protocol::ACK_STATUS_IN_USE {
+            let holder = oyna_protocol::HelloAck::decode(payload)
+                .ok()
+                .and_then(|a| a.holder_name)
+                .unwrap_or_else(|| "another device".to_string());
+            return Err(format!("the host is in use by {holder}"));
+        }
         let reason = match status {
             1 => "the host is already streaming to another client",
             2 => "the host could not start the requested codec",
@@ -650,6 +716,9 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
             pointer_in_points: payload.get(21).copied() == Some(1),
             codec: codec_name(payload[1]).to_string(),
             transport: if udp { "udp" } else { "tcp" }.to_string(),
+            tls_resumed: None,
+            token_resumed: None,
+            connect_duration_ms: None,
         },
         udp,
         udp_source_port,
@@ -848,6 +917,7 @@ struct StreamRequest {
     quality_percent: u8,
     flags: u8,
     udp: bool,
+    resume_token: Option<[u8; 32]>,
 }
 
 enum OpenFailure {
@@ -857,6 +927,12 @@ enum OpenFailure {
     /// command boundary keeps the refusal distinct from an I/O message.
     HostTooOld,
     Message(String),
+}
+
+impl std::fmt::Display for OpenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message())
+    }
 }
 
 impl OpenFailure {
@@ -889,6 +965,8 @@ struct ConnectedTransport {
     host_key: Option<[u8; 32]>,
     /// True for a one-off request to an untrusted host.
     one_off: bool,
+    /// True when the TLS session resumed via a session ticket.
+    tls_resumed: Option<bool>,
 }
 
 async fn connect_tcp(address: &str) -> Result<TcpStream, OpenFailure> {
@@ -922,6 +1000,7 @@ async fn connect_device(
         media_nonce: Some(secrets.media_nonce),
         host_key: Some(secrets.host_key),
         one_off: false,
+        tls_resumed: Some(secrets.resumed),
     })
 }
 
@@ -982,6 +1061,7 @@ async fn connect_pinned(
             media_nonce: None,
             host_key: None,
             one_off: false,
+            tls_resumed: Some(false),
         })
     } else {
         let stream = connect_tcp(address).await?;
@@ -999,6 +1079,7 @@ async fn connect_pinned(
             media_nonce: None,
             host_key: None,
             one_off: false,
+            tls_resumed: Some(false),
         })
     }
 }
@@ -1014,6 +1095,7 @@ async fn open_session(
     device: Option<&Arc<DeviceRuntime>>,
     one_off: bool,
 ) -> Result<OpenedSession, OpenFailure> {
+    let connect_start = Instant::now();
     let connected = if one_off {
         let runtime = device.ok_or_else(|| {
             OpenFailure::Message("one-off access needs a device identity".to_string())
@@ -1030,6 +1112,7 @@ async fn open_session(
             media_nonce: Some(secrets.media_nonce),
             host_key: None,
             one_off: true,
+            tls_resumed: Some(false),
         }
     } else if let Some(key) = pairing_key {
         connect_pinned(address, key, device).await?
@@ -1041,13 +1124,14 @@ async fn open_session(
         tracing::warn!(%address, "refusing a host without device or long-code TLS");
         return Err(OpenFailure::HostTooOld);
     };
-    run_handshake(address, request, connected).await
+    run_handshake(address, request, connected, connect_start).await
 }
 
 async fn run_handshake(
     address: &str,
     request: &StreamRequest,
     connected: ConnectedTransport,
+    connect_start: Instant,
 ) -> Result<OpenedSession, OpenFailure> {
     let ConnectedTransport {
         stream,
@@ -1056,6 +1140,7 @@ async fn run_handshake(
         media_nonce,
         host_key,
         one_off,
+        tls_resumed,
     } = connected;
     // Defence in depth: every transport this client can build is authenticated.
     // An unauthenticated one would make the UDP path and the hello plaintext.
@@ -1082,27 +1167,42 @@ async fn run_handshake(
     }
 
     let (mut read_half, mut write_half) = tokio::io::split(stream);
-    write_half
-        .write_all(&hello_packet(
-            request.width,
-            request.height,
-            request.fps,
-            request.bitrate_kbps,
-            request.codec,
-            request.quality_percent,
-            // An authenticated UDP session asks for per-session media keys.
-            request.flags
-                | if authenticated && udp_port.is_some() {
-                    HELLO_SESSION_KEYS
-                } else {
-                    0
-                },
-            udp_port,
-            udp_session_id,
-            request.codec_mask,
-        ))
-        .await
-        .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
+    if let Some(token) = request.resume_token {
+        let flags = request.flags
+            | if authenticated && udp_port.is_some() {
+                HELLO_SESSION_KEYS
+            } else {
+                0
+            };
+        let packet =
+            oyna_protocol::resume_packet(&token, flags, udp_port, udp_port.map(|_| udp_session_id));
+        write_half
+            .write_all(&packet)
+            .await
+            .map_err(|e| OpenFailure::Message(format!("send resume: {e}")))?;
+    } else {
+        write_half
+            .write_all(&hello_packet(
+                request.width,
+                request.height,
+                request.fps,
+                request.bitrate_kbps,
+                request.codec,
+                request.quality_percent,
+                // An authenticated UDP session asks for per-session media keys.
+                request.flags
+                    | if authenticated && udp_port.is_some() {
+                        HELLO_SESSION_KEYS
+                    } else {
+                        0
+                    },
+                udp_port,
+                udp_session_id,
+                request.codec_mask,
+            ))
+            .await
+            .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
+    }
 
     // A one-off request may wait for the owner to approve it on another
     // device; give that the approval lifetime instead of the normal handshake
@@ -1177,6 +1277,10 @@ async fn run_handshake(
     } else {
         info.transport = "tcp".to_string();
     }
+    info.tls_resumed = tls_resumed;
+    info.token_resumed = Some(request.resume_token.is_some());
+    info.connect_duration_ms =
+        Some(u32::try_from(connect_start.elapsed().as_millis()).unwrap_or(u32::MAX));
     Ok(OpenedSession {
         info,
         read_half,
@@ -1201,6 +1305,10 @@ async fn open_with_fallback(
     loop {
         match open_session(address, &attempt, pairing_key, device, one_off).await {
             Ok(session) => return Ok(session),
+            Err(failure) if attempt.resume_token.is_some() => {
+                tracing::warn!(%address, %failure, "fast resume failed; retrying with full handshake");
+                attempt.resume_token = None;
+            }
             Err(OpenFailure::Unsupported) => {
                 let offered = attempt
                     .codec_mask
@@ -1320,6 +1428,7 @@ fn spawn_tcp_reader(
     video_over_tcp: bool,
     stream_id: String,
     device_runtime: Option<Arc<DeviceRuntime>>,
+    address: String,
 ) -> JoinHandle<()> {
     let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
@@ -1341,6 +1450,15 @@ fn spawn_tcp_reader(
                 first_packet = false;
             }
             if handle_metrics_packet(&metrics, kind, &payload) {
+                continue;
+            }
+            if kind == oyna_protocol::header::PacketType::ResumeToken.wire_id() {
+                if let Ok(token) = oyna_protocol::decode_resume_token(&payload) {
+                    tracing::info!(%address, "cached fast resume token from host (Phase 2 D8 / SC2)");
+                    if let Ok(mut cache) = resume_token_cache().lock() {
+                        cache.insert(address.clone(), (token, Instant::now()));
+                    }
+                }
                 continue;
             }
             if kind == TYPE_TRUST {
@@ -1676,6 +1794,7 @@ pub(crate) async fn connect_oyna_stream(
     transport: Option<String>,
     pairing_key: Option<String>,
     one_off: Option<bool>,
+    takeover: Option<bool>,
     stream_id: Option<String>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
@@ -1690,8 +1809,9 @@ pub(crate) async fn connect_oyna_stream(
         .transpose()
         .map_err(|error| format!("pairing code: {error}"))?;
     let one_off = one_off.unwrap_or(false);
+    let is_takeover = takeover.unwrap_or(false);
     crate::app_log::append(&format!(
-        "connect request address={address} codec={codec:?} transport={transport:?} paired={} one_off={one_off} fps={fps:?} bitrate={bitrate_kbps:?}",
+        "connect request address={address} codec={codec:?} transport={transport:?} paired={} one_off={one_off} takeover={is_takeover} fps={fps:?} bitrate={bitrate_kbps:?}",
         pairing_key.is_some()
     ));
     let device_runtime = match devices.runtime(&app) {
@@ -1701,6 +1821,11 @@ pub(crate) async fn connect_oyna_stream(
             None
         }
     };
+    let resume_token = if is_takeover {
+        None
+    } else {
+        take_cached_resume_token(&address)
+    };
     let request = StreamRequest {
         width: width.unwrap_or(1920),
         height: height.unwrap_or(1080),
@@ -1709,34 +1834,61 @@ pub(crate) async fn connect_oyna_stream(
         codec: codec.unwrap_or(1),
         codec_mask,
         quality_percent: quality.unwrap_or(72).min(95),
-        flags: if match_refresh.unwrap_or(false) {
+        flags: (if match_refresh.unwrap_or(false) {
             HELLO_FLAG_MATCH_REFRESH
         } else {
             0
-        },
+        }) | (if is_takeover { HELLO_FLAG_TAKEOVER } else { 0 }),
         // Paired UDP is authenticated with a key derived from the pairing token.
         udp: matches!(transport.as_deref(), Some("udp" | "auto")),
+        resume_token,
     };
-    let OpenedSession {
-        info,
-        read_half,
-        mut write_half,
-        udp,
-        host_key,
-        one_off,
-    } = open_with_fallback(
-        &address,
-        &request,
-        pairing_key.as_ref(),
-        device_runtime.as_ref(),
-        one_off,
-    )
-    .await
-    .map_err(|error| {
-        let message = error.message();
-        crate::app_log::append(&format!("connect refused/failed: {message}"));
-        message
-    })?;
+    let preconnected = if is_takeover {
+        None
+    } else {
+        let mut guard = state.preconnected.lock().await;
+        if let Some(entry) = guard.as_ref()
+            && entry.address == address
+            && entry.created_at.elapsed() < Duration::from_millis(3000)
+        {
+            guard.take()
+        } else {
+            None
+        }
+    };
+
+    let (
+        OpenedSession {
+            info,
+            read_half,
+            mut write_half,
+            udp,
+            host_key,
+            one_off,
+        },
+        was_preconnected,
+    ) = match preconnected {
+        Some(entry) => {
+            tracing::info!(%address, "reusing pre-connected stream (Phase 2 D8)");
+            (entry.opened, true)
+        }
+        None => (
+            open_with_fallback(
+                &address,
+                &request,
+                pairing_key.as_ref(),
+                device_runtime.as_ref(),
+                one_off,
+            )
+            .await
+            .map_err(|error| {
+                let message = error.message();
+                crate::app_log::append(&format!("connect refused/failed: {message}"));
+                message
+            })?,
+            false,
+        ),
+    };
 
     tracing::info!(
         %address,
@@ -1764,6 +1916,13 @@ pub(crate) async fn connect_oyna_stream(
             }
         }
     });
+
+    if was_preconnected {
+        tracing::info!(%address, "activating warmed host encoder (Phase 2 D8)");
+        if let Err(error) = tx.send(control_packet(CONTROL_ACTIVATE, 0)).await {
+            tracing::warn!(%error, "could not send CONTROL_ACTIVATE to host");
+        }
+    }
 
     // Signed introductions and revocations: send ours once the host has the
     // hello, and let the reader apply the host's records below. One-off hosts
@@ -1802,6 +1961,7 @@ pub(crate) async fn connect_oyna_stream(
             false,
             stream_id.clone(),
             trust_runtime.clone(),
+            address.clone(),
         );
         let udp_reader = spawn_udp_reader(
             app,
@@ -1824,6 +1984,7 @@ pub(crate) async fn connect_oyna_stream(
                 true,
                 stream_id.clone(),
                 trust_runtime,
+                address.clone(),
             ),
             None,
         )
@@ -1844,6 +2005,7 @@ pub(crate) async fn connect_oyna_stream(
             udp_reader,
             clock_reader,
             metrics,
+            paused: Arc::new(AtomicBool::new(false)),
         },
     );
     if let Some(previous) = replaced {
@@ -1878,6 +2040,113 @@ pub(crate) async fn disconnect_oyna_stream(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pre_connect_oyna_stream(
+    app: AppHandle,
+    state: tauri::State<'_, StreamManager>,
+    devices: tauri::State<'_, DeviceState>,
+    host: String,
+    port: u16,
+    pairing_key: Option<String>,
+    transport: Option<String>,
+    codec: Option<u8>,
+    codec_mask: Option<u8>,
+) -> Result<bool, String> {
+    if oyna_viewer::is_on_battery() {
+        tracing::debug!("skipping pre-connect: system running on battery power");
+        return Ok(false);
+    }
+
+    let address = format!("{host}:{port}");
+    {
+        let guard = state.preconnected.lock().await;
+        if let Some(entry) = guard.as_ref()
+            && entry.address == address
+            && entry.created_at.elapsed() < Duration::from_millis(3000)
+        {
+            return Ok(true);
+        }
+    }
+
+    let pairing_key = pairing_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .map(PairingKey::parse)
+        .transpose()
+        .map_err(|error| format!("pairing code: {error}"))?;
+
+    let device_runtime = devices.runtime(&app).ok();
+
+    let request = StreamRequest {
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        bitrate_kbps: 20_000,
+        codec: codec.unwrap_or(1),
+        codec_mask,
+        quality_percent: 72,
+        flags: HELLO_FLAG_PRECONNECT,
+        udp: matches!(transport.as_deref(), Some("udp" | "auto")),
+        resume_token: None,
+    };
+
+    let opened = open_with_fallback(
+        &address,
+        &request,
+        pairing_key.as_ref(),
+        device_runtime.as_ref(),
+        false,
+    )
+    .await
+    .map_err(|e| e.message())?;
+
+    tracing::info!(%address, "pre-connected in standby mode (Phase 2 D8)");
+
+    let preconnected_arc = Arc::clone(&state.preconnected);
+    let addr_clone = address.clone();
+    *state.preconnected.lock().await = Some(PreconnectedSession {
+        address,
+        opened,
+        created_at: Instant::now(),
+    });
+
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(3000)).await;
+        let mut guard = preconnected_arc.lock().await;
+        if let Some(entry) = guard.as_ref()
+            && entry.address == addr_clone
+            && entry.created_at.elapsed() >= Duration::from_millis(3000)
+        {
+            tracing::debug!(address = %addr_clone, "pre-connected stream expired after 3.0 s; dropping");
+            let _ = guard.take();
+        }
+    });
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub(crate) async fn cancel_pre_connect_oyna_stream(
+    state: tauri::State<'_, StreamManager>,
+    host: Option<String>,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let mut guard = state.preconnected.lock().await;
+    if let Some(entry) = guard.as_ref() {
+        if let (Some(h), Some(p)) = (&host, port) {
+            let addr = format!("{h}:{p}");
+            if entry.address != addr {
+                return Ok(());
+            }
+        }
+        tracing::debug!("cancelled pre-connected stream");
+        let _ = guard.take();
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn set_oyna_audio(
     state: tauri::State<'_, StreamManager>,
     enabled: bool,
@@ -1903,6 +2172,39 @@ pub(crate) async fn set_oyna_audio(
         enqueue(&state, stream_id, control_packet(CONTROL_AUDIO, value)).await;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn set_oyna_paused(
+    state: tauri::State<'_, StreamManager>,
+    paused: bool,
+    stream_id: Option<String>,
+) -> Result<(), String> {
+    let key = stream_key(stream_id.clone());
+    let guard = state.inner.lock().await;
+    if let Some(conn) = guard.get(&key) {
+        conn.paused.store(paused, Ordering::Release);
+    }
+    drop(guard);
+    enqueue(
+        &state,
+        stream_id,
+        control_packet(CONTROL_PAUSE, u32::from(paused)),
+    )
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn is_oyna_paused(
+    state: tauri::State<'_, StreamManager>,
+    stream_id: Option<String>,
+) -> Result<bool, String> {
+    let key = stream_key(stream_id);
+    let guard = state.inner.lock().await;
+    Ok(guard
+        .get(&key)
+        .is_some_and(|c| c.paused.load(Ordering::Acquire)))
 }
 
 #[tauri::command]
@@ -2123,11 +2425,30 @@ pub(crate) async fn get_oyna_stream_metrics(
     let Some(connection) = guard.get(&key) else {
         return Ok(StreamMetricsSnapshot::default());
     };
-    let snapshot = connection
+    let mut snapshot = connection
         .metrics
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .snapshot();
+    let native = crate::native_video::stats();
+    if native.active {
+        let dropped = native.frames.saturating_sub(native.presented);
+        snapshot.media_path = Some(MediaPathStats {
+            cpu_pixel_bytes: native.cpu_pixel_bytes.unwrap_or(0),
+            gpu_copies: native.gpu_copies.unwrap_or(1),
+            blocking_waits: native.blocking_waits.unwrap_or(0),
+            bitstream_bytes: native.bitstream_bytes.unwrap_or(0),
+            allocations: 0,
+            frames_waiting_for_present: u32::try_from(native.frames.saturating_sub(native.decoded))
+                .unwrap_or(0),
+            dropped_frames: native.dropped_frames.unwrap_or(dropped),
+            audio_underruns: native.audio_underruns.unwrap_or(0),
+            decode_ms: native.decode_ms.unwrap_or(0.0),
+            present_latency_ms: native.present_latency_ms,
+            present_jitter_ms: native.present_jitter_ms.unwrap_or(0.0),
+            presentation_gaps: native.presentation_gaps.unwrap_or(native.failures),
+        });
+    }
     Ok(snapshot)
 }
 
@@ -2664,6 +2985,45 @@ mod tests {
     }
 
     #[test]
+    fn media_path_stats_serialize_the_camel_case_contract() {
+        let snapshot = StreamMetricsSnapshot {
+            media_path: Some(MediaPathStats {
+                cpu_pixel_bytes: 128,
+                gpu_copies: 1,
+                blocking_waits: 0,
+                bitstream_bytes: 1024,
+                allocations: 4,
+                frames_waiting_for_present: 2,
+                dropped_frames: 1,
+                audio_underruns: 0,
+                decode_ms: 1.5,
+                present_latency_ms: 2.3,
+                present_jitter_ms: 0.4,
+                presentation_gaps: 0,
+            }),
+            ..StreamMetricsSnapshot::default()
+        };
+        let json = serde_json::to_value(&snapshot).expect("serialize");
+        let media = json.get("mediaPath").expect("mediaPath present");
+        for key in [
+            "cpuPixelBytes",
+            "gpuCopies",
+            "blockingWaits",
+            "bitstreamBytes",
+            "allocations",
+            "framesWaitingForPresent",
+            "droppedFrames",
+            "audioUnderruns",
+            "decodeMs",
+            "presentLatencyMs",
+            "presentJitterMs",
+            "presentationGaps",
+        ] {
+            assert!(media.get(key).is_some(), "missing {key} in {media}");
+        }
+    }
+
+    #[test]
     fn mouse_packet_is_twelve_bytes() {
         let packet = mouse_packet(640, 480, 1, 1, 0, 0);
         assert_eq!(packet[4], TYPE_MOUSE);
@@ -2739,6 +3099,7 @@ mod tests {
             quality_percent: 72,
             flags: 0,
             udp: true,
+            resume_token: None,
         };
         let Err(failure) = open_session(&address, &request, None, None, false).await else {
             panic!("a host with no device session or long code must be refused");

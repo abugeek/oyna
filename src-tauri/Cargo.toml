@@ -14,6 +14,8 @@ oyna-transport = { path = "../crates/oyna-transport" }
 oyna-pairing = { path = "../crates/pairing" }
 oyna-core = { path = "../crates/core" }
 oyna-device = { path = "../crates/device" }
+oyna-viewer = { path = "../crates/viewer" }
+oyna-protocol = { path = "../crates/protocol" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

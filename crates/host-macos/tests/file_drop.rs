@@ -44,7 +44,7 @@ use oyna_protocol::files::{FileData, FileDone, FileOffer, FileReply, OfferedFile
 use oyna_protocol::{
     CancelReason, HEADER_SIZE, Hello, HelloAck, TYPE_ACK, TYPE_ADV_KEY, TYPE_CAPABILITIES,
     TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_FILE_REPLY,
-    TYPE_PONG, TYPE_TRUST, decode_header, packet, ping_packet,
+    TYPE_PONG, TYPE_RESUME_TOKEN, TYPE_TRUST, decode_header, packet, ping_packet,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -348,7 +348,7 @@ async fn trusted_session(port: u16, viewer: &Arc<DeviceRuntime>) -> (impl Duplex
         let (kind, payload) = next_packet(&mut tls).await;
         match kind {
             TYPE_CAPABILITIES => break payload,
-            TYPE_TRUST | TYPE_ADV_KEY => {}
+            TYPE_TRUST | TYPE_ADV_KEY | TYPE_RESUME_TOKEN => {}
             other => panic!("unexpected packet {other} before the capabilities"),
         }
     };

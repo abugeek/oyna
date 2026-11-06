@@ -811,6 +811,7 @@ mod tests {
             fec_parity_count: 0,
             payload_len: 4,
             frame_checksum: 0,
+            send_time_us: None,
         };
         let plain = header.encode(&999u32.to_be_bytes()).expect("header");
         let sealed = host.seal(session_id, 7, &plain).expect("seal");

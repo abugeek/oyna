@@ -22,6 +22,14 @@ oyna-device = { path = "../device" }
 oyna-pairing = { path = "../pairing" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_QoS",
+    "Win32_NetworkManagement_WiFi",
+] }
+
 [dev-dependencies]
 # The real host engine, driven over loopback with fake backends: the session
 # tests need no display, no GPU and no Windows PC.

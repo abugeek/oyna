@@ -318,6 +318,232 @@ fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
     read_u16(bytes, offset).map(|value| i16::from_be_bytes(value.to_be_bytes()))
 }
 
+/// Multi-touch contact action.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchAction {
+    Down = 0,
+    Move = 1,
+    Up = 2,
+    Cancel = 3,
+}
+
+impl TouchAction {
+    #[must_use]
+    pub const fn wire_id(self) -> u8 {
+        self as u8
+    }
+
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Down),
+            1 => Some(Self::Move),
+            2 => Some(Self::Up),
+            3 => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+}
+
+/// Decoded multi-touch contact payload (type 34, Phase 2 D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TouchEvent {
+    pub touch_id: u32,
+    pub x: u16,
+    pub y: u16,
+    pub action: u8,
+    pub pressure: u16,
+    pub major_axis: u16,
+    pub minor_axis: u16,
+}
+
+impl TouchEvent {
+    pub const LEN: usize = 16;
+
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() < Self::LEN {
+            return Err(ProtocolError::PayloadTooShort {
+                kind: "touch",
+                needed: Self::LEN,
+                actual: payload.len(),
+            });
+        }
+        Ok(Self {
+            touch_id: read_u32(payload, 0).ok_or_else(|| short("touch", Self::LEN, payload))?,
+            x: read_u16(payload, 4).ok_or_else(|| short("touch", Self::LEN, payload))?,
+            y: read_u16(payload, 6).ok_or_else(|| short("touch", Self::LEN, payload))?,
+            action: payload[8],
+            pressure: read_u16(payload, 10).ok_or_else(|| short("touch", Self::LEN, payload))?,
+            major_axis: read_u16(payload, 12).ok_or_else(|| short("touch", Self::LEN, payload))?,
+            minor_axis: read_u16(payload, 14).ok_or_else(|| short("touch", Self::LEN, payload))?,
+        })
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        touch_payload(
+            self.touch_id,
+            self.x,
+            self.y,
+            self.action,
+            self.pressure,
+            self.major_axis,
+            self.minor_axis,
+        )
+    }
+
+    pub fn touch_action(&self) -> Result<TouchAction, ProtocolError> {
+        TouchAction::from_wire(self.action).ok_or(ProtocolError::InvalidPayload {
+            kind: "touch action",
+        })
+    }
+}
+
+/// Encodes a multi-touch payload.
+#[must_use]
+pub fn touch_payload(
+    touch_id: u32,
+    x: u16,
+    y: u16,
+    action: u8,
+    pressure: u16,
+    major_axis: u16,
+    minor_axis: u16,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(16);
+    payload.extend_from_slice(&touch_id.to_be_bytes());
+    payload.extend_from_slice(&x.to_be_bytes());
+    payload.extend_from_slice(&y.to_be_bytes());
+    payload.push(action);
+    payload.push(0); // reserved
+    payload.extend_from_slice(&pressure.to_be_bytes());
+    payload.extend_from_slice(&major_axis.to_be_bytes());
+    payload.extend_from_slice(&minor_axis.to_be_bytes());
+    payload
+}
+
+/// Encodes a complete `touch` packet.
+#[must_use]
+pub fn touch_packet(event: &TouchEvent) -> Vec<u8> {
+    packet(PacketType::Touch.wire_id(), 0, &event.encode())
+}
+
+/// Pen contact action.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PenAction {
+    Down = 0,
+    Move = 1,
+    Up = 2,
+    Hover = 3,
+}
+
+impl PenAction {
+    #[must_use]
+    pub const fn wire_id(self) -> u8 {
+        self as u8
+    }
+
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Down),
+            1 => Some(Self::Move),
+            2 => Some(Self::Up),
+            3 => Some(Self::Hover),
+            _ => None,
+        }
+    }
+}
+
+/// Pen barrel button bit (Phase 2 D5).
+pub const PEN_BUTTON_BARREL: u8 = 0x01;
+/// Pen eraser button bit (Phase 2 D5).
+pub const PEN_BUTTON_ERASER: u8 = 0x02;
+
+/// Decoded pen payload (type 35, Phase 2 D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PenEvent {
+    pub x: u16,
+    pub y: u16,
+    pub pressure: u16,
+    pub tilt_x: i8,
+    pub tilt_y: i8,
+    pub buttons: u8,
+    pub action: u8,
+}
+
+impl PenEvent {
+    pub const LEN: usize = 12;
+
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        if payload.len() < Self::LEN {
+            return Err(ProtocolError::PayloadTooShort {
+                kind: "pen",
+                needed: Self::LEN,
+                actual: payload.len(),
+            });
+        }
+        Ok(Self {
+            x: read_u16(payload, 0).ok_or_else(|| short("pen", Self::LEN, payload))?,
+            y: read_u16(payload, 2).ok_or_else(|| short("pen", Self::LEN, payload))?,
+            pressure: read_u16(payload, 4).ok_or_else(|| short("pen", Self::LEN, payload))?,
+            tilt_x: payload[6].cast_signed(),
+            tilt_y: payload[7].cast_signed(),
+            buttons: payload[8],
+            action: payload[9],
+        })
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        pen_payload(
+            self.x,
+            self.y,
+            self.pressure,
+            self.tilt_x,
+            self.tilt_y,
+            self.buttons,
+            self.action,
+        )
+    }
+
+    pub fn pen_action(&self) -> Result<PenAction, ProtocolError> {
+        PenAction::from_wire(self.action)
+            .ok_or(ProtocolError::InvalidPayload { kind: "pen action" })
+    }
+}
+
+/// Encodes a pen payload.
+#[must_use]
+pub fn pen_payload(
+    x: u16,
+    y: u16,
+    pressure: u16,
+    tilt_x: i8,
+    tilt_y: i8,
+    buttons: u8,
+    action: u8,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(12);
+    payload.extend_from_slice(&x.to_be_bytes());
+    payload.extend_from_slice(&y.to_be_bytes());
+    payload.extend_from_slice(&pressure.to_be_bytes());
+    payload.push(tilt_x.cast_unsigned());
+    payload.push(tilt_y.cast_unsigned());
+    payload.push(buttons);
+    payload.push(action);
+    payload.extend_from_slice(&0u16.to_be_bytes()); // reserved
+    payload
+}
+
+/// Encodes a complete `pen` packet.
+#[must_use]
+pub fn pen_packet(event: &PenEvent) -> Vec<u8> {
+    packet(PacketType::Pen.wire_id(), 0, &event.encode())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -405,5 +631,40 @@ mod tests {
         assert!(KeyEvent::decode(&[0; 5]).is_err());
         assert!(GamepadEvent::decode(&[0; 12]).is_err());
         assert!(MouseEvent::parse(&[0; 11]).is_none());
+        assert!(TouchEvent::decode(&[0; 15]).is_err());
+        assert!(PenEvent::decode(&[0; 11]).is_err());
+    }
+
+    #[test]
+    fn touch_and_pen_events_round_trip() {
+        let touch = TouchEvent {
+            touch_id: 101,
+            x: 640,
+            y: 480,
+            action: TouchAction::Down.wire_id(),
+            pressure: 32768,
+            major_axis: 20,
+            minor_axis: 15,
+        };
+        let packet = touch_packet(&touch);
+        assert_eq!(packet[4], PacketType::Touch.wire_id());
+        let decoded_touch = TouchEvent::decode(&packet[HEADER_SIZE..]).expect("decode touch");
+        assert_eq!(decoded_touch, touch);
+        assert_eq!(decoded_touch.touch_action(), Ok(TouchAction::Down));
+
+        let pen = PenEvent {
+            x: 1024,
+            y: 768,
+            pressure: 50000,
+            tilt_x: -30,
+            tilt_y: 45,
+            buttons: 0x03, // tip + barrel
+            action: PenAction::Move.wire_id(),
+        };
+        let packet_pen = pen_packet(&pen);
+        assert_eq!(packet_pen[4], PacketType::Pen.wire_id());
+        let decoded_pen = PenEvent::decode(&packet_pen[HEADER_SIZE..]).expect("decode pen");
+        assert_eq!(decoded_pen, pen);
+        assert_eq!(decoded_pen.pen_action(), Ok(PenAction::Move));
     }
 }

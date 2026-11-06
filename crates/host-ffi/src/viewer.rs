@@ -189,6 +189,61 @@ impl ViewerStreamInfo {
     }
 }
 
+/// Media path and presentation efficiency stats (04-M7 / Phase 2 D11).
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct ViewerMediaPathStats {
+    pub cpu_pixel_bytes: u64,
+    pub gpu_copies: u64,
+    pub blocking_waits: u64,
+    pub bitstream_bytes: u64,
+    pub allocations: u64,
+    pub frames_waiting_for_present: u32,
+    pub dropped_frames: u64,
+    pub audio_underruns: u64,
+    pub decode_ms: f64,
+    pub present_latency_ms: f64,
+    pub present_jitter_ms: f64,
+    pub presentation_gaps: u64,
+}
+
+impl From<oyna_viewer::MediaPathStats> for ViewerMediaPathStats {
+    fn from(s: oyna_viewer::MediaPathStats) -> Self {
+        Self {
+            cpu_pixel_bytes: s.cpu_pixel_bytes,
+            gpu_copies: s.gpu_copies,
+            blocking_waits: s.blocking_waits,
+            bitstream_bytes: s.bitstream_bytes,
+            allocations: s.allocations,
+            frames_waiting_for_present: s.frames_waiting_for_present,
+            dropped_frames: s.dropped_frames,
+            audio_underruns: s.audio_underruns,
+            decode_ms: s.decode_ms,
+            present_latency_ms: s.present_latency_ms,
+            present_jitter_ms: s.present_jitter_ms,
+            presentation_gaps: s.presentation_gaps,
+        }
+    }
+}
+
+impl From<ViewerMediaPathStats> for oyna_viewer::MediaPathStats {
+    fn from(s: ViewerMediaPathStats) -> Self {
+        Self {
+            cpu_pixel_bytes: s.cpu_pixel_bytes,
+            gpu_copies: s.gpu_copies,
+            blocking_waits: s.blocking_waits,
+            bitstream_bytes: s.bitstream_bytes,
+            allocations: s.allocations,
+            frames_waiting_for_present: s.frames_waiting_for_present,
+            dropped_frames: s.dropped_frames,
+            audio_underruns: s.audio_underruns,
+            decode_ms: s.decode_ms,
+            present_latency_ms: s.present_latency_ms,
+            present_jitter_ms: s.present_jitter_ms,
+            presentation_gaps: s.presentation_gaps,
+        }
+    }
+}
+
 /// Link numbers for the session window's status line.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ViewerMetrics {
@@ -204,6 +259,8 @@ pub struct ViewerMetrics {
     pub packet_loss_pct: f64,
     /// Completed pings.
     pub pongs: u64,
+    /// Detailed media presentation and hardware path metrics (04-M7 / Phase 2 D11).
+    pub media_path: Option<ViewerMediaPathStats>,
 }
 
 /// Called from the session's reader tasks.
@@ -465,7 +522,84 @@ impl RemoteSession {
             capture_age_ms: metrics.capture_age_ms,
             packet_loss_pct: metrics.packet_loss_pct,
             pongs: metrics.pongs,
+            media_path: metrics.media_path.map(ViewerMediaPathStats::from),
         }
+    }
+
+    /// Update presentation and media path telemetry (04-M7 / Phase 2 D11).
+    pub fn set_media_path_stats(&self, stats: ViewerMediaPathStats) {
+        self.handle.set_media_path_stats(stats.into());
+    }
+
+    /// Send a multi-touch contact event (Phase 2 D5).
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_touch(
+        &self,
+        touch_id: u32,
+        x: u16,
+        y: u16,
+        action: u8,
+        pressure: u16,
+        major_axis: u16,
+        minor_axis: u16,
+    ) {
+        self.handle.send_touch(&oyna_protocol::TouchEvent {
+            touch_id,
+            x,
+            y,
+            action,
+            pressure,
+            major_axis,
+            minor_axis,
+        });
+    }
+
+    /// Send a stylus/pen contact event (Phase 2 D5).
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_pen(
+        &self,
+        x: u16,
+        y: u16,
+        pressure: u16,
+        tilt_x: i8,
+        tilt_y: i8,
+        buttons: u8,
+        action: u8,
+    ) {
+        self.handle.send_pen(&oyna_protocol::PenEvent {
+            x,
+            y,
+            pressure,
+            tilt_x,
+            tilt_y,
+            buttons,
+            action,
+        });
+    }
+
+    /// Pause or resume session video streaming (Phase 2 D5).
+    pub fn set_paused(&self, paused: bool) {
+        self.handle.set_paused(paused);
+    }
+
+    /// Check if this session is currently paused.
+    pub fn is_paused(&self) -> bool {
+        self.handle.is_paused()
+    }
+
+    /// Whether this session was opened as a speculative pre-connection (Phase 2 D8).
+    pub fn is_preconnected(&self) -> bool {
+        self.handle.is_preconnected()
+    }
+
+    /// Activate a pre-connected session when the user clicks or taps to open (Phase 2 D8).
+    pub fn activate(&self) {
+        self.handle.activate();
+    }
+
+    /// Trigger manual fallback from UDP video to TLS TCP video (Phase 2 D7).
+    pub fn trigger_tcp_fallback(&self) {
+        self.handle.trigger_tcp_fallback();
     }
 
     /// Send files to the host, which asks its person before accepting.
@@ -683,6 +817,33 @@ pub fn discover_hosts(timeout_ms: u64) -> Vec<DiscoveredHost> {
         .into_iter()
         .map(DiscoveredHost::from)
         .collect()
+}
+
+/// Speculatively pre-connects to a host on hover while on mains power (Phase 2 D8).
+/// Returns true if standby session is created or already present in the pool.
+#[uniffi::export]
+pub fn pre_connect_host(config: ViewerConfig) -> Result<bool, ViewerFailure> {
+    let request = request_from(&config)?;
+    let runtime = runtime()?;
+    let viewer = match &config.auth {
+        ViewerAuth::Plain => ViewerRuntime::new(),
+        ViewerAuth::Device | ViewerAuth::OneOff | ViewerAuth::Pinned { .. } => {
+            let (device, _) = shared_runtime(Path::new(&config.device_dir), &config.instance_name)
+                .map_err(|message| ViewerFailure::Setup { message })?;
+            ViewerRuntime::with_device(device)
+        }
+    };
+    runtime
+        .block_on(viewer.pre_connect(&request))
+        .map_err(|error| ViewerFailure::Connect {
+            message: error.to_string(),
+        })
+}
+
+/// Cancels any active pre-connected standby session (Phase 2 D8).
+#[uniffi::export]
+pub fn cancel_pre_connect() {
+    ViewerRuntime::new().cancel_pre_connect();
 }
 
 impl From<OynaHost> for DiscoveredHost {

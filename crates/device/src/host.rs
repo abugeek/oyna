@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use oyna_core::{
     DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
-    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, SessionKeys,
-    TrustedDevice, pairing_channel_binding, peer_public_key, server_config, server_config_with,
-    session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
+    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, ScanOfferManager,
+    ScanPayload, SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key,
+    server_config, server_config_with, session_keys, stream_session_keys, upgrade_channel_binding,
+    verify_peer,
 };
 use oyna_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;
@@ -33,6 +34,8 @@ pub struct SessionAccepted {
     /// The per-session nonce that goes with `media_secret`; it takes the place
     /// of the host-generated nonce sent in the hello ack.
     pub media_nonce: [u8; SESSION_NONCE_LEN],
+    /// Whether this session resumed via a TLS 1.3 session ticket.
+    pub resumed: bool,
 }
 
 impl SessionAccepted {
@@ -100,6 +103,7 @@ pub struct HostAcceptor {
     legacy: Option<Arc<HostIdentity>>,
     prompt: Arc<dyn PairingPrompt>,
     offer: Mutex<Option<OfferGate>>,
+    scan_offer: Mutex<Option<ScanOfferManager>>,
 }
 
 impl std::fmt::Debug for HostAcceptor {
@@ -124,6 +128,7 @@ impl HostAcceptor {
             legacy,
             prompt,
             offer: Mutex::new(None),
+            scan_offer: Mutex::new(None),
         }
     }
 
@@ -146,6 +151,29 @@ impl HostAcceptor {
         }
     }
 
+    /// Opens a scan offer for devices scanning the host's QR code.
+    pub fn open_scan_offer(
+        &self,
+        addresses: Vec<String>,
+        base_url: Option<String>,
+    ) -> Result<ScanPayload, DeviceError> {
+        let mut host_pk = [0u8; PUBLIC_KEY_LEN];
+        host_pk.copy_from_slice(self.runtime.identity().public_key());
+        let mgr = ScanOfferManager::new(Instant::now(), host_pk, addresses, base_url)?;
+        let payload = mgr.current_payload();
+        if let Ok(mut offer) = self.scan_offer.lock() {
+            *offer = Some(mgr);
+            tracing::info!("scan pairing offer opened");
+        }
+        Ok(payload)
+    }
+
+    pub fn close_scan_offer(&self) {
+        if let Ok(mut offer) = self.scan_offer.lock() {
+            *offer = None;
+        }
+    }
+
     /// Whether a new device could pair right now.
     #[must_use]
     pub fn pairing_offer_open(&self) -> bool {
@@ -153,6 +181,10 @@ impl HostAcceptor {
             offer
                 .as_ref()
                 .is_some_and(|gate| gate.check(Instant::now()).is_ok())
+        }) || self.scan_offer.lock().is_ok_and(|offer| {
+            offer
+                .as_ref()
+                .is_some_and(|mgr| mgr.gate().check(Instant::now()).is_ok())
         })
     }
 
@@ -170,6 +202,16 @@ impl HostAcceptor {
         offer
             .as_ref()
             .ok_or(DeviceError::NoOffer)?
+            .check(Instant::now())?;
+        Ok(())
+    }
+
+    fn check_scan_offer(&self) -> Result<(), DeviceError> {
+        let offer = self.scan_offer.lock().map_err(|_| DeviceError::NoOffer)?;
+        offer
+            .as_ref()
+            .ok_or(DeviceError::NoOffer)?
+            .gate()
             .check(Instant::now())?;
         Ok(())
     }
@@ -258,11 +300,13 @@ impl HostAcceptor {
             .device(&key)
             .cloned()
             .ok_or(DeviceError::NotPermitted)?;
+        let resumed = connection.handshake_kind() == Some(rustls::HandshakeKind::Resumed);
         Ok(Accepted::Session(SessionAccepted {
             stream: tls,
             peer,
             media_secret: secrets.media_secret,
             media_nonce: secrets.nonce,
+            resumed,
         }))
     }
 
@@ -270,7 +314,6 @@ impl HostAcceptor {
         &self,
         start: StartHandshake<TcpStream>,
     ) -> Result<Accepted, DeviceError> {
-        self.check_offer()?;
         let result = tokio::time::timeout(PAIRING_TIMEOUT, self.run_pairing(start))
             .await
             .map_err(|_| DeviceError::Timeout)
@@ -302,6 +345,18 @@ impl HostAcceptor {
             Message::Commit { .. } => return Err(DeviceError::IdentityMismatch),
             _ => return Err(DeviceError::Protocol("expected a commit")),
         }
+        let is_scan = matches!(
+            &commit,
+            Message::Commit {
+                offer_id: Some(_),
+                ..
+            }
+        );
+        if is_scan {
+            self.check_scan_offer()?;
+        } else {
+            self.check_offer()?;
+        }
         let (mut session, response) = PairingSession::respond_with_platform(
             self.runtime.identity(),
             self.runtime.name(),
@@ -312,6 +367,23 @@ impl HostAcceptor {
         frame::write(&mut tls, &response.encode()).await?;
         let reveal = Message::decode(&frame::read(&mut tls).await?)?;
         session.handle(self.runtime.identity(), reveal)?;
+
+        if is_scan {
+            let proof_msg = Message::decode(&frame::read(&mut tls).await?)?;
+            session.handle(self.runtime.identity(), proof_msg)?;
+            let offer_id = session.offer_id().ok_or(DeviceError::NoOffer)?;
+            let transcript = session
+                .transcript()
+                .ok_or(DeviceError::Protocol("no transcript"))?;
+            let mac = session
+                .received_scan_proof()
+                .ok_or(DeviceError::Protocol("no scan proof"))?;
+            let mut scan_lock = self.scan_offer.lock().map_err(|_| DeviceError::NoOffer)?;
+            let mgr = scan_lock.as_mut().ok_or(DeviceError::NoOffer)?;
+            mgr.verify_proof(Instant::now(), &offer_id, &transcript, &mac)?;
+            let secret = mgr.current_payload().secret.0;
+            session.verify_scan_proof(&secret)?;
+        }
 
         let peer = confirm_and_finish(&mut tls, &mut session, &self.runtime, &*self.prompt).await?;
         self.runtime

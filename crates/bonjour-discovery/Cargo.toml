@@ -8,6 +8,7 @@ license.workspace = true
 tracing = { workspace = true }
 mdns-sd.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 if-addrs = "0.13"
 # One implementation of the rid/label derivation, shared with the hosts.

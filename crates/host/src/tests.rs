@@ -18,6 +18,8 @@ use oyna_protocol::{
     mouse_packet, packet, ping_packet,
 };
 use oyna_transport::codec::{Codec, CodecSet};
+
+use crate::{AudioMuteControl, MuteGuard};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
@@ -78,6 +80,15 @@ fn test_config() -> EngineConfig {
     }
 }
 
+#[derive(Default)]
+struct SinkSlot(Mutex<Option<Arc<dyn FrameSink>>>);
+
+impl std::fmt::Debug for SinkSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SinkSlot")
+    }
+}
+
 #[derive(Debug, Default)]
 struct FakeState {
     opened: AtomicUsize,
@@ -94,6 +105,7 @@ struct FakeState {
     scrolls: Mutex<Vec<(i16, i16)>>,
     keys: Mutex<Vec<(bool, u32)>>,
     clipboard: Mutex<String>,
+    sink: SinkSlot,
 }
 
 struct FakeDisplay(Arc<FakeState>);
@@ -119,13 +131,14 @@ impl DisplaySource for FakeDisplay {
     fn open(
         &self,
         config: CaptureConfig,
-        _sink: Arc<dyn FrameSink>,
+        sink: Arc<dyn FrameSink>,
     ) -> Result<Box<dyn CaptureHandle>, String> {
         self.0.opened.fetch_add(1, Ordering::Relaxed);
         self.0.fps.store(config.fps, Ordering::Relaxed);
         self.0
             .bitrate_bps
             .store(config.bitrate_bps, Ordering::Relaxed);
+        *self.0.sink.0.lock().expect("sink") = Some(sink);
         Ok(Box::new(FakeCapture(Arc::clone(&self.0))))
     }
 }
@@ -381,6 +394,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         display: Arc::new(FakeDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::clone(state))),
         audio: None,
+        audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
         files: None,
         advertiser: None,
@@ -403,6 +417,7 @@ fn test_backends_with_files(
         display: Arc::new(FakeDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::clone(state))),
         audio: None,
+        audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
         files: Some(Arc::new(MemoryFileSource(Arc::clone(files)))),
         advertiser: None,
@@ -546,6 +561,8 @@ async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         Codec::H264.wire_id(),
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
     );
     send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
     sink.on_encoded(EncodedFrame {
@@ -1987,6 +2004,7 @@ fn spawn_display_session(
         display: Arc::new(PipelineDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::new(FakeState::default()))),
         audio: None,
+        audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::new(FakeState::default()))),
         files: None,
         advertiser: None,
@@ -2772,4 +2790,644 @@ async fn session_applies_sequenced_input_once_and_in_order() {
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn session_handles_touch_pen_and_pause_events() {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 20_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client.write_all(&hello.packet()).await.expect("hello");
+    let (ack_type, _) = read_packet(&mut client).await.expect("ack");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+    let (cap_type, _) = read_packet(&mut client).await.expect("capabilities");
+    assert_eq!(
+        cap_type,
+        oyna_protocol::header::PacketType::Capabilities.wire_id()
+    );
+
+    // Send touch event (packet 34)
+    let touch = oyna_protocol::TouchEvent {
+        touch_id: 1,
+        x: 450,
+        y: 600,
+        action: 0, // Down
+        pressure: 1000,
+        major_axis: 10,
+        minor_axis: 10,
+    };
+    client
+        .write_all(&oyna_protocol::touch_packet(&touch))
+        .await
+        .expect("touch");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    // Send pen event (packet 35)
+    let pen = oyna_protocol::PenEvent {
+        x: 300,
+        y: 400,
+        pressure: 2048,
+        tilt_x: 15,
+        tilt_y: -10,
+        buttons: 1,
+        action: 1, // Move
+    };
+    client
+        .write_all(&oyna_protocol::pen_packet(&pen))
+        .await
+        .expect("pen");
+    client.write_all(&ping_packet(2)).await.expect("ping");
+    sync(&mut client).await;
+
+    // Send pause command (control 24)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_PAUSE, 1))
+        .await
+        .expect("pause");
+    client.write_all(&ping_packet(3)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert_eq!(
+        state.pointers.lock().expect("pointers").as_slice(),
+        &[(1, 450, 600), (1, 300, 400)]
+    );
+
+    drop(client);
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn session_issues_and_accepts_fast_resume_token() {
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+
+    let coordinator = Arc::new(crate::takeover::SessionCoordinator::new());
+    let resume_tokens = Arc::new(crate::resume::ResumeTokenStore::new());
+
+    let server_tokens = Arc::clone(&resume_tokens);
+    let server = tokio::spawn(async move {
+        let info = crate::takeover::ActiveSessionInfo {
+            peer_name: "test_viewer".to_string(),
+            peer_key: [7u8; 32],
+            is_owner: true,
+            is_room: false,
+        };
+        crate::session::serve_client_with_continuity(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+            Some(&coordinator),
+            Some(&server_tokens),
+            Some(info),
+            None,
+        )
+        .await
+    });
+
+    let hello = hello_packet();
+    client.write_all(&hello).await.expect("hello");
+    let (ack_type, _) = read_packet(&mut client).await.expect("ack");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+
+    let (token_type, token_payload) = read_packet(&mut client).await.expect("token");
+    assert_eq!(token_type, oyna_protocol::TYPE_RESUME_TOKEN);
+    let token = oyna_protocol::decode_resume_token(&token_payload).expect("decode token");
+    assert_ne!(token, [0u8; 32]);
+
+    drop(client);
+    let _ = server.await;
+
+    // Resumption on a new connection with that token
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut resume_client, host_side) = tokio::io::duplex(8_192);
+    let server_tokens = Arc::clone(&resume_tokens);
+    let server = tokio::spawn(async move {
+        let info = crate::takeover::ActiveSessionInfo {
+            peer_name: "test_viewer".to_string(),
+            peer_key: [7u8; 32],
+            is_owner: true,
+            is_room: false,
+        };
+        crate::session::serve_client_with_continuity(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+            None,
+            Some(&server_tokens),
+            Some(info),
+            None,
+        )
+        .await
+    });
+
+    let resume_pkt = oyna_protocol::resume_packet(&token, 0, None, None);
+    resume_client.write_all(&resume_pkt).await.expect("resume");
+
+    let (ack_type, _) = read_packet(&mut resume_client).await.expect("ack");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+
+    // Host should also issue a new resume token for the resumed connection
+    let (new_token_type, new_token_payload) =
+        read_packet(&mut resume_client).await.expect("new token");
+    assert_eq!(new_token_type, oyna_protocol::TYPE_RESUME_TOKEN);
+    let new_token =
+        oyna_protocol::decode_resume_token(&new_token_payload).expect("decode new token");
+    assert_ne!(new_token, token, "fresh single-use token issued");
+
+    drop(resume_client);
+    let _ = server.await;
+}
+
+#[tokio::test]
+#[allow(clippy::similar_names)]
+async fn session_takeover_in_use_ack_and_takeover_notice() {
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let active_viewers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let coordinator = Arc::new(crate::takeover::SessionCoordinator::new());
+    let resume_tokens = Arc::new(crate::resume::ResumeTokenStore::new());
+
+    // 1. First viewer connects (ABUPC)
+    let (mut client1, host_side1) = tokio::io::duplex(8_192);
+    let slot1 = crate::admission::ViewerSlot::acquire(&active_viewers, 1).expect("slot");
+
+    let c_coord = Arc::clone(&coordinator);
+    let c_tokens = Arc::clone(&resume_tokens);
+    let c_active = Arc::clone(&active_viewers);
+    let c_config = config.clone();
+    let c_state = Arc::clone(&state);
+    let server1 = tokio::spawn(async move {
+        let _slot = slot1;
+        let c_backends = test_backends(&c_state, FakePrompter::control());
+        let info = crate::takeover::ActiveSessionInfo {
+            peer_name: "ABUPC".to_string(),
+            peer_key: [1u8; 32],
+            is_owner: true,
+            is_room: false,
+        };
+        crate::admission::admit_and_serve_with_continuity(
+            host_side1,
+            peer(),
+            &c_config,
+            &c_backends,
+            true,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            None,
+            true,
+            Some(&c_coord),
+            Some(&c_tokens),
+            Some(info),
+            Some(&c_active),
+        )
+        .await
+    });
+
+    client1.write_all(&hello_packet()).await.expect("hello");
+    let (ack_type, _) = read_packet(&mut client1).await.expect("ack1");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+    let (token_type, _) = read_packet(&mut client1).await.expect("token1");
+    assert_eq!(token_type, oyna_protocol::TYPE_RESUME_TOKEN);
+    let (cap_type, _) = read_packet(&mut client1).await.expect("cap1");
+    assert_eq!(
+        cap_type,
+        oyna_protocol::header::PacketType::Capabilities.wire_id()
+    );
+
+    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "ABUPC"
+    let (mut client2, host_side2) = tokio::io::duplex(8_192);
+    let slot2_attempt = crate::admission::ViewerSlot::acquire(&active_viewers, 1);
+    assert!(
+        slot2_attempt.is_none(),
+        "no slot available while ABUPC is streaming"
+    );
+
+    let c_coord = Arc::clone(&coordinator);
+    let c_tokens = Arc::clone(&resume_tokens);
+    let c_active = Arc::clone(&active_viewers);
+    let c_config = config.clone();
+    let c_state = Arc::clone(&state);
+    let server2 = tokio::spawn(async move {
+        let c_backends = test_backends(&c_state, FakePrompter::control());
+        let info = crate::takeover::ActiveSessionInfo {
+            peer_name: "iPad".to_string(),
+            peer_key: [2u8; 32],
+            is_owner: true,
+            is_room: false,
+        };
+        crate::admission::admit_and_serve_with_continuity(
+            host_side2,
+            peer(),
+            &c_config,
+            &c_backends,
+            false,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            None,
+            true,
+            Some(&c_coord),
+            Some(&c_tokens),
+            Some(info),
+            Some(&c_active),
+        )
+        .await
+    });
+
+    client2.write_all(&hello_packet()).await.expect("hello2");
+    let (ack2_type, ack2_payload) = read_packet(&mut client2).await.expect("ack2");
+    assert_eq!(ack2_type, oyna_protocol::TYPE_ACK);
+    let ack2 = oyna_protocol::HelloAck::decode(&ack2_payload).expect("decode ack2");
+    assert_eq!(ack2.status, oyna_protocol::ACK_STATUS_IN_USE);
+    assert_eq!(ack2.holder_name.as_deref(), Some("ABUPC"));
+    let _ = server2.await;
+
+    // 3. Second viewer reconnects WITH takeover flag: takes over from ABUPC
+    let (mut client3, host_side3) = tokio::io::duplex(8_192);
+    let c_coord = Arc::clone(&coordinator);
+    let c_tokens = Arc::clone(&resume_tokens);
+    let c_active = Arc::clone(&active_viewers);
+    let c_config = config.clone();
+    let c_state = Arc::clone(&state);
+    let server3 = tokio::spawn(async move {
+        let c_backends = test_backends(&c_state, FakePrompter::control());
+        let info = crate::takeover::ActiveSessionInfo {
+            peer_name: "iPad".to_string(),
+            peer_key: [2u8; 32],
+            is_owner: true,
+            is_room: false,
+        };
+        crate::admission::admit_and_serve_with_continuity(
+            host_side3,
+            peer(),
+            &c_config,
+            &c_backends,
+            false,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            None,
+            true,
+            Some(&c_coord),
+            Some(&c_tokens),
+            Some(info),
+            Some(&c_active),
+        )
+        .await
+    });
+
+    let mut takeover_hello =
+        oyna_protocol::Hello::parse(&hello_packet()[oyna_protocol::HEADER_SIZE..]).expect("parse");
+    takeover_hello.flags |= oyna_protocol::HELLO_FLAG_TAKEOVER;
+    client3
+        .write_all(&takeover_hello.packet())
+        .await
+        .expect("takeover hello");
+
+    // Client 1 should receive TYPE_NOTICE "Taken over by iPad" and close!
+    let (notice_type, notice_payload) = read_packet(&mut client1).await.expect("notice");
+    assert_eq!(notice_type, oyna_protocol::TYPE_NOTICE);
+    assert_eq!(
+        std::str::from_utf8(&notice_payload).unwrap(),
+        "Taken over by iPad"
+    );
+
+    let server1_res = server1.await.unwrap();
+    assert!(
+        server1_res.is_ok(),
+        "server 1 gracefully closed on takeover"
+    );
+
+    // Client 3 receives ACK and starts streaming!
+    let (ack3_type, ack3_payload) = read_packet(&mut client3).await.expect("ack3");
+    assert_eq!(ack3_type, oyna_protocol::TYPE_ACK);
+    let ack3 = oyna_protocol::HelloAck::decode(&ack3_payload).expect("decode ack3");
+    assert_eq!(ack3.status, 0, "takeover session admitted");
+
+    drop(client3);
+    let _ = server3.await;
+}
+
+#[derive(Debug, Default)]
+struct TrackingMuteState {
+    muted: bool,
+    mute_count: usize,
+    restore_count: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TrackingAudioMute(Arc<Mutex<TrackingMuteState>>);
+
+#[derive(Debug)]
+struct TrackingMuteGuard(Arc<Mutex<TrackingMuteState>>, bool);
+
+impl MuteGuard for TrackingMuteGuard {
+    fn restore(&mut self) {
+        if !self.1 {
+            self.1 = true;
+            let mut state = self.0.lock().expect("lock");
+            state.muted = false;
+            state.restore_count += 1;
+        }
+    }
+}
+
+impl Drop for TrackingMuteGuard {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+impl AudioMuteControl for TrackingAudioMute {
+    fn mute(&self) -> Result<Box<dyn MuteGuard>, String> {
+        let mut state = self.0.lock().expect("lock");
+        state.muted = true;
+        state.mute_count += 1;
+        Ok(Box::new(TrackingMuteGuard(Arc::clone(&self.0), false)))
+    }
+}
+
+#[tokio::test]
+async fn session_mutes_laptop_speakers_while_casting_and_restores_on_pill_toggle() {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let mute_state = Arc::new(Mutex::new(TrackingMuteState::default()));
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.audio_mute = Some(Arc::new(TrackingAudioMute(Arc::clone(&mute_state))));
+    let backends = Arc::new(backends);
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    let _ = next_packet(&mut client).await;
+    let _ = next_packet(&mut client).await;
+
+    // Initially audio is off; speakers are NOT muted.
+    assert!(!mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").mute_count, 0);
+
+    // 1. Viewer enables audio (control 21, value 1 = PCM)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_AUDIO, 1))
+        .await
+        .expect("audio on");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    // Speakers should now be muted!
+    assert!(mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").mute_count, 1);
+    assert_eq!(mute_state.lock().expect("lock").restore_count, 0);
+
+    // 2. Pill toggle: "Also play on the Mac/host" (control 26, value 0 = unmute host speakers)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_SPEAKER_MUTE, 0))
+        .await
+        .expect("speaker unmute");
+    client.write_all(&ping_packet(2)).await.expect("ping");
+    sync(&mut client).await;
+
+    // Speakers should be unmuted (restored) while casting continues!
+    assert!(!mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").restore_count, 1);
+
+    // 3. Pill toggle flipped back: mute host speakers again (control 26, value 1)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_SPEAKER_MUTE, 1))
+        .await
+        .expect("speaker mute");
+    client.write_all(&ping_packet(3)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert!(mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").mute_count, 2);
+
+    // 4. Viewer turns audio off (control 21, value 0 = off)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_AUDIO, 0))
+        .await
+        .expect("audio off");
+    client.write_all(&ping_packet(4)).await.expect("ping");
+    sync(&mut client).await;
+
+    // Speakers should be unmuted when audio turns off!
+    assert!(!mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").restore_count, 2);
+
+    // 5. Viewer turns audio back on (control 21, value 1)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_AUDIO, 1))
+        .await
+        .expect("audio on");
+    client.write_all(&ping_packet(5)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert!(mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").mute_count, 3);
+
+    // 6. Viewer disconnects - session ends. Speakers must be restored cleanly!
+    drop(client);
+    let _ = server.await;
+
+    assert!(!mute_state.lock().expect("lock").muted);
+    assert_eq!(mute_state.lock().expect("lock").restore_count, 3);
+}
+
+#[tokio::test]
+async fn session_preconnect_warms_encoder_and_activates_on_command() {
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: oyna_protocol::HELLO_FLAG_PRECONNECT,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello");
+
+    let (ack_type, _) = read_packet(&mut client).await.expect("ack");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+
+    // Capabilities packet follows ack
+    let (caps_type, _) = read_packet(&mut client).await.expect("capabilities");
+    assert_eq!(caps_type, oyna_protocol::TYPE_CAPABILITIES);
+
+    // Initial capture frame is generated by fake display to warm the encoder
+    state
+        .sink
+        .0
+        .lock()
+        .expect("sink")
+        .as_ref()
+        .expect("sink exists")
+        .on_encoded(EncodedFrame {
+            data: &[0, 0, 0, 1, 0x65, 1, 2, 3],
+            keyframe: true,
+            pts_us: 10_000,
+            capture_host_us: 10_000,
+            send_host_us: 10_000,
+        });
+
+    // While pre-connected (paused), client should NOT receive any video packet yet
+    let peek_timeout =
+        tokio::time::timeout(Duration::from_millis(100), read_packet(&mut client)).await;
+    assert!(
+        peek_timeout.is_err(),
+        "no video packets sent while pre-connected"
+    );
+
+    // Viewer activates session (Phase 2 D8 pre-connect promote)
+    client
+        .write_all(&control(oyna_protocol::CONTROL_ACTIVATE, 0))
+        .await
+        .expect("activate");
+
+    // Flushed warm keyframe is immediately received!
+    let (video_type, video_payload) = read_packet(&mut client).await.expect("video");
+    assert_eq!(video_type, oyna_protocol::TYPE_VIDEO);
+    assert!(!video_payload.is_empty(), "flushed warm keyframe received");
+
+    drop(client);
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn session_preconnect_times_out_if_not_activated() {
+    tokio::time::pause();
+
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            ViewerAccess::new(false, Instant::now()),
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: oyna_protocol::HELLO_FLAG_PRECONNECT,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello");
+
+    let (ack_type, _) = read_packet(&mut client).await.expect("ack");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+
+    // Fast-forward past the 3.5s pre-connect timeout
+    tokio::time::advance(Duration::from_millis(3600)).await;
+
+    // The host should have timed out and terminated the pre-connect session
+    let res = server.await.expect("server join");
+    assert!(res.is_ok(), "server completed pre-connect timeout cleanly");
 }

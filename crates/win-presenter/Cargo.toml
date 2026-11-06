@@ -9,6 +9,9 @@ description = "Native Windows video presenter (D3D11 + Media Foundation) for Oyn
 name = "oyna_win_presenter"
 path = "src/lib.rs"
 
+[dependencies]
+serde = { workspace = true }
+
 [build-dependencies]
 cc = "1"
 

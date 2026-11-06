@@ -21,7 +21,9 @@ use crate::backend::Backends;
 use crate::engine::EngineConfig;
 use crate::permissions::HostAction;
 use crate::prompter::{HostPrompter, ViewerDecision};
+use crate::resume::ResumeTokenStore;
 use crate::session::{self, MediaKeys, TrustSync, read_packet};
+use crate::takeover::{ActiveSessionInfo, SessionCoordinator};
 
 /// How long a one-off viewer waits before it may control the host.
 pub const ONE_OFF_CONTROL_DELAY: Duration = Duration::from_secs(10);
@@ -219,7 +221,11 @@ pub async fn authorize_viewer(
 
 /// Rejects the viewer when over the limit or refused by the host user,
 /// otherwise serves it. The caller keeps the viewer slot until this returns.
-#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+#[allow(
+    dead_code,
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools
+)]
 pub(crate) async fn admit_and_serve<S>(
     stream: S,
     peer: SocketAddr,
@@ -236,9 +242,187 @@ pub(crate) async fn admit_and_serve<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    admit_and_serve_with_continuity(
+        stream,
+        peer,
+        config,
+        backends,
+        has_slot,
+        keys,
+        force_view_only,
+        files,
+        control_delay,
+        trust,
+        trusted,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Rejects the viewer when over the limit or refused by the host user,
+/// otherwise serves it with takeover and resume continuity.
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+pub(crate) async fn admit_and_serve_with_continuity<S>(
+    mut stream: S,
+    peer: SocketAddr,
+    config: &EngineConfig,
+    backends: &Backends,
+    has_slot: bool,
+    keys: MediaKeys<'_>,
+    force_view_only: bool,
+    files: bool,
+    control_delay: Option<Duration>,
+    trust: Option<&TrustSync>,
+    trusted: bool,
+    coordinator: Option<&Arc<SessionCoordinator>>,
+    resume_tokens: Option<&Arc<ResumeTokenStore>>,
+    session_info: Option<ActiveSessionInfo>,
+    active_viewers: Option<&Arc<AtomicUsize>>,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let mut initial_hello = None;
+    let mut _acquired_slot: Option<ViewerSlot> = None;
     if !has_slot {
-        return reject_busy(stream, peer).await;
+        if let (Some(coord), Some(info)) = (coordinator, session_info.as_ref()) {
+            if let Some(current) = coord.current_holder() {
+                let is_room_session = current.is_room || info.is_room;
+                if is_room_session {
+                    let (kind, payload) = match read_packet(&mut stream).await {
+                        Ok(p) => p,
+                        Err(e) => return Err(format!("read hello for room cast switch: {e}")),
+                    };
+                    if kind == TYPE_HELLO
+                        && let Some(hello) = Hello::parse(&payload)
+                    {
+                        // Phase 2 D4: Room mode casting switch.
+                        coord.notify_active(&format!("{} wants to cast", info.peer_name));
+                        let confirmed = backends
+                            .prompter
+                            .confirm_cast_switch(&info.peer_name, &current.peer_name)
+                            .await;
+                        if confirmed {
+                            tracing::info!(
+                                %peer,
+                                requester = %info.peer_name,
+                                current = %current.peer_name,
+                                "room panel confirmed cast switch to second caster (Phase 2 D4)"
+                            );
+                            if coord.try_takeover_room(&info.peer_name).is_ok() {
+                                let slots = AdmissionPolicy::from_config(config).slots();
+                                let mut acquired_slot = None;
+                                for _ in 0..50 {
+                                    tokio::time::sleep(Duration::from_millis(20)).await;
+                                    if let Some(av) = active_viewers
+                                        && let Some(s) = ViewerSlot::acquire(av, slots)
+                                    {
+                                        acquired_slot = Some(s);
+                                        break;
+                                    }
+                                }
+                                if let Some(s) = acquired_slot {
+                                    _acquired_slot = Some(s);
+                                    initial_hello = Some(hello);
+                                } else {
+                                    return reject_busy(stream, peer).await;
+                                }
+                            } else {
+                                return reject_busy(stream, peer).await;
+                            }
+                        } else {
+                            tracing::info!(
+                                %peer,
+                                requester = %info.peer_name,
+                                "room panel declined cast switch"
+                            );
+                            let ack = oyna_protocol::hello_ack_in_use(&current.peer_name);
+                            let _ = stream.write_all(&ack).await;
+                            let _ = stream.flush().await;
+                            return Ok(());
+                        }
+                    } else {
+                        return reject_busy(stream, peer).await;
+                    }
+                } else {
+                    let has_control = !force_view_only;
+                    let can_takeover = has_control
+                        && !info.is_room
+                        && !current.is_room
+                        && (info.is_owner || !current.is_owner);
+                    if can_takeover {
+                        let (kind, payload) = match read_packet(&mut stream).await {
+                            Ok(p) => p,
+                            Err(e) => return Err(format!("read hello for takeover check: {e}")),
+                        };
+                        if kind == TYPE_HELLO {
+                            if let Some(hello) = Hello::parse(&payload) {
+                                if hello.is_takeover() {
+                                    tracing::info!(
+                                        %peer,
+                                        requester = %info.peer_name,
+                                        holder = %current.peer_name,
+                                        "initiating session takeover (Phase 2 D9 / SC3)"
+                                    );
+                                    if coord.try_takeover(&info.peer_name, info.is_owner).is_ok() {
+                                        let slots = AdmissionPolicy::from_config(config).slots();
+                                        let mut acquired_slot = None;
+                                        for _ in 0..50 {
+                                            tokio::time::sleep(Duration::from_millis(20)).await;
+                                            if let Some(av) = active_viewers
+                                                && let Some(s) = ViewerSlot::acquire(av, slots)
+                                            {
+                                                acquired_slot = Some(s);
+                                                break;
+                                            }
+                                        }
+                                        if let Some(s) = acquired_slot {
+                                            _acquired_slot = Some(s);
+                                            initial_hello = Some(hello);
+                                        } else {
+                                            return reject_busy(stream, peer).await;
+                                        }
+                                    } else {
+                                        return reject_busy(stream, peer).await;
+                                    }
+                                } else {
+                                    tracing::info!(
+                                        %peer,
+                                        holder = %current.peer_name,
+                                        "host in use; replying with in_use status"
+                                    );
+                                    let ack = oyna_protocol::hello_ack_in_use(&current.peer_name);
+                                    stream
+                                        .write_all(&ack)
+                                        .await
+                                        .map_err(|e| format!("write in_use ack: {e}"))?;
+                                    stream
+                                        .flush()
+                                        .await
+                                        .map_err(|e| format!("flush in_use ack: {e}"))?;
+                                    return Ok(());
+                                }
+                            } else {
+                                return reject_busy(stream, peer).await;
+                            }
+                        } else {
+                            return reject_busy(stream, peer).await;
+                        }
+                    } else {
+                        return reject_busy(stream, peer).await;
+                    }
+                }
+            } else {
+                return reject_busy(stream, peer).await;
+            }
+        } else {
+            return reject_busy(stream, peer).await;
+        }
     }
+
     let policy = if trusted {
         AdmissionPolicy::for_trusted(config)
     } else {
@@ -259,7 +443,20 @@ where
     if let Some(delay) = control_delay {
         access.delay_control(delay);
     }
-    session::serve_client(stream, peer, config, backends, access, keys, trust).await
+    session::serve_client_with_continuity(
+        stream,
+        peer,
+        config,
+        backends,
+        access,
+        keys,
+        trust,
+        coordinator,
+        resume_tokens,
+        session_info,
+        initial_hello,
+    )
+    .await
 }
 
 /// Reads the new client's hello and answers with the protocol's busy status

@@ -104,6 +104,8 @@ pub struct SenderConfig {
     /// encoder is producing no frames, so a client can distinguish a static
     /// screen from a dead UDP path.
     pub heartbeat_interval: Duration,
+    /// Whether delay-gradient congestion control was negotiated (OYN2).
+    pub delay_gradient: bool,
 }
 
 impl SenderConfig {
@@ -251,6 +253,8 @@ pub struct ThreadedSender {
     next_frame_id: AtomicU32,
     data_shards: u8,
     local_port: u16,
+    _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
+    _wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
 }
 
 impl ThreadedSender {
@@ -339,16 +343,29 @@ impl ThreadedSender {
         }
 
         let socket = UdpSocket::bind(("0.0.0.0", 0))?;
-        let dscp_marked = socket2::SockRef::from(&socket)
+        let mut dscp_marked = socket2::SockRef::from(&socket)
             .set_tos_v4(VIDEO_TOS)
             .is_ok();
         let local_port = socket.local_addr()?.port();
         socket.connect(config.peer)?;
+
+        let qos_guard = crate::qos_windows::apply_qwave_marking(
+            &socket,
+            config.peer,
+            crate::qos_windows::QosTrafficType::AudioVideo,
+        );
+        if qos_guard.is_some() {
+            dscp_marked = true;
+        }
+        let wifi_guard = crate::wifi_windows::enable_media_streaming_mode();
         let mut fragmenter = Fragmenter::new(
             config.session_id,
             datagram_limit,
             FecConfig::new(config.data_shards, config.parity_shards)?,
         )?;
+        if config.delay_gradient {
+            fragmenter.enable_send_time(true);
+        }
         let mut cache = RetransmitCache::new(DEFAULT_CACHE_BYTES, DEFAULT_CACHE_FRAMES)?;
         let mut pacer = Pacer::new(PacerConfig::new(
             config.target_bitrate_bps,
@@ -414,6 +431,8 @@ impl ThreadedSender {
             next_frame_id: AtomicU32::new(0),
             data_shards: config.data_shards,
             local_port,
+            _qos_guard: qos_guard,
+            _wifi_guard: wifi_guard,
         })
     }
 

@@ -39,7 +39,7 @@ mod viewer;
 pub use viewer::{
     DiscoveredHost, PairingChoice, PairingConfig, PairingEvents, PairingOutcome, RemoteSession,
     ViewerAuth, ViewerConfig, ViewerEvents, ViewerFailure, ViewerMetrics, ViewerPairing,
-    ViewerStreamInfo, discover_hosts,
+    ViewerStreamInfo, cancel_pre_connect, discover_hosts, pre_connect_host,
 };
 
 /// Keeps the non-blocking log writer alive for the process.
@@ -320,6 +320,7 @@ impl HostObserver for EventBridge {
 #[derive(Debug)]
 struct Running {
     shutdown: tokio::sync::watch::Sender<bool>,
+    cast_shutdown: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     acceptor: Arc<HostAcceptor>,
     runtime: Arc<DeviceRuntime>,
     port: u16,
@@ -451,8 +452,10 @@ impl HostEngine {
             })
             .map_err(|error| HostError::Engine(format!("engine thread: {error}")))?;
 
+        let cast_shutdown = Arc::new(Mutex::new(None));
         *inner = Some(Running {
             shutdown,
+            cast_shutdown,
             acceptor,
             runtime,
             port: config.port,
@@ -466,6 +469,9 @@ impl HostEngine {
         let running = lock(&self.inner).take();
         if let Some(running) = running {
             let _ = running.shutdown.send(true);
+            if let Some(cast_tx) = lock(&running.cast_shutdown).take() {
+                let _ = cast_tx.send(true);
+            }
             self.viewers.store(0, Ordering::Relaxed);
             self.paused.store(false, Ordering::Relaxed);
         }
@@ -477,6 +483,79 @@ impl HostEngine {
     /// the last frame and the CPU is not spent encoding frames nobody sees.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// Reverse dial-and-serve (Phase 2 D1) casting this Mac's screen to a room panel or viewer.
+    pub fn cast_to(&self, target_address: String) -> Result<(), HostError> {
+        let target: std::net::SocketAddr = target_address.parse().map_err(|error| {
+            HostError::Engine(format!("invalid target address {target_address}: {error}"))
+        })?;
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+
+        let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+        if let Some(old) = lock(&running.cast_shutdown).replace(shutdown) {
+            let _ = old.send(true);
+        }
+
+        let (display, audio) =
+            backend::real_media_with_pause(false, 0.72, 0, true, Some(Arc::clone(&self.paused)));
+        let input = backend::real_input(0);
+        let backends = Arc::new(backend::mac_backends_with_audio(
+            display,
+            input,
+            Some(audio),
+            PromptSwitches::default(),
+        ));
+
+        let engine = Arc::new(EngineConfig {
+            bind: "0.0.0.0".to_owned(),
+            port: 0,
+            fps: 60,
+            bitrate_kbps: 50_000,
+            monitor: 0,
+            max_viewers: 1,
+            require_consent: false,
+            view_only: false,
+            headless: false,
+            opus: true,
+            audio_bitrate_kbps: 192,
+            audio_redundancy: 0,
+            encode_quality: true,
+            log_input: false,
+            pairing_key_file: None,
+            device: Some(Arc::clone(&running.acceptor)),
+            approvals: None,
+            instance_name: "Mac".to_string(),
+            platform: "macos".to_owned(),
+        });
+
+        std::thread::Builder::new()
+            .name("oyna.mac.cast".to_owned())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        tracing::error!(?e, "failed to build tokio runtime for mac cast");
+                        return;
+                    }
+                };
+                if let Err(e) = runtime.block_on(oyna_host_engine::dial_and_serve_with_shutdown(
+                    target,
+                    engine,
+                    backends,
+                    shutdown_rx,
+                )) {
+                    tracing::warn!(?e, "cast-to session ended with error");
+                }
+            })
+            .map_err(|e| HostError::Engine(format!("failed to spawn cast thread: {e}")))?;
+
+        Ok(())
     }
 
     #[must_use]

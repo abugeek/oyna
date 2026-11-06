@@ -278,6 +278,7 @@ unsafe fn sender_config(
             queue_frames: usize::try_from(queue_frames).unwrap_or(8),
             max_datagram_size: MAX_DATAGRAM_SIZE,
             heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+            delay_gradient: false,
         })
     }
 }
@@ -528,6 +529,7 @@ pub unsafe extern "C" fn opv2_sender_feedback(
             arrival_gap_p95_ms,
             decode_queue,
             playout_queue,
+            delay_gradient_us: 0,
         };
         let Ok(decision) = sender.feedback(report) else {
             return RESULT_INVALID;

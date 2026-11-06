@@ -9,12 +9,19 @@
 mod derive;
 mod gate;
 mod message;
+mod scan;
 mod session;
 
 pub use derive::{CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem};
 pub use gate::{GateError, LOCKOUT, MAX_REJECTIONS, OFFER_LIFETIME, OfferGate};
 pub(crate) use message::validate_name;
 pub use message::{MAX_NAME_LEN, Message};
+pub use scan::{
+    KEY_TAG_LEN, MAX_ADDRESSES, OFFER_ID_LEN, QrMatrix, ROTATION_GRACE, ROTATION_INTERVAL,
+    SCAN_DEFAULT_SCHEME, SCAN_PAYLOAD_VERSION, SCAN_PROOF_LEN, SECRET_LEN, ScanOfferManager,
+    ScanPayload, ScanSecret, compute_key_tag, compute_scan_proof, verify_key_tag,
+    verify_scan_proof,
+};
 pub use session::{PairedPeer, PairingSession};
 
 /// Why a pairing exchange failed.
@@ -42,4 +49,10 @@ pub enum PairingError {
     Closed,
     #[error("cryptographic operation failed")]
     Crypto,
+    #[error("the host identity does not match the scanned key tag")]
+    KeyTagMismatch,
+    #[error("the scan proof is invalid")]
+    WrongProof,
+    #[error("the scan offer has expired, was rotated out, or was already used")]
+    OfferUnavailable,
 }

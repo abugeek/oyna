@@ -85,6 +85,7 @@ pub(crate) struct UdpSession {
     pub(crate) uplink_target: Option<SocketAddr>,
     /// Authenticates the host's sealed `InputAck` datagrams (plan 10).
     pub(crate) ack_opener: Option<crate::input_udp::AckOpener>,
+    pub(crate) _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
 }
 
 /// A negotiated session that has not started its tasks yet.
@@ -97,6 +98,7 @@ pub(crate) struct OpenedSession {
     /// The host's device key for a trusted session, which a `wake` capability
     /// is stored against.
     pub(crate) host_key: Option<[u8; 32]>,
+    pub(crate) wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
 }
 
 /// One connection's state: the socket's queues, its watchdog clock and the
@@ -126,6 +128,10 @@ pub(crate) struct SessionLink {
     /// Live counters for [`SessionHandle::input_stats`]; always present so a
     /// TCP-only link reports a sensible zero snapshot.
     input_counters: Arc<InputCounters>,
+    /// Fallback to TCP video (Phase 2 D7).
+    tcp_fallback: AtomicBool,
+    /// Windows WLAN background scan suppression during session (Plan 10 N1 / M4).
+    _wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
 }
 
 impl SessionLink {
@@ -145,6 +151,8 @@ impl SessionLink {
             reported: AtomicBool::new(true),
             input_tx: None,
             input_counters: Arc::new(InputCounters::default()),
+            tcp_fallback: AtomicBool::new(false),
+            _wifi_guard: None,
         }
     }
 
@@ -246,7 +254,22 @@ impl SessionLink {
     }
 
     pub(crate) fn media(&self) -> MediaTransport {
-        self.info.media
+        if self.tcp_fallback.load(Ordering::Relaxed) {
+            MediaTransport::Tcp
+        } else {
+            self.info.media
+        }
+    }
+
+    /// Triggers automatic fallback from UDP video to TLS TCP video (Phase 2 D7).
+    pub(crate) fn trigger_tcp_fallback(&self, sink: &dyn SessionSink) {
+        if self.info.media == MediaTransport::Udp && !self.tcp_fallback.swap(true, Ordering::SeqCst)
+        {
+            tracing::info!("Switching session to TCP video fallback (Phase 2 D7)");
+            self.send_control(oyna_protocol::CONTROL_FALLBACK_TCP, 0);
+            self.request_keyframe();
+            sink.on_notice("Using a slower connection");
+        }
     }
 
     pub(crate) fn device(&self) -> Option<&Arc<DeviceRuntime>> {
@@ -305,6 +328,12 @@ pub(crate) struct SessionShared {
     stop: watch::Sender<bool>,
     /// A drop the resumer should act on.
     drops: mpsc::Sender<CloseReason>,
+    /// Latest resume token received from the host (Phase 2 D8 / SC2).
+    resume_token: Mutex<Option<[u8; oyna_protocol::RESUME_TOKEN_LEN]>>,
+    /// Pre-connected standby session (Phase 2 D8).
+    preconnected: AtomicBool,
+    /// Whether the session is currently paused on the host (Phase 2 D5).
+    paused: AtomicBool,
 }
 
 impl SessionShared {
@@ -377,6 +406,27 @@ impl SessionShared {
     pub(crate) fn next_transfer_id(&self) -> u32 {
         let id = self.transfers.fetch_add(1, Ordering::Relaxed);
         if id == 0 { 1 } else { id }
+    }
+
+    /// Remembers the latest resume token received from the host (Phase 2 D8 / SC2).
+    pub(crate) fn save_resume_token(&self, token: [u8; oyna_protocol::RESUME_TOKEN_LEN]) {
+        *self
+            .resume_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(token);
+    }
+
+    /// Takes the resume token to use for reconnecting after a drop.
+    pub(crate) fn take_resume_token(&self) -> Option<[u8; oyna_protocol::RESUME_TOKEN_LEN]> {
+        self.resume_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Triggers automatic fallback from UDP to TLS TCP video on the live link (Phase 2 D7).
+    pub(crate) fn trigger_tcp_fallback(&self) {
+        self.link().trigger_tcp_fallback(&*self.sink);
     }
 
     pub(crate) fn send_control(&self, command: u8, value: u32) {
@@ -464,6 +514,11 @@ impl SessionHandle {
     #[must_use]
     pub fn metrics(&self) -> StreamMetricsSnapshot {
         self.shared.metrics().snapshot()
+    }
+
+    /// Update media path efficiency counters from the hardware presenter (04-M7 / D11).
+    pub fn set_media_path_stats(&self, stats: crate::metrics::MediaPathStats) {
+        self.shared.metrics().update_media_path(stats);
     }
 
     /// Send a pointer event. Coordinates are in [`StreamInfo::input_size`].
@@ -578,6 +633,37 @@ impl SessionHandle {
         }
     }
 
+    /// Sends a multi-touch contact event to the host (Phase 2 D5).
+    pub fn send_touch(&self, event: &oyna_protocol::TouchEvent) {
+        if !self.shared.is_closed() {
+            self.shared
+                .link()
+                .enqueue(oyna_protocol::touch_packet(event));
+        }
+    }
+
+    /// Sends a pen digitizer event to the host (Phase 2 D5).
+    pub fn send_pen(&self, event: &oyna_protocol::PenEvent) {
+        if !self.shared.is_closed() {
+            self.shared.link().enqueue(oyna_protocol::pen_packet(event));
+        }
+    }
+
+    /// Toggles or sets session pause state on the host (Phase 2 D5).
+    pub fn set_paused(&self, paused: bool) {
+        if !self.shared.is_closed() {
+            self.shared.paused.store(paused, Ordering::Release);
+            self.shared
+                .send_control(oyna_protocol::CONTROL_PAUSE, u32::from(paused));
+        }
+    }
+
+    /// Whether the session is currently paused on the host (Phase 2 D5).
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.shared.paused.load(Ordering::Acquire)
+    }
+
     /// The host's file-transfer limits, or `None` when this viewer may not send
     /// files (the host advertises `files` only for a device it trusts with
     /// them).
@@ -660,6 +746,32 @@ impl SessionHandle {
     pub fn is_closed(&self) -> bool {
         self.shared.is_closed()
     }
+
+    /// Whether this session is currently in a pre-connected (standby) state (Phase 2 D8).
+    #[must_use]
+    pub fn is_preconnected(&self) -> bool {
+        self.shared.preconnected.load(Ordering::SeqCst)
+    }
+
+    /// Activates a pre-connected session by unpausing host output and requesting
+    /// the warm keyframe (Phase 2 D8).
+    pub fn activate(&self) {
+        if self.shared.preconnected.swap(false, Ordering::SeqCst) {
+            tracing::info!("activating pre-connected session (Phase 2 D8)");
+            self.shared.send_control(oyna_protocol::CONTROL_ACTIVATE, 0);
+        }
+    }
+
+    /// Takes the fast resumption token received from the host, if any (Phase 2 D8 / SC2).
+    #[must_use]
+    pub fn take_resume_token(&self) -> Option<[u8; oyna_protocol::RESUME_TOKEN_LEN]> {
+        self.shared.take_resume_token()
+    }
+
+    /// Manually triggers fallback from UDP video to TLS TCP video (Phase 2 D7).
+    pub fn trigger_tcp_fallback(&self) {
+        self.shared.trigger_tcp_fallback();
+    }
 }
 
 /// Starts a session's first link and its resumer.
@@ -685,6 +797,9 @@ pub(crate) fn start(
         finished: AtomicBool::new(false),
         stop,
         drops,
+        resume_token: Mutex::new(None),
+        preconnected: AtomicBool::new(request.preconnect),
+        paused: AtomicBool::new(false),
     });
 
     attach(&shared, opened, false);
@@ -705,6 +820,7 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         udp,
         device,
         host_key,
+        wifi_guard,
     } = opened;
     let (tx, rx) = mpsc::channel(WRITE_QUEUE);
     let (file_tx, file_rx) = mpsc::channel(crate::files::FILE_QUEUE);
@@ -731,8 +847,16 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         reported: AtomicBool::new(false),
         input_tx: input_capable.then_some(input_tx),
         input_counters: Arc::clone(&input_counters),
+        tcp_fallback: AtomicBool::new(false),
+        _wifi_guard: wifi_guard,
     });
     shared.install(Arc::clone(&link));
+
+    {
+        let mut metrics = shared.metrics();
+        metrics.tls_resumed = info.tls_resumed;
+        metrics.connect_duration_ms = info.connect_duration_ms;
+    }
 
     // The shell learns the geometry of every connection before its frames.
     shared.sink().on_info(&info);

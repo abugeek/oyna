@@ -1,7 +1,12 @@
 //! OynaStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
 
 pub mod advertiser;
+pub mod broadcast;
 pub use advertiser::{Advertisement, HostAdvertiser, TXT_VERSION};
+pub use broadcast::{
+    BroadcastAdvertisement, BroadcastResponder, OYNA_DISCOVERY_PORT, PROBE_MAGIC,
+    PROBE_RESPONSE_PREFIX, ProbePayload, probe_broadcast, probe_broadcast_on_port,
+};
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream as StdTcpStream, UdpSocket};
@@ -271,79 +276,95 @@ fn scanned_name(rid: Option<&[u8; oyna_core::RID_LEN]>, instance: &str) -> Strin
     rid.map_or_else(|| instance.to_owned(), |rid| neutral_label("Computer", rid))
 }
 
-/// Browses `_oyna._tcp`, the service OynaStream hosts advertise.
+/// Browses `_oyna._tcp`, the service OynaStream hosts advertise, and sends UDP broadcast probes.
 pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     let local_ips = get_local_ip_set();
     let mut hosts: Vec<OynaHost> = Vec::new();
 
-    let Ok(mdns) = ServiceDaemon::new() else {
-        return hosts;
-    };
-    let Ok(receiver) = mdns.browse(OYNA_MDNS_SERVICE) else {
-        shutdown_mdns(&mdns);
-        return hosts;
-    };
+    let broadcast_local_ips = local_ips.clone();
+    let broadcast_handle = std::thread::Builder::new()
+        .name("oyna-broadcast-probe".into())
+        .spawn(move || probe_broadcast(Duration::from_millis(timeout_ms), &broadcast_local_ips));
 
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    while Instant::now() < deadline {
-        if let Ok(ServiceEvent::ServiceResolved(info)) =
-            receiver.recv_timeout(Duration::from_millis(80))
-        {
-            let remote_addrs: Vec<IpAddr> = info
-                .get_addresses()
-                .iter()
-                .copied()
-                .filter(|ip| !local_ips.contains(ip))
-                .collect();
-            let Some(ip) = pick_primary_ip(&remote_addrs) else {
-                continue;
-            };
-            let ip = ip.to_string();
-            let port = info.get_port();
-            if hosts.iter().any(|host| host.ip == ip && host.port == port) {
-                continue;
+    if let Ok(mdns) = ServiceDaemon::new() {
+        if let Ok(receiver) = mdns.browse(OYNA_MDNS_SERVICE) {
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+            while Instant::now() < deadline {
+                if let Ok(ServiceEvent::ServiceResolved(info)) =
+                    receiver.recv_timeout(Duration::from_millis(80))
+                {
+                    let remote_addrs: Vec<IpAddr> = info
+                        .get_addresses()
+                        .iter()
+                        .copied()
+                        .filter(|ip| !local_ips.contains(ip))
+                        .collect();
+                    let Some(ip) = pick_primary_ip(&remote_addrs) else {
+                        continue;
+                    };
+                    let ip = ip.to_string();
+                    let port = info.get_port();
+                    if hosts.iter().any(|host| host.ip == ip && host.port == port) {
+                        continue;
+                    }
+
+                    // Plan 14 A: `rid` is the only identity an advertisement carries.
+                    // The label is derived from it, so a stranger and the host agree
+                    // on the code without a second TXT key.
+                    let rid = info.get_property_val_str("rid").and_then(rid_from_hex);
+                    let name =
+                        scanned_name(rid.as_ref(), &clean_service_fullname(info.get_fullname()));
+                    // An old host may still advertise `security`; a plan 14 host does
+                    // not, and the scan must not pretend to know. The handshake decides.
+                    let security = info
+                        .get_property_val_str("security")
+                        .unwrap_or("unknown")
+                        .to_string();
+                    let role = info
+                        .get_property_val_str("role")
+                        .filter(|role| !role.is_empty())
+                        .unwrap_or("host")
+                        .to_string();
+                    let state = info
+                        .get_property_val_str("state")
+                        .filter(|state| !state.is_empty())
+                        .map(str::to_string);
+
+                    hosts.push(OynaHost {
+                        name,
+                        ip,
+                        port,
+                        // Codecs and features are learned after the handshake; the
+                        // advertisement no longer carries them.
+                        codecs: Vec::new(),
+                        paired: security == "pinned-tls13",
+                        security,
+                        role,
+                        features: Vec::new(),
+                        rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
+                        state,
+                        device_id: None,
+                    });
+                }
             }
-
-            // Plan 14 A: `rid` is the only identity an advertisement carries.
-            // The label is derived from it, so a stranger and the host agree
-            // on the code without a second TXT key.
-            let rid = info.get_property_val_str("rid").and_then(rid_from_hex);
-            let name = scanned_name(rid.as_ref(), &clean_service_fullname(info.get_fullname()));
-            // An old host may still advertise `security`; a plan 14 host does
-            // not, and the scan must not pretend to know. The handshake decides.
-            let security = info
-                .get_property_val_str("security")
-                .unwrap_or("unknown")
-                .to_string();
-            let role = info
-                .get_property_val_str("role")
-                .filter(|role| !role.is_empty())
-                .unwrap_or("host")
-                .to_string();
-            let state = info
-                .get_property_val_str("state")
-                .filter(|state| !state.is_empty())
-                .map(str::to_string);
-
-            hosts.push(OynaHost {
-                name,
-                ip,
-                port,
-                // Codecs and features are learned after the handshake; the
-                // advertisement no longer carries them.
-                codecs: Vec::new(),
-                paired: security == "pinned-tls13",
-                security,
-                role,
-                features: Vec::new(),
-                rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
-                state,
-                device_id: None,
-            });
+            shutdown_mdns(&mdns);
+        } else {
+            shutdown_mdns(&mdns);
         }
     }
 
-    shutdown_mdns(&mdns);
+    if let Ok(handle) = broadcast_handle
+        && let Ok(broadcast_hosts) = handle.join()
+    {
+        for b_host in broadcast_hosts {
+            if !hosts.iter().any(|h| {
+                (h.ip == b_host.ip && h.port == b_host.port)
+                    || (h.rid.is_some() && h.rid == b_host.rid)
+            }) {
+                hosts.push(b_host);
+            }
+        }
+    }
 
     // Some APs deliver multicast in one direction only (or block wired-to-
     // wireless mDNS). A short TCP sweep for the default OynaStream port

@@ -19,10 +19,40 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 use oyna_protocol::TimingSample;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const METRIC_WINDOW: usize = 256;
 const LOSS_WINDOW: usize = 64;
+
+/// Media path efficiency counters and pipeline latencies (04-M7 / D11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPathStats {
+    /// Bytes of pixel data copied on the CPU (0 on zero-copy hardware paths).
+    pub cpu_pixel_bytes: u64,
+    /// Number of GPU texture copies performed (e.g. 1 on flip-model/MPO composition).
+    pub gpu_copies: u64,
+    /// Number of blocking waits on the render/display pipeline (0 on waitable swapchains).
+    pub blocking_waits: u64,
+    /// Total encoded bitstream bytes processed.
+    pub bitstream_bytes: u64,
+    /// Total allocations made during streaming.
+    pub allocations: u64,
+    /// Number of frames currently queued waiting for presentation.
+    pub frames_waiting_for_present: u32,
+    /// Number of frames dropped before presentation.
+    pub dropped_frames: u64,
+    /// Count of audio buffer underruns.
+    pub audio_underruns: u64,
+    /// Hardware decode latency in milliseconds.
+    pub decode_ms: f64,
+    /// Display presentation latency in milliseconds.
+    pub present_latency_ms: f64,
+    /// Presentation jitter in milliseconds.
+    pub present_jitter_ms: f64,
+    /// Presentation gap count (intervals exceeding 1.5x expected frame time).
+    pub presentation_gaps: u64,
+}
 
 /// The viewer's own monotonic clock, the one `ping` timestamps use.
 #[derive(Debug)]
@@ -69,6 +99,13 @@ pub struct StreamMetricsSnapshot {
     pub packet_loss_p95_pct: f64,
     /// `pong` replies seen, i.e. how many pings completed.
     pub pongs: u64,
+    /// Whether the TLS session resumed via a session ticket (Phase 2 D8).
+    pub tls_resumed: bool,
+    /// Connection setup time in milliseconds from TCP start to handshake/hello completion (Phase 2 D8).
+    pub connect_duration_ms: u32,
+    /// Hardware media pipeline counters and efficiency stats (Phase 2 D11 / 04-M7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_path: Option<MediaPathStats>,
 }
 
 fn push_metric(window: &mut VecDeque<u32>, value: u32) {
@@ -109,9 +146,17 @@ pub(crate) struct StreamMetrics {
     lost_packets: u64,
     loss_samples_centipercent: VecDeque<u32>,
     pongs: u64,
+    pub(crate) tls_resumed: bool,
+    pub(crate) connect_duration_ms: u32,
+    pub(crate) media_path: Option<MediaPathStats>,
 }
 
 impl StreamMetrics {
+    /// Update the latest media path efficiency counters.
+    pub(crate) fn update_media_path(&mut self, stats: MediaPathStats) {
+        self.media_path = Some(stats);
+    }
+
     /// One `pong`: RTT for this ping, and a clock offset from the best one.
     pub(crate) fn record_pong(
         &mut self,
@@ -228,6 +273,9 @@ impl StreamMetrics {
             packet_loss_pct,
             packet_loss_p95_pct,
             pongs: self.pongs,
+            tls_resumed: self.tls_resumed,
+            connect_duration_ms: self.connect_duration_ms,
+            media_path: self.media_path,
         }
     }
 }

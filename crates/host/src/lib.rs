@@ -40,9 +40,11 @@ mod parameter_sets;
 pub mod permissions;
 pub mod power;
 pub mod prompter;
+pub mod resume;
 mod session;
 pub mod still;
 mod streams;
+pub mod takeover;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -50,14 +52,16 @@ mod tests;
 
 pub use admission::{AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot};
 pub use backend::{
-    AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioOutput, AudioSource, Backends,
-    CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo,
-    DisplaySource, EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource,
-    PermissionSource, WakeSource,
+    AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioMuteControl, AudioOutput,
+    AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard,
+    DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo, DisplaySource, EncodedFrame, FileSinkSource, FrameSink,
+    HostClock, InputSink, InputSource, MuteGuard, NoopAudioMute, PermissionSource, WakeSource,
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
-pub use engine::{EngineConfig, run, run_with_shutdown};
+pub use engine::{
+    EngineConfig, dial_and_serve, dial_and_serve_with_shutdown, run, run_with_shutdown,
+};
 pub use files::SessionFiles;
 pub use observer::{HostObserver, NoopObserver};
 pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};

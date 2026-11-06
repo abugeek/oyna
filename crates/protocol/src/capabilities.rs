@@ -14,6 +14,14 @@ impl HelloFlags {
     pub const UDP: Self = Self(0x02);
     /// Bit 2: the client can derive per-session media keys.
     pub const SESSION_KEYS: Self = Self(0x04);
+    /// Bit 3: Dial-and-serve role flip (Phase 2 D1). The dialer serves the stream to the listener.
+    pub const ROLE_REVERSE: Self = Self(0x08);
+    /// Bit 4: Takeover request (Phase 2 D9 / SC3). Request to take over an existing session.
+    pub const TAKEOVER: Self = Self(0x10);
+    /// Bit 5: Delay-gradient congestion control supported (Phase 2 D7).
+    pub const DELAY_GRADIENT: Self = Self(0x20);
+    /// Bit 6: Pre-connect on hover & warm encoder (Phase 2 D8).
+    pub const PRECONNECT: Self = Self(0x40);
 
     /// Wrap a raw wire byte.
     #[must_use]
@@ -55,6 +63,8 @@ impl AckUplinkFlags {
     pub const NACK: Self = Self(0x01);
     /// Bit 1: the host sealed media with a per-session key.
     pub const SESSION_KEYS: Self = Self(0x02);
+    /// Bit 2: Delay-gradient congestion control supported (Phase 2 D7).
+    pub const DELAY_GRADIENT: Self = Self(0x04);
 
     /// Wrap a raw wire byte.
     #[must_use]
@@ -157,10 +167,20 @@ pub const HELLO_FLAG_MATCH_REFRESH: u8 = HelloFlags::MATCH_REFRESH.bits();
 pub const HELLO_FLAG_UDP: u8 = HelloFlags::UDP.bits();
 /// Hello flag byte for `supports per-session media keys`.
 pub const HELLO_SESSION_KEYS: u8 = HelloFlags::SESSION_KEYS.bits();
+/// Hello flag byte for dial-and-serve role flip (Phase 2 D1).
+pub const HELLO_FLAG_ROLE_REVERSE: u8 = HelloFlags::ROLE_REVERSE.bits();
+/// Hello flag byte for session takeover (Phase 2 D9 / SC3).
+pub const HELLO_FLAG_TAKEOVER: u8 = HelloFlags::TAKEOVER.bits();
+/// Hello flag byte for delay-gradient congestion control (Phase 2 D7).
+pub const HELLO_FLAG_DELAY_GRADIENT: u8 = HelloFlags::DELAY_GRADIENT.bits();
+/// Hello flag byte for pre-connect on hover & warm encoder (Phase 2 D8).
+pub const HELLO_FLAG_PRECONNECT: u8 = HelloFlags::PRECONNECT.bits();
 /// Hello-ack uplink flag byte for sealed NACK datagrams.
 pub const UPLINK_NACK: u8 = AckUplinkFlags::NACK.bits();
 /// Hello-ack uplink flag byte for per-session media keys.
 pub const SESSION_KEYS: u8 = AckUplinkFlags::SESSION_KEYS.bits();
+/// Hello-ack uplink flag byte for delay-gradient congestion control (Phase 2 D7).
+pub const UPLINK_DELAY_GRADIENT: u8 = AckUplinkFlags::DELAY_GRADIENT.bits();
 /// Video payload flag byte for a keyframe.
 pub const VIDEO_FLAG_KEYFRAME: u8 = VideoFlags::KEYFRAME.bits();
 
@@ -313,6 +333,10 @@ pub struct CapabilityExtras<'a> {
     pub cursor: Option<crate::input_udp::CursorCapability>,
     /// Plan 14 advertising key; trusted device sessions only.
     pub adv_key: bool,
+    /// Phase 2 D5: multi-touch and pen support.
+    pub touch: bool,
+    /// Phase 2 D5: pause control support.
+    pub pause: bool,
 }
 
 /// Capabilities JSON with an optional `files` object and `wake` details.
@@ -351,18 +375,78 @@ pub fn capabilities_packet_with_extras(
     display_name: &str,
     extras: CapabilityExtras<'_>,
 ) -> alloc::vec::Vec<u8> {
-    capabilities_packet_with_options(
-        width,
-        height,
-        audio,
-        opus,
-        display_name,
-        extras.files,
-        extras.multi_display,
-        extras.wake,
-        extras.udp_input,
-        extras.cursor,
-        extras.adv_key,
+    let codecs: &[&str] = match (audio, opus) {
+        (true, true) => &["pcm", "opus"],
+        (true, false) => &["pcm"],
+        (false, _) => &[],
+    };
+    let mut features = serde_json::json!({
+        "version": 1,
+        "audio": audio,
+        "audioCodecs": codecs,
+        "clipboard": true,
+        "displays": [{
+            "id": 0,
+            "name": display_name,
+            "width": width,
+            "height": height,
+        }],
+        "frameRateControl": true,
+        "heartbeat": true,
+    });
+    if let Some(map) = features.as_object_mut() {
+        if extras.adv_key {
+            map.insert(
+                alloc::string::String::from("advKey"),
+                serde_json::json!({"version": 1}),
+            );
+        }
+        if let Some(files) = extras.files {
+            map.insert(alloc::string::String::from("files"), files.json());
+        }
+        if let Some(multi_display) = extras.multi_display {
+            map.insert(
+                alloc::string::String::from("multiDisplay"),
+                multi_display.json(),
+            );
+        }
+        if extras.pause {
+            map.insert(
+                alloc::string::String::from("pause"),
+                serde_json::json!({"version": 1}),
+            );
+        }
+        if extras.touch {
+            map.insert(
+                alloc::string::String::from("touch"),
+                serde_json::json!({"version": 1}),
+            );
+        }
+        if let Some(udp_input) = extras.udp_input {
+            map.insert(alloc::string::String::from("udpInput"), udp_input.json());
+        }
+        if let Some(cursor) = extras.cursor {
+            map.insert(alloc::string::String::from("cursor"), cursor.json());
+        }
+        if let Some(interfaces) = extras.wake.filter(|interfaces| !interfaces.is_empty()) {
+            let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
+                .iter()
+                .map(|interface| interface.json())
+                .collect();
+            map.insert(
+                alloc::string::String::from("wake"),
+                serde_json::json!({
+                    "version": 1,
+                    "interfaces": interfaces,
+                }),
+            );
+        }
+    }
+    let payload = serde_json::to_vec(&features).unwrap_or_default();
+    crate::header::packet(
+        crate::header::PacketType::Capabilities.wire_id(),
+        0,
+        &payload,
     )
 }
 
@@ -387,66 +471,22 @@ pub fn capabilities_packet_with_options(
     cursor: Option<crate::input_udp::CursorCapability>,
     adv_key: bool,
 ) -> alloc::vec::Vec<u8> {
-    let codecs: &[&str] = match (audio, opus) {
-        (true, true) => &["pcm", "opus"],
-        (true, false) => &["pcm"],
-        (false, _) => &[],
-    };
-    let mut features = serde_json::json!({
-        "version": 1,
-        "audio": audio,
-        "audioCodecs": codecs,
-        "clipboard": true,
-        "displays": [{
-            "id": 0,
-            "name": display_name,
-            "width": width,
-            "height": height,
-        }],
-        "frameRateControl": true,
-        "heartbeat": true,
-    });
-    if let Some(map) = features.as_object_mut() {
-        if adv_key {
-            map.insert(
-                alloc::string::String::from("advKey"),
-                serde_json::json!({"version": 1}),
-            );
-        }
-        if let Some(files) = files {
-            map.insert(alloc::string::String::from("files"), files.json());
-        }
-        if let Some(multi_display) = multi_display {
-            map.insert(
-                alloc::string::String::from("multiDisplay"),
-                multi_display.json(),
-            );
-        }
-        if let Some(udp_input) = udp_input {
-            map.insert(alloc::string::String::from("udpInput"), udp_input.json());
-        }
-        if let Some(cursor) = cursor {
-            map.insert(alloc::string::String::from("cursor"), cursor.json());
-        }
-        if let Some(interfaces) = wake.filter(|interfaces| !interfaces.is_empty()) {
-            let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
-                .iter()
-                .map(|interface| interface.json())
-                .collect();
-            map.insert(
-                alloc::string::String::from("wake"),
-                serde_json::json!({
-                    "version": 1,
-                    "interfaces": interfaces,
-                }),
-            );
-        }
-    }
-    let payload = serde_json::to_vec(&features).unwrap_or_default();
-    crate::header::packet(
-        crate::header::PacketType::Capabilities.wire_id(),
-        0,
-        &payload,
+    capabilities_packet_with_extras(
+        width,
+        height,
+        audio,
+        opus,
+        display_name,
+        CapabilityExtras {
+            files,
+            multi_display,
+            wake,
+            udp_input,
+            cursor,
+            adv_key,
+            touch: false,
+            pause: false,
+        },
     )
 }
 
@@ -655,6 +695,32 @@ mod tests {
         let mut stripped = with_json.clone();
         stripped.as_object_mut().expect("object").remove("advKey");
         assert_eq!(stripped, plain);
+    }
+
+    #[test]
+    fn touch_and_pause_capabilities_are_added_when_requested() {
+        let without = capabilities_packet_with_display_name(1920, 1080, true, true, "Mac");
+        let with = capabilities_packet_with_extras(
+            1920,
+            1080,
+            true,
+            true,
+            "Mac",
+            CapabilityExtras {
+                touch: true,
+                pause: true,
+                ..CapabilityExtras::default()
+            },
+        );
+        let plain: serde_json::Value =
+            serde_json::from_slice(&without[HEADER_SIZE..]).expect("JSON");
+        assert!(plain.get("touch").is_none());
+        assert!(plain.get("pause").is_none());
+
+        let with_json: serde_json::Value =
+            serde_json::from_slice(&with[HEADER_SIZE..]).expect("JSON");
+        assert_eq!(with_json["touch"], serde_json::json!({"version": 1}));
+        assert_eq!(with_json["pause"], serde_json::json!({"version": 1}));
     }
 
     #[test]

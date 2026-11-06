@@ -28,6 +28,8 @@ pub struct SessionSecrets {
     pub media_secret: [u8; 32],
     /// The per-session nonce that goes with `media_secret`.
     pub media_nonce: [u8; SESSION_NONCE_LEN],
+    /// Whether this session resumed via a TLS 1.3 session ticket.
+    pub resumed: bool,
 }
 
 impl std::fmt::Debug for SessionSecrets {
@@ -62,12 +64,14 @@ pub async fn connect_session(
     // so the trust decision is made here, on every connection.
     let host_key = oyna_core::verify_peer(connection, &peers)?;
     let secrets = session_keys(&**connection)?;
+    let resumed = connection.handshake_kind() == Some(rustls::HandshakeKind::Resumed);
     Ok((
         tls,
         SessionSecrets {
             host_key,
             media_secret: secrets.media_secret,
             media_nonce: secrets.nonce,
+            resumed,
         },
     ))
 }
@@ -96,6 +100,7 @@ pub async fn connect_once(
             host_key,
             media_secret: secrets.media_secret,
             media_nonce: secrets.nonce,
+            resumed: false,
         },
     ))
 }
@@ -152,6 +157,73 @@ async fn run_pairing(
     tracing::debug!(peer = %peer.name, "pairing confirmed; storing the device");
     runtime.add_peer(&peer, Platform::Unknown, DeviceKind::Personal)?;
     tracing::debug!(peer = %peer.name, "paired device stored");
+    Ok(peer)
+}
+
+/// Pairs with a host using scan to pair. The phone read `payload` from the QR code.
+pub async fn pair_with_scan(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+    payload: oyna_core::ScanPayload,
+) -> Result<PairedPeer, DeviceError> {
+    tokio::time::timeout(PAIRING_TIMEOUT, run_scan_pairing(stream, runtime, payload))
+        .await
+        .map_err(|_| DeviceError::Timeout)?
+}
+
+async fn run_scan_pairing(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+    payload: oyna_core::ScanPayload,
+) -> Result<PairedPeer, DeviceError> {
+    let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
+    let mut tls = TlsConnector::from(config)
+        .connect(pairing_server_name(), stream)
+        .await?;
+    let connection = tls.get_ref().1;
+    let host_key = peer_public_key(connection.peer_certificates())
+        .ok_or(DeviceError::Protocol("no device certificate"))?;
+    let binding = pairing_channel_binding(&**connection)?;
+
+    let identity = runtime.identity();
+    let (mut session, commit) = PairingSession::initiate_scan_with_platform(
+        identity,
+        runtime.name(),
+        runtime.platform(),
+        binding,
+        payload,
+    )?;
+    frame::write(&mut tls, &commit.encode()).await?;
+
+    let response = Message::decode(&frame::read(&mut tls).await?)?;
+    match &response {
+        Message::Response { public_key, .. } if *public_key == host_key => {}
+        Message::Response { .. } => return Err(DeviceError::IdentityMismatch),
+        Message::Reject => return Err(DeviceError::Declined),
+        _ => return Err(DeviceError::Protocol("expected a response")),
+    }
+    let reveal = session
+        .handle(identity, response)?
+        .ok_or(DeviceError::Protocol("no reveal produced"))?;
+    frame::write(&mut tls, &reveal.encode()).await?;
+
+    let proof = session
+        .scan_proof_message()
+        .ok_or(DeviceError::Protocol("no scan proof produced"))?;
+    frame::write(&mut tls, &proof.encode()).await?;
+    tracing::debug!("scan proof sent");
+
+    // Wait for the host's Confirm (after the host user taps "Add <name>?")
+    let host_confirm = Message::decode(&frame::read(&mut tls).await?)?;
+    let phone_confirm = session
+        .handle(identity, host_confirm)?
+        .ok_or(DeviceError::Protocol("expected scanner confirm reply"))?;
+    frame::write(&mut tls, &phone_confirm.encode()).await?;
+
+    let peer = session
+        .paired_peer()
+        .ok_or(DeviceError::Protocol("pairing not finished"))?;
+    runtime.add_peer(&peer, Platform::Unknown, DeviceKind::Personal)?;
     Ok(peer)
 }
 

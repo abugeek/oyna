@@ -21,6 +21,7 @@ bindgen = ["uniffi/cli"]
 oyna-core = { path = "../core" }
 oyna-pairing = { path = "../pairing" }
 uniffi = "0.32"
+sha2 = "0.10"
 thiserror.workspace = true
 tracing.workspace = true
 

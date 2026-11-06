@@ -376,6 +376,11 @@ pub(crate) async fn run(
         commands = None;
     }
 
+    let session_started = Instant::now();
+    let mut first_packet_received = false;
+    let mut last_udp_rx: Option<Instant> = None;
+    let mut fallback_triggered = false;
+
     loop {
         if *close.borrow() {
             return CloseReason::Closed;
@@ -409,6 +414,8 @@ pub(crate) async fn run(
                     }
                 };
                 let now = Instant::now();
+                first_packet_received = true;
+                last_udp_rx = Some(now);
                 link.note_rx();
                 let datagram = buffer.get(..length).unwrap_or_default();
                 // Plan 10: an InputAck is not media. Its clear header names the
@@ -458,6 +465,20 @@ pub(crate) async fn run(
             }
             _ = tick.tick() => {
                 let now = Instant::now();
+                if !fallback_triggered {
+                    let need_fallback = if first_packet_received {
+                        last_udp_rx.is_some_and(|last| {
+                            now.saturating_duration_since(last) >= Duration::from_secs(3)
+                        })
+                    } else {
+                        now.saturating_duration_since(session_started) >= Duration::from_secs(1)
+                    };
+                    if need_fallback {
+                        fallback_triggered = true;
+                        tracing::warn!("OYN2 UDP connection stalled or dropped; triggering TCP fallback (Phase 2 D7)");
+                        shared.trigger_tcp_fallback();
+                    }
+                }
                 if let Some(uplink) = uplink.as_mut() {
                     uplink.flush(&udp.socket, now).await;
                 }

@@ -5,6 +5,8 @@
 //! changed integer width or a new field that forgets the header fails here
 //! before it becomes a marshalling crash in WinUI.
 
+#![allow(unsafe_code)]
+
 use std::mem::{align_of, offset_of, size_of};
 
 use oyna_win_ffi::{
@@ -16,12 +18,13 @@ use oyna_win_ffi::{
     OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
     OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit,
     OynaAudioPacket, OynaConnectRequest, OynaFileProgress, OynaHostConfig, OynaHostRecord,
-    OynaHostStatus, OynaMetrics, OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
+    OynaHostStatus, OynaMediaPathStats, OynaMetrics, OynaPresenterStats, OynaSessionCallbacks,
+    OynaStreamInfo,
 };
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 5);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 7);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -157,6 +160,34 @@ fn metrics_match_the_header() {
 }
 
 #[test]
+fn media_path_stats_match_the_header() {
+    assert_eq!(size_of::<OynaMediaPathStats>(), 96);
+    assert_eq!(align_of::<OynaMediaPathStats>(), 8);
+    macro_rules! assert_offset {
+        ($field:ident, $expected:expr) => {
+            assert_eq!(
+                offset_of!(OynaMediaPathStats, $field),
+                $expected,
+                stringify!($field)
+            );
+        };
+    }
+    assert_offset!(cpu_pixel_bytes, 0);
+    assert_offset!(gpu_copies, 8);
+    assert_offset!(blocking_waits, 16);
+    assert_offset!(bitstream_bytes, 24);
+    assert_offset!(allocations, 32);
+    assert_offset!(frames_waiting_for_present, 40);
+    assert_offset!(reserved, 44);
+    assert_offset!(dropped_frames, 48);
+    assert_offset!(audio_underruns, 56);
+    assert_offset!(decode_ms, 64);
+    assert_offset!(present_latency_ms, 72);
+    assert_offset!(present_jitter_ms, 80);
+    assert_offset!(presentation_gaps, 88);
+}
+
+#[test]
 fn file_progress_matches_the_header() {
     assert_eq!(size_of::<OynaFileProgress>(), 40);
     assert_eq!(align_of::<OynaFileProgress>(), 8);
@@ -238,4 +269,56 @@ fn host_status_matches_the_header() {
     assert_eq!(offset_of!(OynaHostStatus, trusted), 12);
     assert_eq!(offset_of!(OynaHostStatus, files_received), 16);
     assert_eq!(offset_of!(OynaHostStatus, files_pending), 20);
+}
+
+#[test]
+fn new_phase_2_abi_functions_exist_and_validate_null() {
+    // SAFETY: passing null to test parameter validation on the C ABI surface.
+    unsafe {
+        assert_eq!(
+            oyna_win_ffi::oyna_session_send_touch(std::ptr::null_mut(), 0, 0, 0, 0, 0, 0, 0),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_send_pen(std::ptr::null_mut(), 0, 0, 0, 0, 0, 0, 0),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_set_paused(std::ptr::null_mut(), 1),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_is_paused(std::ptr::null(), std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_is_preconnected(std::ptr::null(), std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_activate(std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_trigger_tcp_fallback(std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_host_set_paused(std::ptr::null_mut(), 1),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_host_is_paused(std::ptr::null(), std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_host_cast_to(std::ptr::null_mut(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_session_pre_connect(std::ptr::null(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(oyna_win_ffi::oyna_session_cancel_pre_connect(), OYNA_OK);
+    }
 }

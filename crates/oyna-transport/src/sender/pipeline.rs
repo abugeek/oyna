@@ -93,6 +93,7 @@ pub(super) fn sender_loop(
                             session_id,
                             cipher,
                             &mut crypto_counter,
+                            started,
                         );
                     }
                     stats.frames_sent.fetch_add(1, Ordering::Relaxed);
@@ -140,6 +141,7 @@ pub(super) fn sender_loop(
                         fec_parity_count: 0,
                         payload_len: 4,
                         frame_checksum: frame_checksum(&payload),
+                        send_time_us: None,
                     };
                     if let Ok(packet) = header.encode(&payload) {
                         stats.input_acks_sent.fetch_add(1, Ordering::Relaxed);
@@ -181,6 +183,7 @@ pub(super) fn sender_loop(
                             session_id,
                             cipher,
                             &mut crypto_counter,
+                            started,
                         );
                     }
                 }
@@ -212,6 +215,7 @@ pub(super) fn sender_loop(
                     session_id,
                     cipher,
                     &mut crypto_counter,
+                    started,
                 );
             }
         }
@@ -261,6 +265,7 @@ fn heartbeat_packet(session_id: u32, sequence: u32, elapsed_us: u64) -> Vec<u8> 
         fec_parity_count: 0,
         payload_len: u16::try_from(HEARTBEAT_PAYLOAD_SIZE).unwrap_or(0),
         frame_checksum: frame_checksum(&payload),
+        send_time_us: None,
     };
     header.encode(&payload).unwrap_or_default()
 }
@@ -299,15 +304,37 @@ fn send_paced(
     session_id: u32,
     cipher: Option<&MediaCipher>,
     crypto_counter: &mut u64,
+    started: Instant,
 ) {
-    let Some(wire) = seal_packet(packet, stats, session_id, cipher, crypto_counter) else {
-        return;
-    };
-    let bytes = u32::try_from(wire.len()).unwrap_or(u32::MAX);
+    let raw_len = packet.len()
+        + if cipher.is_some() {
+            crate::crypto::AUTH_OVERHEAD
+        } else {
+            0
+        };
+    let bytes = u32::try_from(raw_len).unwrap_or(u32::MAX);
     let delay = pacer.schedule(Instant::now(), bytes);
     if !delay.is_zero() {
         thread::sleep(delay);
     }
+    let now_us = u32::try_from(started.elapsed().as_micros() & u128::from(u32::MAX)).unwrap_or(0);
+    let mut stamped;
+    let packet_to_send = if packet.len() >= crate::packet::EXTENDED_HEADER_SIZE
+        && packet
+            .get(5)
+            .is_some_and(|flags| flags & crate::packet::PacketFlags::SEND_TIME != 0)
+    {
+        stamped = packet.to_vec();
+        if let Some(target) = stamped.get_mut(44..48) {
+            target.copy_from_slice(&now_us.to_be_bytes());
+        }
+        &stamped[..]
+    } else {
+        packet
+    };
+    let Some(wire) = seal_packet(packet_to_send, stats, session_id, cipher, crypto_counter) else {
+        return;
+    };
     match socket.send(&wire) {
         Ok(sent) => {
             stats.packets_sent.fetch_add(1, Ordering::Relaxed);

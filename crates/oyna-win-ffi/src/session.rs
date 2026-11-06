@@ -288,6 +288,45 @@ impl OynaMetrics {
     }
 }
 
+/// Hardware media pipeline counters and efficiency stats (04-M7 / D11).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OynaMediaPathStats {
+    pub cpu_pixel_bytes: u64,
+    pub gpu_copies: u64,
+    pub blocking_waits: u64,
+    pub bitstream_bytes: u64,
+    pub allocations: u64,
+    pub frames_waiting_for_present: u32,
+    pub reserved: u32,
+    pub dropped_frames: u64,
+    pub audio_underruns: u64,
+    pub decode_ms: f64,
+    pub present_latency_ms: f64,
+    pub present_jitter_ms: f64,
+    pub presentation_gaps: u64,
+}
+
+impl OynaMediaPathStats {
+    fn from_media_path(stats: oyna_viewer::MediaPathStats) -> Self {
+        Self {
+            cpu_pixel_bytes: stats.cpu_pixel_bytes,
+            gpu_copies: stats.gpu_copies,
+            blocking_waits: stats.blocking_waits,
+            bitstream_bytes: stats.bitstream_bytes,
+            allocations: stats.allocations,
+            frames_waiting_for_present: stats.frames_waiting_for_present,
+            reserved: 0,
+            dropped_frames: stats.dropped_frames,
+            audio_underruns: stats.audio_underruns,
+            decode_ms: stats.decode_ms,
+            present_latency_ms: stats.present_latency_ms,
+            present_jitter_ms: stats.present_jitter_ms,
+            presentation_gaps: stats.presentation_gaps,
+        }
+    }
+}
+
 /// File-drop progress, polled by the shell while a drop runs.
 ///
 /// Polling instead of a progress callback keeps the C# side free of delegate
@@ -844,6 +883,49 @@ pub unsafe extern "C" fn oyna_session_metrics(
     OYNA_OK
 }
 
+/// Copy the latest media path efficiency statistics (04-M7 / D11).
+///
+/// Returns `OYNA_OK`, `OYNA_ERROR_INVALID_ARGUMENT` for a null handle or
+/// output, or `OYNA_ERROR_NOT_CONNECTED` before the handshake completes.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_stats` must point to a writable [`OynaMediaPathStats`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_media_path_stats(
+    session: *const OynaSession,
+    out_stats: *mut OynaMediaPathStats,
+) -> i32 {
+    if out_stats.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_media_path_stats: out_stats is required",
+        );
+    }
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_media_path_stats: session is required",
+        );
+    };
+    let snapshot = {
+        let handle = session.inner.lock_handle();
+        let Some(handle) = handle.as_ref() else {
+            return fail_message(
+                OYNA_ERROR_NOT_CONNECTED,
+                "the session has not finished connecting",
+            );
+        };
+        handle.metrics()
+    };
+    let media_path = snapshot.media_path.unwrap_or_default();
+    // SAFETY: `out_stats` is writable per this function's contract.
+    unsafe { *out_stats = OynaMediaPathStats::from_media_path(media_path) };
+    OYNA_OK
+}
+
 /// Send one pointer event.
 ///
 /// `action` is `OYNA_MOUSE_*`; `x`/`y` are stream pixels for absolute events
@@ -929,6 +1011,92 @@ pub unsafe extern "C" fn oyna_session_send_key(
         );
     };
     handle.send_key(down != 0, keysym);
+    OYNA_OK
+}
+
+/// Send a multi-touch contact event (Phase 2 D5).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_touch(
+    session: *mut OynaSession,
+    touch_id: u32,
+    x: u16,
+    y: u16,
+    action: u8,
+    pressure: u16,
+    major_axis: u16,
+    minor_axis: u16,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_touch: session is required",
+        );
+    };
+    let (x, y) = session.inner.pointer_position(x, y);
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.send_touch(&oyna_protocol::TouchEvent {
+        touch_id,
+        x,
+        y,
+        action,
+        pressure,
+        major_axis,
+        minor_axis,
+    });
+    OYNA_OK
+}
+
+/// Send a stylus/pen contact event (Phase 2 D5).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_pen(
+    session: *mut OynaSession,
+    x: u16,
+    y: u16,
+    pressure: u16,
+    tilt_x: i8,
+    tilt_y: i8,
+    buttons: u8,
+    action: u8,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_pen: session is required",
+        );
+    };
+    let (x, y) = session.inner.pointer_position(x, y);
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.send_pen(&oyna_protocol::PenEvent {
+        x,
+        y,
+        pressure,
+        tilt_x,
+        tilt_y,
+        buttons,
+        action,
+    });
     OYNA_OK
 }
 
@@ -1373,6 +1541,202 @@ pub unsafe extern "C" fn oyna_session_select_display(
         );
     };
     handle.select_display(display_id);
+    OYNA_OK
+}
+
+/// Pause or resume video streaming on this session (Phase 2 D5).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_set_paused(session: *mut OynaSession, paused: i32) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_set_paused: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.set_paused(paused != 0);
+    OYNA_OK
+}
+
+/// Check whether this session is currently paused.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+/// `out_paused` must point to a writable `i32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_is_paused(
+    session: *const OynaSession,
+    out_paused: *mut i32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_is_paused: session is required",
+        );
+    };
+    if out_paused.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_is_paused: out_paused is required",
+        );
+    }
+    let handle = session.inner.lock_handle();
+    let is_paused = handle
+        .as_ref()
+        .is_some_and(oyna_viewer::SessionHandle::is_paused);
+    // SAFETY: caller promises a writable i32 pointer.
+    unsafe {
+        *out_paused = i32::from(is_paused);
+    }
+    OYNA_OK
+}
+
+/// Whether this session was opened as a speculative pre-connection (Phase 2 D8).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+/// `out_preconnected` must point to a writable `i32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_is_preconnected(
+    session: *const OynaSession,
+    out_preconnected: *mut i32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_is_preconnected: session is required",
+        );
+    };
+    if out_preconnected.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_is_preconnected: out_preconnected is required",
+        );
+    }
+    let handle = session.inner.lock_handle();
+    let is_preconn = handle
+        .as_ref()
+        .is_some_and(oyna_viewer::SessionHandle::is_preconnected);
+    // SAFETY: caller promises a writable i32 pointer.
+    unsafe {
+        *out_preconnected = i32::from(is_preconn);
+    }
+    OYNA_OK
+}
+
+/// Activate a pre-connected session when the user clicks or taps to open (Phase 2 D8).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_activate(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_activate: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.activate();
+    OYNA_OK
+}
+
+/// Manually trigger fallback from UDP video to TLS TCP video (Phase 2 D7).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_trigger_tcp_fallback(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_trigger_tcp_fallback: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.trigger_tcp_fallback();
+    OYNA_OK
+}
+
+/// Speculatively pre-connects to a host on hover while on mains power (Phase 2 D8).
+///
+/// Returns 1 if pre-connected, 0 if skipped (e.g. running on battery),
+/// or an error code on invalid parameters or network failure.
+///
+/// # Safety
+///
+/// `request` must point to a valid readable [`OynaConnectRequest`].
+/// `identity` may be null or a valid pointer to [`OynaIdentity`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_pre_connect(
+    request: *const OynaConnectRequest,
+    identity: *const OynaIdentity,
+) -> i32 {
+    // SAFETY: caller guarantees request and identity validity or null.
+    let parsed = match unsafe { parse_request(request, identity) } {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            return fail_message(OYNA_ERROR_INVALID_ARGUMENT, &message);
+        }
+    };
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            return fail_message(
+                OYNA_ERROR_INTERNAL,
+                &format!("could not create the session runtime: {message}"),
+            );
+        }
+    };
+    let viewer = match parsed.identity {
+        Some(device) => ViewerRuntime::with_device(device),
+        None => ViewerRuntime::new(),
+    };
+    match runtime.block_on(viewer.pre_connect(&parsed.request)) {
+        Ok(preconnected) => i32::from(preconnected),
+        Err(e) => fail_message(OYNA_ERROR_INTERNAL, &format!("pre-connect failed: {e}")),
+    }
+}
+
+/// Cancels any active pre-connected standby session (Phase 2 D8).
+///
+/// # Safety
+///
+/// Callable from any thread with no argument prerequisites.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_cancel_pre_connect() -> i32 {
+    ViewerRuntime::new().cancel_pre_connect();
     OYNA_OK
 }
 

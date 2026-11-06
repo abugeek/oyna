@@ -27,6 +27,7 @@ fn sends_a_frame_as_udp_datagrams() {
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
         heartbeat_interval: Duration::from_secs(60),
+        delay_gradient: false,
     })
     .unwrap();
 
@@ -90,6 +91,7 @@ fn parity_follows_data_after_the_spread_and_keyframes_get_more() {
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
         heartbeat_interval: Duration::from_secs(60),
+        delay_gradient: false,
     })
     .unwrap();
 
@@ -249,6 +251,7 @@ fn sends_idle_heartbeats_without_frames() {
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
         heartbeat_interval: Duration::from_millis(50),
+        delay_gradient: false,
     })
     .unwrap();
 
@@ -275,6 +278,7 @@ fn reports_a_stable_nonzero_local_port_for_udp_punch() {
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
         heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+        delay_gradient: false,
     })
     .unwrap();
     let port = sender.local_port();
@@ -310,6 +314,7 @@ fn sends_sealed_audio_ahead_of_video_and_repairs_audio_nacks() {
             queue_frames: 8,
             max_datagram_size: SenderConfig::default_max_datagram_size(),
             heartbeat_interval: Duration::from_secs(60),
+            delay_gradient: false,
         },
         &token,
     )
@@ -378,6 +383,7 @@ fn authenticated_sender_answers_sealed_udp_nacks_once() {
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 8,
             heartbeat_interval: Duration::from_secs(60),
+            delay_gradient: false,
         },
         &token,
     )
@@ -439,6 +445,7 @@ fn plaintext_sender_does_not_read_uplink_nacks() {
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
         heartbeat_interval: Duration::from_secs(60),
+        delay_gradient: false,
     })
     .unwrap();
     assert!(sender.uplink.is_none());
@@ -457,6 +464,7 @@ fn rejects_bad_config() {
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + 8,
             heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+            delay_gradient: false,
         })
         .is_err()
     );
@@ -480,6 +488,7 @@ fn authenticated_sender_surfaces_sealed_input_once() {
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 64,
             heartbeat_interval: Duration::from_secs(60),
+            delay_gradient: false,
         },
         &token,
     )
@@ -531,6 +540,7 @@ fn sends_a_sealed_input_ack() {
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 64,
             heartbeat_interval: Duration::from_secs(60),
+            delay_gradient: false,
         },
         &token,
     )
@@ -551,4 +561,34 @@ fn sends_a_sealed_input_ack() {
     }
     assert_eq!(ack.as_deref(), Some(&41u32.to_be_bytes()[..]));
     assert_eq!(sender.stats().input_acks_sent, 1);
+}
+
+#[test]
+fn delay_gradient_stamps_departure_time_on_media_packets() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 88,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 8_000_000,
+        data_shards: 4,
+        parity_shards: 1,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 64,
+        heartbeat_interval: Duration::from_secs(60),
+        delay_gradient: true,
+    })
+    .unwrap();
+
+    let frame_data = vec![42u8; 32];
+    sender.send_frame(&frame_data, 100, false).unwrap();
+
+    let mut buffer = [0u8; 2048];
+    let (length, _) = sink.recv_from(&mut buffer).unwrap();
+    let (header, payload) = PacketHeader::parse(&buffer[..length]).unwrap();
+    assert_eq!(header.session_id, 88);
+    assert_eq!(header.packet_type, PacketType::Video);
+    assert!(header.flags & crate::packet::PacketFlags::SEND_TIME != 0);
+    assert!(header.send_time_us.is_some());
+    assert_eq!(payload, &frame_data[..]);
 }

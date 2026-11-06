@@ -32,7 +32,9 @@ pub use host::{Accepted, HostAcceptor, LegacyAccepted, OneOffAccepted, SessionAc
 #[cfg(windows)]
 pub use keystore_windows::DpapiKeyStore;
 pub use runtime::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
-pub use viewer::{SessionSecrets, connect_legacy, connect_once, connect_session, pair_with};
+pub use viewer::{
+    SessionSecrets, connect_legacy, connect_once, connect_session, pair_with, pair_with_scan,
+};
 
 /// Why a connection was refused or failed.
 #[derive(Debug, thiserror::Error)]

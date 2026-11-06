@@ -515,6 +515,34 @@ impl InputSink for MacInputSink {
             self.modifiers.remove(&code);
         }
     }
+
+    fn touch(&mut self, event: &oyna_protocol::TouchEvent) {
+        // macOS has no synthetic touch injection API (D5): map primary contact (touch_id 0) to pointer.
+        if event.touch_id == 0 {
+            let point = self.host_point(event.x, event.y);
+            let buttons = match event.action {
+                0 /* Down */ | 1 /* Move */ => 1,
+                _ /* Up, Cancel */ => 0,
+            };
+            self.apply_pointer(buttons, point);
+        }
+    }
+
+    fn pen(&mut self, event: &oyna_protocol::PenEvent) {
+        // macOS has no synthetic digitizer injection API (D5): map pen to pointer.
+        let point = self.host_point(event.x, event.y);
+        let button = if event.buttons & oyna_protocol::PEN_BUTTON_BARREL != 0 {
+            2 // right button
+        } else {
+            u8::from(event.buttons & oyna_protocol::PEN_BUTTON_ERASER == 0)
+        };
+        let buttons = match event.action {
+            0 /* Down */ => button,
+            1 /* Move */ if event.pressure > 0 => button,
+            _ /* Up, Hover */ => 0,
+        };
+        self.apply_pointer(buttons, point);
+    }
 }
 
 #[cfg(test)]
@@ -636,5 +664,49 @@ mod tests {
         sink.modifiers.clear();
         sink.modifiers.insert(61);
         assert!(sink.current_flags().contains(CGEventFlags::MaskAlternate));
+    }
+
+    #[test]
+    fn touch_and_pen_events_map_to_pointer_actions() {
+        let mut sink = MacInputSink::new(DisplayBounds::pixels(1920, 1080), 1920, 1080);
+        let touch_down = oyna_protocol::TouchEvent {
+            touch_id: 0,
+            x: 500,
+            y: 400,
+            action: oyna_protocol::TouchAction::Down.wire_id(),
+            pressure: 1000,
+            major_axis: 10,
+            minor_axis: 10,
+        };
+        sink.touch(&touch_down);
+        assert_eq!(sink.pressed_buttons, 1);
+        assert_eq!(sink.last_point.x, 500.0);
+        assert_eq!(sink.last_point.y, 400.0);
+
+        let touch_up = oyna_protocol::TouchEvent {
+            touch_id: 0,
+            x: 500,
+            y: 400,
+            action: oyna_protocol::TouchAction::Up.wire_id(),
+            pressure: 0,
+            major_axis: 10,
+            minor_axis: 10,
+        };
+        sink.touch(&touch_up);
+        assert_eq!(sink.pressed_buttons, 0);
+
+        let pen_down = oyna_protocol::PenEvent {
+            x: 300,
+            y: 200,
+            pressure: 2048,
+            tilt_x: 0,
+            tilt_y: 0,
+            buttons: oyna_protocol::PEN_BUTTON_BARREL,
+            action: oyna_protocol::PenAction::Down.wire_id(),
+        };
+        sink.pen(&pen_down);
+        assert_eq!(sink.pressed_buttons, 2);
+        assert_eq!(sink.last_point.x, 300.0);
+        assert_eq!(sink.last_point.y, 200.0);
     }
 }

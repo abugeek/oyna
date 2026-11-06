@@ -112,6 +112,25 @@ impl Resumption {
     pub fn server_tickets(&self) -> usize {
         self.server.live_tickets(Instant::now())
     }
+
+    /// Exports active unexpired server tickets for persistence across restarts (Phase 2 D8).
+    #[must_use]
+    pub fn export_server_tickets(&self) -> Vec<ExportedServerTicket> {
+        self.server.export()
+    }
+
+    /// Imports previously exported server tickets with their remaining lifetimes (Phase 2 D8).
+    pub fn import_server_tickets(&self, tickets: Vec<ExportedServerTicket>) {
+        self.server.import(tickets);
+    }
+}
+
+/// A serialized server ticket for persistence across restarts (Phase 2 D8).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ExportedServerTicket {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+    pub remaining_secs: u64,
 }
 
 /// One stored ticket and when it stops being usable.
@@ -152,6 +171,36 @@ impl TicketStore {
             .values()
             .filter(|stored| stored.expires > now)
             .count()
+    }
+
+    fn export(&self) -> Vec<ExportedServerTicket> {
+        let now = Instant::now();
+        self.lock()
+            .iter()
+            .filter(|(_, stored)| stored.expires > now)
+            .map(|(key, stored)| ExportedServerTicket {
+                key: key.clone(),
+                value: stored.value.clone(),
+                remaining_secs: stored.expires.duration_since(now).as_secs(),
+            })
+            .collect()
+    }
+
+    fn import(&self, tickets: Vec<ExportedServerTicket>) {
+        let now = Instant::now();
+        let mut lock = self.lock();
+        for ticket in tickets {
+            if ticket.remaining_secs > 0 {
+                let expires = now + Duration::from_secs(ticket.remaining_secs);
+                lock.insert(
+                    ticket.key,
+                    Stored {
+                        value: ticket.value,
+                        expires,
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -239,5 +288,21 @@ mod tests {
             assert!(store.put(vec![id], vec![id]));
         }
         assert_eq!(store.live_tickets(Instant::now()), 2);
+    }
+
+    #[test]
+    fn server_tickets_can_be_exported_and_imported() {
+        let store = Resumption::new();
+        assert!(store.server.put(b"ticket1".to_vec(), b"state1".to_vec()));
+        assert!(store.server.put(b"ticket2".to_vec(), b"state2".to_vec()));
+        let exported = store.export_server_tickets();
+        assert_eq!(exported.len(), 2);
+
+        let restored = Resumption::new();
+        assert_eq!(restored.server_tickets(), 0);
+        restored.import_server_tickets(exported);
+        assert_eq!(restored.server_tickets(), 2);
+        assert_eq!(restored.server.take(b"ticket1"), Some(b"state1".to_vec()));
+        assert_eq!(restored.server.take(b"ticket2"), Some(b"state2".to_vec()));
     }
 }

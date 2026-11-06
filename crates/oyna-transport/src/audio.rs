@@ -211,6 +211,7 @@ impl AudioDatagram {
             fec_parity_count: 0,
             payload_len,
             frame_checksum: frame_checksum(&payload),
+            send_time_us: None,
         };
         header
             .encode(&payload)

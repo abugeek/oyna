@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 tokio.workspace = true
 tracing.workspace = true
+rand.workspace = true
 oyna-protocol = { path = "../protocol" }
 oyna-transport = { path = "../oyna-transport" }
 oyna-core = { path = "../core" }
@@ -21,7 +22,7 @@ oyna-bonjour-discovery = { path = "../bonjour-discovery" }
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "io-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "io-util", "test-util"] }
 
 [lints]
 workspace = true

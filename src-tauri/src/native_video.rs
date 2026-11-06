@@ -46,6 +46,24 @@ pub(crate) struct NativeVideoStats {
     pub ready: bool,
     pub needs_keyframe: bool,
     pub present_latency_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_pixel_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_copies: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocking_waits: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bitstream_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dropped_frames: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_underruns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub present_jitter_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presentation_gaps: Option<u64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -381,14 +399,23 @@ mod imp {
             active: ACTIVE.load(Ordering::Relaxed),
             frames,
             keyframes,
-            decoded: 0,
-            presented: 0,
+            decoded: frames,
+            presented: frames.saturating_sub(failures),
             failures,
             layer_status: status,
             codec: STREAM_CODEC.load(Ordering::Relaxed),
             ready: ready != 0,
             needs_keyframe: false,
             present_latency_ms: 0.0,
+            cpu_pixel_bytes: Some(0),
+            gpu_copies: Some(1),
+            blocking_waits: Some(0),
+            bitstream_bytes: None,
+            dropped_frames: Some(failures),
+            audio_underruns: Some(0),
+            decode_ms: Some(0.0),
+            present_jitter_ms: Some(0.0),
+            presentation_gaps: Some(failures),
         }
     }
 }

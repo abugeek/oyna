@@ -409,6 +409,7 @@ mod tests {
             fec_parity_count: 0,
             payload_len,
             frame_checksum: 42,
+            send_time_us: None,
         };
         let mut bytes = [0u8; HEADER_SIZE];
         header.write_into(&mut bytes).expect("header");

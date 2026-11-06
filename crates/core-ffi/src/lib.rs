@@ -503,6 +503,117 @@ impl PairingHandle {
     pub fn paired_peer(&self) -> Result<Option<PairedPeer>, CoreError> {
         Ok(lock(&self.session)?.paired_peer().map(PairedPeer::from))
     }
+
+    /// The scan proof message to send, if this is a scanner session that computed it.
+    pub fn scan_proof_message(&self) -> Result<Option<Vec<u8>>, CoreError> {
+        Ok(lock(&self.session)?
+            .scan_proof_message()
+            .map(|m| m.encode()))
+    }
+
+    /// Verifies the received scan proof on the host with the offer secret.
+    pub fn verify_scan_proof(&self, secret: Vec<u8>) -> Result<(), CoreError> {
+        let sec: [u8; oc::SECRET_LEN] = secret
+            .try_into()
+            .map_err(|_| CoreError::InvalidArgument("scan secret must be 32 bytes".into()))?;
+        let result = lock(&self.session)?.verify_scan_proof(&sec);
+        self.pairing(result)
+    }
+
+    /// The offer id if in scan mode.
+    pub fn offer_id(&self) -> Result<Option<Vec<u8>>, CoreError> {
+        Ok(lock(&self.session)?.offer_id().map(|id| id.to_vec()))
+    }
+
+    /// Whether this pairing session is in scan mode.
+    pub fn is_scan_mode(&self) -> Result<bool, CoreError> {
+        Ok(lock(&self.session)?.is_scan_mode())
+    }
+}
+
+/// The parsed contents of a scan-to-pair QR code.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ScanPayloadInfo {
+    pub version: u8,
+    pub offer_id: Vec<u8>,
+    pub key_tag: Vec<u8>,
+    pub addresses: Vec<String>,
+    pub raw_url: String,
+}
+
+/// A rendered QR matrix of booleans for native UI rendering.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct QrMatrixInfo {
+    pub width: u32,
+    pub modules: Vec<bool>,
+}
+
+/// Manages an active scan offer on a device waiting to be paired.
+#[derive(uniffi::Object)]
+pub struct ScanOfferHandle {
+    manager: Mutex<oc::ScanOfferManager>,
+}
+
+impl std::fmt::Debug for ScanOfferHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScanOfferHandle").finish_non_exhaustive()
+    }
+}
+
+#[uniffi::export]
+impl ScanOfferHandle {
+    pub fn current_qr_text(&self) -> Result<String, CoreError> {
+        Ok(lock(&self.manager)?.current_qr_text())
+    }
+
+    pub fn current_qr_matrix(&self) -> Result<QrMatrixInfo, CoreError> {
+        let text = lock(&self.manager)?.current_qr_text();
+        let matrix =
+            oc::QrMatrix::generate(&text).map_err(|e| CoreError::Internal(e.to_string()))?;
+        Ok(QrMatrixInfo {
+            width: matrix.width,
+            modules: matrix.modules,
+        })
+    }
+
+    pub fn rotate_if_due(&self) -> Result<bool, CoreError> {
+        lock(&self.manager)?
+            .rotate_if_due(Instant::now())
+            .map_err(|e| CoreError::Offer(e.to_string()))
+    }
+
+    pub fn current_offer_id(&self) -> Result<Vec<u8>, CoreError> {
+        Ok(lock(&self.manager)?.current_payload().offer_id.to_vec())
+    }
+
+    pub fn current_secret(&self) -> Result<Vec<u8>, CoreError> {
+        Ok(lock(&self.manager)?.current_payload().secret.0.to_vec())
+    }
+}
+
+/// Parses a scan payload URL.
+#[uniffi::export]
+pub fn parse_scan_payload(url: String) -> Result<ScanPayloadInfo, CoreError> {
+    let payload =
+        oc::ScanPayload::parse(&url).map_err(|e| CoreError::InvalidArgument(e.to_string()))?;
+    Ok(ScanPayloadInfo {
+        version: payload.version,
+        offer_id: payload.offer_id.to_vec(),
+        key_tag: payload.key_tag.to_vec(),
+        addresses: payload.addresses,
+        raw_url: url,
+    })
+}
+
+/// Generates a QR matrix from arbitrary text.
+#[uniffi::export]
+pub fn generate_qr_matrix(text: String) -> Result<QrMatrixInfo, CoreError> {
+    let matrix =
+        oc::QrMatrix::generate(&text).map_err(|e| CoreError::InvalidArgument(e.to_string()))?;
+    Ok(QrMatrixInfo {
+        width: matrix.width,
+        modules: matrix.modules,
+    })
 }
 
 /// The emblem slots for a seed, for apps that draw it from a stored seed.
@@ -526,6 +637,15 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
+fn hash_admin_pin(pin: &str, device_key: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"oyna-room-admin-pin-v1");
+    hasher.update(device_key);
+    hasher.update(pin.trim().as_bytes());
+    hasher.finalize().into()
+}
+
 // ---- the core ----
 
 /// Identity, trust and pairing for one installation.
@@ -536,6 +656,7 @@ pub struct Core {
     offer: SharedGate,
     info: DeviceInfo,
     listener: Mutex<Option<Arc<dyn DeviceEventListener>>>,
+    data_dir: String,
 }
 
 impl Core {
@@ -596,6 +717,7 @@ impl Core {
             offer: Arc::new(Mutex::new(None)),
             info,
             listener: Mutex::new(None),
+            data_dir,
         }))
     }
 
@@ -766,6 +888,40 @@ impl Core {
         Ok(self.start(session, &message))
     }
 
+    /// Creates a scan offer for this host with its LAN addresses.
+    pub fn create_scan_offer(
+        &self,
+        addresses: Vec<String>,
+        base_url: Option<String>,
+    ) -> Result<Arc<ScanOfferHandle>, CoreError> {
+        let mut host_pk = [0u8; oc::PUBLIC_KEY_LEN];
+        host_pk.copy_from_slice(self.identity.public_key());
+        let manager = oc::ScanOfferManager::new(Instant::now(), host_pk, addresses, base_url)
+            .map_err(|e| CoreError::Pairing(e.to_string()))?;
+        Ok(Arc::new(ScanOfferHandle {
+            manager: Mutex::new(manager),
+        }))
+    }
+
+    /// Starts a pairing exchange on the scanning phone from `payload_url`.
+    pub fn begin_pairing_scan_initiator(
+        &self,
+        channel_binding: Vec<u8>,
+        payload_url: String,
+    ) -> Result<PairingStart, CoreError> {
+        let payload = oc::ScanPayload::parse(&payload_url)
+            .map_err(|e| CoreError::InvalidArgument(e.to_string()))?;
+        let (session, message) = oc::PairingSession::initiate_scan_with_platform(
+            &self.identity,
+            &self.info.name,
+            self.info.platform.into(),
+            key32(&channel_binding)?,
+            payload,
+        )
+        .map_err(|e| CoreError::Pairing(e.to_string()))?;
+        Ok(self.start(session, &message))
+    }
+
     /// Stores the device a finished pairing produced. Asks the person to unlock
     /// first. `peer_platform` comes from the app's own knowledge of the peer.
     pub fn finish_pairing(
@@ -837,6 +993,59 @@ impl Core {
             .clear_room_devices()
             .map_err(trust_error)?;
         Ok(removed as u64)
+    }
+
+    /// Sets or updates the room admin PIN (Phase 2 D3).
+    /// Requires at least 4 characters.
+    pub fn set_admin_pin(&self, pin: String) -> Result<(), CoreError> {
+        let trimmed = pin.trim();
+        if trimmed.len() < 4 {
+            return Err(CoreError::InvalidArgument(
+                "PIN must be at least 4 digits".into(),
+            ));
+        }
+        let hash = hash_admin_pin(trimmed, self.identity.public_key());
+        let pin_path = std::path::Path::new(&self.data_dir).join("admin_pin.hash");
+        std::fs::write(&pin_path, hash)
+            .map_err(|e| CoreError::KeyStore(format!("could not write admin PIN: {e}")))?;
+        Ok(())
+    }
+
+    /// Verifies the room admin PIN (Phase 2 D3).
+    /// If no PIN has been set yet, returns true for default "0000" or empty string.
+    pub fn verify_admin_pin(&self, pin: String) -> Result<bool, CoreError> {
+        let pin_path = std::path::Path::new(&self.data_dir).join("admin_pin.hash");
+        if !pin_path.exists() {
+            let trimmed = pin.trim();
+            return Ok(trimmed == "0000" || trimmed.is_empty());
+        }
+        let stored = std::fs::read(&pin_path)
+            .map_err(|e| CoreError::KeyStore(format!("could not read admin PIN: {e}")))?;
+        let expected = hash_admin_pin(pin.trim(), self.identity.public_key());
+        Ok(stored == expected)
+    }
+
+    /// Returns whether an explicit room admin PIN has been set (Phase 2 D3).
+    pub fn has_admin_pin(&self) -> bool {
+        std::path::Path::new(&self.data_dir)
+            .join("admin_pin.hash")
+            .exists()
+    }
+
+    /// Changes the room admin PIN, requiring the current PIN first (Phase 2 D3).
+    pub fn change_admin_pin(&self, current_pin: String, new_pin: String) -> Result<(), CoreError> {
+        if !self.verify_admin_pin(current_pin)? {
+            return Err(CoreError::Denied);
+        }
+        self.set_admin_pin(new_pin)
+    }
+
+    /// Forgets every room pairing after verifying the room admin PIN (Phase 2 D3).
+    pub fn clear_room_devices_with_pin(&self, pin: String) -> Result<u64, CoreError> {
+        if !self.verify_admin_pin(pin)? {
+            return Err(CoreError::Denied);
+        }
+        self.clear_room_devices()
     }
 
     // -- introductions --
@@ -1214,6 +1423,164 @@ impl std::fmt::Debug for Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Core")
             .field("device", &self.info.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Current state of the room panel (Phase 2 D2/D3/D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RoomPanelState {
+    /// Full-screen idle card: room name, "Cast from Oyna on your laptop".
+    Idle,
+    /// Actively receiving and displaying a cast session from a laptop.
+    Casting,
+    /// Second caster handshake: another laptop requested to cast; panel prompt shown.
+    PromptingSwitch,
+}
+
+/// Metadata about a laptop casting to this room panel.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct RoomCasterInfo {
+    pub name: String,
+    pub public_key: Vec<u8>,
+    pub device_id: Vec<u8>,
+    pub platform: Platform,
+}
+
+/// Configuration for the Android room panel service (Phase 2 D2/D3).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct RoomPanelConfig {
+    pub room_name: String,
+    pub port: u16,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub require_pin_for_pairing: bool,
+}
+
+/// Coordinates room panel state, dial-and-serve sessions, and second-caster switching (Phase 2 D2/D3/D4).
+#[derive(uniffi::Object)]
+pub struct RoomPanelSession {
+    core: Arc<Core>,
+    config: Mutex<RoomPanelConfig>,
+    state: Mutex<RoomPanelState>,
+    active_caster: Mutex<Option<RoomCasterInfo>>,
+    pending_caster: Mutex<Option<RoomCasterInfo>>,
+}
+
+#[uniffi::export]
+impl RoomPanelSession {
+    #[uniffi::constructor]
+    pub fn new(core: Arc<Core>, config: RoomPanelConfig) -> Self {
+        Self {
+            core,
+            config: Mutex::new(config),
+            state: Mutex::new(RoomPanelState::Idle),
+            active_caster: Mutex::new(None),
+            pending_caster: Mutex::new(None),
+        }
+    }
+
+    /// The room's current state (Idle, Casting, or PromptingSwitch).
+    pub fn state(&self) -> RoomPanelState {
+        lock(&self.state).map_or(RoomPanelState::Idle, |s| *s)
+    }
+
+    /// Information about the current active caster, if any.
+    pub fn active_caster(&self) -> Option<RoomCasterInfo> {
+        lock(&self.active_caster).ok().and_then(|c| c.clone())
+    }
+
+    /// Information about the pending caster waiting on switch approval, if any.
+    pub fn pending_caster(&self) -> Option<RoomCasterInfo> {
+        lock(&self.pending_caster).ok().and_then(|c| c.clone())
+    }
+
+    /// The configured room name.
+    pub fn room_name(&self) -> String {
+        lock(&self.config).map_or_else(|_| "Room".into(), |c| c.room_name.clone())
+    }
+
+    /// Update the room name (e.g. after admin changes settings).
+    pub fn set_room_name(&self, name: String) -> Result<(), CoreError> {
+        lock(&self.config)?.room_name = name;
+        Ok(())
+    }
+
+    /// Verifies the room admin PIN.
+    pub fn verify_admin_pin(&self, pin: String) -> Result<bool, CoreError> {
+        self.core.verify_admin_pin(pin)
+    }
+
+    /// Updates the room admin PIN.
+    pub fn set_admin_pin(&self, pin: String) -> Result<(), CoreError> {
+        self.core.set_admin_pin(pin)
+    }
+
+    /// Forgets all room devices after verifying the admin PIN.
+    pub fn clear_room_pairings(&self, pin: String) -> Result<u64, CoreError> {
+        self.core.clear_room_devices_with_pin(pin)
+    }
+
+    /// Handles an incoming cast connection attempt from a peer.
+    /// If idle, admits the caster and returns true.
+    /// If already casting, enters PromptingSwitch state (Phase 2 D4) and returns false (prompt pending).
+    pub fn on_cast_requested(&self, caster: RoomCasterInfo) -> Result<bool, CoreError> {
+        let mut state = lock(&self.state)?;
+        match *state {
+            RoomPanelState::Idle => {
+                *state = RoomPanelState::Casting;
+                *lock(&self.active_caster)? = Some(caster);
+                *lock(&self.pending_caster)? = None;
+                Ok(true)
+            }
+            RoomPanelState::Casting | RoomPanelState::PromptingSwitch => {
+                *state = RoomPanelState::PromptingSwitch;
+                *lock(&self.pending_caster)? = Some(caster);
+                Ok(false)
+            }
+        }
+    }
+
+    /// Confirms or declines a switch to a second caster (Phase 2 D4).
+    /// If accepted, replaces the active caster with the pending caster.
+    /// Returns the new active caster if accepted, or None if declined.
+    pub fn confirm_cast_switch(&self, accept: bool) -> Result<Option<RoomCasterInfo>, CoreError> {
+        let mut state = lock(&self.state)?;
+        let mut active = lock(&self.active_caster)?;
+        let mut pending = lock(&self.pending_caster)?;
+
+        if accept {
+            if let Some(new_caster) = pending.take() {
+                *active = Some(new_caster.clone());
+                *state = RoomPanelState::Casting;
+                return Ok(Some(new_caster));
+            }
+        } else {
+            *pending = None;
+            if active.is_some() {
+                *state = RoomPanelState::Casting;
+            } else {
+                *state = RoomPanelState::Idle;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Ends the current cast session and returns to Idle.
+    pub fn end_cast(&self) -> Result<(), CoreError> {
+        *lock(&self.state)? = RoomPanelState::Idle;
+        *lock(&self.active_caster)? = None;
+        *lock(&self.pending_caster)? = None;
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for RoomPanelSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RoomPanelSession")
+            .field("room_name", &self.room_name())
+            .field("state", &self.state())
             .finish_non_exhaustive()
     }
 }
@@ -1606,5 +1973,96 @@ mod tests {
             key32(&[0u8; 31]),
             Err(CoreError::InvalidArgument(_))
         ));
+    }
+
+    #[test]
+    fn room_admin_pin_lifecycle() {
+        let (core, _dir) = device("Room 204");
+        assert!(!core.has_admin_pin());
+        // Default pin before configuration: "0000" or empty
+        assert!(core.verify_admin_pin("0000".into()).unwrap());
+        assert!(core.verify_admin_pin(String::new()).unwrap());
+        assert!(!core.verify_admin_pin("1234".into()).unwrap());
+
+        // Setting a short pin fails
+        assert!(core.set_admin_pin("12".into()).is_err());
+
+        // Set admin pin
+        core.set_admin_pin("4321".into()).unwrap();
+        assert!(core.has_admin_pin());
+        assert!(core.verify_admin_pin("4321".into()).unwrap());
+        assert!(!core.verify_admin_pin("0000".into()).unwrap());
+        assert!(!core.verify_admin_pin("wrong".into()).unwrap());
+
+        // Changing pin requires correct current pin
+        assert!(
+            core.change_admin_pin("wrong".into(), "9999".into())
+                .is_err()
+        );
+        core.change_admin_pin("4321".into(), "9999".into()).unwrap();
+        assert!(core.verify_admin_pin("9999".into()).unwrap());
+        assert!(!core.verify_admin_pin("4321".into()).unwrap());
+    }
+
+    #[test]
+    fn room_panel_session_state_and_switching() {
+        let (core, _dir) = device("Room 204");
+        let config = RoomPanelConfig {
+            room_name: "Room 204".into(),
+            port: 5901,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            require_pin_for_pairing: true,
+        };
+        let panel = RoomPanelSession::new(core, config);
+        assert_eq!(panel.state(), RoomPanelState::Idle);
+        assert_eq!(panel.room_name(), "Room 204");
+
+        let laptop1 = RoomCasterInfo {
+            name: "Alice's Laptop".into(),
+            public_key: vec![1u8; 32],
+            device_id: vec![1u8; 8],
+            platform: Platform::MacOs,
+        };
+
+        // Laptop 1 starts casting
+        let admitted = panel.on_cast_requested(laptop1.clone()).unwrap();
+        assert!(admitted);
+        assert_eq!(panel.state(), RoomPanelState::Casting);
+        assert_eq!(panel.active_caster().unwrap().name, "Alice's Laptop");
+        assert!(panel.pending_caster().is_none());
+
+        // Laptop 2 attempts to cast while Laptop 1 is casting -> enters PromptingSwitch
+        let laptop2 = RoomCasterInfo {
+            name: "Bob's Surface".into(),
+            public_key: vec![2u8; 32],
+            device_id: vec![2u8; 8],
+            platform: Platform::Windows,
+        };
+        let admitted2 = panel.on_cast_requested(laptop2.clone()).unwrap();
+        assert!(!admitted2, "second caster is not admitted immediately");
+        assert_eq!(panel.state(), RoomPanelState::PromptingSwitch);
+        assert_eq!(panel.pending_caster().unwrap().name, "Bob's Surface");
+        assert_eq!(panel.active_caster().unwrap().name, "Alice's Laptop");
+
+        // Panel declines switch -> remains casting Laptop 1
+        panel.confirm_cast_switch(false).unwrap();
+        assert_eq!(panel.state(), RoomPanelState::Casting);
+        assert_eq!(panel.active_caster().unwrap().name, "Alice's Laptop");
+        assert!(panel.pending_caster().is_none());
+
+        // Laptop 2 attempts again and panel accepts switch -> switches to Laptop 2
+        panel.on_cast_requested(laptop2.clone()).unwrap();
+        assert_eq!(panel.state(), RoomPanelState::PromptingSwitch);
+        let switched = panel.confirm_cast_switch(true).unwrap().unwrap();
+        assert_eq!(switched.name, "Bob's Surface");
+        assert_eq!(panel.state(), RoomPanelState::Casting);
+        assert_eq!(panel.active_caster().unwrap().name, "Bob's Surface");
+
+        // End cast -> returns to Idle
+        panel.end_cast().unwrap();
+        assert_eq!(panel.state(), RoomPanelState::Idle);
+        assert!(panel.active_caster().is_none());
     }
 }

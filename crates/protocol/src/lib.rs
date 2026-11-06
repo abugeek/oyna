@@ -30,6 +30,7 @@ pub mod header;
 pub mod hello;
 pub mod input;
 pub mod input_udp;
+pub mod resume;
 pub mod streams;
 pub mod timing;
 pub mod vectors;
@@ -53,18 +54,20 @@ pub use audio::{
     AudioMode, audio_packet, opus_audio_packet, opus_frames,
 };
 pub use capabilities::{
-    AckUplinkFlags, CapabilityExtras, FilesCapability, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP,
-    HELLO_SESSION_KEYS, HelloFlags, MouseButtons, SESSION_KEYS, UPLINK_NACK, VIDEO_FLAG_KEYFRAME,
-    VideoFlags, WakeInterface, capabilities_packet, capabilities_packet_with_display_name,
-    capabilities_packet_with_extras, capabilities_packet_with_files,
-    capabilities_packet_with_files_and_wake, capabilities_packet_with_options,
+    AckUplinkFlags, CapabilityExtras, FilesCapability, HELLO_FLAG_DELAY_GRADIENT,
+    HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT, HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER,
+    HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags, MouseButtons, SESSION_KEYS,
+    UPLINK_DELAY_GRADIENT, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags, WakeInterface,
+    capabilities_packet, capabilities_packet_with_display_name, capabilities_packet_with_extras,
+    capabilities_packet_with_files, capabilities_packet_with_files_and_wake,
+    capabilities_packet_with_options,
 };
 pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
 pub use control::{
-    AckStatus, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
-    CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, CONTROL_SET_FPS,
-    ControlCommand, ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet,
-    nack_packet, nack_payload,
+    AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
+    CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
+    CONTROL_SET_BITRATE, CONTROL_SET_FPS, CONTROL_SPEAKER_MUTE, ControlCommand, ControlEvent,
+    FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
 };
 pub use files::{
     CancelReason, DEFAULT_CHUNK_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES,
@@ -77,17 +80,23 @@ pub use header::{
     TYPE_APPROVAL, TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD,
     TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA,
     TYPE_FILE_DONE, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST,
-    TYPE_VIDEO, decode_frame, decode_frame_exact, decode_header, encode_frame, encode_frame_raw,
-    encode_frame_with_header, encode_into, packet,
+    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME,
+    TYPE_RESUME_TOKEN, TYPE_TIMING, TYPE_TOUCH, TYPE_TRUST, TYPE_VIDEO, decode_frame,
+    decode_frame_exact, decode_header, encode_frame, encode_frame_raw, encode_frame_with_header,
+    encode_into, packet,
 };
 pub use hello::{
-    ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_UNSUPPORTED, HELLO_ACK_UPLINK_OFFSET,
-    Hello, HelloAck, SESSION_NONCE_LEN, codec_mask_from_hello, hello_ack, hello_ack_with_nonce,
+    ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_IN_USE, ACK_STATUS_UNSUPPORTED,
+    HELLO_ACK_UPLINK_OFFSET, Hello, HelloAck, SESSION_NONCE_LEN, codec_mask_from_hello, hello_ack,
+    hello_ack_in_use, hello_ack_with_nonce,
 };
 pub use input::{
-    GamepadEvent, KeyEvent, MouseAction, MouseEvent, gamepad_packet, key_packet, key_payload,
-    mouse_packet, mouse_payload, ping_packet,
+    GamepadEvent, KeyEvent, MouseAction, MouseEvent, PEN_BUTTON_BARREL, PEN_BUTTON_ERASER,
+    PenAction, PenEvent, TouchAction, TouchEvent, gamepad_packet, key_packet, key_payload,
+    mouse_packet, mouse_payload, pen_packet, pen_payload, ping_packet, touch_packet, touch_payload,
+};
+pub use resume::{
+    RESUME_TOKEN_LEN, ResumeRequest, decode_resume_token, resume_packet, resume_token_packet,
 };
 pub use timing::{
     PONG_PAYLOAD, Pong, TIMING_MIN_PAYLOAD, TimingSample, pong_packet, timing_packet,

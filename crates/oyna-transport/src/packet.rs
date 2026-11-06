@@ -12,6 +12,9 @@ pub const MAGIC: [u8; 4] = *b"OYN2";
 /// can extend the header without reinterpreting old packets.
 pub const HEADER_SIZE: usize = 44;
 
+/// Extended header length carrying a 32-bit send timestamp (Phase 2 D7).
+pub const EXTENDED_HEADER_SIZE: usize = 48;
+
 /// A conservative datagram budget that stays below a 1500-byte path MTU after
 /// IPv4 and UDP headers.
 pub const MAX_DATAGRAM_SIZE: usize = 1200;
@@ -104,6 +107,8 @@ impl PacketFlags {
     pub const RETRANSMIT: u8 = 0x04;
     /// This packet is a Reed-Solomon parity shard.
     pub const FEC_PARITY: u8 = 0x08;
+    /// This packet carries an extended departure timestamp (Phase 2 D7).
+    pub const SEND_TIME: u8 = 0x20;
 }
 
 /// The fixed OYN2 header.
@@ -130,6 +135,8 @@ pub struct PacketHeader {
     pub payload_len: u16,
     /// Non-cryptographic FNV-1a checksum over the complete access unit.
     pub frame_checksum: u32,
+    /// Departure timestamp in microseconds for delay-gradient congestion control (Phase 2 D7).
+    pub send_time_us: Option<u32>,
 }
 
 /// Computes the OYN2 frame checksum used to reject corrupt FEC assemblies.
@@ -172,36 +179,69 @@ impl PacketHeader {
         self.packet_type == PacketType::Parity
     }
 
-    /// Serializes the header into the first `HEADER_SIZE` bytes of `out`.
+    /// Serializes the header into `out`.
+    ///
+    /// Writes 48 bytes if `send_time_us` is present, or 44 bytes otherwise.
     ///
     /// # Errors
     ///
-    /// Returns [`PacketError::TooShort`] when `out` cannot hold a header.
+    /// Returns [`PacketError::TooShort`] when `out` cannot hold the header.
     pub fn write_into(&self, out: &mut [u8]) -> Result<(), PacketError> {
         let out_len = out.len();
-        let header: &mut [u8; HEADER_SIZE] = out
-            .get_mut(..HEADER_SIZE)
-            .and_then(|slice| slice.try_into().ok())
-            .ok_or(PacketError::TooShort(out_len))?;
-
-        header[0..4].copy_from_slice(&MAGIC);
-        header[4] = self.packet_type as u8;
-        header[5] = self.flags;
-        header[6..8].copy_from_slice(&u16::try_from(HEADER_SIZE).unwrap_or(u16::MAX).to_be_bytes());
-        header[8..12].copy_from_slice(&self.session_id.to_be_bytes());
-        header[12..16].copy_from_slice(&self.sequence.to_be_bytes());
-        header[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
-        header[20..24].copy_from_slice(&self.pts_us.to_be_bytes());
-        header[24..28].copy_from_slice(&self.frame_size.to_be_bytes());
-        header[28..30].copy_from_slice(&self.fragment_index.to_be_bytes());
-        header[30..32].copy_from_slice(&self.fragment_count.to_be_bytes());
-        header[32..34].copy_from_slice(&self.fec_group_id.to_be_bytes());
-        header[34] = self.fec_index;
-        header[35] = self.fec_data_count;
-        header[36] = self.fec_parity_count;
-        header[37] = 0; // reserved / alignment
-        header[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
-        header[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
+        if self.send_time_us.is_some() {
+            let header: &mut [u8; EXTENDED_HEADER_SIZE] = out
+                .get_mut(..EXTENDED_HEADER_SIZE)
+                .and_then(|slice| slice.try_into().ok())
+                .ok_or(PacketError::TooShort(out_len))?;
+            header[0..4].copy_from_slice(&MAGIC);
+            header[4] = self.packet_type as u8;
+            header[5] = self.flags | PacketFlags::SEND_TIME;
+            header[6..8].copy_from_slice(
+                &u16::try_from(EXTENDED_HEADER_SIZE)
+                    .unwrap_or(u16::MAX)
+                    .to_be_bytes(),
+            );
+            header[8..12].copy_from_slice(&self.session_id.to_be_bytes());
+            header[12..16].copy_from_slice(&self.sequence.to_be_bytes());
+            header[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
+            header[20..24].copy_from_slice(&self.pts_us.to_be_bytes());
+            header[24..28].copy_from_slice(&self.frame_size.to_be_bytes());
+            header[28..30].copy_from_slice(&self.fragment_index.to_be_bytes());
+            header[30..32].copy_from_slice(&self.fragment_count.to_be_bytes());
+            header[32..34].copy_from_slice(&self.fec_group_id.to_be_bytes());
+            header[34] = self.fec_index;
+            header[35] = self.fec_data_count;
+            header[36] = self.fec_parity_count;
+            header[37] = 0; // reserved / alignment
+            header[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
+            header[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
+            let send_time = self.send_time_us.unwrap_or(0);
+            header[44..48].copy_from_slice(&send_time.to_be_bytes());
+        } else {
+            let header: &mut [u8; HEADER_SIZE] = out
+                .get_mut(..HEADER_SIZE)
+                .and_then(|slice| slice.try_into().ok())
+                .ok_or(PacketError::TooShort(out_len))?;
+            header[0..4].copy_from_slice(&MAGIC);
+            header[4] = self.packet_type as u8;
+            header[5] = self.flags;
+            header[6..8]
+                .copy_from_slice(&u16::try_from(HEADER_SIZE).unwrap_or(u16::MAX).to_be_bytes());
+            header[8..12].copy_from_slice(&self.session_id.to_be_bytes());
+            header[12..16].copy_from_slice(&self.sequence.to_be_bytes());
+            header[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
+            header[20..24].copy_from_slice(&self.pts_us.to_be_bytes());
+            header[24..28].copy_from_slice(&self.frame_size.to_be_bytes());
+            header[28..30].copy_from_slice(&self.fragment_index.to_be_bytes());
+            header[30..32].copy_from_slice(&self.fragment_count.to_be_bytes());
+            header[32..34].copy_from_slice(&self.fec_group_id.to_be_bytes());
+            header[34] = self.fec_index;
+            header[35] = self.fec_data_count;
+            header[36] = self.fec_parity_count;
+            header[37] = 0; // reserved / alignment
+            header[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
+            header[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
+        }
         Ok(())
     }
 
@@ -221,9 +261,14 @@ impl PacketHeader {
             });
         }
 
-        let mut out = vec![0u8; HEADER_SIZE + payload.len()];
+        let header_len = if self.send_time_us.is_some() {
+            EXTENDED_HEADER_SIZE
+        } else {
+            HEADER_SIZE
+        };
+        let mut out = vec![0u8; header_len + payload.len()];
         self.write_into(&mut out)?;
-        if let Some(dst) = out.get_mut(HEADER_SIZE..) {
+        if let Some(dst) = out.get_mut(header_len..) {
             dst.copy_from_slice(payload);
         }
         Ok(out)
@@ -292,6 +337,14 @@ impl PacketHeader {
             });
         }
 
+        let send_time_us = if usize::from(header_len) >= EXTENDED_HEADER_SIZE {
+            datagram
+                .get(44..48)
+                .map(|slice| u32::from_be_bytes(slice.try_into().unwrap_or_default()))
+        } else {
+            None
+        };
+
         let header = Self {
             packet_type,
             flags,
@@ -308,6 +361,7 @@ impl PacketHeader {
             fec_parity_count,
             payload_len,
             frame_checksum,
+            send_time_us,
         };
         header.validate_media()?;
 
@@ -422,7 +476,24 @@ mod tests {
             fec_parity_count: 2,
             payload_len: 1150,
             frame_checksum: 0xdead_beef,
+            send_time_us: None,
         }
+    }
+
+    #[test]
+    fn roundtrip_with_send_time_preserves_extended_header() {
+        let mut header = header();
+        header.flags |= PacketFlags::SEND_TIME;
+        header.send_time_us = Some(987_654_321);
+        let payload = vec![0xB2; usize::from(header.payload_len)];
+        let datagram = header.encode(&payload).unwrap();
+        assert_eq!(datagram.len(), EXTENDED_HEADER_SIZE + payload.len());
+
+        let (parsed, parsed_payload) = PacketHeader::parse(&datagram).unwrap();
+        assert_eq!(parsed, header);
+        assert_eq!(parsed.send_time_us, Some(987_654_321));
+        assert!(parsed.flags & PacketFlags::SEND_TIME != 0);
+        assert_eq!(parsed_payload, payload);
     }
 
     #[test]

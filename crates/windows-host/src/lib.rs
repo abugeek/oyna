@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "windows")]
 pub mod audio;
+pub mod audio_output;
 pub mod av1;
 #[cfg(target_os = "windows")]
 pub mod backend;
@@ -22,11 +23,17 @@ pub mod host;
 #[cfg(target_os = "windows")]
 pub mod opus;
 pub mod protocol;
+pub mod wake;
+pub mod wifi;
 #[cfg(target_os = "windows")]
 pub mod wmf;
 
 #[cfg(target_os = "windows")]
-pub use host::{HostArgs, run, run_with_shutdown, run_with_shutdown_observer};
+pub use host::{
+    HostArgs, cast_to, cast_to_observer, cast_to_observer_with_shutdown, cast_to_with_shutdown,
+    run, run_with_shutdown, run_with_shutdown_observer,
+};
+pub use wake::WindowsWake;
 
 #[derive(Debug, Clone)]
 pub struct WgcWorkerArgs {

@@ -18,6 +18,8 @@ pub const MAX_NACK_INDICES: usize = u8::MAX as usize;
 const NACK_PREFIX_SIZE: usize = 7;
 /// Wire length of a receiver report.
 const FEEDBACK_SIZE: usize = 6 * 4 + 2 * 2;
+/// Extended wire length of a receiver report including delay gradient (OYN2).
+const EXTENDED_FEEDBACK_SIZE: usize = FEEDBACK_SIZE + 4;
 
 /// Encodes one NACK payload.
 ///
@@ -85,10 +87,11 @@ pub fn decode_nack(payload: &[u8]) -> Result<NackRequest, ControlError> {
 
 /// Encodes one receiver report.
 ///
-/// Layout: six big-endian `u32` counters followed by two `u16` queue depths.
+/// Layout: six big-endian `u32` counters followed by two `u16` queue depths
+/// and a signed `i32` delay gradient in microseconds.
 #[must_use]
 pub fn encode_feedback(report: &ReceiverReport) -> Vec<u8> {
-    let mut out = Vec::with_capacity(FEEDBACK_SIZE);
+    let mut out = Vec::with_capacity(EXTENDED_FEEDBACK_SIZE);
     for value in [
         report.received_packets,
         report.lost_packets,
@@ -101,10 +104,14 @@ pub fn encode_feedback(report: &ReceiverReport) -> Vec<u8> {
     }
     out.extend_from_slice(&report.decode_queue.to_be_bytes());
     out.extend_from_slice(&report.playout_queue.to_be_bytes());
+    out.extend_from_slice(&report.delay_gradient_us.to_be_bytes());
     out
 }
 
 /// Decodes one receiver report.
+///
+/// Accepts both 28-byte legacy feedback (defaulting `delay_gradient_us` to 0)
+/// and 32-byte extended feedback carrying the delay gradient.
 ///
 /// # Errors
 ///
@@ -116,6 +123,11 @@ pub fn decode_feedback(payload: &[u8]) -> Result<ReceiverReport, ControlError> {
             actual: payload.len(),
         });
     }
+    let delay_gradient_us = if payload.len() >= EXTENDED_FEEDBACK_SIZE {
+        read_i32(payload, 28)?
+    } else {
+        0
+    };
     Ok(ReceiverReport {
         received_packets: read_u32(payload, 0)?,
         lost_packets: read_u32(payload, 4)?,
@@ -125,7 +137,22 @@ pub fn decode_feedback(payload: &[u8]) -> Result<ReceiverReport, ControlError> {
         arrival_gap_p95_ms: read_u32(payload, 20)?,
         decode_queue: read_u16(payload, 24)?,
         playout_queue: read_u16(payload, 26)?,
+        delay_gradient_us,
     })
+}
+
+fn read_i32(bytes: &[u8], offset: usize) -> Result<i32, ControlError> {
+    let quad = bytes
+        .get(offset..offset + 4)
+        .ok_or(ControlError::InvalidLength {
+            expected: offset + 4,
+            actual: bytes.len(),
+        })?;
+    let value: [u8; 4] = quad.try_into().map_err(|_| ControlError::InvalidLength {
+        expected: offset + 4,
+        actual: bytes.len(),
+    })?;
+    Ok(i32::from_be_bytes(value))
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, ControlError> {
@@ -199,10 +226,17 @@ mod tests {
             arrival_gap_p95_ms: 7,
             decode_queue: 1,
             playout_queue: 4,
+            delay_gradient_us: 1500,
         };
         let encoded = encode_feedback(&report);
-        assert_eq!(encoded.len(), FEEDBACK_SIZE);
+        assert_eq!(encoded.len(), EXTENDED_FEEDBACK_SIZE);
         assert_eq!(decode_feedback(&encoded).unwrap(), report);
+
+        // Backward-compatible decode of 28-byte legacy feedback
+        let legacy_encoded = encoded.get(..FEEDBACK_SIZE).unwrap();
+        let decoded_legacy = decode_feedback(legacy_encoded).unwrap();
+        assert_eq!(decoded_legacy.delay_gradient_us, 0);
+        assert_eq!(decoded_legacy.received_packets, 1_000);
     }
 
     #[test]

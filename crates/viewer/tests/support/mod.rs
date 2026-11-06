@@ -249,18 +249,36 @@ impl InputSink for RecordingInput {
         self.record(format!("key {down} {keysym:#x}"));
     }
 
+    fn touch(&mut self, event: &oyna_protocol::TouchEvent) {
+        self.record(format!(
+            "touch {} {} {} {}",
+            event.action, event.touch_id, event.x, event.y
+        ));
+        let buttons = u8::from(event.action == 0 || event.action == 1);
+        self.pointer(buttons, event.x, event.y);
+    }
+
+    fn pen(&mut self, event: &oyna_protocol::PenEvent) {
+        self.record(format!(
+            "pen {} {} {} {}",
+            event.action, event.pressure, event.x, event.y
+        ));
+        let buttons = u8::from(event.action == 0 || event.action == 1);
+        self.pointer(buttons, event.x, event.y);
+    }
+
     fn release_all(&mut self) {
         self.record("release_all".to_owned());
     }
 }
 
 #[derive(Debug, Default)]
-struct FakeClipboard {
+pub(crate) struct FakeClipboard {
     text: Mutex<String>,
 }
 
 impl FakeClipboard {
-    fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         Self {
             text: Mutex::new(text.to_owned()),
         }
@@ -382,6 +400,11 @@ pub(crate) struct HostOptions {
     /// Where file transfers land. `None` advertises no file capability, which
     /// is the shape of a host that refuses files.
     pub(crate) files_dir: Option<std::path::PathBuf>,
+    /// Number of concurrent viewer slots. Defaults to 2 so the loopback readiness
+    /// probe doesn't race the first real viewer.
+    pub(crate) max_viewers: Option<usize>,
+    /// Optional custom prompter for consent / cast switch tests.
+    pub(crate) prompter: Option<Arc<dyn HostPrompter>>,
 }
 
 /// A running host on loopback.
@@ -418,7 +441,7 @@ pub(crate) fn free_port() -> u16 {
     listener.local_addr().expect("local addr").port()
 }
 
-fn config(port: u16, options: &HostOptions) -> EngineConfig {
+pub(crate) fn config(port: u16, options: &HostOptions) -> EngineConfig {
     EngineConfig {
         bind: "127.0.0.1".to_owned(),
         port,
@@ -427,7 +450,7 @@ fn config(port: u16, options: &HostOptions) -> EngineConfig {
         monitor: 0,
         // Two slots: the readiness probe's connection may still be releasing
         // its slot when the real viewer connects.
-        max_viewers: 2,
+        max_viewers: options.max_viewers.unwrap_or(2),
         require_consent: false,
         view_only: options.view_only,
         headless: false,
@@ -444,7 +467,7 @@ fn config(port: u16, options: &HostOptions) -> EngineConfig {
     }
 }
 
-fn backends(
+pub(crate) fn backends(
     options: &HostOptions,
     state: Arc<FakeState>,
     recorder: Arc<Recorder>,
@@ -463,6 +486,7 @@ fn backends(
         audio: options
             .audio
             .then(|| Arc::new(FakeAudio) as Arc<dyn AudioSource>),
+        audio_mute: None,
         clipboard,
         files: options
             .files_dir
@@ -470,7 +494,10 @@ fn backends(
             .map(|directory| Arc::new(RealFileSinks(directory.clone())) as Arc<dyn FileSinkSource>),
         advertiser: None,
         clock,
-        prompter: Arc::new(FakePrompter),
+        prompter: options
+            .prompter
+            .clone()
+            .unwrap_or_else(|| Arc::new(FakePrompter)),
         observer: Arc::new(NoopObserver),
         // The engine tests do not need assertions; the window between a
         // session starting and stopping is microseconds of test time.
@@ -545,6 +572,7 @@ pub(crate) async fn start_host_at(port: u16, options: HostOptions) -> Host {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    tokio::time::sleep(Duration::from_millis(50)).await;
     Host {
         port,
         state,

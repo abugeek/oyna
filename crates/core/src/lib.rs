@@ -26,17 +26,20 @@ pub use error::Error;
 pub use identity::{DEVICE_ID_LEN, DeviceId, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 pub use keystore::{KeyStore, KeyStoreError};
 pub use pairing::{
-    CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem, GateError, LOCKOUT,
-    MAX_NAME_LEN, MAX_REJECTIONS, Message, OFFER_LIFETIME, OfferGate, PairedPeer, PairingError,
-    PairingSession,
+    CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem, GateError, KEY_TAG_LEN,
+    LOCKOUT, MAX_ADDRESSES, MAX_NAME_LEN, MAX_REJECTIONS, Message, OFFER_ID_LEN, OFFER_LIFETIME,
+    OfferGate, PairedPeer, PairingError, PairingSession, QrMatrix, ROTATION_GRACE,
+    ROTATION_INTERVAL, SCAN_DEFAULT_SCHEME, SCAN_PAYLOAD_VERSION, SCAN_PROOF_LEN, SECRET_LEN,
+    ScanOfferManager, ScanPayload, ScanSecret, compute_key_tag, compute_scan_proof, verify_key_tag,
+    verify_scan_proof,
 };
 pub use session::{
-    LEGACY_SERVER_NAME, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, PeerPolicy, PeerVerification,
-    RESUMPTION_CAPACITY, Resumption, SERVER_NAME, SESSION_NONCE_LEN, SessionError, SessionKeys,
-    SessionRole, StreamSession, TICKET_LIFETIME, client_config, client_config_with,
-    legacy_client_config, once_server_name, pairing_channel_binding, pairing_server_name,
-    peer_public_key, server_config, server_config_with, server_name, session_keys,
-    stream_session_keys, upgrade_channel_binding, verify_peer,
+    ExportedServerTicket, LEGACY_SERVER_NAME, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, PeerPolicy,
+    PeerVerification, RESUMPTION_CAPACITY, Resumption, SERVER_NAME, SESSION_NONCE_LEN,
+    SessionError, SessionKeys, SessionRole, StreamSession, TICKET_LIFETIME, client_config,
+    client_config_with, legacy_client_config, once_server_name, pairing_channel_binding,
+    pairing_server_name, peer_public_key, server_config, server_config_with, server_name,
+    session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 pub use trust::{
     APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform,

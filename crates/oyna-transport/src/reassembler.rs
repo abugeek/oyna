@@ -96,6 +96,7 @@ pub struct FrameAssembler {
     highest_frame_id: Option<u32>,
     missing: BTreeMap<u32, MissingFrame>,
     srtt: Option<Duration>,
+    fec_recovered: u32,
 }
 
 impl FrameAssembler {
@@ -121,7 +122,15 @@ impl FrameAssembler {
             highest_frame_id: None,
             missing: BTreeMap::new(),
             srtt: None,
+            fec_recovered: 0,
         }
+    }
+
+    /// Drain the count of shards reconstructed by Reed-Solomon since the last call.
+    pub fn take_fec_recovered(&mut self) -> u32 {
+        let count = self.fec_recovered;
+        self.fec_recovered = 0;
+        count
     }
 
     /// Smoothed NACK-to-repair round-trip time, once a retransmission has
@@ -328,6 +337,9 @@ impl FrameAssembler {
         }
 
         let (base, recovered) = complete_group(frame, header.fec_group_id)?;
+        self.fec_recovered = self
+            .fec_recovered
+            .saturating_add(u32::try_from(recovered.len()).unwrap_or(u32::MAX));
         for (index, shard) in recovered {
             frame.data.insert(base + u16::from(index), shard);
         }

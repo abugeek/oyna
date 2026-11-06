@@ -46,12 +46,21 @@ impl DeviceRuntime {
     ) -> Result<Self, DeviceError> {
         let identity = Identity::load_or_create(&*key_store, data_dir)?;
         let trust = TrustStore::load_or_create(&identity, mode, key_store, data_dir)?;
+        let resumption = Resumption::new();
+        let tickets_file = data_dir.join("tickets.json");
+        if tickets_file.exists()
+            && let Ok(bytes) = std::fs::read(&tickets_file)
+            && let Ok(tickets) =
+                serde_json::from_slice::<Vec<oyna_core::ExportedServerTicket>>(&bytes)
+        {
+            resumption.import_server_tickets(tickets);
+        }
         Ok(Self {
             identity: Arc::new(identity),
             trust: Arc::new(Mutex::new(trust)),
             name: name.to_owned(),
             platform,
-            resumption: Resumption::new(),
+            resumption,
             client_config: Mutex::new(None),
         })
     }
@@ -100,6 +109,23 @@ impl DeviceRuntime {
     #[must_use]
     pub fn resumption(&self) -> &Resumption {
         &self.resumption
+    }
+
+    /// Persists active unexpired server session tickets to `tickets.json` in `data_dir`
+    /// so returning trusted viewers can resume across host restarts (Phase 2 D8).
+    pub fn persist_tickets(&self, data_dir: &Path) -> Result<(), DeviceError> {
+        let tickets = self.resumption.export_server_tickets();
+        let tickets_file = data_dir.join("tickets.json");
+        if tickets.is_empty() {
+            if tickets_file.exists() {
+                let _ = std::fs::remove_file(tickets_file);
+            }
+            return Ok(());
+        }
+        let json = serde_json::to_vec_pretty(&tickets)
+            .map_err(|_| DeviceError::Protocol("failed to serialize tickets"))?;
+        std::fs::write(tickets_file, json)?;
+        Ok(())
     }
 
     /// The client configuration every device session uses.

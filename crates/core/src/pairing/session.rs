@@ -8,6 +8,10 @@ use super::derive::{
     Confirmation, PartyRef, commitment, confirm_message, confirmation, equal, transcript_hash,
 };
 use super::message::{Message, validate_name};
+use super::scan::{
+    KEY_TAG_LEN, OFFER_ID_LEN, SCAN_PROOF_LEN, ScanPayload, ScanSecret, compute_scan_proof,
+    verify_key_tag, verify_scan_proof,
+};
 use crate::identity::{DeviceId, Identity, PUBLIC_KEY_LEN, verify};
 use crate::trust::Platform;
 
@@ -26,12 +30,15 @@ enum Mode {
     Show,
     /// The person typed the code shown on the other device.
     Type,
+    /// Scanned via camera QR code.
+    Scan,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     AwaitResponse,
     AwaitReveal,
+    AwaitScanProof,
     Confirming,
     Done,
     Failed,
@@ -81,6 +88,12 @@ pub struct PairingSession {
     confirmation: Option<Confirmation>,
     local_accepted: bool,
     peer_confirmed: bool,
+    offer_id: Option<[u8; OFFER_ID_LEN]>,
+    scan_secret: Option<ScanSecret>,
+    expected_key_tag: Option<[u8; KEY_TAG_LEN]>,
+    scan_proof: Option<[u8; SCAN_PROOF_LEN]>,
+    received_scan_proof: Option<[u8; SCAN_PROOF_LEN]>,
+    scan_verified: bool,
 }
 
 impl std::fmt::Debug for PairingSession {
@@ -155,6 +168,7 @@ impl PairingSession {
             name: own.name.clone(),
             platform: platform.as_u8(),
             commitment: commitment(&own.as_ref(), &nonce),
+            offer_id: None,
         };
         let session = Self {
             role: Role::Initiator,
@@ -173,6 +187,79 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
+            offer_id: None,
+            scan_secret: None,
+            expected_key_tag: None,
+            scan_proof: None,
+            received_scan_proof: None,
+            scan_verified: false,
+        };
+        Ok((session, commit))
+    }
+
+    /// Starts an exchange via scan to pair. The phone scanned a QR code carrying `payload`.
+    pub fn initiate_scan(
+        identity: &Identity,
+        name: &str,
+        channel_binding: [u8; 32],
+        payload: ScanPayload,
+    ) -> Result<(Self, Message), PairingError> {
+        Self::initiate_scan_with_platform(
+            identity,
+            name,
+            Platform::Unknown,
+            channel_binding,
+            payload,
+        )
+    }
+
+    /// Like [`initiate_scan`](Self::initiate_scan), announcing this device's platform.
+    pub fn initiate_scan_with_platform(
+        identity: &Identity,
+        name: &str,
+        platform: Platform,
+        channel_binding: [u8; 32],
+        payload: ScanPayload,
+    ) -> Result<(Self, Message), PairingError> {
+        validate_name(name)?;
+        let (private, ephemeral) = new_ephemeral()?;
+        let nonce = random::<32>()?;
+        let own = PartyData {
+            public_key: public_key_of(identity),
+            ephemeral,
+            name: name.to_owned(),
+        };
+        let commit = Message::Commit {
+            public_key: own.public_key,
+            ephemeral,
+            name: own.name.clone(),
+            platform: platform.as_u8(),
+            commitment: commitment(&own.as_ref(), &nonce),
+            offer_id: Some(payload.offer_id),
+        };
+        let session = Self {
+            role: Role::Initiator,
+            step: Step::AwaitResponse,
+            mode: Mode::Scan,
+            own,
+            own_nonce: nonce,
+            peer: None,
+            peer_platform: None,
+            peer_nonce: None,
+            peer_commitment: [0; 32],
+            channel_binding,
+            ephemeral_private: Some(private),
+            shared_secret: None,
+            transcript: None,
+            confirmation: None,
+            local_accepted: false,
+            peer_confirmed: false,
+            offer_id: Some(payload.offer_id),
+            scan_secret: Some(payload.secret),
+            expected_key_tag: Some(payload.key_tag),
+            scan_proof: None,
+            received_scan_proof: None,
+            scan_verified: false,
         };
         Ok((session, commit))
     }
@@ -203,6 +290,7 @@ impl PairingSession {
             name: peer_name,
             platform: peer_platform,
             commitment: peer_commitment,
+            offer_id,
         } = commit
         else {
             return Err(PairingError::UnexpectedMessage);
@@ -227,10 +315,15 @@ impl PairingSession {
             platform: platform.as_u8(),
             nonce,
         };
+        let mode = if offer_id.is_some() {
+            Mode::Scan
+        } else {
+            Mode::Compare
+        };
         let session = Self {
             role: Role::Responder,
             step: Step::AwaitReveal,
-            mode: Mode::Compare,
+            mode,
             own,
             own_nonce: nonce,
             peer: Some(PartyData {
@@ -248,6 +341,12 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
+            offer_id,
+            scan_secret: None,
+            expected_key_tag: None,
+            scan_proof: None,
+            received_scan_proof: None,
+            scan_verified: false,
         };
         Ok((session, response))
     }
@@ -291,6 +390,16 @@ impl PairingSession {
                 if public_key == self.own.public_key {
                     return Err(PairingError::SelfPairing);
                 }
+                if self.mode == Mode::Scan {
+                    let secret = self.scan_secret.as_ref().ok_or(PairingError::NotReady)?;
+                    let expected_tag = self
+                        .expected_key_tag
+                        .as_ref()
+                        .ok_or(PairingError::NotReady)?;
+                    if !verify_key_tag(&secret.0, &public_key, expected_tag) {
+                        return Err(PairingError::KeyTagMismatch);
+                    }
+                }
                 let private = self
                     .ephemeral_private
                     .take()
@@ -304,6 +413,13 @@ impl PairingSession {
                 self.peer_platform = Some(Platform::from_u8(platform));
                 self.peer_nonce = Some(nonce);
                 self.derive()?;
+                if self.mode == Mode::Scan {
+                    let transcript = self.transcript.ok_or(PairingError::NotReady)?;
+                    let secret = self.scan_secret.as_ref().ok_or(PairingError::NotReady)?;
+                    let proof = compute_scan_proof(&transcript, &secret.0)?;
+                    self.scan_proof = Some(proof);
+                    let _ = self.accept_locally(identity)?;
+                }
                 Ok(Some(Message::Reveal {
                     nonce: self.own_nonce,
                 }))
@@ -316,6 +432,13 @@ impl PairingSession {
                 }
                 self.peer_nonce = Some(nonce);
                 self.derive()?;
+                if self.mode == Mode::Scan {
+                    self.step = Step::AwaitScanProof;
+                }
+                Ok(None)
+            }
+            (Step::AwaitScanProof, Message::ScanProof { mac }) => {
+                self.received_scan_proof = Some(mac);
                 Ok(None)
             }
             (Step::Confirming, Message::Confirm { signature }) => {
@@ -329,6 +452,14 @@ impl PairingSession {
                 self.peer_confirmed = true;
                 let reply = if self.mode == Mode::Show && !self.local_accepted {
                     Some(self.accept_locally(identity)?)
+                } else if self.mode == Mode::Scan
+                    && self.role == Role::Initiator
+                    && self.local_accepted
+                {
+                    let own_signed = confirm_message(true, &transcript);
+                    Some(Message::Confirm {
+                        signature: identity.sign(&own_signed),
+                    })
                 } else {
                     None
                 };
@@ -455,9 +586,61 @@ impl PairingSession {
         self.peer_platform
     }
 
+    /// Verifies the received scan proof on the host with the offer's secret.
+    pub fn verify_scan_proof(&mut self, secret: &[u8; 32]) -> Result<(), PairingError> {
+        if self.step != Step::AwaitScanProof {
+            return Err(PairingError::NotReady);
+        }
+        let mac = self.received_scan_proof.ok_or(PairingError::NotReady)?;
+        let transcript = self.transcript.ok_or(PairingError::NotReady)?;
+        if !verify_scan_proof(&transcript, secret, &mac) {
+            self.step = Step::Failed;
+            return Err(PairingError::WrongProof);
+        }
+        self.scan_verified = true;
+        self.step = Step::Confirming;
+        Ok(())
+    }
+
+    /// The offer id sent by the scanner, if this is a scan pairing.
+    #[must_use]
+    pub fn offer_id(&self) -> Option<[u8; OFFER_ID_LEN]> {
+        self.offer_id
+    }
+
+    /// The scan proof message to send, if this is a scanner that derived the proof.
+    #[must_use]
+    pub fn scan_proof_message(&self) -> Option<Message> {
+        self.scan_proof.map(|mac| Message::ScanProof { mac })
+    }
+
+    /// The received scan proof MAC waiting to be verified on the host.
+    #[must_use]
+    pub fn received_scan_proof(&self) -> Option<[u8; SCAN_PROOF_LEN]> {
+        self.received_scan_proof
+    }
+
+    /// The session transcript hash once derived.
+    #[must_use]
+    pub fn transcript(&self) -> Option<[u8; 32]> {
+        self.transcript
+    }
+
+    /// Whether this session is in scan-to-pair mode.
+    #[must_use]
+    pub fn is_scan_mode(&self) -> bool {
+        self.mode == Mode::Scan
+    }
+
     fn ensure_undecided(&self) -> Result<(), PairingError> {
         match self.step {
-            Step::Confirming if !self.local_accepted && self.mode == Mode::Compare => Ok(()),
+            Step::Confirming
+                if !self.local_accepted
+                    && (self.mode == Mode::Compare
+                        || (self.mode == Mode::Scan && self.scan_verified)) =>
+            {
+                Ok(())
+            }
             Step::Done | Step::Failed => Err(PairingError::Closed),
             _ => Err(PairingError::NotReady),
         }
@@ -655,6 +838,7 @@ mod tests {
             name,
             platform: 0,
             commitment,
+            offer_id: None,
         };
         let (mut responder, response) =
             PairingSession::respond(&b.identity, "Windows PC", CHANNEL, forged).unwrap();
@@ -792,6 +976,7 @@ mod tests {
             name: "Mac mini".into(),
             platform: 0,
             commitment: [0; 32],
+            offer_id: None,
         };
         assert_eq!(
             PairingSession::respond(&b.identity, "Windows PC", CHANNEL, commit).unwrap_err(),
@@ -870,5 +1055,181 @@ mod tests {
         initiator.handle(&a.identity, confirm_b).unwrap();
         assert_eq!(initiator.paired_peer().unwrap().platform, Platform::Windows);
         assert_eq!(responder.paired_peer().unwrap().platform, Platform::MacOs);
+    }
+
+    #[test]
+    fn scan_to_pair_successful_exchange() {
+        let (phone, computer) = (device(), device());
+        let computer_pk = public_key_of(&computer.identity);
+        let start = std::time::Instant::now();
+        let mut scan_mgr = crate::pairing::scan::ScanOfferManager::new(
+            start,
+            computer_pk,
+            vec!["192.168.1.10:5901".into()],
+            None,
+        )
+        .unwrap();
+
+        let payload = scan_mgr.current_payload();
+        let (mut phone_session, commit) = PairingSession::initiate_scan_with_platform(
+            &phone.identity,
+            "Aziza's iPhone",
+            Platform::Ios,
+            CHANNEL,
+            payload,
+        )
+        .unwrap();
+
+        assert!(phone_session.is_scan_mode());
+        assert_ne!(commit.encode(), [] as [u8; 0]);
+
+        let (mut computer_session, response) = PairingSession::respond_with_platform(
+            &computer.identity,
+            "Living-room PC",
+            Platform::Windows,
+            CHANNEL,
+            commit,
+        )
+        .unwrap();
+
+        assert!(computer_session.is_scan_mode());
+        assert_eq!(computer_session.offer_id(), phone_session.offer_id());
+
+        // Phone receives Response, checks key tag, derives transcript and scan proof, sends Reveal
+        let reveal = phone_session
+            .handle(&phone.identity, response)
+            .unwrap()
+            .unwrap();
+        let scan_proof = phone_session.scan_proof_message().unwrap();
+
+        // Computer handles Reveal, transitions to AwaitScanProof
+        assert!(
+            computer_session
+                .handle(&computer.identity, reveal)
+                .unwrap()
+                .is_none()
+        );
+
+        // Computer handles ScanProof message
+        assert!(
+            computer_session
+                .handle(&computer.identity, scan_proof)
+                .unwrap()
+                .is_none()
+        );
+        let mac = computer_session.received_scan_proof().unwrap();
+        let transcript = computer_session.transcript().unwrap();
+
+        // Computer verifies proof using scan manager
+        assert!(
+            scan_mgr
+                .verify_proof(
+                    start,
+                    &computer_session.offer_id().unwrap(),
+                    &transcript,
+                    &mac
+                )
+                .is_ok()
+        );
+        computer_session
+            .verify_scan_proof(&scan_mgr.current_payload().secret.0)
+            .unwrap();
+
+        // Computer prompts user "Add Aziza's iPhone?" and clicks Add
+        assert_eq!(computer_session.peer_name(), Some("Aziza's iPhone"));
+        let confirm_computer = computer_session.accept(&computer.identity).unwrap();
+
+        // Phone receives computer's Confirm, verifies and sends its Confirm
+        let confirm_phone = phone_session
+            .handle(&phone.identity, confirm_computer)
+            .unwrap()
+            .unwrap();
+
+        // Computer receives phone's Confirm and finishes
+        assert!(
+            computer_session
+                .handle(&computer.identity, confirm_phone)
+                .unwrap()
+                .is_none()
+        );
+
+        assert!(phone_session.paired_peer().is_some());
+        assert!(computer_session.paired_peer().is_some());
+        assert_eq!(
+            phone_session.paired_peer().unwrap().device_id,
+            DeviceId::from_public_key(&computer_pk)
+        );
+        assert_eq!(
+            computer_session.paired_peer().unwrap().device_id,
+            DeviceId::from_public_key(&public_key_of(&phone.identity))
+        );
+    }
+
+    #[test]
+    fn scan_to_pair_wrong_key_tag_fails() {
+        let (phone, computer, rogue) = (device(), device(), device());
+        let rogue_pk = public_key_of(&rogue.identity);
+        let start = std::time::Instant::now();
+        let scan_mgr = crate::pairing::scan::ScanOfferManager::new(
+            start,
+            rogue_pk, // QR code has rogue's key tag
+            vec!["192.168.1.10:5901".into()],
+            None,
+        )
+        .unwrap();
+
+        let payload = scan_mgr.current_payload();
+        let (mut phone_session, commit) =
+            PairingSession::initiate_scan(&phone.identity, "Aziza's iPhone", CHANNEL, payload)
+                .unwrap();
+
+        // Computer responds with its own public key (not rogue's)
+        let (_computer_session, response) =
+            PairingSession::respond(&computer.identity, "Living-room PC", CHANNEL, commit).unwrap();
+
+        // Phone must detect mismatch between key tag and computer's public key
+        let err = phone_session.handle(&phone.identity, response).unwrap_err();
+        assert_eq!(err, PairingError::KeyTagMismatch);
+    }
+
+    #[test]
+    fn scan_to_pair_wrong_proof_fails_verification() {
+        let (phone, computer) = (device(), device());
+        let computer_pk = public_key_of(&computer.identity);
+        let start = std::time::Instant::now();
+        let scan_mgr = crate::pairing::scan::ScanOfferManager::new(
+            start,
+            computer_pk,
+            vec!["192.168.1.10:5901".into()],
+            None,
+        )
+        .unwrap();
+
+        let payload = scan_mgr.current_payload();
+        let (mut phone_session, commit) =
+            PairingSession::initiate_scan(&phone.identity, "Aziza's iPhone", CHANNEL, payload)
+                .unwrap();
+
+        let (mut computer_session, response) =
+            PairingSession::respond(&computer.identity, "Living-room PC", CHANNEL, commit).unwrap();
+
+        let reveal = phone_session
+            .handle(&phone.identity, response)
+            .unwrap()
+            .unwrap();
+        computer_session.handle(&computer.identity, reveal).unwrap();
+
+        // Forged scan proof with wrong MAC
+        let forged_proof = Message::ScanProof { mac: [0x99; 32] };
+        computer_session
+            .handle(&computer.identity, forged_proof)
+            .unwrap();
+
+        assert_eq!(
+            computer_session
+                .verify_scan_proof(&scan_mgr.current_payload().secret.0)
+                .unwrap_err(),
+            PairingError::WrongProof
+        );
     }
 }

@@ -65,6 +65,10 @@ pub struct StreamInfo {
     pub udp_source_port: u16,
     /// The host reads sealed UDP NACKs on that port.
     pub uplink_nack: bool,
+    /// Whether the TLS session resumed via a session ticket (Phase 2 D8).
+    pub tls_resumed: bool,
+    /// Connection setup time in milliseconds from TCP start to handshake/hello completion (Phase 2 D8).
+    pub connect_duration_ms: u32,
 }
 
 impl StreamInfo {

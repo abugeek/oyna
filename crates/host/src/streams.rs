@@ -435,6 +435,7 @@ impl SessionStreams {
             queue_frames: 4,
             max_datagram_size: MAX_DATAGRAM_SIZE,
             heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+            delay_gradient: false,
         };
         let sender = match ThreadedSender::new_authenticated_session(sender_config, secret, nonce) {
             Ok(sender) => Arc::new(sender),
@@ -462,6 +463,8 @@ impl SessionStreams {
             codec,
             Arc::clone(&force_keyframe),
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
         ));
         self.streams.insert(
             open.stream_id,
