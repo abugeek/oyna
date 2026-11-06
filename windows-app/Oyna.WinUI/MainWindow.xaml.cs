@@ -226,7 +226,7 @@ public sealed partial class MainWindow : Window
         // Phase 2 D8: Pre-connect speculative session on hover / focus for trusted devices
         var h = host.Host;
         var port = host.Port;
-        var req = new Native.ConnectRequest
+        var req = new ConnectRequest
         {
             host = Marshal.StringToHGlobalAnsi(h),
             port = port,
