@@ -15,7 +15,7 @@ use device::DeviceState;
 use host::{HostManager, HostStatus, StartHostRequest};
 use oyna_bonjour_discovery::{OynaHost, scan_oyna_hosts};
 use oyna_mac_input_bridge::{MacInputBridge, MacInputConfig};
-use oyna_screen_capture::DisplayInfo;
+use oyna_screen_capture::{DisplayInfo, exclude_window_from_capture};
 use tauri::Manager;
 
 #[derive(Debug)]
