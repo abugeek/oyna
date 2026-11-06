@@ -126,4 +126,26 @@
     <string name="pair_show_unknown">Escribe este código en el otro dispositivo</string>
     <string name="pair_type_unknown">Introduce los seis dígitos que muestra el otro dispositivo.</string>
     <string name="pair_cant_see_unknown">Puedes escribir aquí el código del otro dispositivo, o mostrar este código y escribirlo allí.</string>
+    <string name="room_panel_title">Panel de sala</string>
+    <string name="room_panel_open">Abrir panel de sala</string>
+    <string name="room_panel_default_name">Sala 204</string>
+    <string name="room_panel_idle_subtitle">Transmita desde Oyna en su portátil</string>
+    <string name="room_panel_listening_status">Listo para transmitir · Escuchando en el puerto %1$d</string>
+    <string name="room_panel_admin_lock">Bloqueo de administrador</string>
+    <string name="room_panel_admin_pin_prompt">Ingrese el PIN de administrador de la sala</string>
+    <string name="room_panel_admin_pin_wrong">PIN de administrador incorrecto</string>
+    <string name="room_panel_admin_settings">Ajustes de la sala</string>
+    <string name="room_panel_rename">Nombre de la sala</string>
+    <string name="room_panel_clear_pairings">Borrar emparejamientos de la sala</string>
+    <string name="room_panel_clear_pairings_confirm">¿Olvidar todos los portátiles emparejados con esta sala?</string>
+    <string name="room_panel_clear_pairings_done">Se han olvidado todos los emparejamientos de la sala</string>
+    <string name="room_panel_change_pin">Cambiar PIN de administrador</string>
+    <string name="room_panel_require_pin_pairing">Requerir PIN para nuevos emparejamientos</string>
+    <string name="room_panel_casting_from">Transmitiendo: %1$s</string>
+    <string name="room_panel_second_caster_title">¿Cambiar transmisión?</string>
+    <string name="room_panel_second_caster_message">%1$s quiere transmitir. Acepte para finalizar la transmisión actual de %2$s.</string>
+    <string name="room_panel_accept">Aceptar</string>
+    <string name="room_panel_decline">Rechazar</string>
+    <string name="room_panel_paused">Transmisión pausada por el portátil</string>
+    <string name="room_panel_disconnect">Desconectar transmisión</string>
 </resources>

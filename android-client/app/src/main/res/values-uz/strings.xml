@@ -126,4 +126,26 @@
     <string name="pair_show_unknown">Bu kodni boshqa qurilmada kiriting</string>
     <string name="pair_type_unknown">Boshqa qurilma ko‘rsatayotgan olti raqamni kiriting.</string>
     <string name="pair_cant_see_unknown">Boshqa qurilmadagi kodni shu yerda kiritishingiz yoki bu kodni ko‘rsatib, u yerda kiritishingiz mumkin.</string>
+    <string name="room_panel_title">Xona paneli</string>
+    <string name="room_panel_open">Xona panelini ochish</string>
+    <string name="room_panel_default_name">204-xona</string>
+    <string name="room_panel_idle_subtitle">Noutbukdagi Oyna orqali translatsiya qiling</string>
+    <string name="room_panel_listening_status">Translatsiyaga tayyor · %1$d portida tinglanmoqda</string>
+    <string name="room_panel_admin_lock">Administrator qulfi</string>
+    <string name="room_panel_admin_pin_prompt">Xona admin PIN-kodini kiriting</string>
+    <string name="room_panel_admin_pin_wrong">Noto‘g‘ri admin PIN-kodi</string>
+    <string name="room_panel_admin_settings">Xona sozlamalari</string>
+    <string name="room_panel_rename">Xona nomi</string>
+    <string name="room_panel_clear_pairings">Xona ulanishlarini tozalash</string>
+    <string name="room_panel_clear_pairings_confirm">Ushbu xonaga ulangan barcha noutbuklar unutilsinmi?</string>
+    <string name="room_panel_clear_pairings_done">Xonaning barcha ulanishlari unutildi</string>
+    <string name="room_panel_change_pin">Admin PIN-kodini o‘zgartirish</string>
+    <string name="room_panel_require_pin_pairing">Yangi ulanishlar uchun PIN talab qilish</string>
+    <string name="room_panel_casting_from">Translatsiya: %1$s</string>
+    <string name="room_panel_second_caster_title">Translatsiya almashtirilsinmi?</string>
+    <string name="room_panel_second_caster_message">%1$s translatsiya qilmoqchi. %2$s tomonidan translatsiyani yakunlash uchun qabul qiling.</string>
+    <string name="room_panel_accept">Qabul qilish</string>
+    <string name="room_panel_decline">Rad etish</string>
+    <string name="room_panel_paused">Translatsiya noutbuk tomonidan to‘xtatib turildi</string>
+    <string name="room_panel_disconnect">Translatsiyani uzish</string>
 </resources>

@@ -129,4 +129,26 @@
     <string name="pair_show_unknown">Введите этот код на другом устройстве</string>
     <string name="pair_type_unknown">Введите шесть цифр, которые показывает другое устройство.</string>
     <string name="pair_cant_see_unknown">Можно ввести здесь код с другого устройства или показать этот код и ввести его там.</string>
+    <string name="room_panel_title">Панель аудитории</string>
+    <string name="room_panel_open">Открыть панель аудитории</string>
+    <string name="room_panel_default_name">Кабинет 204</string>
+    <string name="room_panel_idle_subtitle">Транслируйте через Oyna на ноутбуке</string>
+    <string name="room_panel_listening_status">Готово к трансляции · Порт %1$d</string>
+    <string name="room_panel_admin_lock">Блокировка администратора</string>
+    <string name="room_panel_admin_pin_prompt">Введите PIN администратора аудитории</string>
+    <string name="room_panel_admin_pin_wrong">Неверный PIN администратора</string>
+    <string name="room_panel_admin_settings">Настройки аудитории</string>
+    <string name="room_panel_rename">Название аудитории</string>
+    <string name="room_panel_clear_pairings">Очистить привязки аудитории</string>
+    <string name="room_panel_clear_pairings_confirm">Забыть все подключённые к этой аудитории ноутбуки?</string>
+    <string name="room_panel_clear_pairings_done">Все привязки к аудитории забыты</string>
+    <string name="room_panel_change_pin">Изменить PIN администратора</string>
+    <string name="room_panel_require_pin_pairing">Требовать PIN для новых привязок</string>
+    <string name="room_panel_casting_from">Трансляция: %1$s</string>
+    <string name="room_panel_second_caster_title">Сменить трансляцию?</string>
+    <string name="room_panel_second_caster_message">%1$s хочет транслировать. Подтвердите, чтобы завершить трансляцию от %2$s.</string>
+    <string name="room_panel_accept">Принять</string>
+    <string name="room_panel_decline">Отклонить</string>
+    <string name="room_panel_paused">Трансляция приостановлена ноутбуком</string>
+    <string name="room_panel_disconnect">Отключить трансляцию</string>
 </resources>

@@ -1,8 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
+import java.util.zip.ZipFile
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
 }
 
 
@@ -36,7 +35,37 @@ kotlin {
     }
 }
 
+abstract class ExtractResTransform : org.gradle.api.artifacts.transform.TransformAction<org.gradle.api.artifacts.transform.TransformParameters.None> {
+    @get:org.gradle.api.artifacts.transform.InputArtifact
+    abstract val inputArtifact: Provider<FileSystemLocation>
+
+    override fun transform(outputs: org.gradle.api.artifacts.transform.TransformOutputs) {
+        val aarFile = inputArtifact.get().asFile
+        val outputDir = outputs.dir("res")
+        ZipFile(aarFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.name.startsWith("res/") && !entry.isDirectory) {
+                    val relativePath = entry.name.removePrefix("res/")
+                    val dest = File(outputDir, relativePath)
+                    dest.parentFile.mkdirs()
+                    zip.getInputStream(entry).use { input ->
+                        dest.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 dependencies {
+    registerTransform(ExtractResTransform::class.java) {
+        from.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "aar")
+        to.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-res")
+    }
     implementation("com.google.android.material:material:1.14.0")
     // UniFFI's Kotlin bindings call the Rust core through JNA.
     implementation("net.java.dev.jna:jna:5.17.0@aar")

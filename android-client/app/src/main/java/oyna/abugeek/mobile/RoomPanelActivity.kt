@@ -67,6 +67,8 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
+    private val Float.dp: Float
+        get() = this * resources.displayMetrics.density
 
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
@@ -297,7 +299,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#a0ffffff"))
             gravity = Gravity.CENTER
-            background = Color.parseColor("#80000000")
+            setBackgroundColor(Color.parseColor("#80000000"))
             visibility = View.GONE
         }
         root.addView(pauseWatermark, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
