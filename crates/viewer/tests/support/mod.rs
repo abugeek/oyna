@@ -21,10 +21,12 @@ use std::time::{Duration, Instant};
 
 use oyna_host_engine::{
     AudioConfig, AudioHandle, AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FileSinkSource, FrameSink,
-    HostClock, HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
+    Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FrameSink, HostClock,
+    HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
     ViewerDecision, WakeSource, run_with_shutdown,
 };
+#[cfg(unix)]
+use oyna_host_engine::FileSinkSource;
 use oyna_pairing::{HostIdentity, accept_paired, open_paired};
 use oyna_protocol::{
     AudioEncoding, AudioMode, HEADER_SIZE, Hello, TYPE_ACK, TYPE_HELLO, audio_packet,
