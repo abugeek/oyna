@@ -226,19 +226,21 @@ public sealed partial class MainWindow : Window
         // Phase 2 D8: Pre-connect speculative session on hover / focus for trusted devices
         var h = host.Host;
         var port = host.Port;
+        var hostPtr = NativeStrings.Utf8(h);
         var req = new ConnectRequest
         {
-            host = Marshal.StringToHGlobalAnsi(h),
-            port = port,
-            auth = Native.AuthDevice,
-            pairing_code = IntPtr.Zero,
-            media = Native.TransportUdp,
-            width = 2560,
-            height = 1440,
-            fps = 60,
-            bitrate_kbps = 20_000,
-            codec = 0,
-            codec_mask = Native.CodecMaskAll,
+            Host = hostPtr,
+            PairingCode = IntPtr.Zero,
+            Port = port,
+            Width = 2560,
+            Height = 1440,
+            Fps = 60,
+            BitrateKbps = 20_000,
+            Auth = Native.AuthDevice,
+            Quality = 0,
+            Transport = Native.TransportUdp,
+            Codec = 0,
+            CodecMask = Native.CodecMaskAll,
         };
         try
         {
@@ -258,7 +260,7 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            Marshal.FreeHGlobal(req.host);
+            Marshal.FreeHGlobal(req.Host);
         }
     }
 
