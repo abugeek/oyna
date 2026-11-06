@@ -434,7 +434,7 @@ pub(crate) fn stats() -> NativeVideoStats {
         #[allow(clippy::cast_precision_loss)]
         present_latency_ms: (PRESENT_LATENCY_US.load(Ordering::Relaxed) as f64) / 1_000.0,
         cpu_pixel_bytes: Some(0),
-        gpu_copies: Some(if presented > 0 { 1 } else { 0 }),
+        gpu_copies: Some(u64::from(presented > 0)),
         blocking_waits: Some(0),
         bitstream_bytes: None,
         dropped_frames: Some(dropped),
