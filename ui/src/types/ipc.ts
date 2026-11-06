@@ -64,6 +64,12 @@ export interface OynaStreamInfo {
   pointerInPoints: boolean;
   codec: string;
   transport: string;
+  /** Whether the TLS session resumed via a TLS 1.3 session ticket (Phase 2 D8). */
+  tlsResumed?: boolean;
+  /** Whether the stream handshake resumed via a fast resume token (Phase 2 D8 / SC2). */
+  tokenResumed?: boolean;
+  /** Connection setup time in milliseconds from TCP start to handshake completion (Phase 2 D8). */
+  connectDurationMs?: number;
 }
 
 export interface OynaHostInfo {
@@ -173,6 +179,28 @@ export type SetOynaAudioArgs = {
   opus: boolean;
 };
 
+/** Arguments of the `set_oyna_paused` command. */
+export type SetOynaPausedArgs = {
+  paused: boolean;
+  streamId?: string | null;
+};
+
+/** Hardware media pipeline and efficiency counters (04-M7 / D11). */
+export interface MediaPathStats {
+  cpuPixelBytes: number;
+  gpuCopies: number;
+  blockingWaits: number;
+  bitstreamBytes: number;
+  allocations: number;
+  framesWaitingForPresent: number;
+  droppedFrames: number;
+  audioUnderruns: number;
+  decodeMs: number;
+  presentLatencyMs: number;
+  presentJitterMs: number;
+  presentationGaps: number;
+}
+
 /** Per-stream latency and loss figures from `get_oyna_stream_metrics` (camelCase on the wire). */
 export interface StreamMetrics {
   rttMs: number;
@@ -185,6 +213,7 @@ export interface StreamMetrics {
   captureAgeP95Ms: number;
   packetLossPct: number;
   packetLossP95Pct: number;
+  mediaPath?: MediaPathStats;
 }
 
 /** State of the native (non-WebCodecs) video layer; camelCase on the wire. */
@@ -201,6 +230,15 @@ export interface NativeVideoStats {
   ready: boolean;
   needsKeyframe: boolean;
   presentLatencyMs: number;
+  cpuPixelBytes?: number;
+  gpuCopies?: number;
+  blockingWaits?: number;
+  bitstreamBytes?: number;
+  droppedFrames?: number;
+  audioUnderruns?: number;
+  decodeMs?: number;
+  presentJitterMs?: number;
+  presentationGaps?: number;
 }
 
 /** Developer overrides for the auto-opened stream (`stream_test_config`); camelCase on the wire. */
@@ -267,12 +305,39 @@ export interface IpcCommands {
       transport?: string | null;
       pairingKey?: string | null;
       oneOff?: boolean | null;
+      takeover?: boolean | null;
       streamId?: string | null;
       onFrame: Channel<ArrayBuffer>;
     };
     result: OynaStreamInfo;
   };
+  pre_connect_oyna_stream: {
+    args: {
+      host: string;
+      port: number;
+      pairingKey?: string | null;
+      transport?: string | null;
+      codec?: number | null;
+      codecMask?: number | null;
+    };
+    result: boolean;
+  };
+  cancel_pre_connect_oyna_stream: {
+    args: {
+      host?: string | null;
+      port?: number | null;
+    };
+    result: void;
+  };
   disconnect_oyna_stream: { args: { streamId?: string | null }; result: void };
+  set_oyna_paused: {
+    args: { paused: boolean; streamId?: string | null };
+    result: void;
+  };
+  is_oyna_paused: {
+    args: { streamId?: string | null };
+    result: boolean;
+  };
   request_oyna_keyframe: { args: { streamId?: string | null }; result: void };
   request_oyna_clipboard: { args: { streamId?: string | null }; result: void };
   send_oyna_clipboard: {

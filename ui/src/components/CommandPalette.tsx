@@ -15,6 +15,8 @@ interface Props {
   onOpenConnectModal: () => void;
   onDisconnectPeer?: (peerId: string) => void;
   onTakeSnapshot?: () => void;
+  paused?: boolean;
+  onTogglePause?: () => void;
 }
 
 interface CommandItem {
@@ -38,6 +40,8 @@ export const CommandPalette: FC<Props> = ({
   onOpenConnectModal,
   onDisconnectPeer,
   onTakeSnapshot,
+  paused = false,
+  onTogglePause,
 }) => {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -159,6 +163,17 @@ export const CommandPalette: FC<Props> = ({
             category: t.commands.actionsCategory,
             shortcut: "",
             run: onTakeSnapshot,
+          },
+        ]
+      : []),
+    ...(onTogglePause && activePeerId && peers.find((p) => p.id === activePeerId)?.connected
+      ? [
+          {
+            id: "action-toggle-pause",
+            title: paused ? t.commands.resumeStream : t.commands.pauseStream,
+            category: t.commands.actionsCategory,
+            shortcut: "Alt+P",
+            run: onTogglePause,
           },
         ]
       : []),

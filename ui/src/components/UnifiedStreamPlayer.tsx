@@ -14,7 +14,7 @@ import { toLengthPrefixed } from "../lib/hevc";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import type { PeerDevice, OynaStreamInfo, StreamMetrics } from "../types/ipc";
-import { ipc, warnOnReject } from "../lib/ipc";
+import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 import { explainConnectError } from "../lib/connectError";
 import { useI18n } from "../design/i18n";
 
@@ -77,6 +77,10 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const [streamInfo, setStreamInfo] = useState<OynaStreamInfo | null>(null);
   const [showHud, setShowHud] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [hostNotice, setHostNotice] = useState<string>("");
+  const takeoverPendingRef = useRef(false);
+  const hostNoticeRef = useRef("");
 
   // Telemetry
   const [fpsVal, setFpsVal] = useState(0);
@@ -180,6 +184,16 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       );
     }
   }, [streamId]);
+
+  const togglePause = useCallback(async () => {
+    const next = !paused;
+    try {
+      await ipc("set_oyna_paused", { paused: next, streamId });
+      setPaused(next);
+    } catch (error: unknown) {
+      console.warn(`stream ${streamId} pause request failed`, error);
+    }
+  }, [paused, streamId]);
 
   // Pointer lock change listener for Game Mode
   useEffect(() => {
@@ -297,6 +311,13 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       if (audioPlayerRef.current?.handle(data)) {
         return;
       }
+      if (data.length >= 4 && data[0] === 4) {
+        // NOTICE_MESSAGE_KIND (Phase 2 D9 / SC3)
+        const text = new TextDecoder().decode(data.subarray(4));
+        hostNoticeRef.current = text;
+        setHostNotice(text);
+        return;
+      }
       if (data.length < 13 || data[0] !== 1) return;
 
       const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -376,6 +397,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         streamId,
         pairingKey: pairingCode || null,
         oneOff,
+        takeover: takeoverPendingRef.current,
         fps: 120,
         transport: "udp",
         onFrame: frameChannel,
@@ -387,6 +409,10 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         if (cancelled || !info) return;
         setStreamInfo(info);
         streamInfoRef.current = info;
+        setPaused(false);
+        takeoverPendingRef.current = false;
+        hostNoticeRef.current = "";
+        setHostNotice("");
         setStatus("live");
 
         const decoder = decoderRef.current;
@@ -416,8 +442,22 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         setStatusMessage(String(err));
       });
 
+    let unlistenClosed: (() => void) | undefined;
+    onIpcEvent("oyna-stream-closed", (event) => {
+      if (event.payload === streamId && !cancelled) {
+        setStatus("error");
+        setStatusMessage(hostNoticeRef.current || "The host closed the stream");
+      }
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlistenClosed = fn;
+      })
+      .catch((err: unknown) => console.warn("oyna-stream-closed listener error:", err));
+
     return () => {
       cancelled = true;
+      unlistenClosed?.();
       decoderReadyRef.current = false;
       if (pendingFrameRef.current) {
         pendingFrameRef.current.close();
@@ -750,6 +790,28 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             {t.hud.stats}
           </button>
 
+          {/* Pause / Resume Button */}
+          {status === "live" && (
+            <button
+              onClick={() => void togglePause()}
+              style={{
+                padding: "4px 8px",
+                borderRadius: 6,
+                background: paused ? "rgba(234, 179, 8, 0.25)" : "rgba(15, 23, 42, 0.8)",
+                border: paused ? "1px solid rgba(234, 179, 8, 0.6)" : "1px solid var(--border)",
+                color: paused ? "#fef08a" : "var(--text-secondary)",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+              aria-label={paused ? t.hud.resume : t.hud.pause}
+              aria-pressed={paused}
+              title={paused ? t.session.resumeHost : t.session.pauseHost}
+            >
+              {paused ? `▶ ${t.hud.resume}` : `⏸ ${t.hud.pause}`}
+            </button>
+          )}
+
           {/* Fullscreen Button */}
           {onToggleFullscreen && (
             <button
@@ -802,19 +864,84 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
           cursor: mode === "game" ? (isPointerLocked ? "none" : "crosshair") : "default",
         }}
       >
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-          onPointerMove={handlePointerMove}
-          onWheel={handleWheel}
-          style={{
-            maxWidth: "100%",
-            maxHeight: "100%",
-            objectFit: "contain",
-            display: status === "live" ? "block" : "none",
-          }}
-        />
+        {(() => {
+          const isTakenOver =
+            hostNotice.toLowerCase().includes("taken over") ||
+            statusMessage.toLowerCase().includes("taken over");
+          return (
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handlePointerDown}
+              onPointerUp={handlePointerUp}
+              onPointerMove={handlePointerMove}
+              onWheel={handleWheel}
+              style={{
+                maxWidth: "100%",
+                maxHeight: "100%",
+                objectFit: "contain",
+                display:
+                  status === "live" || (status === "error" && isTakenOver) ? "block" : "none",
+                opacity: status === "error" && isTakenOver ? 0.25 : 1,
+                filter: status === "error" && isTakenOver ? "grayscale(60%)" : undefined,
+                transition: "opacity 0.3s ease",
+              }}
+            />
+          );
+        })()}
+
+        {status === "live" && paused && (
+          <div
+            style={{
+              position: "absolute",
+              top: "50%",
+              left: "50%",
+              transform: "translate(-50%, -50%)",
+              padding: "16px 28px",
+              borderRadius: 12,
+              background: "rgba(15, 23, 42, 0.88)",
+              border: "1px solid #ca8a04",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.6)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 10,
+              zIndex: 10,
+              pointerEvents: "auto",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 15,
+                fontWeight: 600,
+                color: "#fef08a",
+              }}
+            >
+              <span>⏸</span>
+              <span>{t.session.streamPaused}</span>
+            </div>
+            <p style={{ margin: 0, fontSize: 12, color: "#94a3b8", textAlign: "center" }}>
+              Video transmission paused on host.
+            </p>
+            <button
+              style={{
+                background: "#ca8a04",
+                color: "#000",
+                fontWeight: 600,
+                padding: "6px 16px",
+                borderRadius: 6,
+                border: "none",
+                cursor: "pointer",
+                fontSize: 12,
+              }}
+              onClick={() => void togglePause()}
+            >
+              ▶ {t.hud.resume}
+            </button>
+          </div>
+        )}
 
         {status !== "live" && (
           <div
@@ -835,10 +962,108 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             )}
             {status === "error" &&
               (() => {
+                const isTakenOver =
+                  hostNotice.toLowerCase().includes("taken over") ||
+                  statusMessage.toLowerCase().includes("taken over");
+                if (isTakenOver) {
+                  return (
+                    <>
+                      <div style={{ fontSize: 28 }}>🔁</div>
+                      <div style={{ color: "#fef08a", fontWeight: 600 }}>
+                        {hostNotice || statusMessage}
+                      </div>
+                      <div
+                        style={{
+                          maxWidth: 360,
+                          textAlign: "center",
+                          lineHeight: 1.5,
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {t.session.takenOverNotice}
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          onClick={() => {
+                            hostNoticeRef.current = "";
+                            setHostNotice("");
+                            setStatus("connecting");
+                            setStatusMessage("");
+                            takeoverPendingRef.current = true;
+                            setAttempt((n) => n + 1);
+                          }}
+                          className="primary"
+                          style={{ background: "#ca8a04", color: "#000", fontWeight: 600 }}
+                        >
+                          {t.session.takeBack}
+                        </button>
+                        <button
+                          onClick={() => onClose?.()}
+                          style={{
+                            padding: "6px 14px",
+                            background: "#1e293b",
+                            color: "#fff",
+                            border: "1px solid var(--border)",
+                            borderRadius: 6,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {t.common.close}
+                        </button>
+                      </div>
+                    </>
+                  );
+                }
+
                 const friendly = explainConnectError(statusMessage, peer.host);
+                if (friendly.inUseHolder) {
+                  return (
+                    <>
+                      <div style={{ fontSize: 28 }}>📱</div>
+                      <div style={{ color: "#60a5fa", fontWeight: 600 }}>{friendly.title}</div>
+                      <div
+                        style={{
+                          maxWidth: 360,
+                          textAlign: "center",
+                          lineHeight: 1.5,
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {friendly.hint}
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          onClick={() => {
+                            setStatus("connecting");
+                            setStatusMessage("");
+                            takeoverPendingRef.current = true;
+                            setAttempt((n) => n + 1);
+                          }}
+                          className="primary"
+                        >
+                          {t.session.moveHere}
+                        </button>
+                        <button
+                          onClick={() => onClose?.()}
+                          style={{
+                            padding: "6px 14px",
+                            background: "#1e293b",
+                            color: "#fff",
+                            border: "1px solid var(--border)",
+                            borderRadius: 6,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {t.common.close}
+                        </button>
+                      </div>
+                    </>
+                  );
+                }
+
                 return (
                   <>
-                    <div style={{ fontSize: 24 }}></div>
+                    <div style={{ fontSize: 24 }}>⚠️</div>
                     <div style={{ color: "#f87171", fontWeight: 600 }}>{friendly.title}</div>
                     <div style={{ maxWidth: 360, textAlign: "center", lineHeight: 1.5 }}>
                       {friendly.hint}
@@ -1019,13 +1244,19 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                       {" "}
                       Client Decode:{" "}
                       <strong style={{ color: "var(--text-primary)" }}>
-                        {decodeMs === null ? "—" : `${decodeMs}ms`}
+                        {streamMetrics?.mediaPath?.decodeMs != null && streamMetrics.mediaPath.decodeMs > 0
+                          ? `${streamMetrics.mediaPath.decodeMs.toFixed(1)}ms (HW)`
+                          : decodeMs === null ? "—" : `${decodeMs}ms`}
                       </strong>
                     </div>
                     <div>
                       {" "}
                       Display latency:{" "}
-                      <strong style={{ color: "var(--text-primary)" }}>Unmeasured</strong>
+                      <strong style={{ color: "var(--text-primary)" }}>
+                        {streamMetrics?.mediaPath?.presentLatencyMs != null && streamMetrics.mediaPath.presentLatencyMs > 0
+                          ? `${streamMetrics.mediaPath.presentLatencyMs.toFixed(1)}ms`
+                          : "Direct Flip"}
+                      </strong>
                     </div>
                   </div>
                 </div>
@@ -1086,6 +1317,53 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                     : "Unmeasured"}
                 </strong>
               </div>
+
+              {/* Hardware Media-Path Efficiency Counters (04-M7 / D11) */}
+              {streamMetrics?.mediaPath && (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>Pipeline Copies:</span>
+                    <strong
+                      style={{
+                        color:
+                          streamMetrics.mediaPath.cpuPixelBytes === 0 ? "var(--accent)" : "#f59e0b",
+                      }}
+                    >
+                      {streamMetrics.mediaPath.cpuPixelBytes === 0
+                        ? "Zero-Copy GPU (0 B CPU)"
+                        : `${streamMetrics.mediaPath.cpuPixelBytes} B CPU`}
+                    </strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>GPU Copies / Waits:</span>
+                    <strong style={{ color: "var(--text-primary)" }}>
+                      {`${streamMetrics.mediaPath.gpuCopies} GPU · ${streamMetrics.mediaPath.blockingWaits} wait`}
+                    </strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>Dropped / Underruns:</span>
+                    <strong
+                      style={{
+                        color:
+                          streamMetrics.mediaPath.droppedFrames > 0 ||
+                          streamMetrics.mediaPath.audioUnderruns > 0
+                            ? "#ef4444"
+                            : "var(--text-primary)",
+                      }}
+                    >
+                      {`${streamMetrics.mediaPath.droppedFrames} frames · ${streamMetrics.mediaPath.audioUnderruns} audio`}
+                    </strong>
+                  </div>
+                  {streamMetrics.mediaPath.presentJitterMs > 0 && (
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span>Present Jitter:</span>
+                      <strong style={{ color: "var(--text-primary)" }}>
+                        {`${streamMetrics.mediaPath.presentJitterMs.toFixed(2)} ms`}
+                      </strong>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
         )}

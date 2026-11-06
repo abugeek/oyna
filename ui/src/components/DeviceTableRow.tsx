@@ -9,6 +9,7 @@ import {
 } from "../design/icons";
 import { tokens } from "../design/tokens";
 import { useI18n } from "../design/i18n";
+import { ipc, warnOnReject } from "../lib/ipc";
 import type { PeerDevice } from "../types/ipc";
 
 interface DeviceTableRowProps {
@@ -41,11 +42,35 @@ export const DeviceTableRow: React.FC<DeviceTableRowProps> = ({
   };
 
   const isOnline = device.connected || device.rttMs !== null;
+  const isStream = device.protocol === "oyna-stream";
+
+  const handleFocusOrHover = () => {
+    setHovered(true);
+    if (isStream && isOnline) {
+      ipc("pre_connect_oyna_stream", {
+        host: device.host,
+        port: device.port,
+      }).catch(warnOnReject("pre_connect_oyna_stream"));
+    }
+  };
+
+  const handleBlurOrLeave = () => {
+    setHovered(false);
+    if (isStream) {
+      ipc("cancel_pre_connect_oyna_stream", {
+        host: device.host,
+        port: device.port,
+      }).catch(warnOnReject("cancel_pre_connect_oyna_stream"));
+    }
+  };
 
   return (
     <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      tabIndex={0}
+      onMouseEnter={handleFocusOrHover}
+      onMouseLeave={handleBlurOrLeave}
+      onFocus={handleFocusOrHover}
+      onBlur={handleBlurOrLeave}
       onDoubleClick={() => onConnect(device)}
       style={{
         display: "flex",

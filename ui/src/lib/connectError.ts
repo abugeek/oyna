@@ -3,6 +3,8 @@ export interface FriendlyConnectError {
   title: string;
   /** What the person can do about it. */
   hint: string;
+  /** If the host is currently in use by another device, the holder device's name (Phase 2 D9 / SC3). */
+  inUseHolder?: string;
 }
 
 /** Must match `HOST_TOO_OLD_MESSAGE` in `src-tauri/src/stream_client.rs`. */
@@ -31,6 +33,16 @@ export function explainConnectError(raw: string, host: string): FriendlyConnectE
     return {
       title: "The pairing code was not accepted.",
       hint: `Check the code shown on ${host} (Host tab) and try again. Codes change when the host restarts.`,
+    };
+  }
+  if (text.includes("in use by")) {
+    const idx = text.indexOf("in use by");
+    const rawHolder = raw.slice(idx + 9).trim().replace(/\.$/, "");
+    const holder = rawHolder || "another device";
+    return {
+      title: `${host} is in use by ${holder}.`,
+      hint: `Move the session here to disconnect ${holder} and stream to this screen.`,
+      inUseHolder: holder,
     };
   }
   if (text.includes("rejected")) {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, type FC } from "react";
-import type { MacSystemGesture, PeerDevice } from "../types/ipc";
+import type { MacSystemGesture, MediaPathStats, PeerDevice } from "../types/ipc";
 import { useI18n } from "../design/i18n";
 
 interface Props {
@@ -12,6 +12,9 @@ interface Props {
   onTriggerGesture: (gesture: MacSystemGesture) => void;
   onExitFullscreen: () => void;
   onTakeSnapshot?: () => void;
+  paused?: boolean;
+  onTogglePause?: () => void;
+  mediaPath?: MediaPathStats;
 }
 
 export const FloatingHud: FC<Props> = ({
@@ -24,6 +27,9 @@ export const FloatingHud: FC<Props> = ({
   onTriggerGesture,
   onExitFullscreen,
   onTakeSnapshot,
+  paused = false,
+  onTogglePause,
+  mediaPath,
 }) => {
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
@@ -227,6 +233,55 @@ export const FloatingHud: FC<Props> = ({
         >
           {t.hud.snapshot}
         </button>
+      )}
+
+      {/* Pause / Resume button */}
+      {onTogglePause && (
+        <button
+          onClick={onTogglePause}
+          style={{
+            background: paused ? "rgba(234, 179, 8, 0.25)" : "rgba(30, 41, 59, 0.7)",
+            border: paused ? "1px solid rgba(234, 179, 8, 0.6)" : "1px solid var(--border)",
+            borderRadius: 14,
+            padding: "3px 10px",
+            color: paused ? "#fef08a" : "#cbd5e1",
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: "pointer",
+            transition: "all 0.15s ease",
+          }}
+          title={paused ? t.hud.resume : t.hud.pause}
+        >
+          {paused ? `▶ ${t.hud.resume}` : `⏸ ${t.hud.pause}`}
+        </button>
+      )}
+
+      {/* Zero-Copy / Efficiency status pill */}
+      {mediaPath && (
+        <span
+          title={`Zero-copy pipeline: ${mediaPath.cpuPixelBytes} B CPU copies, ${mediaPath.gpuCopies} GPU copies, ${mediaPath.droppedFrames} dropped frames`}
+          style={{
+            fontSize: 10,
+            color: mediaPath.cpuPixelBytes === 0 ? "#4ade80" : "#f59e0b",
+            background: "rgba(15, 23, 42, 0.8)",
+            padding: "2px 8px",
+            borderRadius: 10,
+            border: "1px solid rgba(255, 255, 255, 0.1)",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+          }}
+        >
+          <span
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              background: mediaPath.cpuPixelBytes === 0 ? "#4ade80" : "#f59e0b",
+            }}
+          />
+          {mediaPath.cpuPixelBytes === 0 ? "Zero-Copy" : `${mediaPath.cpuPixelBytes}B CPU`}
+        </span>
       )}
 
       {/* Exit fullscreen button */}

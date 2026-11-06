@@ -133,6 +133,22 @@ export function App() {
     );
   }, []);
 
+  const [streamPausedMap, setStreamPausedMap] = useState<Record<string, boolean>>({});
+
+  const toggleActivePeerPause = useCallback(async () => {
+    const currentActive = activePeerIdRef.current;
+    if (!currentActive) return;
+    const sid = streamIdFor(currentActive);
+    const currentlyPaused = Boolean(streamPausedMap[currentActive]);
+    const next = !currentlyPaused;
+    try {
+      await ipc("set_oyna_paused", { paused: next, streamId: sid });
+      setStreamPausedMap((prev) => ({ ...prev, [currentActive]: next }));
+    } catch (err: unknown) {
+      console.warn("Failed to toggle stream pause:", err);
+    }
+  }, [streamPausedMap]);
+
   const handleScanLan = useCallback(async () => {
     if (scanInFlight.current) return;
     scanInFlight.current = true;
@@ -433,6 +449,11 @@ export function App() {
   const handleDisconnectPeer = async (peerId: string) => {
     // The tile disconnects its own stream when it unmounts.
     setPeers((prev) => prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p)));
+    setStreamPausedMap((prev) => {
+      const next = { ...prev };
+      delete next[peerId];
+      return next;
+    });
   };
 
   const triggerSnapshot = () => {
@@ -1056,6 +1077,8 @@ export function App() {
         onTriggerGesture={(g) => triggerGesture(g)}
         onExitFullscreen={toggleFullscreen}
         onTakeSnapshot={triggerSnapshot}
+        paused={activePeerId ? Boolean(streamPausedMap[activePeerId]) : false}
+        onTogglePause={activePeer ? () => void toggleActivePeerPause() : undefined}
       />
 
       {/* Quick Command Palette (Ctrl+K) */}
@@ -1074,6 +1097,8 @@ export function App() {
         onToggleHostMode={() => setMainTab("viewer")}
         onDisconnectPeer={handleDisconnectPeer}
         onTakeSnapshot={triggerSnapshot}
+        paused={activePeerId ? Boolean(streamPausedMap[activePeerId]) : false}
+        onTogglePause={activePeer ? () => void toggleActivePeerPause() : undefined}
         onOpenConnectModal={() =>
           setConnectTarget({
             id: `peer-${Date.now()}`,

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import {
   buildHevcDescription,
@@ -449,6 +449,7 @@ export function StreamView({
   const [clipboardStatus, setClipboardStatus] = useState("");
   const [hostNotice, setHostNotice] = useState("");
   const [hostCapabilities, setHostCapabilities] = useState<HostCapabilities | null>(null);
+  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
     hostRef.current = host;
@@ -872,6 +873,16 @@ export function StreamView({
     [audioArgs, ensureAudioContext, status, stopAudioPlayback],
   );
 
+  const togglePause = useCallback(async () => {
+    const next = !paused;
+    try {
+      await ipc("set_oyna_paused", { paused: next });
+      setPaused(next);
+    } catch (error) {
+      console.warn("set_oyna_paused failed", error);
+    }
+  }, [paused]);
+
   const fetchHostClipboard = useCallback(async () => {
     if (status !== "live") return;
     setClipboardStatus("Requesting the host clipboard…");
@@ -1205,6 +1216,7 @@ export function StreamView({
     setClipboardStatus("");
     setHostNotice("");
     setFallbackNotice("");
+    setPaused(false);
     setStatus("idle");
   }, [clearPendingFrames, stopAudioPlayback]);
 
@@ -1224,6 +1236,7 @@ export function StreamView({
       clearPendingFrames();
       stopAudioPlayback();
       setHostCapabilities(null);
+      setPaused(false);
       setStatus("idle");
       setMessage("the host closed the stream");
     })
@@ -1299,10 +1312,10 @@ export function StreamView({
   }, [clearPendingFrames, stopAudioSources]);
 
   const connect = useCallback(
-    async (transportOverride?: TransportMode) => {
+    async (transportOverride?: TransportMode, takeover?: boolean) => {
       void ipc("ui_trace", {
         event: "connect",
-        detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted}`,
+        detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted} takeover=${Boolean(takeover)}`,
       }).catch(warnOnReject("ui_trace"));
       if (!supported && !(NATIVE_SUPPORTED && nativeWanted)) {
         setStatus("error");
@@ -1358,6 +1371,7 @@ export function StreamView({
       setDrawDrops(0);
       setDrawError("");
       drawErrorRef.current = "";
+      setPaused(false);
 
       // Probe before opening the socket: HEVC is the better codec, but it needs
       // the Windows HEVC extension and hardware decode. Falling back here keeps
@@ -1676,6 +1690,7 @@ export function StreamView({
           matchRefresh,
           transport: activeTransport,
           pairingKey: paired ? pairingCode.trim() : null,
+          takeover: Boolean(takeover),
           onFrame: channel,
         });
         // Configure after the handshake so the level matches the real frame size
@@ -2501,9 +2516,23 @@ export function StreamView({
               </label>
             )}
             {live ? (
-              <button style={buttonStyle} onClick={() => void disconnect()}>
-                Disconnect
-              </button>
+              <>
+                <button
+                  style={{
+                    ...buttonStyle,
+                    background: paused ? "#854d0e" : "#24304a",
+                    borderColor: paused ? "#ca8a04" : "#33425f",
+                    color: paused ? "#fef08a" : "#e6ebf7",
+                  }}
+                  onClick={() => void togglePause()}
+                  title={paused ? "Resume video stream" : "Pause video stream"}
+                >
+                  {paused ? "▶ Resume" : "⏸ Pause"}
+                </button>
+                <button style={buttonStyle} onClick={() => void disconnect()}>
+                  Disconnect
+                </button>
+              </>
             ) : (
               <button
                 style={buttonStyle}
@@ -2814,6 +2843,58 @@ export function StreamView({
               )}
             </div>
           )}
+          {live && paused && (
+            <div
+              style={{
+                position: "absolute",
+                top: "50%",
+                left: "50%",
+                transform: "translate(-50%, -50%)",
+                padding: "16px 28px",
+                borderRadius: 12,
+                background: "rgba(11, 14, 22, 0.88)",
+                border: "1px solid #ca8a04",
+                boxShadow: "0 12px 32px rgba(0, 0, 0, 0.6)",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 12,
+                zIndex: 10,
+                pointerEvents: "auto",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  fontSize: 16,
+                  fontWeight: 600,
+                  color: "#fef08a",
+                }}
+              >
+                <span>⏸</span>
+                <span>Stream Paused</span>
+              </div>
+              <p style={{ margin: 0, fontSize: 12, color: "#9ca3af", textAlign: "center" }}>
+                Video transmission paused on host. The host is holding keyframe ready.
+              </p>
+              <button
+                style={{
+                  ...buttonStyle,
+                  background: "#ca8a04",
+                  color: "#000",
+                  fontWeight: 600,
+                  padding: "6px 16px",
+                  borderRadius: 6,
+                  border: "none",
+                }}
+                onClick={() => void togglePause()}
+              >
+                ▶ Resume Stream
+              </button>
+            </div>
+          )}
           {live && !nativeActive && relativeMouse && relativeMouseAvailable && (
             <div
               style={{
@@ -2912,8 +2993,74 @@ export function StreamView({
             </div>
           )}
           {!live && (
-            <div style={{ color: "#8b93a7", fontSize: 13, textAlign: "center", padding: 24 }}>
-              {status === "error" ? message : "Connect to a Mac running oyna-host."}
+            <div
+              style={{
+                color: "#8b93a7",
+                fontSize: 13,
+                textAlign: "center",
+                padding: 24,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              {status === "error" ? (
+                (() => {
+                  const isTakenOver =
+                    hostNotice.toLowerCase().includes("taken over") ||
+                    message.toLowerCase().includes("taken over");
+                  if (isTakenOver) {
+                    return (
+                      <>
+                        <div style={{ color: "#fef08a", fontWeight: 600, fontSize: 15 }}>
+                          {hostNotice || message}
+                        </div>
+                        <div style={{ color: "#9ca3af", maxWidth: 400 }}>
+                          This session was taken over by another device.
+                        </div>
+                        <button
+                          style={{
+                            ...buttonStyle,
+                            background: "#ca8a04",
+                            color: "#000",
+                            fontWeight: 600,
+                          }}
+                          onClick={() => void connect(undefined, true)}
+                        >
+                          Take Back
+                        </button>
+                      </>
+                    );
+                  }
+                  if (message.toLowerCase().includes("in use by")) {
+                    return (
+                      <>
+                        <div style={{ color: "#60a5fa", fontWeight: 600, fontSize: 15 }}>
+                          {message}
+                        </div>
+                        <div style={{ color: "#9ca3af", maxWidth: 400 }}>
+                          Move the session here to disconnect the other device and stream to this screen.
+                        </div>
+                        <button
+                          style={{
+                            ...buttonStyle,
+                            background: "#2563eb",
+                            color: "#fff",
+                            fontWeight: 600,
+                          }}
+                          onClick={() => void connect(undefined, true)}
+                        >
+                          Move Here
+                        </button>
+                      </>
+                    );
+                  }
+                  return <div>{message}</div>;
+                })()
+              ) : (
+                "Connect to a Mac running oyna-host."
+              )}
             </div>
           )}
         </div>

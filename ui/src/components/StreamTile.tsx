@@ -67,6 +67,9 @@ export const StreamTile: FC<StreamTileProps> = ({
   const [attempt, setAttempt] = useState(0);
   const [audioOn, setAudioOn] = useState(false);
   const [audioAvailable, setAudioAvailable] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const takeoverPendingRef = useRef(false);
+  const hostNoticeRef = useRef("");
   const audioOnRef = useRef(false);
   const playerRef = useRef<TileOpusPlayer | null>(null);
 
@@ -113,6 +116,16 @@ export const StreamTile: FC<StreamTileProps> = ({
     setAudioOn(true);
     requestAudio(true);
   }, [requestAudio]);
+
+  const togglePause = useCallback(async () => {
+    const next = !paused;
+    try {
+      await ipc("set_oyna_paused", { paused: next, streamId });
+      setPaused(next);
+    } catch (error: unknown) {
+      console.warn(`stream ${streamId} pause request failed`, error);
+    }
+  }, [paused, streamId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +190,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       reconnectsRef.current += 1;
       const delayMs = Math.min(10_000, 500 * 2 ** (reconnectsRef.current - 1));
       setAttempt(reconnectsRef.current);
+      setPaused(false);
       setStatus("reconnecting");
       setMessage(`${reason}. Reconnecting (${reconnectsRef.current}/${MAX_RECONNECTS})…`);
       window.clearTimeout(reconnectTimerRef.current);
@@ -225,6 +239,12 @@ export const StreamTile: FC<StreamTileProps> = ({
       if (playerRef.current?.handle(bytes)) {
         return;
       }
+      if (bytes.length >= 4 && bytes[0] === 4) {
+        // NOTICE_MESSAGE_KIND (Phase 2 D9 / SC3)
+        const text = new TextDecoder().decode(bytes.subarray(4));
+        hostNoticeRef.current = text;
+        return;
+      }
       if (bytes[0] !== VIDEO_MESSAGE_KIND || bytes.length < 13) {
         return;
       }
@@ -269,6 +289,7 @@ export const StreamTile: FC<StreamTileProps> = ({
         matchRefresh: false,
         transport: "udp",
         pairingKey: pairingCode?.trim() ? pairingCode.trim() : null,
+        takeover: takeoverPendingRef.current,
         streamId,
         onFrame: channel,
       });
@@ -288,6 +309,9 @@ export const StreamTile: FC<StreamTileProps> = ({
         : { width: result.width, height: result.height };
       reconnectsRef.current = 0;
       setAttempt(0);
+      setPaused(false);
+      takeoverPendingRef.current = false;
+      hostNoticeRef.current = "";
       setInfo(result);
       setStatus("live");
       setMessage("");
@@ -351,6 +375,12 @@ export const StreamTile: FC<StreamTileProps> = ({
         return;
       }
       closeDecoder();
+      const notice = hostNoticeRef.current;
+      if (notice.toLowerCase().includes("taken over")) {
+        setStatus("error");
+        setMessage(notice);
+        return;
+      }
       reconnectsRef.current = Math.max(reconnectsRef.current, 0);
       scheduleReconnect("The host closed the stream");
     })
@@ -563,6 +593,26 @@ export const StreamTile: FC<StreamTileProps> = ({
               {audioOn ? "🔊" : "🔇"}
             </button>
           )}
+          {status === "live" && (
+            <button
+              onClick={(event) => {
+                event.stopPropagation();
+                void togglePause();
+              }}
+              style={{
+                pointerEvents: "auto",
+                background: paused ? "rgba(202, 138, 4, 0.85)" : "rgba(0,0,0,0.45)",
+                color: "#e5e7eb",
+                border: "none",
+                borderRadius: 4,
+                cursor: "pointer",
+                padding: "1px 7px",
+              }}
+              title={paused ? t.session.resumeHost : t.session.pauseHost}
+            >
+              {paused ? "▶" : "⏸"}
+            </button>
+          )}
           <button
             onClick={(event) => {
               event.stopPropagation();
@@ -583,6 +633,31 @@ export const StreamTile: FC<StreamTileProps> = ({
           </button>
         </span>
       </div>
+      {status === "live" && paused && (
+        <div
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            transform: "translate(-50%, -50%)",
+            padding: "8px 16px",
+            borderRadius: 8,
+            background: "rgba(15, 23, 42, 0.85)",
+            border: "1px solid #ca8a04",
+            color: "#fef08a",
+            fontSize: 13,
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            pointerEvents: "none",
+            boxShadow: "0 4px 16px rgba(0,0,0,0.5)",
+          }}
+        >
+          <span>⏸</span>
+          <span>{t.session.streamPaused}</span>
+        </div>
+      )}
       {status !== "live" && (
         <div
           style={{
@@ -608,21 +683,66 @@ export const StreamTile: FC<StreamTileProps> = ({
           {message && (
             <div style={{ fontSize: 11, color: "#9ca3af", maxWidth: 360 }}>{message}</div>
           )}
-          {status === "error" && (
-            <button
-              onClick={retry}
-              style={{
-                padding: "6px 14px",
-                background: "#2563eb",
-                color: "#fff",
-                border: "none",
-                borderRadius: 6,
-                cursor: "pointer",
-              }}
-            >
-              {t.session.retry}
-            </button>
-          )}
+          {status === "error" &&
+            (() => {
+              if (message.toLowerCase().includes("taken over")) {
+                return (
+                  <button
+                    onClick={() => {
+                      takeoverPendingRef.current = true;
+                      retry();
+                    }}
+                    style={{
+                      padding: "6px 14px",
+                      background: "#ca8a04",
+                      color: "#000",
+                      fontWeight: 600,
+                      border: "none",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {t.session.takeBack}
+                  </button>
+                );
+              }
+              if (message.toLowerCase().includes("in use by")) {
+                return (
+                  <button
+                    onClick={() => {
+                      takeoverPendingRef.current = true;
+                      retry();
+                    }}
+                    style={{
+                      padding: "6px 14px",
+                      background: "#2563eb",
+                      color: "#fff",
+                      fontWeight: 600,
+                      border: "none",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {t.session.moveHere}
+                  </button>
+                );
+              }
+              return (
+                <button
+                  onClick={retry}
+                  style={{
+                    padding: "6px 14px",
+                    background: "#2563eb",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                  }}
+                >
+                  {t.session.retry}
+                </button>
+              );
+            })()}
         </div>
       )}
     </div>

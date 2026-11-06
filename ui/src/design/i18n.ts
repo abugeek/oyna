@@ -133,6 +133,8 @@ export interface Translations {
     activeController: string;
     gameMode: string;
     deskMode: string;
+    pause: string;
+    resume: string;
   };
   fileDrop: {
     transferring: string;
@@ -189,6 +191,8 @@ export interface Translations {
     addRemoteDevice: string;
     captureSnapshot: string;
     disconnectActive: string;
+    pauseStream: string;
+    resumeStream: string;
   };
   session: {
     sidebarToggle: string;
@@ -211,6 +215,12 @@ export interface Translations {
     dismissError: string;
     muteHost: string;
     playHostAudio: string;
+    pauseHost: string;
+    resumeHost: string;
+    streamPaused: string;
+    moveHere: string;
+    takeBack: string;
+    takenOverNotice: string;
   };
   common: {
     cancel: string;
@@ -366,6 +376,8 @@ const en: Translations = {
     activeController: "Controller",
     gameMode: "Game Mode",
     deskMode: "Desk Mode",
+    pause: "Pause",
+    resume: "Resume",
   },
   fileDrop: {
     transferring: "Transferring to Remote Desktop",
@@ -422,6 +434,8 @@ const en: Translations = {
     addRemoteDevice: "Add Remote Device by IP / Hostname",
     captureSnapshot: "Capture Lossless PNG Snapshot (📷)",
     disconnectActive: "Disconnect Active Device",
+    pauseStream: "Pause Video Stream (⏸)",
+    resumeStream: "Resume Video Stream (▶)",
   },
   session: {
     sidebarToggle: "Toggle Sidebar (Ctrl+B)",
@@ -444,6 +458,12 @@ const en: Translations = {
     dismissError: "Dismiss error",
     muteHost: "Mute this host",
     playHostAudio: "Play this host’s sound (Opus)",
+    pauseHost: "Pause video stream",
+    resumeHost: "Resume video stream",
+    streamPaused: "Stream Paused",
+    moveHere: "Move Here",
+    takeBack: "Take Back",
+    takenOverNotice: "This session was taken over by another device.",
   },
   common: {
     cancel: "Cancel",
@@ -597,6 +617,8 @@ const ru: Translations = {
     activeController: "Геймпад",
     gameMode: "Игровой режим",
     deskMode: "Рабочий режим",
+    pause: "Пауза",
+    resume: "Возобновить",
   },
   fileDrop: {
     transferring: "Передача на удаленный рабочий стол",
@@ -653,6 +675,8 @@ const ru: Translations = {
     addRemoteDevice: "Добавить устройство по IP / имени",
     captureSnapshot: "Сделать снимок экрана PNG (📷)",
     disconnectActive: "Отключить активное устройство",
+    pauseStream: "Приостановить видеопоток (⏸)",
+    resumeStream: "Возобновить видеопоток (▶)",
   },
   session: {
     sidebarToggle: "Боковая панель (Ctrl+B)",
@@ -675,6 +699,12 @@ const ru: Translations = {
     dismissError: "Закрыть уведомление",
     muteHost: "Заглушить звук",
     playHostAudio: "Включить звук хоста (Opus)",
+    pauseHost: "Приостановить видео",
+    resumeHost: "Возобновить видео",
+    streamPaused: "Поток приостановлен",
+    moveHere: "Перенести сюда",
+    takeBack: "Вернуть",
+    takenOverNotice: "Сеанс был перехвачен другим устройством.",
   },
   common: {
     cancel: "Отмена",
@@ -829,6 +859,8 @@ const uz: Translations = {
     activeController: "Geympad",
     gameMode: "O‘yin rejimi",
     deskMode: "Ish rejimi",
+    pause: "Pauza",
+    resume: "Davom ettirish",
   },
   fileDrop: {
     transferring: "Masofaviy ish stoliga yuborilmoqda",
@@ -886,6 +918,8 @@ const uz: Translations = {
     addRemoteDevice: "IP yoki xost nomi bo‘yicha qo‘shish",
     captureSnapshot: "Sifatli PNG skrinshot olish (📷)",
     disconnectActive: "Faol qurilmani uzish",
+    pauseStream: "Video oqimini to‘xtatib turish (⏸)",
+    resumeStream: "Video oqimini davom ettirish (▶)",
   },
   session: {
     sidebarToggle: "Yon panel (Ctrl+B)",
@@ -908,6 +942,12 @@ const uz: Translations = {
     dismissError: "Xabarni yopish",
     muteHost: "Ovozni o‘chirish",
     playHostAudio: "Xost ovozini eshitish (Opus)",
+    pauseHost: "Videoni to‘xtatib turish",
+    resumeHost: "Videoni davom ettirish",
+    streamPaused: "Oqim to‘xtatildi",
+    moveHere: "Bu yerga ko‘chirish",
+    takeBack: "Qaytarib olish",
+    takenOverNotice: "Ushbu seans boshqa qurilma tomonidan egallandi.",
   },
   common: {
     cancel: "Bekor qilish",
@@ -1061,6 +1101,8 @@ const es: Translations = {
     activeController: "Mando",
     gameMode: "Modo Juegos",
     deskMode: "Modo Escritorio",
+    pause: "Pausar",
+    resume: "Reanudar",
   },
   fileDrop: {
     transferring: "Transfiriendo al Escritorio Remoto",
@@ -1118,6 +1160,8 @@ const es: Translations = {
     addRemoteDevice: "Añadir Dispositivo por IP / Hostname",
     captureSnapshot: "Capturar Instantánea PNG sin Pérdidas (📷)",
     disconnectActive: "Desconectar Dispositivo Activo",
+    pauseStream: "Pausar Transmisión de Video (⏸)",
+    resumeStream: "Reanudar Transmisión de Video (▶)",
   },
   session: {
     sidebarToggle: "Alternar Barra Lateral (Ctrl+B)",
@@ -1140,6 +1184,12 @@ const es: Translations = {
     dismissError: "Descartar error",
     muteHost: "Silenciar anfitrión",
     playHostAudio: "Reproducir sonido del anfitrión (Opus)",
+    pauseHost: "Pausar transmisión de video",
+    resumeHost: "Reanudar transmisión de video",
+    streamPaused: "Transmisión en Pausa",
+    moveHere: "Mover aquí",
+    takeBack: "Recuperar",
+    takenOverNotice: "Esta sesión fue tomada por otro dispositivo.",
   },
   common: {
     cancel: "Cancelar",
