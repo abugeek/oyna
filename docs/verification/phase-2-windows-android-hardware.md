@@ -113,15 +113,16 @@ evidence for every line below sits in `docs/verification/data/phase-2-hardware-2
    `phone-session.logcat` `Oyna: timeout`). Added a temporary branch-lifetime
    rule `oyna-win-host-branch` for the current exe path; the old path was
    left untouched.
-2. **Pairing-code rendering clip (Android).** At display density 540, the
-   pairing sheet renders only 4 of the 6 code digits ("714 0" / "705 8" /
-   "739 1" on screen) while the full code is present in the view
-   (uiautomator text "714 054", content-desc "1 7 4 0 7 3") and matches the
-   host dialog. A human comparing the two screens **cannot see the same
-   code** on the phone. Screenshot: `screens/phone-7140-render-clip.png`
-   against `screens/pc-screen3.png` ("714 054"). Cause to fix in
-   `PairingSheet.kt` code-card sizing (`textSize = 46f`, `maxLines = 1`,
-   NBSP grouping) so 6 digits always fit.
+2. **Pairing-code rendering clip (Android) — FIXED & device-verified.** At
+   display density 540 with system font scale 1.3, the sheet's fixed
+   `textSize = 46f` code line ran 878 px past the 728 px card and
+   `maxLines = 1` silently clipped the tail digits ("714 0" / "279 20"
+   instead of the full six-digit code). `PairingSheet.code()` now measures
+   the string with the view's own paint after layout and shrinks the line to
+   fit with a 24 sp floor; before/after device screenshots:
+   `screens/phone-7140-render-clip.png` (clipped, stock build) vs the
+   committed post-fix capture (`screens/phone-184479-fixed.png`, full
+   "184 479" on one line); `:app:testDebugUnitTest` re-run, exit 0.
 
 ### 7.4 Pair code + emblem comparison on real screens (MEASURED, 3 rounds)
 

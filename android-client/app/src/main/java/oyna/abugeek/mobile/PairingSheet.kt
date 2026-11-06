@@ -6,6 +6,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -13,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.doOnLayout
 import androidx.core.widget.TextViewCompat
 import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -264,6 +266,14 @@ class PairingSheet(
         cardElevation = 0f
         strokeWidth = 0
         setCardBackgroundColor(ConsoleStyle.surface(activity))
+        // Full width so the code TextView has a bounded box: inside a
+        // WRAP_CONTENT card the text view measures without a width limit and
+        // maxLines=1 then silently clips the tail digits on high-density
+        // screens (density 540 showed only "714 0" of "714 054").
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = 20.dp }
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -271,13 +281,29 @@ class PairingSheet(
             addView(TextView(activity).apply {
                 text = digits
                 maxLines = 1
-                textSize = 46f
                 letterSpacing = 0.08f
                 fontFeatureSettings = "tnum"
                 setTextColor(ConsoleStyle.accent(activity))
                 gravity = Gravity.CENTER
+                // One-line fit measured with the view's own paint after
+                // layout: with fontScale 1.3 at density 540 the fixed 46 sp
+                // code ran past the card and maxLines=1 clipped the tail
+                // digits ("279 205" showed as "279 20"). Shrink to fit
+                // instead; 24 sp floor keeps the code readable.
+                doOnLayout { view ->
+                    val codeView = view as TextView
+                    val available = (codeView.width - codeView.paddingLeft - codeView.paddingRight)
+                        .coerceAtLeast(1)
+                        .toFloat()
+                    val raw = codeView.paint.measureText(digits)
+                    if (raw > available) {
+                        val floorPx = 24f * activity.resources.displayMetrics.scaledDensity
+                        val shrunkPx = codeView.textSize * available / raw * 0.98f
+                        codeView.setTextSize(TypedValue.COMPLEX_UNIT_PX, maxOf(floorPx, shrunkPx))
+                    }
+                }
                 contentDescription = activity.getString(R.string.add_code_description, comparison.digits.toCharArray().joinToString(" "))
-            })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Vector shapes, not Unicode: the same seed looks the same on every platform.
             addView(EmblemSlotsView(activity, comparison.shapes.map { it.toInt() }, comparison.colors.map { it.toInt() }).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -287,7 +313,6 @@ class PairingSheet(
             })
         })
         codeCard = this
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 20.dp }
     }
 
     private fun progress(message: String): View = LinearLayout(activity).apply {
