@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     private bool _quitting;
     private bool _shareBusy;
     private uint _lastFilesPending;
+    private readonly RoomSettings _roomSettings = RoomSettings.Load();
 
     public MainWindow()
     {
@@ -44,9 +45,123 @@ public sealed partial class MainWindow : Window
             _ = RefreshHostsAsync();
         };
 
-        TrayIcon.Install(ShowFromTray, Quit);
+        TrayIcon.Install(
+            ShowFromTray,
+            Quit,
+            ToggleHostPause,
+            PromptCastToRoom,
+            IsHostPaused,
+            () => _roomSettings.RoomName);
         Log.Write("app", "main window created");
     }
+
+    private void ToggleHostPause()
+    {
+        if (_host == IntPtr.Zero)
+        {
+            return;
+        }
+        var isPaused = IsHostPaused();
+        Native.oyna_host_set_paused(_host, isPaused ? 0 : 1);
+        Log.Write("host", isPaused ? "sharing resumed from tray" : "sharing paused from tray");
+    }
+
+    private bool IsHostPaused()
+    {
+        return _host != IntPtr.Zero && Native.oyna_host_is_paused(_host, out var p) == 0 && p != 0;
+    }
+
+    private void PromptCastToRoom()
+    {
+        if (!string.IsNullOrWhiteSpace(_roomSettings.RoomAddress))
+        {
+            // Phase 2 D3: One-click recast to remembered room from system tray.
+            _ = CastToRememberedRoomAsync();
+            return;
+        }
+        ShowFromTray();
+    }
+
+    private async Task CastToRememberedRoomAsync()
+    {
+        if (_host == IntPtr.Zero)
+        {
+            ShareToggle.IsOn = true;
+            await StartSharingAsync();
+        }
+        if (_host != IntPtr.Zero && !string.IsNullOrWhiteSpace(_roomSettings.RoomAddress))
+        {
+            var res = Native.oyna_host_cast_to(_host, _roomSettings.RoomAddress);
+            if (res == Native.Ok)
+            {
+                Log.Write("cast", $"one-click recast to {_roomSettings.RoomName} ({_roomSettings.RoomAddress}) started");
+            }
+            else
+            {
+                Log.Write("cast", $"recast failed: {Native.LastError()}");
+                ShowFromTray();
+            }
+        }
+    }
+
+    internal void CastToRoom(string roomName, string targetAddress)
+    {
+        _roomSettings.RoomName = roomName;
+        _roomSettings.RoomAddress = targetAddress;
+        _roomSettings.Save();
+        _ = CastToRememberedRoomAsync();
+    }
+
+    private async void CastToRoom_Click(object sender, RoutedEventArgs e)
+    {
+        var input = new TextBox
+        {
+            PlaceholderText = "192.168.1.50:5901",
+            Text = _roomSettings.RoomAddress ?? "192.168.1.50:5901"
+        };
+        var nameInput = new TextBox
+        {
+            PlaceholderText = "Room 204",
+            Text = _roomSettings.RoomName ?? "Room 204"
+        };
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock { Text = "Room Name:" });
+        panel.Children.Add(nameInput);
+        panel.Children.Add(new TextBlock { Text = "Panel Address (IP:Port):" });
+        panel.Children.Add(input);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Cast to Room",
+            PrimaryButtonText = "Cast",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = panel,
+            XamlRoot = Content.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            var addr = input.Text.Trim();
+            if (!addr.Contains(':'))
+            {
+                addr += ":5901";
+            }
+            var name = string.IsNullOrWhiteSpace(nameInput.Text) ? "Room" : nameInput.Text.Trim();
+            CastToRoom(name, addr);
+        }
+    }
+
+    private void RecastAccelerator_Invoked(
+        Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+        Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        // Phase 2 D3: Keyboard shortcut recasts immediately to the remembered room.
+        PromptCastToRoom();
+    }
+
+    private DispatcherTimer? _preconnectCancelTimer;
 
     /// Gives each row one spoken label instead of the view-model type name.
     private void HostsList_ContainerContentChanging(
@@ -56,7 +171,92 @@ public sealed partial class MainWindow : Window
         if (!args.InRecycleQueue && args.ItemContainer is ListViewItem row && args.Item is HostItem host)
         {
             AutomationProperties.SetName(row, host.AccessibleName);
+            row.PointerEntered -= HostRow_PointerEntered;
+            row.PointerEntered += HostRow_PointerEntered;
+            row.PointerExited -= HostRow_PointerExited;
+            row.PointerExited += HostRow_PointerExited;
+            row.GotFocus -= HostRow_GotFocus;
+            row.GotFocus += HostRow_GotFocus;
+            row.LostFocus -= HostRow_LostFocus;
+            row.LostFocus += HostRow_LostFocus;
         }
+    }
+
+    private void HostRow_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is ListViewItem row && row.DataContext is HostItem host)
+        {
+            TryPreconnect(host);
+        }
+    }
+
+    private void HostRow_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        CancelPreconnect();
+    }
+
+    private void HostRow_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is ListViewItem row && row.DataContext is HostItem host)
+        {
+            TryPreconnect(host);
+        }
+    }
+
+    private void HostRow_LostFocus(object sender, RoutedEventArgs e)
+    {
+        CancelPreconnect();
+    }
+
+    private void TryPreconnect(HostItem host)
+    {
+        if (host.LooksInsecure || string.IsNullOrWhiteSpace(host.Address))
+        {
+            return;
+        }
+        _preconnectCancelTimer?.Stop();
+        // Phase 2 D8: Pre-connect speculative session on hover / focus for trusted devices
+        var (h, port) = ParseAddress(host.Address, host.Port);
+        var req = new Native.ConnectRequest
+        {
+            host = Marshal.StringToHGlobalAnsi(h),
+            port = port,
+            auth = Native.AuthDevice,
+            pairing_code = IntPtr.Zero,
+            media = Native.TransportUdp,
+            width = 2560,
+            height = 1440,
+            fps = 60,
+            bitrate_kbps = 20_000,
+            codec = 0,
+            codec_mask = Native.CodecMaskAll,
+        };
+        try
+        {
+            var res = Native.oyna_session_pre_connect(in req, App.Identity);
+            if (res == 1)
+            {
+                Log.Write("preconnect", $"pre-connecting to {host.Name} ({h}:{port})");
+                // Pre-connect session auto-drops after 3 s if user doesn't click
+                _preconnectCancelTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                _preconnectCancelTimer.Tick += (_, _) =>
+                {
+                    _preconnectCancelTimer.Stop();
+                    Native.oyna_session_cancel_pre_connect();
+                };
+                _preconnectCancelTimer.Start();
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(req.host);
+        }
+    }
+
+    private void CancelPreconnect()
+    {
+        _preconnectCancelTimer?.Stop();
+        Native.oyna_session_cancel_pre_connect();
     }
 
     internal void ShowFromTray()

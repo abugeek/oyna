@@ -8,6 +8,9 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
     <Grid x:Name="RootGrid" Padding="24" RowSpacing="16">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="RecastAccelerator_Invoked" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -198,6 +201,12 @@
                         IsEnabled="False"
                         AutomationProperties.Name="Allow a new device to pair with this PC"
                         AutomationProperties.AutomationId="AllowPairingButton" />
+                    <Button
+                        x:Name="CastToRoomButton"
+                        Content="Cast to Room…"
+                        Click="CastToRoom_Click"
+                        AutomationProperties.Name="Cast this PC to a classroom or room panel"
+                        AutomationProperties.AutomationId="CastToRoomButton" />
                 </StackPanel>
             </StackPanel>
         </Expander>

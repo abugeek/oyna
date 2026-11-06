@@ -33,12 +33,20 @@ internal static unsafe class TrayIcon
 
     private const int IDIOpen = 1;
     private const int IDIQuit = 2;
+    private const int IDIPause = 3;
+    private const int IDICast = 4;
 
     private static TrayIconState? _state;
 
-    internal static void Install(Action open, Action quit)
+    internal static void Install(
+        Action open,
+        Action quit,
+        Action? togglePause = null,
+        Action? cast = null,
+        Func<bool>? isPaused = null,
+        Func<string?>? getRememberedRoom = null)
     {
-        _state = new TrayIconState(open, quit);
+        _state = new TrayIconState(open, quit, togglePause, cast, isPaused, getRememberedRoom);
     }
 
     internal static void Uninstall()
@@ -51,6 +59,10 @@ internal static unsafe class TrayIcon
     {
         private readonly Action _open;
         private readonly Action _quit;
+        private readonly Action? _togglePause;
+        private readonly Action? _cast;
+        private readonly Func<bool>? _isPaused;
+        private readonly Func<string?>? _getRememberedRoom;
         private readonly IntPtr _instance;
         private readonly string _className = $"OynaTray_{Environment.ProcessId}";
         private IntPtr _window;
@@ -58,10 +70,20 @@ internal static unsafe class TrayIcon
         private bool _ownsIcon;
         private bool _added;
 
-        internal TrayIconState(Action open, Action quit)
+        internal TrayIconState(
+            Action open,
+            Action quit,
+            Action? togglePause,
+            Action? cast,
+            Func<bool>? isPaused,
+            Func<string?>? getRememberedRoom)
         {
             _open = open;
             _quit = quit;
+            _togglePause = togglePause;
+            _cast = cast;
+            _isPaused = isPaused;
+            _getRememberedRoom = getRememberedRoom;
             _instance = GetModuleHandleW(null);
             Register();
             CreateMessageWindow();
@@ -197,6 +219,12 @@ internal static unsafe class TrayIcon
                     case IDIOpen:
                         _open();
                         break;
+                    case IDIPause:
+                        _togglePause?.Invoke();
+                        break;
+                    case IDICast:
+                        _cast?.Invoke();
+                        break;
                     case IDIQuit:
                         _quit();
                         break;
@@ -215,7 +243,23 @@ internal static unsafe class TrayIcon
             }
             try
             {
+                var rememberedRoom = _getRememberedRoom?.Invoke();
+                if (!string.IsNullOrEmpty(rememberedRoom))
+                {
+                    // Phase 2 D3: Top item is one-click recast to remembered room.
+                    _ = AppendMenuW(menu, MFString, IDICast, $"Cast to {rememberedRoom}");
+                    _ = AppendMenuW(menu, MFSeparator, 0, null);
+                }
                 _ = AppendMenuW(menu, MFString, IDIOpen, "Open Oyna");
+                if (_togglePause is not null)
+                {
+                    var isPaused = _isPaused?.Invoke() ?? false;
+                    _ = AppendMenuW(menu, MFString, IDIPause, isPaused ? "Resume sharing" : "Pause sharing");
+                }
+                if (string.IsNullOrEmpty(rememberedRoom) && _cast is not null)
+                {
+                    _ = AppendMenuW(menu, MFString, IDICast, "Cast to Room…");
+                }
                 _ = AppendMenuW(menu, MFSeparator, 0, null);
                 _ = AppendMenuW(menu, MFString, IDIQuit, "Quit Oyna");
                 _ = GetCursorPos(out var point);

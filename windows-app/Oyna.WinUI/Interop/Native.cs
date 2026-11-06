@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 5;
+    internal const uint AbiVersionExpected = 7;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -101,6 +101,15 @@ internal static unsafe class Native
     internal static extern int oyna_host_error(IntPtr host, byte* buffer, UIntPtr capacity);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_set_paused(IntPtr host, int paused);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_is_paused(IntPtr host, out int paused);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_cast_to(IntPtr host, [MarshalAs(UnmanagedType.LPUTF8Str)] string target);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_identity_open(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dataDir,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string deviceName,
@@ -179,6 +188,37 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_select_display(IntPtr session, uint displayId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_touch(
+        IntPtr session, uint touchId, ushort x, ushort y, byte action, ushort pressure, ushort majorAxis, ushort minorAxis);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_pen(
+        IntPtr session, ushort x, ushort y, ushort pressure, sbyte tiltX, sbyte tiltY, byte buttons, byte action);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_paused(IntPtr session, int paused);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_is_paused(IntPtr session, out int paused);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_is_preconnected(IntPtr session, out int preconnected);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_activate(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_trigger_tcp_fallback(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_pre_connect(
+        in ConnectRequest request,
+        IntPtr identity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_cancel_pre_connect();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_presenter_supported();

@@ -174,6 +174,46 @@ public sealed partial class SessionWindow : Window
         }
     }
 
+    private bool _isPaused;
+
+    private void FallbackTcp_Click(object sender, RoutedEventArgs e)
+    {
+        TriggerTcpFallback();
+    }
+
+    private void FallbackTcpAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        TriggerTcpFallback();
+    }
+
+    private void TriggerTcpFallback()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        var res = Native.oyna_session_trigger_tcp_fallback(_session);
+        if (res == Native.Ok)
+        {
+            Log.Write("session", "switched video delivery to TCP fallback");
+            MetricsText.Text = "Using a slower connection";
+        }
+    }
+
+    private void Pause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        _isPaused = !_isPaused;
+        Native.oyna_session_set_paused(_session, _isPaused ? 1 : 0);
+        PauseButton.Content = _isPaused ? "Resume" : "Pause";
+        AutomationProperties.SetName(PauseButton, _isPaused ? "Resume the session" : "Pause the session");
+        Log.Write("session", _isPaused ? "session paused" : "session resumed");
+    }
+
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
         if (_session == IntPtr.Zero)
@@ -622,6 +662,40 @@ public sealed partial class SessionWindow : Window
         }
         var point = e.GetCurrentPoint(VideoPanel);
         var (x, y) = MapPointer(point.Position);
+
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch)
+        {
+            var touchAction = action switch
+            {
+                1 => (byte)0, // Down
+                Native.MouseMove => (byte)1, // Move
+                2 => (byte)2, // Up
+                _ => (byte)1,
+            };
+            var pressure = (ushort)Math.Clamp(point.Properties.Pressure * 1024f, 0f, 65535f);
+            Native.oyna_session_send_touch(_session, point.PointerId, (ushort)x, (ushort)y, touchAction, pressure, 10, 10);
+            return;
+        }
+
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Pen)
+        {
+            var penAction = action switch
+            {
+                1 => (byte)0, // Down
+                Native.MouseMove => (byte)1, // Move
+                2 => (byte)2, // Up
+                _ => (byte)3, // Hover
+            };
+            var pressure = (ushort)Math.Clamp(point.Properties.Pressure * 1024f, 0f, 65535f);
+            var tiltX = (sbyte)Math.Clamp(point.Properties.XTilt, -90f, 90f);
+            var tiltY = (sbyte)Math.Clamp(point.Properties.YTilt, -90f, 90f);
+            byte penButtons = 0;
+            if (point.Properties.IsBarrelButtonPressed) penButtons |= 0x01;
+            if (point.Properties.IsEraser) penButtons |= 0x02;
+            Native.oyna_session_send_pen(_session, (ushort)x, (ushort)y, pressure, tiltX, tiltY, penButtons, penAction);
+            return;
+        }
+
         var buttons = _pointerButtons;
 
         short scrollX = 0;
