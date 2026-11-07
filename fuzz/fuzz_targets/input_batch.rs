@@ -49,6 +49,23 @@ fuzz_target!(|data: &[u8]| {
                 } => u64::from(*keysym)
                     .wrapping_add(u64::from(*hid_usage))
                     .wrapping_add(u64::from(*down)),
+                InputEvent::Relative {
+                    stream_id,
+                    total_dx,
+                    total_dy,
+                    buttons,
+                } => u64::from(*stream_id)
+                    .wrapping_add(u64::from(total_dx.unsigned_abs()))
+                    .wrapping_add(u64::from(total_dy.unsigned_abs()))
+                    .wrapping_add(u64::from(*buttons)),
+                InputEvent::Gamepad { state } => u64::from(state.pad)
+                    .wrapping_add(u64::from(state.buttons))
+                    .wrapping_add(u64::from(state.left_trigger))
+                    .wrapping_add(u64::from(state.right_trigger))
+                    .wrapping_add(u64::from(state.left_stick_x.unsigned_abs()))
+                    .wrapping_add(u64::from(state.left_stick_y.unsigned_abs()))
+                    .wrapping_add(u64::from(state.right_stick_x.unsigned_abs()))
+                    .wrapping_add(u64::from(state.right_stick_y.unsigned_abs())),
             });
         }
         std::hint::black_box(touched);

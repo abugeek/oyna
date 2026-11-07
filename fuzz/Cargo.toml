@@ -74,6 +74,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pad_messages"
+path = "fuzz_targets/pad_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "audio_datagram"
 path = "fuzz_targets/audio_datagram.rs"
 test = false

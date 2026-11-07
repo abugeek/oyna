@@ -15,6 +15,14 @@
 //! | 1 | button | `stream_id u8, button u8, down u8` |
 //! | 2 | scroll | `stream_id u8, dx i16, dy i16, precise u8` |
 //! | 3 | key | `keysym u32, hid_usage u16, down u8` |
+//! | 4 | relative | `stream_id u8, total_dx i32, total_dy i32, buttons u8` |
+//! | 5 | gamepad | [`GamepadState`] |
+//!
+//! Kinds 4 and 5 are `udpInput` version 2 (Phase 3 plan 03). Both are
+//! idempotent snapshots rather than deltas, so a lost datagram costs nothing
+//! and a duplicate or a reorder injects nothing: the host keeps the newest
+//! total per stream and the newest snapshot per pad. A peer that never
+//! advertised version 2 is never sent either kind.
 //!
 //! [`InputBatch`]: `count u8`, then `count` events.
 //! [`InputAck`]: `highest_contiguous_seq u32`.
@@ -26,6 +34,7 @@
 use alloc::vec::Vec;
 
 use crate::ProtocolError;
+use crate::gamepad::GamepadState;
 use crate::header::PacketType;
 use crate::{MAX_OYN1_PAYLOAD, packet};
 
@@ -81,6 +90,30 @@ pub enum InputEvent {
         /// True for press.
         down: bool,
     },
+    /// Pointer-locked motion as a running total (Phase 3 plan 03).
+    ///
+    /// The viewer counts every pixel it has ever sent on this stream; the host
+    /// injects `total − last_applied`. A lost datagram therefore loses nothing,
+    /// and a duplicate or a reorder injects nothing.
+    Relative {
+        /// Display stream (0 = the session's hello stream).
+        stream_id: u8,
+        /// Wrapping total of horizontal motion since the session started.
+        total_dx: i32,
+        /// Wrapping total of vertical motion since the session started.
+        total_dy: i32,
+        /// Mouse button bit mask at the time of the move.
+        buttons: u8,
+    },
+    /// One complete pad snapshot (Phase 3 plan 03).
+    ///
+    /// The body is [`GamepadState`]'s encoding. A snapshot is idempotent, so
+    /// the host applies the newest one per pad and a lost datagram is repaired
+    /// by the next keep-alive.
+    Gamepad {
+        /// The pad and everything it is doing.
+        state: GamepadState,
+    },
 }
 
 impl InputEvent {
@@ -88,6 +121,8 @@ impl InputEvent {
     const KIND_BUTTON: u8 = 1;
     const KIND_SCROLL: u8 = 2;
     const KIND_KEY: u8 = 3;
+    const KIND_RELATIVE: u8 = 4;
+    const KIND_GAMEPAD: u8 = 5;
 
     /// Encoded length including the kind byte, excluding `seq`.
     #[must_use]
@@ -98,6 +133,8 @@ impl InputEvent {
             Self::Pointer { .. } | Self::Scroll { .. } => 1 + 1 + 2 + 2 + 1,
             Self::Button { .. } => 1 + 1 + 1 + 1,
             Self::Key { .. } => 1 + 4 + 2 + 1,
+            Self::Relative { .. } => 1 + 1 + 4 + 4 + 1,
+            Self::Gamepad { .. } => 1 + GamepadState::LEN,
         }
     }
 
@@ -147,6 +184,22 @@ impl InputEvent {
                 out.extend_from_slice(&hid_usage.to_be_bytes());
                 out.push(u8::from(down));
             }
+            Self::Relative {
+                stream_id,
+                total_dx,
+                total_dy,
+                buttons,
+            } => {
+                out.push(Self::KIND_RELATIVE);
+                out.push(stream_id);
+                out.extend_from_slice(&total_dx.to_be_bytes());
+                out.extend_from_slice(&total_dy.to_be_bytes());
+                out.push(buttons);
+            }
+            Self::Gamepad { state } => {
+                out.push(Self::KIND_GAMEPAD);
+                out.extend_from_slice(&state.encode());
+            }
         }
     }
 
@@ -180,6 +233,15 @@ impl InputEvent {
                 keysym: u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]),
                 hid_usage: u16::from_be_bytes([payload[4], payload[5]]),
                 down: payload[6] != 0,
+            }),
+            Self::KIND_RELATIVE if payload.len() == 10 => Ok(Self::Relative {
+                stream_id: payload[0],
+                total_dx: i32::from_be_bytes([payload[1], payload[2], payload[3], payload[4]]),
+                total_dy: i32::from_be_bytes([payload[5], payload[6], payload[7], payload[8]]),
+                buttons: payload[9],
+            }),
+            Self::KIND_GAMEPAD => Ok(Self::Gamepad {
+                state: GamepadState::decode(payload)?,
             }),
             _ => Err(ProtocolError::InvalidPayload {
                 kind: "input event",
@@ -251,6 +313,8 @@ impl InputBatch {
                 InputEvent::KIND_POINTER | InputEvent::KIND_SCROLL => 6,
                 InputEvent::KIND_BUTTON => 3,
                 InputEvent::KIND_KEY => 7,
+                InputEvent::KIND_RELATIVE => 10,
+                InputEvent::KIND_GAMEPAD => GamepadState::LEN,
                 _ => {
                     return Err(ProtocolError::InvalidPayload {
                         kind: "input event kind",
@@ -494,6 +558,12 @@ impl CursorShape {
 }
 
 /// The `udpInput` capabilities object.
+///
+/// Version 1 carries kinds 0-3 (pointer, button, scroll, key). Version 2 adds
+/// kinds 4 and 5 (relative motion and gamepad snapshots, Phase 3 plan 03). The
+/// addition is backward compatible: a version 1 viewer never sends the new
+/// kinds and a version 2 host still applies everything a version 1 viewer
+/// sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UdpInputCapability {
     /// Protocol version.
@@ -504,7 +574,13 @@ impl UdpInputCapability {
     /// The object this host sends.
     #[must_use]
     pub const fn current() -> Self {
-        Self { version: 1 }
+        Self { version: 2 }
+    }
+
+    /// Whether this version carries the game input kinds (4 and 5).
+    #[must_use]
+    pub const fn has_game_input(self) -> bool {
+        self.version >= 2
     }
 
     /// The JSON object.
@@ -721,11 +797,95 @@ mod tests {
     fn capability_objects_have_the_documented_shape() {
         assert_eq!(
             UdpInputCapability::current().json().to_string(),
-            r#"{"version":1}"#
+            r#"{"version":2}"#
         );
+        assert!(UdpInputCapability::current().has_game_input());
+        assert!(!UdpInputCapability { version: 1 }.has_game_input());
         assert_eq!(
             CursorCapability::current().json().to_string(),
             r#"{"maxSide":256,"version":1}"#
         );
+    }
+
+    #[test]
+    fn relative_events_round_trip_and_pin_their_bytes() {
+        let event = InputEvent::Relative {
+            stream_id: 0,
+            total_dx: -2,
+            total_dy: 0x0102_0304,
+            buttons: 0x05,
+        };
+        let batch = InputBatch {
+            events: alloc::vec![(11, event)],
+        };
+        let payload = batch.encode().unwrap();
+        assert_eq!(
+            payload,
+            alloc::vec![
+                0x01, // count
+                0x00, 0x00, 0x00, 0x0b, // seq 11
+                0x04, // kind 4
+                0x00, // stream 0
+                0xff, 0xff, 0xff, 0xfe, // total_dx = -2
+                0x01, 0x02, 0x03, 0x04, // total_dy
+                0x05, // buttons
+            ]
+        );
+        assert_eq!(InputBatch::decode(&payload).unwrap(), batch);
+        assert_eq!(event.body_len(), 11);
+    }
+
+    #[test]
+    fn gamepad_events_round_trip_and_pin_their_bytes() {
+        let state = GamepadState {
+            pad: 1,
+            buttons: crate::gamepad::PAD_A,
+            left_trigger: 0xffff,
+            right_trigger: 0,
+            left_stick_x: 1,
+            left_stick_y: -1,
+            right_stick_x: 0,
+            right_stick_y: 0,
+        };
+        let batch = InputBatch {
+            events: alloc::vec![(12, InputEvent::Gamepad { state })],
+        };
+        let payload = batch.encode().unwrap();
+        assert_eq!(
+            payload,
+            alloc::vec![
+                0x01, // count
+                0x00, 0x00, 0x00, 0x0c, // seq 12
+                0x05, // kind 5
+                0x01, // pad
+                0x00, 0x00, 0x10, 0x00, // buttons = PAD_A
+                0xff, 0xff, // left trigger
+                0x00, 0x00, // right trigger
+                0x00, 0x01, // left stick x
+                0xff, 0xff, // left stick y
+                0x00, 0x00, // right stick x
+                0x00, 0x00, // right stick y
+            ]
+        );
+        assert_eq!(InputBatch::decode(&payload).unwrap(), batch);
+        assert_eq!(
+            InputEvent::Gamepad { state }.body_len(),
+            1 + GamepadState::LEN
+        );
+    }
+
+    #[test]
+    fn game_input_kinds_reject_malformed_bodies() {
+        // A relative body one byte short.
+        assert!(InputBatch::decode(&[1, 0, 0, 0, 1, 4, 0, 0, 0, 0, 1, 0, 0, 0, 2]).is_err());
+        // A gamepad body one byte short.
+        let mut short = alloc::vec![1, 0, 0, 0, 1, 5];
+        short.extend_from_slice(&[0; GamepadState::LEN - 1]);
+        assert!(InputBatch::decode(&short).is_err());
+        // A gamepad body with an unassigned button bit.
+        let mut bad_bit = alloc::vec![1, 0, 0, 0, 1, 5, 0];
+        bad_bit.extend_from_slice(&[0x00, 0x40, 0x00, 0x00]);
+        bad_bit.extend_from_slice(&[0; 12]);
+        assert!(InputBatch::decode(&bad_bit).is_err());
     }
 }

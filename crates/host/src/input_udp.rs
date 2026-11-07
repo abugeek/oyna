@@ -65,6 +65,9 @@ pub struct InputPipeline {
     pub stale: u64,
     pub gaps_released: u64,
     pub foreign_stream_events: u64,
+    /// Game input kinds (4 and 5) that arrived before the host had a sink for
+    /// them. Phase 3 plan 03 M2 replaces this with the real apply path.
+    pub game_events_ignored: u64,
 }
 
 impl Default for InputPipeline {
@@ -89,6 +92,7 @@ impl InputPipeline {
             stale: 0,
             gaps_released: 0,
             foreign_stream_events: 0,
+            game_events_ignored: 0,
         }
     }
 
@@ -219,6 +223,12 @@ impl InputPipeline {
                 // `hid_usage` is for layout sync (plan 06), which the host does
                 // not have yet; the keysym is the shared vocabulary today.
                 sink.key(down, keysym);
+            }
+            InputEvent::Relative { .. } | InputEvent::Gamepad { .. } => {
+                // Phase 3 plan 03 M1 defines the kinds; M2 gives the host a
+                // sink to apply them to. Until then they are counted, never
+                // injected as something else.
+                self.game_events_ignored = self.game_events_ignored.saturating_add(1);
             }
         }
     }

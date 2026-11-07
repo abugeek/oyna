@@ -90,6 +90,10 @@ de-duplication. Non-zero values and wraparound are valid.
 | 31 | `streamOpen` | viewer → host | section 3.17 |
 | 32 | `streamAck` | host → viewer | section 3.17 |
 | 33 | `streamClose` | either | section 3.17 |
+| 38 | `padAttach` | viewer → host | section 3.18 |
+| 39 | `padDetach` | viewer → host | section 3.18 |
+| 40 | `padAssign` | host → viewer | section 3.18 |
+| 41 | `rumble` | host → viewer | section 3.18 |
 | other | unknown | — | section 2.3 |
 
 Types 17–19 carry signed trust records and approvals (plan 03); 20–25 are the
@@ -111,6 +115,11 @@ host advertises them by adding a `multiDisplay` object to its capabilities:
 `{"version": 1, "max": 3}`. Without that object a viewer MUST NOT send them.
 Stream 0 is the session itself and never appears in these packets; a stream id
 outside 1..=3 is a malformed packet.
+
+Types 38–41 are the Phase 3 pad lifecycle and rumble (section 3.18). A host
+advertises them by adding a `gamepad` object to its capabilities document
+(section 3.11); a viewer that does not see that object MUST NOT send 38 or 39
+and MUST ignore 40 and 41.
 
 ### 2.3 Unknown types and forward compatibility
 
@@ -487,6 +496,10 @@ Rules:
 | `clipboard` | 65,536 bytes |
 | `notice` | 2,048 bytes |
 | `gamepad` | 13 |
+| `padAttach` | 3 + `0..=64` |
+| `padDetach` | 1 |
+| `padAssign` | 3 |
+| `rumble` | 7 |
 | `fileOffer` | 14 + `file_count` × (10 + name) |
 | `fileReply` | 9 |
 | `fileData` | 14 + `1..=chunk` |
@@ -609,3 +622,35 @@ two streams can share a nonce space.
 A host that has no free slot answers `streamAck(status=1)`. A display that
 disappears later is closed with `streamClose(reason=1)`; the session itself
 stays up.
+
+### 3.18 `padAttach`, `padDetach`, `padAssign`, `rumble` (types 38–41)
+
+Phase 3 plan 03. The pad lifecycle is reliable and rides this connection; the
+rumble command normally rides OYN2 type 16 with the same 7-byte body and only
+falls back to type 41 when the viewer's UDP path is blocked.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 38 | `padAttach` | viewer → host | `pad u8, kind u8, name_len u8, name[name_len]` |
+| 39 | `padDetach` | viewer → host | `pad u8` (exactly 1 byte) |
+| 40 | `padAssign` | host → viewer | `pad u8, slot u8, reason u8` (exactly 3 bytes) |
+| 41 | `rumble` | host → viewer | `pad u8, low u16, high u16, ttl_ms u16` (exactly 7 bytes) |
+
+`pad` is the viewer's own index, 0–7; the host maps `(viewer, pad)` to a player
+slot. `kind`: `0` Xbox, `1` PlayStation, `2` Switch, `3` generic, `4` on-screen
+touch pad. `name` is UTF-8, at most 64 bytes, and may be empty.
+
+`padAssign.slot` is the player number 0–3, or `255` when the host refused the
+pad. `reason`: `0` assigned, `1` no free slot, `2` unsupported kind, `3` not
+permitted. A slot at or above 4 that is not `255` is malformed.
+
+`rumble` drives the pad's two motors, `0..=65535` each. The host repeats a
+non-zero command every 100 ms with a fresh `ttl_ms` of 250; the viewer stops the
+motors when the ttl passes without a refresh, so a lost "stop" ends within
+250 ms. A viewer that cannot rumble ignores the type.
+
+The same pad state also travels as UDP input kind 5 (`udpInput` version 2):
+`pad u8, buttons u32, lt u16, rt u16, lx i16, ly i16, rx i16, ry i16`, 17 bytes.
+`buttons` is XInput's `wButtons` in the low 16 bits, plus bit 16 Guide, 17 Share
+and 18–21 paddles; any other bit is malformed. Triggers are 16-bit and scaled to
+8-bit for an Xbox 360 pad; sticks use XInput's signed range with Y up.

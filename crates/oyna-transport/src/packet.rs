@@ -60,6 +60,9 @@ pub enum PacketType {
     Cursor = 14,
     /// How the picture moved for the next frame (plan 12 R1). Latest wins.
     MotionHint = 15,
+    /// Host to viewer: rumble for one pad (Phase 3 plan 03). Latest wins; the
+    /// body is `pad u8, low u16, high u16, ttl_ms u16`.
+    Rumble = 16,
 }
 
 impl TryFrom<u8> for PacketType {
@@ -81,6 +84,7 @@ impl TryFrom<u8> for PacketType {
             13 => Ok(Self::InputAck),
             14 => Ok(Self::Cursor),
             15 => Ok(Self::MotionHint),
+            16 => Ok(Self::Rumble),
             other => Err(PacketError::UnknownType(other)),
         }
     }

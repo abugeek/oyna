@@ -748,7 +748,7 @@ fn capabilities_offer_udp_input_only_when_a_sealed_sender_exists() {
 
     let sealed = plain.with_udp_input(Some(UdpInputCapability::current()));
     let json: serde_json::Value = serde_json::from_slice(&sealed.payload()).expect("JSON");
-    assert_eq!(json["udpInput"], serde_json::json!({"version": 1}));
+    assert_eq!(json["udpInput"], serde_json::json!({"version": 2}));
     let baseline: serde_json::Value =
         serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
     let mut without = json;

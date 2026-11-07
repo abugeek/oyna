@@ -26,6 +26,7 @@ pub mod capabilities;
 pub mod clipboard;
 pub mod control;
 pub mod files;
+pub mod gamepad;
 pub mod header;
 pub mod hello;
 pub mod input;
@@ -41,6 +42,15 @@ use thiserror::Error;
 pub use input_udp::{
     CURSOR_FLAG_POSITION_ONLY, CURSOR_FLAG_VISIBLE, CursorCapability, CursorShape, CursorUpdate,
     InputAck, InputBatch, InputEvent, MAX_CURSOR_SIDE, MAX_INPUT_BATCH, UdpInputCapability,
+};
+
+pub use gamepad::{
+    GamepadCapability, GamepadState, MAX_PAD_NAME, MAX_PADS, PAD_A, PAD_B, PAD_BACK,
+    PAD_BUTTONS_KNOWN, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_GUIDE,
+    PAD_LEFT_SHOULDER, PAD_LEFT_THUMB, PAD_PADDLE_1, PAD_PADDLE_2, PAD_PADDLE_3, PAD_PADDLE_4,
+    PAD_RIGHT_SHOULDER, PAD_RIGHT_THUMB, PAD_SHARE, PAD_SLOT_REFUSED, PAD_START, PAD_X, PAD_Y,
+    PadAssign, PadAssignReason, PadAttach, PadDetach, PadKind, RUMBLE_TTL_MS, Rumble,
+    ViewerGamepadCapability,
 };
 
 pub use streams::{
@@ -80,10 +90,10 @@ pub use header::{
     TYPE_APPROVAL, TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD,
     TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA,
     TYPE_FILE_DONE, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME,
-    TYPE_RESUME_TOKEN, TYPE_TIMING, TYPE_TOUCH, TYPE_TRUST, TYPE_VIDEO, decode_frame,
-    decode_frame_exact, decode_header, encode_frame, encode_frame_raw, encode_frame_with_header,
-    encode_into, packet,
+    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PAD_ASSIGN, TYPE_PAD_ATTACH,
+    TYPE_PAD_DETACH, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME, TYPE_RESUME_TOKEN, TYPE_RUMBLE,
+    TYPE_TIMING, TYPE_TOUCH, TYPE_TRUST, TYPE_VIDEO, decode_frame, decode_frame_exact,
+    decode_header, encode_frame, encode_frame_raw, encode_frame_with_header, encode_into, packet,
 };
 pub use hello::{
     ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_IN_USE, ACK_STATUS_UNSUPPORTED,

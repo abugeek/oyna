@@ -216,15 +216,25 @@ pub struct HostFeatures {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HostUdpInput {
-    /// Protocol version; currently 1.
+    /// Protocol version; 1 for kinds 0-3, 2 adds relative motion and gamepad
+    /// snapshots (Phase 3 plan 03).
     pub version: u8,
 }
 
 impl HostUdpInput {
     /// Whether this build speaks the advertised version.
+    ///
+    /// Version 2 only adds kinds 4 and 5, so a viewer that sends kinds 0-3
+    /// works against either.
     #[must_use]
     pub const fn is_usable(&self) -> bool {
-        self.version == 1
+        self.version >= 1 && self.version <= 2
+    }
+
+    /// Whether the host accepts the game input kinds (4 and 5).
+    #[must_use]
+    pub const fn has_game_input(&self) -> bool {
+        self.version >= 2
     }
 }
 
