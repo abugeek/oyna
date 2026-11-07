@@ -55,7 +55,6 @@ const CHUNK_FRAMES: usize = 960;
 /// same bitrate, so it is only worth it in game mode.
 const GAME_CHUNK_FRAMES: usize = 480;
 const CHUNK_BYTES: usize = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
-const CHUNK_DURATION_US: u64 = CHUNK_FRAMES as u64 * 1_000_000 / OUTPUT_RATE as u64;
 /// If the capture thread wakes after a long stall, re-anchor instead of
 /// emitting a burst of stale timestamps that the client would drop. The
 /// anchor is the endpoint's render time now, so this also bounds how far a
@@ -635,7 +634,8 @@ impl CapturePipeline {
                     self.pending_anchor_us = Some(anchor_abs.saturating_sub(epoch));
                 }
                 let chunk_bytes = self.chunk_frames * OUTPUT_CHANNELS as usize * 2;
-                let chunk_duration_us = self.chunk_frames as u64 * 1_000_000 / OUTPUT_RATE as u64;
+                let chunk_duration_us =
+                    self.chunk_frames as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
                 while self.pending.len() >= chunk_bytes {
                     let pcm: Vec<u8> = self.pending.drain(..chunk_bytes).collect();
                     if !self.owns_audio {
@@ -1022,8 +1022,8 @@ mod tests {
         let desk_bytes = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
         let game_bytes = GAME_CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
         assert_eq!(game_bytes * 2, desk_bytes);
-        let desk_us = CHUNK_FRAMES as u64 * 1_000_000 / OUTPUT_RATE as u64;
-        let game_us = GAME_CHUNK_FRAMES as u64 * 1_000_000 / OUTPUT_RATE as u64;
+        let desk_us = CHUNK_FRAMES as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
+        let game_us = GAME_CHUNK_FRAMES as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
         assert_eq!(desk_us, 20_000);
         assert_eq!(game_us, 10_000);
     }
