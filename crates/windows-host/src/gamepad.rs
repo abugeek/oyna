@@ -14,6 +14,10 @@
 //! Targets are plugged lazily: a game never sees a pad nobody holds, and a
 //! viewer that vanishes leaves no phantom controller behind.
 
+// The driver probe reads the driver file's version resource, which is a Win32
+// call with a safety argument written at the call site.
+#![allow(unsafe_code)]
+
 use std::os::windows::ffi::OsStrExt;
 use std::sync::Arc;
 use std::thread::JoinHandle;
