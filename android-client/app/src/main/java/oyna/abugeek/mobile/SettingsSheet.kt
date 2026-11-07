@@ -74,6 +74,19 @@ class SettingsSheet(
         section(column, R.string.settings_controllers)
         column.addView(
             row(
+                activity.getString(R.string.settings_touch_pad),
+                activity.getString(R.string.settings_touch_pad_detail),
+            ) {
+                TouchPadSetting.set(activity, !TouchPadSetting.isOn(activity))
+                render()
+            }.apply {
+                if (TouchPadSetting.isOn(activity)) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
+        column.addView(
+            row(
                 activity.getString(R.string.settings_controller_mouse),
                 activity.getString(R.string.settings_controller_mouse_detail),
             ) {

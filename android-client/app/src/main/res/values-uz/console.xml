@@ -90,4 +90,6 @@
  <string name="mode_auto">Avto</string>
  <string name="mode_chip_game">O‘yin rejimi · Bekor qilish</string>
  <string name="mode_chip_desk">Ish stoli rejimi · Bekor qilish</string>
+ <string name="settings_touch_pad">Ekrandagi pult</string>
+ <string name="settings_touch_pad_detail">Pult ulanmagan bo‘lsa, tasvir ustida pult ko‘rsatiladi.</string>
 </resources>

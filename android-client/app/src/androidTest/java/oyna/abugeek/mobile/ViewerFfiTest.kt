@@ -13,7 +13,10 @@ import uniffi.oyna_viewer_ffi.PadKindFfi
 import uniffi.oyna_viewer_ffi.PadMapperHandle
 import uniffi.oyna_viewer_ffi.PadSessionHandle
 import uniffi.oyna_viewer_ffi.RawPadReport
+import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
+import uniffi.oyna_viewer_ffi.TouchControlFfi
+import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 
 /**
  * Proves the shared viewer logic is reachable from Kotlin through JNI.
@@ -166,6 +169,32 @@ class ViewerFfiTest {
         assertEquals(SessionModeFfi.GAME, policy.mode())
         assertNull(policy.tick(5_000u))
         assertEquals(SessionModeFfi.DESK, policy.tick(20_000u))
+    }
+
+    @Test
+    fun theDefaultLayoutHitTestsWhereItDraws() {
+        // The defaults are Rust; this proves the Kotlin geometry reads them the
+        // way they were written, which is the join a screenshot test would miss.
+        val layout = TouchLayoutHandle.defaultFor(OrientationFfi.LANDSCAPE)
+        val state = TouchPadState(layout.entries(), layout.leftStick(), layout.rightSide())
+        state.setViewport(2000, 1000)
+
+        val a = layout.placement(TouchControlFfi.A)!!
+        assertTrue(state.down(0, a.x * 2000f, a.y * 1000f))
+        assertEquals(TouchControlFfi.A, state.ownerOf(0))
+        assertEquals(PadButtons.A, state.reading().buttons and PadButtons.A)
+
+        val stick = layout.placement(TouchControlFfi.LEFT_STICK)!!
+        assertTrue(state.down(1, stick.x * 2000f, stick.y * 1000f))
+        assertEquals(TouchControlFfi.LEFT_STICK, state.ownerOf(1))
+    }
+
+    @Test
+    fun aLayoutSurvivesTheJsonRoundTrip() {
+        val layout = TouchLayoutHandle.defaultFor(OrientationFfi.PORTRAIT)
+        val restored = TouchLayoutHandle.fromJson(layout.toJson())
+        assertEquals(layout.entries().size, restored.entries().size)
+        assertEquals(OrientationFfi.PORTRAIT, restored.orientation())
     }
 
     private companion object {

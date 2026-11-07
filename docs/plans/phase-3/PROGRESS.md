@@ -33,7 +33,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 05-M5 | [viewer-controllers](05-viewer-controllers.md) | Gyro aiming on all four (settings UI per platform) | not started | | |
 | 05-M6 | [viewer-controllers](05-viewer-controllers.md) | Controller latency recorded per viewer (13-M0 harness) | not started | | |
 | 06-M1 | [on-screen-gamepad](06-on-screen-gamepad.md) | Layout schema, defaults, validation in Rust + FFI | done | `95c668f1` | [touch pad layout](../../verification/phase-3-touch-pad-layout-2026-11-07.md), [viewer FFI](../../verification/phase-3-viewer-ffi-2026-11-07.md) — schema, defaults, validation and the Swift binding |
-| 06-M2 | [on-screen-gamepad](06-on-screen-gamepad.md) | Android overlay + multi-touch + pad kind `touch` | not started | | |
+| 06-M2 | [on-screen-gamepad](06-on-screen-gamepad.md) | Android overlay + multi-touch + pad kind `touch` | in progress | `95c668f1` | [Android touch pad](../../verification/phase-3-android-touch-pad-2026-11-07.md) — the overlay, the ownership rule and the defaults are done; the screenshot test and the two games are owed |
 | 06-M3 | [on-screen-gamepad](06-on-screen-gamepad.md) | iOS/iPadOS overlay | not started | | |
 | 06-M4 | [on-screen-gamepad](06-on-screen-gamepad.md) | Editor on both | not started | | |
 | 06-M5 | [on-screen-gamepad](06-on-screen-gamepad.md) | Look area (right stick / relative mouse) and haptics/rumble | not started | | |

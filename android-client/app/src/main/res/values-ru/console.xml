@@ -90,4 +90,6 @@
  <string name="mode_auto">Авто</string>
  <string name="mode_chip_game">Игровой режим · Отменить</string>
  <string name="mode_chip_desk">Режим рабочего стола · Отменить</string>
+ <string name="settings_touch_pad">Экранный геймпад</string>
+ <string name="settings_touch_pad_detail">Показывает геймпад поверх изображения, когда контроллер не подключён.</string>
 </resources>

@@ -90,4 +90,6 @@
  <string name="mode_auto">Auto</string>
  <string name="mode_chip_game">Game mode · Undo</string>
  <string name="mode_chip_desk">Desk mode · Undo</string>
+ <string name="settings_touch_pad">On-screen gamepad</string>
+ <string name="settings_touch_pad_detail">Shows a gamepad over the picture when no controller is connected.</string>
 </resources>

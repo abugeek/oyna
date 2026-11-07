@@ -158,6 +158,13 @@ class ControllerInput(
      * does not flap.
      */
     private val onFirstPad: (() -> Unit)? = null,
+    /**
+     * Called when a physical pad attaches or detaches.
+     *
+     * The on-screen gamepad hides while a real one is in hand and comes back
+     * when it goes, which is the plan's rule; this is what tells it.
+     */
+    private val onPadsChanged: (() -> Unit)? = null,
 ) {
     private val session = PadSessionHandle()
     private val allocator = PadIndexAllocator()
@@ -172,6 +179,9 @@ class ControllerInput(
 
     private var inputManager: InputManager? = null
     private var started = false
+
+    /** The on-screen gamepad's viewer-local index, when it is attached. */
+    private var touchPad: Int? = null
 
     private val listener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) {
@@ -204,6 +214,68 @@ class ControllerInput(
     /** How many pads are attached. */
     val attachedCount: Int get() = session.count().toInt()
 
+    /** How many physical pads are attached, which is what hides the overlay. */
+    val physicalCount: Int get() = pads.size
+
+    // MARK: The on-screen gamepad
+
+    /**
+     * Attaches the on-screen gamepad as a pad of kind `touch`.
+     *
+     * It is a pad like any other: the same mapper, the same scheduler, the same
+     * wire frames. Returns its viewer-local index, or `null` when all eight are
+     * taken or the host refused the name.
+     */
+    fun attachTouchPad(name: String = "On-screen gamepad"): Int? {
+        val pad = allocator.allocate() ?: return null
+        val frame = session.attach(pad.toUByte(), PadKindFfi.TOUCH, name)
+        if (frame == null) {
+            allocator.release(pad)
+            return null
+        }
+        touchPad = pad
+        send(frame)
+        Log.i(TAG, "attached the on-screen gamepad as pad $pad")
+        if (session.count().toInt() == 1) {
+            onFirstPad?.invoke()
+        }
+        return pad
+    }
+
+    /** Forgets the on-screen gamepad. */
+    fun detachTouchPad() {
+        val pad = touchPad ?: return
+        touchPad = null
+        allocator.release(pad)
+        session.detach(pad.toUByte())?.let(send)
+        Log.i(TAG, "detached the on-screen gamepad")
+    }
+
+    /**
+     * Applies one reading from the on-screen gamepad.
+     *
+     * The overlay computes the reading from its pointers; this only hands it to
+     * the shared mapping, so the deadzone and the wire format are the same as a
+     * physical pad's.
+     */
+    fun updateTouchPad(reading: GamepadReading) {
+        val pad = touchPad ?: return
+        session.update(
+            RawPadReport(
+                pad = pad.toUByte(),
+                kind = PadKindFfi.TOUCH,
+                buttons = reading.buttons.toUInt(),
+                leftTrigger = reading.leftTrigger,
+                rightTrigger = reading.rightTrigger,
+                leftStickX = reading.leftStickX,
+                leftStickY = reading.leftStickY,
+                rightStickX = reading.rightStickX,
+                rightStickY = reading.rightStickY,
+            ),
+        )
+        flush()
+    }
+
     /** Starts watching for controllers, and attaches the ones already there. */
     fun start(context: Context) {
         if (started) return
@@ -228,6 +300,7 @@ class ControllerInput(
             session.detach(pad.toUByte())?.let(send)
             vibrators.remove(deviceId)?.cancel()
         }
+        detachTouchPad()
         pads.clear()
         devices.clear()
         kinds.clear()
@@ -361,6 +434,7 @@ class ControllerInput(
         if (session.count().toInt() == 1) {
             onFirstPad?.invoke()
         }
+        onPadsChanged?.invoke()
     }
 
     private fun detach(deviceId: Int) {
@@ -372,6 +446,7 @@ class ControllerInput(
         allocator.release(pad)
         session.detach(pad.toUByte())?.let(send)
         Log.i(TAG, "detached pad $pad")
+        onPadsChanged?.invoke()
     }
 
     // MARK: Reports and the pump

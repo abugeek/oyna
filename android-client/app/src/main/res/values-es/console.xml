@@ -90,4 +90,6 @@
  <string name="mode_auto">Automático</string>
  <string name="mode_chip_game">Modo juego · Deshacer</string>
  <string name="mode_chip_desk">Modo escritorio · Deshacer</string>
+ <string name="settings_touch_pad">Mando en pantalla</string>
+ <string name="settings_touch_pad_detail">Muestra un mando sobre la imagen cuando no hay ningún mando conectado.</string>
 </resources>

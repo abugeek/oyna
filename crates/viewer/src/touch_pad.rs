@@ -130,9 +130,15 @@ impl TouchControl {
 
 /// One control's place on the overlay.
 ///
-/// `x` and `y` are the centre, `width` and `height` the size, all as fractions
-/// of the safe area. A centre plus a size rather than two corners, because the
-/// editor drags a control by its middle and resizes it around that middle.
+/// `x` and `y` are the centre as fractions of each axis, and `width` and
+/// `height` the size as fractions of the **shorter** side. A centre plus a size
+/// rather than two corners, because the editor drags a control by its middle
+/// and resizes it around that middle.
+///
+/// The size unit is the shorter side so that a control with equal width and
+/// height is a circle on any screen. A phone is close to 20:9, and sizing each
+/// axis separately would draw the sticks as ellipses and the face buttons as
+/// ovals — which is not what the defaults below describe.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TouchPlacement {
@@ -267,32 +273,37 @@ impl TouchLayout {
     /// where a thumb rests.
     #[must_use]
     pub fn default_for(orientation: Orientation) -> Self {
-        let (stick_y, face_x, face_y, dpad_x, dpad_y, top_y) = match orientation {
-            Orientation::Landscape => (0.78, 0.86, 0.74, 0.14, 0.74, 0.10),
-            Orientation::Portrait => (0.70, 0.80, 0.62, 0.20, 0.62, 0.08),
+        // The sticks sit in the bottom corners, the D-pad above the left one
+        // and the face buttons in a diamond above the right one. The two
+        // clusters are stacked rather than concentric: a D-pad drawn on top of
+        // the left stick, or a face button on top of the right one, is a
+        // control a thumb cannot reach without pressing the other.
+        let (edge, stick_y, cluster_y) = match orientation {
+            Orientation::Landscape => (0.15, 0.72, 0.38),
+            Orientation::Portrait => (0.18, 0.68, 0.36),
         };
-        let stick = 0.22;
-        let face = 0.075;
-        let dpad = 0.16;
-        let bar = (0.10, 0.06);
+        let stick = 0.24;
+        let face = 0.085;
+        let dpad = 0.18;
+        let bar = (0.12, 0.07);
         let mut entries = Vec::with_capacity(TouchControl::ALL.len());
         for control in TouchControl::ALL {
             let placement = match control {
-                TouchControl::LeftStick => TouchPlacement::new(0.14, stick_y, stick, stick),
-                TouchControl::RightStick => TouchPlacement::new(0.86, stick_y, stick, stick),
+                TouchControl::LeftStick => TouchPlacement::new(edge, stick_y, stick, stick),
+                TouchControl::RightStick => TouchPlacement::new(1.0 - edge, stick_y, stick, stick),
                 TouchControl::LookArea => TouchPlacement::new(0.75, 0.5, 0.5, 1.0),
-                TouchControl::Dpad => TouchPlacement::new(dpad_x, dpad_y, dpad, dpad),
-                TouchControl::A => TouchPlacement::new(face_x + face, face_y + face, face, face),
-                TouchControl::B => TouchPlacement::new(face_x, face_y + face * 2.0, face, face),
-                TouchControl::X => TouchPlacement::new(face_x, face_y, face, face),
-                TouchControl::Y => TouchPlacement::new(face_x - face, face_y + face, face, face),
-                TouchControl::LeftBumper => TouchPlacement::new(0.20, top_y, bar.0, bar.1),
-                TouchControl::RightBumper => TouchPlacement::new(0.80, top_y, bar.0, bar.1),
-                TouchControl::LeftTrigger => TouchPlacement::new(0.20, top_y - 0.07, bar.0, bar.1),
-                TouchControl::RightTrigger => TouchPlacement::new(0.80, top_y - 0.07, bar.0, bar.1),
-                TouchControl::View => TouchPlacement::new(0.44, 0.10, 0.06, 0.05),
-                TouchControl::Menu => TouchPlacement::new(0.56, 0.10, 0.06, 0.05),
-                TouchControl::Guide => TouchPlacement::new(0.50, 0.10, 0.06, 0.05),
+                TouchControl::Dpad => TouchPlacement::new(edge, cluster_y, dpad, dpad),
+                TouchControl::A => TouchPlacement::new(1.0 - edge, cluster_y + face, face, face),
+                TouchControl::B => TouchPlacement::new(1.0 - edge + face, cluster_y, face, face),
+                TouchControl::X => TouchPlacement::new(1.0 - edge - face, cluster_y, face, face),
+                TouchControl::Y => TouchPlacement::new(1.0 - edge, cluster_y - face, face, face),
+                TouchControl::LeftBumper => TouchPlacement::new(0.20, 0.14, bar.0, bar.1),
+                TouchControl::RightBumper => TouchPlacement::new(0.80, 0.14, bar.0, bar.1),
+                TouchControl::LeftTrigger => TouchPlacement::new(0.20, 0.06, bar.0, bar.1),
+                TouchControl::RightTrigger => TouchPlacement::new(0.80, 0.06, bar.0, bar.1),
+                TouchControl::View => TouchPlacement::new(0.44, 0.06, 0.07, 0.05),
+                TouchControl::Menu => TouchPlacement::new(0.56, 0.06, 0.07, 0.05),
+                TouchControl::Guide => TouchPlacement::new(0.50, 0.06, 0.07, 0.05),
             };
             let mut placement = placement;
             placement.visible = control.visible_by_default();
@@ -397,6 +408,49 @@ mod tests {
                     "{:?} in {orientation:?} is outside the safe area: {entry:?}",
                     entry.control
                 );
+            }
+        }
+    }
+
+    /// The rectangle a placement covers in a viewport, using the shorter side
+    /// as the size unit.
+    fn pixels(placement: &TouchPlacement, width: f32, height: f32) -> (f32, f32, f32, f32) {
+        let unit = width.min(height);
+        let w = placement.width * unit;
+        let h = placement.height * unit;
+        let cx = placement.x * width;
+        let cy = placement.y * height;
+        (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
+    }
+
+    #[test]
+    fn no_two_visible_default_controls_overlap_on_a_phone() {
+        // A D-pad drawn on top of the left stick, or a face button on top of
+        // the right one, is a control a thumb cannot reach without pressing the
+        // other. The defaults used to do exactly that, which only showed up once
+        // the overlay was drawn.
+        for (orientation, width, height) in [
+            (Orientation::Landscape, 2400.0, 1080.0),
+            (Orientation::Portrait, 1080.0, 2400.0),
+        ] {
+            let layout = TouchLayout::default_for(orientation);
+            let visible: Vec<_> = layout
+                .entries
+                .iter()
+                .filter(|entry| entry.placement.visible)
+                .filter(|entry| entry.control != TouchControl::LookArea)
+                .collect();
+            for (index, first) in visible.iter().enumerate() {
+                for second in &visible[index + 1..] {
+                    let a = pixels(&first.placement, width, height);
+                    let b = pixels(&second.placement, width, height);
+                    let apart = a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1;
+                    assert!(
+                        apart,
+                        "{:?} and {:?} overlap in {orientation:?}",
+                        first.control, second.control
+                    );
+                }
             }
         }
     }

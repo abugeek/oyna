@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import uniffi.oyna_viewer_ffi.ModePolicyHandle
+import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
 import kotlin.math.abs
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var displayButton: Button
     private lateinit var modeButton: Button
     private lateinit var modeChip: TextView
+    private lateinit var touchPad: TouchPadOverlay
     private lateinit var keyboardInput: RemoteEditText
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
@@ -269,6 +271,21 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(
             surfaceView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+
+        // The on-screen gamepad is its own layer above the surface, never
+        // composited into the video path: the picture is decoded straight to
+        // the surface, and drawing into it would cost a copy per frame.
+        touchPad = TouchPadOverlay(this) { reading -> pads?.updateTouchPad(reading) }.apply {
+            visibility = View.GONE
+        }
+        root.addView(
+            touchPad,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -723,6 +740,7 @@ class MainActivity : ComponentActivity() {
             // person who picks up a controller is about to play. A second pad
             // changes nothing, so the mode does not flap.
             onFirstPad = { applyMode(SessionModeFfi.GAME, ModeSourceFfi.CONTROLLER_CONNECTED) },
+            onPadsChanged = { updateTouchPadVisibility() },
         )
         stream.onRumble = { pad, low, high, ttlMs ->
             padLayer.applyRumble(pad, low, high, ttlMs)
@@ -733,6 +751,8 @@ class MainActivity : ComponentActivity() {
         padLayer.start(this)
         pads = padLayer
         startModeClock()
+        loadTouchLayout()
+        updateTouchPadVisibility()
         decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
@@ -1154,6 +1174,8 @@ class MainActivity : ComponentActivity() {
         lastGamepadScrollAt = 0L
         sessionJob?.cancel()
         sessionJob = null
+        touchPad.releaseAll()
+        touchPad.visibility = View.GONE
         pads?.stop()
         pads = null
         stopModeClock()
@@ -1307,6 +1329,52 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun nowMs(): ULong = android.os.SystemClock.uptimeMillis().toULong()
+
+    // MARK: The on-screen gamepad (plan 06)
+
+    /**
+     * Loads the layout for this orientation, from storage when there is one.
+     *
+     * The schema, the defaults and the validation are Rust; a stored layout
+     * that this build cannot read falls back to the default rather than leaving
+     * the person with no gamepad.
+     */
+    private fun loadTouchLayout() {
+        val orientation = if (resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_PORTRAIT
+        ) {
+            OrientationFfi.PORTRAIT
+        } else {
+            OrientationFfi.LANDSCAPE
+        }
+        val stored = TouchPadLayoutStore.load(this, orientation)
+        touchPad.setLayout(stored)
+    }
+
+    /**
+     * Shows the on-screen gamepad when there is no physical pad in hand.
+     *
+     * The plan's rule: it hides while a real controller is attached and comes
+     * back when it goes, so a person is never fighting two pads for the same
+     * stick.
+     */
+    private fun updateTouchPadVisibility() {
+        if (!::touchPad.isInitialized) return
+        val active = pads
+        val wanted = active != null &&
+            TouchPadSetting.isOn(this) &&
+            active.physicalCount == 0 &&
+            touchPad.hasLayout
+        if (wanted) {
+            if (active?.attachTouchPad() != null) {
+                touchPad.visibility = View.VISIBLE
+            }
+        } else {
+            touchPad.releaseAll()
+            touchPad.visibility = View.GONE
+            active?.detachTouchPad()
+        }
+    }
 
     private fun updatePairingButton() {
         if (!::pairingButton.isInitialized) {
