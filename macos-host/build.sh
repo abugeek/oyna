@@ -19,6 +19,7 @@ fi
 
 cargo build -p oyna-transport --release --manifest-path ../Cargo.toml
 cargo build -p oyna-core-ffi --release --manifest-path ../Cargo.toml
+cargo build -p oyna-viewer-ffi --release --manifest-path ../Cargo.toml
 
 # Generated UniFFI sources are not committed. Put them where Package.swift
 # expects them before SwiftPM loads the package.
@@ -32,6 +33,20 @@ cargo run -q --manifest-path ../Cargo.toml -p oyna-core-ffi --features bindgen -
   --language swift --out-dir "$GEN" --no-format
 cp "$GEN/oyna_core_ffi.swift" ../apple-client-core/Sources/OynaStreamCore/Generated/
 cp "$GEN/oyna_core_ffiFFI.h" ../apple-client-core/Sources/CCoreFfi/include/
+
+# Phase 3 plans 02, 05 and 06: the shared viewer logic — the controller
+# mapping, the on-screen gamepad layout and the Desk/Game rule table. A second
+# static library beside the core's, because the viewer needs it and the
+# identity/pairing core does not.
+VIEWERFFI=../target/uniffi-swift/viewer-ffi
+rm -rf "$VIEWERFFI"
+mkdir -p "$VIEWERFFI" ../apple-client-core/Sources/CViewerFfi/include
+cargo run -q --manifest-path ../Cargo.toml -p oyna-viewer-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library ../target/release/liboyna_viewer_ffi.dylib \
+  --language swift --out-dir "$VIEWERFFI" --no-format
+cp "$VIEWERFFI/oyna_viewer_ffi.swift" ../apple-client-core/Sources/OynaStreamCore/Generated/
+cp "$VIEWERFFI/oyna_viewer_ffiFFI.h" ../apple-client-core/Sources/CViewerFfi/include/
+cp "$VIEWERFFI/oyna_viewer_ffiFFI.modulemap" ../apple-client-core/Sources/CViewerFfi/include/module.modulemap
 
 # Plan 09-M6: the menu-bar app's Rust-engine control surface. Generated (not
 # committed) like the core bindings; Package.swift expects these paths.

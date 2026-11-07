@@ -3561,6 +3561,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oyna-viewer-ffi"
+version = "1.0.0"
+dependencies = [
+ "oyna-protocol",
+ "oyna-viewer",
+ "thiserror 1.0.69",
+ "uniffi",
+]
+
+[[package]]
 name = "oyna-win-ffi"
 version = "1.0.0"
 dependencies = [
