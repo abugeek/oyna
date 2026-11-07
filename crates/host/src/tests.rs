@@ -437,6 +437,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         power: None,
         wake: None,
         permissions: None,
+        fullscreen: None,
     }
 }
 
@@ -461,6 +462,7 @@ fn test_backends_with_files(
         power: None,
         wake: None,
         permissions: None,
+        fullscreen: None,
     }
 }
 
@@ -2103,6 +2105,7 @@ fn spawn_display_session(
         power: None,
         wake: None,
         permissions: None,
+        fullscreen: None,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);

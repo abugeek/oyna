@@ -634,6 +634,7 @@ pub(crate) fn backends(
         // may see them, which is what the device-TLS test asserts.
         wake: Some(Arc::new(FakeWake)),
         permissions: None,
+        fullscreen: None,
     }
 }
 

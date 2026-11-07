@@ -596,6 +596,11 @@ pub struct Backends {
     pub wake: Option<Arc<dyn WakeSource>>,
     /// Preflight probes for the platform's privacy grants, when it has any.
     pub permissions: Option<Arc<dyn PermissionSource>>,
+    /// Whether a full-screen game is in front (Phase 3 plan 02 M5).
+    ///
+    /// `None` on a platform that cannot tell, which is also what a host without
+    /// the `game` capability uses: the source is then never consulted.
+    pub fullscreen: Option<Arc<dyn crate::game_detect::FullscreenSource>>,
 }
 
 impl fmt::Debug for Backends {
@@ -613,6 +618,7 @@ impl fmt::Debug for Backends {
             .field("power", &self.power.is_some())
             .field("wake", &self.wake.is_some())
             .field("permissions", &self.permissions.is_some())
+            .field("fullscreen", &self.fullscreen.is_some())
             .finish_non_exhaustive()
     }
 }

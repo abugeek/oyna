@@ -167,6 +167,7 @@ fn windows_backends(observer: Arc<dyn HostObserver>) -> Backends {
         power: None,
         wake: Some(Arc::new(crate::wake::WindowsWake)),
         permissions: None,
+        fullscreen: Some(Arc::new(crate::fullscreen::WindowsFullscreen)),
     }
 }
 

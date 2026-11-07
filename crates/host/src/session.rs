@@ -60,6 +60,13 @@ const TYPE_PAD_DETACH: u8 = protocol::PacketType::PadDetach as u8;
 const TYPE_TOUCH: u8 = protocol::PacketType::Touch as u8;
 const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
 
+/// How often the host asks whether a full-screen game is in front (plan 02 M5).
+///
+/// The debounce is three seconds on and ten off, so a second of granularity is
+/// a third of the shortest answer; anything finer would be a wake-up per frame
+/// for no benefit.
+const GAME_DETECT_TICK: Duration = Duration::from_secs(1);
+
 /// The media keys one session may derive from.
 ///
 /// `token` is the pairing token (or the TLS-exporter secret for a device
@@ -1020,6 +1027,51 @@ where
         })
     };
 
+    // Phase 3 plan 02 M5: the host's own reason to enter game mode.
+    //
+    // Its own task, not the packet loop: a full-screen game sends no packets of
+    // its own, and the answer has to arrive whether or not the viewer is doing
+    // anything. The debounce is what keeps a game that flickers out of full
+    // screen from flapping the session.
+    let game_detect_task = backends.fullscreen.as_ref().map(|source| {
+        let source = Arc::clone(source);
+        let mode_policy = Arc::clone(&mode_policy);
+        let packet_tx = packet_tx.clone();
+        tokio::spawn(async move {
+            let mut detector = crate::game_detect::FullscreenDetector::new();
+            let mut ticker = tokio::time::interval(GAME_DETECT_TICK);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let now_ms =
+                    u64::try_from(session_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let Some(fullscreen) = detector.sample(source.fullscreen(), now_ms) else {
+                    continue;
+                };
+                let mode = if fullscreen {
+                    oyna_protocol::SessionMode::Game
+                } else {
+                    oyna_protocol::SessionMode::Desk
+                };
+                let changed = lock_mode(&mode_policy).apply(
+                    mode,
+                    oyna_protocol::ModeSource::HostFullscreen,
+                    now_ms,
+                );
+                tracing::info!(fullscreen, ?mode, "host full-screen state changed");
+                if let Some(mode) = changed {
+                    let confirm = oyna_protocol::SetMode {
+                        mode,
+                        source: oyna_protocol::ModeSource::HostFullscreen,
+                    };
+                    if packet_tx.send(confirm.packet()).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+    });
+
     // Plan 07 M2: one sharp frame after the screen stops, then quiet again.
     //
     // The detector runs on its own timer, not in the packet loop: a still
@@ -1847,6 +1899,9 @@ where
         task.abort();
     }
     pads_task.abort();
+    if let Some(task) = game_detect_task {
+        task.abort();
+    }
     // A viewer that leaves must not leave a pad plugged in: the game would see
     // a controller that is no longer there.
     let freed = lock_pads(&pads).detach_viewer(viewer_id);

@@ -35,6 +35,7 @@ pub mod capabilities;
 pub mod control;
 pub mod engine;
 pub mod files;
+pub mod game_detect;
 pub mod gamepad;
 pub mod input_udp;
 pub mod observer;

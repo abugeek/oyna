@@ -84,6 +84,9 @@ pub fn mac_backends_with_audio(
         // Plan 09 M4: preflight probes for Screen Recording and Accessibility.
         // A missing grant is a warning, never a reason to refuse to start.
         permissions: Some(Arc::new(MacPermissions)),
+        // Plan 02 M5: the Mac host has no full-screen detector yet, so the
+        // session never enters game mode on its own.
+        fullscreen: None,
     }
 }
 
