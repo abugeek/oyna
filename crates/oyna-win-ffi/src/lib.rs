@@ -84,17 +84,21 @@ pub use prompts::{
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
-    OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaNoticeCallback,
-    OynaSession, OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback,
-    oyna_session_activate, oyna_session_cancel_files, oyna_session_cancel_pre_connect,
-    oyna_session_connect, oyna_session_disconnect, oyna_session_file_detail,
-    oyna_session_file_progress, oyna_session_free, oyna_session_is_paused,
-    oyna_session_is_preconnected, oyna_session_media_path_stats, oyna_session_metrics,
-    oyna_session_pre_connect, oyna_session_request_clipboard, oyna_session_request_keyframe,
-    oyna_session_select_display, oyna_session_send_clipboard, oyna_session_send_files,
-    oyna_session_send_key, oyna_session_send_pen, oyna_session_send_pointer,
+    OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaModeCallback,
+    OynaNoticeCallback, OynaRumbleCallback, OynaSession, OynaSessionCallbacks, OynaStateCallback,
+    OynaStreamInfo, OynaVideoCallback, oyna_session_activate, oyna_session_attach_pad,
+    oyna_session_cancel_files, oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin,
+    oyna_session_connect, oyna_session_detach_pad, oyna_session_disconnect,
+    oyna_session_file_detail, oyna_session_file_progress, oyna_session_free,
+    oyna_session_game_capability, oyna_session_is_paused, oyna_session_is_preconnected,
+    oyna_session_media_path_stats, oyna_session_metrics, oyna_session_mode,
+    oyna_session_pad_capability, oyna_session_pointer_sensitivity, oyna_session_pre_connect,
+    oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
+    oyna_session_send_clipboard, oyna_session_send_files, oyna_session_send_key,
+    oyna_session_send_pen, oyna_session_send_pointer, oyna_session_send_relative,
     oyna_session_send_touch, oyna_session_set_audio, oyna_session_set_bitrate,
-    oyna_session_set_paused, oyna_session_state, oyna_session_trigger_tcp_fallback,
+    oyna_session_set_mode, oyna_session_set_paused, oyna_session_set_pointer_sensitivity,
+    oyna_session_state, oyna_session_trigger_tcp_fallback, oyna_session_update_pad,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
@@ -113,7 +117,10 @@ pub use session::{
 /// Version 8 added the shell's own prompts (`oyna_host_set_prompt_callbacks`,
 /// `oyna_host_answer_prompt`), a real host-wide pause (`oyna_host_set_paused`), and `paused` and
 /// `controlling` in `OynaHostStatus` for the sharing banner.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 8;
+/// Version 9 added the game input surface (Phase 3 plans 02, 03 and 07): pad
+/// attach/update/detach, relative motion, pointer sensitivity, the Desk/Game
+/// mode, and the `on_rumble` and `on_mode` callbacks.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 9;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
@@ -162,6 +169,31 @@ pub const OYNA_MOUSE_UP: u8 = 2;
 pub const OYNA_MOUSE_SCROLL: u8 = 3;
 /// Pointer-locked relative motion; `x`/`y` are signed deltas.
 pub const OYNA_MOUSE_RELATIVE: u8 = 4;
+
+/// An Xbox-layout pad (`OynaPadKind`).
+pub const OYNA_PAD_KIND_XBOX: u8 = 0;
+/// A PlayStation-layout pad.
+pub const OYNA_PAD_KIND_PLAYSTATION: u8 = 1;
+/// A Switch-layout pad.
+pub const OYNA_PAD_KIND_SWITCH: u8 = 2;
+/// Anything else.
+pub const OYNA_PAD_KIND_GENERIC: u8 = 3;
+/// The on-screen gamepad (Phase 3 plan 06).
+pub const OYNA_PAD_KIND_TOUCH: u8 = 4;
+
+/// Ordinary desktop streaming (`OynaSessionMode`).
+pub const OYNA_MODE_DESK: i32 = 0;
+/// Game mode: latency-first settings, relative input, pads.
+pub const OYNA_MODE_GAME: i32 = 1;
+
+/// A person chose the mode; this pins it for the session.
+pub const OYNA_MODE_SOURCE_MANUAL: i32 = 0;
+/// The viewer's first pad attached, or its last one went away.
+pub const OYNA_MODE_SOURCE_CONTROLLER: i32 = 1;
+/// A full-screen game is in front on the host.
+pub const OYNA_MODE_SOURCE_FULLSCREEN: i32 = 2;
+/// The ten-second rule decided, or the person pressed "Auto".
+pub const OYNA_MODE_SOURCE_AUTO: i32 = 3;
 
 /// The host added this device to its trust store.
 pub const OYNA_PAIRING_PAIRED: i32 = 0;

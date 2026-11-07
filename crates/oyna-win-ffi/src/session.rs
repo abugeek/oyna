@@ -23,9 +23,9 @@ use oyna_protocol::MouseAction;
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
     AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, FileTransfer,
-    FileTransferError, FileTransferListener, InputSpace, MediaTransport, PointerEvent,
-    ResumeProgress, SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot, TransferOutcome,
-    TransferState, ViewerError, ViewerRuntime,
+    FileTransferError, FileTransferListener, GamepadState, InputSpace, MediaTransport, ModeSource,
+    PadKind, PointerEvent, ResumeProgress, SessionHandle, SessionMode, SessionSink, StreamInfo,
+    StreamMetricsSnapshot, TransferOutcome, TransferState, ViewerError, ViewerRuntime,
 };
 use tokio::runtime::Runtime;
 
@@ -34,14 +34,18 @@ use crate::strings::{c_string, fail, fail_message, read_string};
 use crate::{
     OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_MASK_ALL,
     OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE,
-    OYNA_ERROR_NOT_CONNECTED, OYNA_OK, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED,
-    OYNA_STATE_RESUMING, OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP,
+    OYNA_ERROR_NOT_CONNECTED, OYNA_MODE_DESK, OYNA_MODE_GAME, OYNA_MODE_SOURCE_AUTO,
+    OYNA_MODE_SOURCE_CONTROLLER, OYNA_MODE_SOURCE_FULLSCREEN, OYNA_MODE_SOURCE_MANUAL, OYNA_OK,
+    OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_RESUMING,
+    OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP,
 };
 
 /// Longest accepted host name or address, in bytes.
 const MAX_HOST_BYTES: usize = 255;
 /// Longest accepted pairing code, in bytes (the encoded key is 88).
 const MAX_PAIRING_CODE_BYTES: usize = 128;
+/// Longest accepted pad name, in bytes (the wire limit is 64).
+const MAX_PAD_NAME_BYTES: usize = oyna_protocol::gamepad::MAX_PAD_NAME;
 /// The largest frame dimension a host is asked for.
 const MAX_DIMENSION: u16 = 7_680;
 /// The largest frame rate a host is asked for.
@@ -377,6 +381,22 @@ pub type OynaClipboardCallback =
 pub type OynaNoticeCallback =
     Option<unsafe extern "C" fn(user_data: *mut c_void, text: *const c_char)>;
 
+/// The host asked a pad's motors to run (Phase 3 plan 03).
+///
+/// `low` is the large motor and `high` the small one, both `0..=65535`;
+/// `(0, 0)` is a stop, sent when the host says so or when its ttl passed
+/// without a refresh, so a lost stop never leaves a pad buzzing. Called from a
+/// viewer thread, so it must not block.
+pub type OynaRumbleCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, pad: u8, low: u16, high: u16)>;
+
+/// The session mode changed, and the host confirmed it (Phase 3 plan 02).
+///
+/// `source` is one of the `OYNA_MODE_SOURCE_*` values, which is what the "Game
+/// mode" chip and its Undo action need.
+pub type OynaModeCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, mode: i32, source: i32)>;
+
 /// The callbacks a session reports through. `on_state` is required; the rest
 /// may be null. `user_data` is passed back untouched.
 #[repr(C)]
@@ -394,6 +414,10 @@ pub struct OynaSessionCallbacks {
     pub on_clipboard: OynaClipboardCallback,
     /// Optional: a user-facing notice from the host.
     pub on_notice: OynaNoticeCallback,
+    /// Optional: the host asked a pad's motors to run (Phase 3 plan 03).
+    pub on_rumble: OynaRumbleCallback,
+    /// Optional: the session mode changed and the host confirmed it (plan 02).
+    pub on_mode: OynaModeCallback,
     /// Passed back to every callback.
     pub user_data: *mut c_void,
 }
@@ -406,6 +430,8 @@ impl std::fmt::Debug for OynaSessionCallbacks {
             .field("has_info", &self.on_info.is_some())
             .field("has_video", &self.on_video.is_some())
             .field("has_audio", &self.on_audio.is_some())
+            .field("has_rumble", &self.on_rumble.is_some())
+            .field("has_mode", &self.on_mode.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -418,6 +444,8 @@ struct SessionEvents {
     on_audio: OynaAudioCallback,
     on_clipboard: OynaClipboardCallback,
     on_notice: OynaNoticeCallback,
+    on_rumble: OynaRumbleCallback,
+    on_mode: OynaModeCallback,
     /// The C# pointer as an integer: keeps the shared state thread-safe, and
     /// it is turned back into a pointer only inside the callback.
     user_data: usize,
@@ -590,6 +618,32 @@ impl SessionSink for FfiSink {
         }
     }
 
+    fn on_rumble(&self, pad: u8, low: u16, high: u16) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.inner.events.on_rumble {
+            // SAFETY: validated non-null; the arguments are plain values.
+            unsafe { callback(self.inner.user_data(), pad, low, high) };
+        }
+    }
+
+    fn on_mode(&self, mode: oyna_viewer::SessionMode, source: oyna_viewer::ModeSource) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.inner.events.on_mode {
+            // SAFETY: validated non-null; the arguments are plain values.
+            unsafe {
+                callback(
+                    self.inner.user_data(),
+                    mode_i32(mode),
+                    mode_source_i32(source),
+                );
+            }
+        }
+    }
+
     fn on_notice(&self, text: &str) {
         if self.inner.is_cancelled() {
             return;
@@ -719,6 +773,8 @@ pub unsafe extern "C" fn oyna_session_connect(
             on_audio: callbacks.on_audio,
             on_clipboard: callbacks.on_clipboard,
             on_notice: callbacks.on_notice,
+            on_rumble: callbacks.on_rumble,
+            on_mode: callbacks.on_mode,
             user_data: callbacks.user_data.addr(),
         },
     });
@@ -1055,6 +1111,455 @@ pub unsafe extern "C" fn oyna_session_send_touch(
         minor_axis,
     });
     OYNA_OK
+}
+
+/// The wire value of a session mode, for a callback.
+const fn mode_i32(mode: SessionMode) -> i32 {
+    match mode {
+        SessionMode::Desk => OYNA_MODE_DESK,
+        SessionMode::Game => OYNA_MODE_GAME,
+    }
+}
+
+/// The wire value of a mode source, for a callback.
+const fn mode_source_i32(source: ModeSource) -> i32 {
+    match source {
+        ModeSource::Manual => OYNA_MODE_SOURCE_MANUAL,
+        ModeSource::ControllerConnected => OYNA_MODE_SOURCE_CONTROLLER,
+        ModeSource::HostFullscreen => OYNA_MODE_SOURCE_FULLSCREEN,
+        ModeSource::Auto => OYNA_MODE_SOURCE_AUTO,
+    }
+}
+
+/// The mode a wire value names, or `None` for a value this build does not know.
+const fn mode_from_i32(mode: i32) -> Option<SessionMode> {
+    match mode {
+        OYNA_MODE_DESK => Some(SessionMode::Desk),
+        OYNA_MODE_GAME => Some(SessionMode::Game),
+        _ => None,
+    }
+}
+
+/// The pad kind a wire value names, or `None` for a value this build does not
+/// know.
+const fn pad_kind_from_u8(kind: u8) -> Option<PadKind> {
+    match kind {
+        0 => Some(PadKind::Xbox),
+        1 => Some(PadKind::PlayStation),
+        2 => Some(PadKind::Switch),
+        3 => Some(PadKind::Generic),
+        4 => Some(PadKind::Touch),
+        _ => None,
+    }
+}
+
+/// How many pads the host accepts, or `0` when it injects none.
+///
+/// A shell reads this once per session to decide whether to show its controller
+/// UI at all: a host without the `gamepad` capability would drop every pad.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_max_pads` must be null or writable for one `u8`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_pad_capability(
+    session: *const OynaSession,
+    out_max_pads: *mut u8,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_pad_capability: session is required",
+        );
+    };
+    if out_max_pads.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_pad_capability: out_max_pads is required",
+        );
+    }
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    let max_pads = handle.gamepad_capability().map_or(0, |pad| pad.max_pads);
+    // SAFETY: checked non-null above; the caller owns the storage.
+    unsafe { out_max_pads.write(max_pads) };
+    OYNA_OK
+}
+
+/// Attaches a pad the person is holding (Phase 3 plan 03).
+///
+/// `pad` is this viewer's own index, 0-7; the host maps it to a player slot.
+/// `name` is NUL-terminated UTF-8 and is truncated to the wire limit. Snapshots
+/// follow through [`oyna_session_update_pad`]; the library sends one on every
+/// change and repeats it every 50 ms so a lost release heals.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `name` must be null or a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_attach_pad(
+    session: *mut OynaSession,
+    pad: u8,
+    kind: u8,
+    name: *const c_char,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_attach_pad: session is required",
+        );
+    };
+    let Some(kind) = pad_kind_from_u8(kind) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_attach_pad: unknown pad kind",
+        );
+    };
+    // SAFETY: the caller promises a NUL-terminated string or null.
+    let name = match unsafe { read_string(name, MAX_PAD_NAME_BYTES, "name") } {
+        Ok(name) => name,
+        Err(message) => return fail_message(OYNA_ERROR_INVALID_ARGUMENT, &message),
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    if handle.attach_pad(pad, kind, &name) {
+        OYNA_OK
+    } else {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_attach_pad: the pad index is taken or out of range",
+        )
+    }
+}
+
+/// Applies one complete pad snapshot (Phase 3 plan 03).
+///
+/// Sticks are `-32768..=32767` with up positive, triggers `0..=65535`, and
+/// `buttons` is the protocol's bit layout. A snapshot for a pad that was never
+/// attached is refused rather than sent.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_update_pad(
+    session: *mut OynaSession,
+    pad: u8,
+    buttons: u32,
+    left_trigger: u16,
+    right_trigger: u16,
+    left_stick_x: i16,
+    left_stick_y: i16,
+    right_stick_x: i16,
+    right_stick_y: i16,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_update_pad: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    let state = GamepadState {
+        pad,
+        buttons,
+        left_trigger,
+        right_trigger,
+        left_stick_x,
+        left_stick_y,
+        right_stick_x,
+        right_stick_y,
+    };
+    if handle.update_pad(state) {
+        OYNA_OK
+    } else {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_update_pad: the pad is not attached",
+        )
+    }
+}
+
+/// Detaches a pad, and stops its motors (Phase 3 plan 03).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_detach_pad(session: *mut OynaSession, pad: u8) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_detach_pad: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    if handle.detach_pad(pad) {
+        OYNA_OK
+    } else {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_detach_pad: the pad is not attached",
+        )
+    }
+}
+
+/// Sends pointer-locked motion as a signed delta (Phase 3 plans 03 and 07).
+///
+/// The library owns the running total, not the shell: the total has to advance
+/// where the event is accepted, so a full input queue loses no motion. A shell
+/// that kept its own total would apply the same motion twice the moment the two
+/// disagreed.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_relative(
+    session: *mut OynaSession,
+    dx: i16,
+    dy: i16,
+    buttons: u8,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_relative: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.send_pointer(PointerEvent::relative(dx, dy, buttons));
+    OYNA_OK
+}
+
+/// Sets the pointer sensitivity for pointer-locked motion (Phase 3 plan 07).
+///
+/// A multiplier on every relative report, clamped to 0.1..=10.0. The sub-pixel
+/// remainder is carried, so a slow drag at a sensitivity below 1.0 still moves
+/// the cursor. It survives a resume.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_set_pointer_sensitivity(
+    session: *mut OynaSession,
+    sensitivity: f32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_set_pointer_sensitivity: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.set_pointer_sensitivity(sensitivity);
+    OYNA_OK
+}
+
+/// The pointer sensitivity in force, or `1.0` before a session connects.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_sensitivity` must be null or writable for one `float`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_pointer_sensitivity(
+    session: *const OynaSession,
+    out_sensitivity: *mut f32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_pointer_sensitivity: session is required",
+        );
+    };
+    if out_sensitivity.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_pointer_sensitivity: out_sensitivity is required",
+        );
+    }
+    let handle = session.inner.lock_handle();
+    let sensitivity = handle
+        .as_ref()
+        .map_or(1.0, oyna_viewer::SessionHandle::pointer_sensitivity);
+    // SAFETY: checked non-null above; the caller owns the storage.
+    unsafe { out_sensitivity.write(sensitivity) };
+    OYNA_OK
+}
+
+/// Whether the host offers Desk/Game session mode (Phase 3 plan 02).
+///
+/// Returns `1` when it does and `0` when it does not; a shell that sees `0`
+/// hides the switch and never calls [`oyna_session_set_mode`].
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_game_capability(session: *const OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return 0;
+    };
+    let handle = session.inner.lock_handle();
+    handle
+        .as_ref()
+        .is_some_and(|handle| handle.game_capability().is_some())
+        .into()
+}
+
+/// The session mode the host confirmed, and whether a person pinned it.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_mode` and `out_pinned` must be null or writable for one `int32_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_mode(
+    session: *const OynaSession,
+    out_mode: *mut i32,
+    out_pinned: *mut i32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_mode: session is required",
+        );
+    };
+    if out_mode.is_null() || out_pinned.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_mode: out_mode and out_pinned are required",
+        );
+    }
+    let handle = session.inner.lock_handle();
+    let (mode, pinned) = handle.as_ref().map_or((OYNA_MODE_DESK, 0), |handle| {
+        (mode_i32(handle.mode()), i32::from(handle.mode_pinned()))
+    });
+    // SAFETY: checked non-null above; the caller owns the storage.
+    unsafe {
+        out_mode.write(mode);
+        out_pinned.write(pinned);
+    }
+    OYNA_OK
+}
+
+/// Asks the host for a mode, as a person's choice (Phase 3 plan 02).
+///
+/// This pins the mode for the session: automatic sources are recorded but
+/// ignored until [`oyna_session_clear_mode_pin`]. The shell's settings move when
+/// the host confirms, through the `on_mode` callback.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_set_mode(session: *mut OynaSession, mode: i32) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_set_mode: session is required",
+        );
+    };
+    let Some(mode) = mode_from_i32(mode) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_set_mode: unknown mode",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    if handle.set_mode(mode) {
+        OYNA_OK
+    } else {
+        fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            "the host does not offer game mode, or the request changed nothing",
+        )
+    }
+}
+
+/// Hands the mode back to the automatic sources ("Auto", Phase 3 plan 02).
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_clear_mode_pin(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_clear_mode_pin: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    if handle.clear_mode_pin() {
+        OYNA_OK
+    } else {
+        fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            "nothing was pinned, or the host does not offer game mode",
+        )
+    }
 }
 
 /// Send a stylus/pen contact event (Phase 2 D5).

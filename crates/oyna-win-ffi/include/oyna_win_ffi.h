@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 8u
+#define OYNA_WIN_FFI_ABI_VERSION 9u
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -224,6 +224,14 @@ typedef void (*OynaVideoCallback)(void *user_data, const OynaAccessUnit *unit);
 typedef void (*OynaAudioCallback)(void *user_data, const OynaAudioPacket *packet);
 typedef void (*OynaClipboardCallback)(void *user_data, const char *text);
 typedef void (*OynaNoticeCallback)(void *user_data, const char *text);
+/* The host asked a pad's motors to run (Phase 3 plan 03). `low` is the large
+ * motor and `high` the small one, both 0..=65535; (0, 0) is a stop, sent when
+ * the host says so or when its ttl passed without a refresh. */
+typedef void (*OynaRumbleCallback)(void *user_data, uint8_t pad, uint16_t low,
+                                   uint16_t high);
+/* The session mode changed and the host confirmed it (Phase 3 plan 02).
+ * `source` is one of the OYNA_MODE_SOURCE_* values. */
+typedef void (*OynaModeCallback)(void *user_data, int32_t mode, int32_t source);
 
 typedef struct OynaSessionCallbacks {
     OynaStateCallback on_state; /* required */
@@ -232,6 +240,8 @@ typedef struct OynaSessionCallbacks {
     OynaAudioCallback on_audio;
     OynaClipboardCallback on_clipboard;
     OynaNoticeCallback on_notice;
+    OynaRumbleCallback on_rumble; /* optional */
+    OynaModeCallback on_mode;     /* optional */
     void *user_data;
 } OynaSessionCallbacks;
 
@@ -282,6 +292,50 @@ int32_t oyna_session_send_touch(void *session, uint32_t touch_id, uint16_t x,
 int32_t oyna_session_send_pen(void *session, uint16_t x, uint16_t y,
                               uint16_t pressure, int8_t tilt_x, int8_t tilt_y,
                               uint8_t buttons, uint8_t action);
+
+/* Game input (Phase 3 plans 02, 03 and 07). */
+
+/* Pad kinds, matching the wire. */
+#define OYNA_PAD_KIND_XBOX 0
+#define OYNA_PAD_KIND_PLAYSTATION 1
+#define OYNA_PAD_KIND_SWITCH 2
+#define OYNA_PAD_KIND_GENERIC 3
+#define OYNA_PAD_KIND_TOUCH 4
+
+/* Session modes. */
+#define OYNA_MODE_DESK 0
+#define OYNA_MODE_GAME 1
+
+/* Why the mode is what it is. */
+#define OYNA_MODE_SOURCE_MANUAL 0
+#define OYNA_MODE_SOURCE_CONTROLLER 1
+#define OYNA_MODE_SOURCE_FULLSCREEN 2
+#define OYNA_MODE_SOURCE_AUTO 3
+
+/* How many pads the host accepts, or 0 when it injects none. */
+int32_t oyna_session_pad_capability(const void *session, uint8_t *out_max_pads);
+/* `name` is NUL-terminated UTF-8, truncated to the wire limit. */
+int32_t oyna_session_attach_pad(void *session, uint8_t pad, uint8_t kind,
+                                const char *name);
+/* Sticks are -32768..=32767 with up positive, triggers 0..=65535. */
+int32_t oyna_session_update_pad(void *session, uint8_t pad, uint32_t buttons,
+                                uint16_t left_trigger, uint16_t right_trigger,
+                                int16_t left_stick_x, int16_t left_stick_y,
+                                int16_t right_stick_x, int16_t right_stick_y);
+int32_t oyna_session_detach_pad(void *session, uint8_t pad);
+/* Pointer-locked motion. The DLL owns the running total, so send deltas. */
+int32_t oyna_session_send_relative(void *session, int16_t dx, int16_t dy,
+                                   uint8_t buttons);
+/* Clamped to 0.1..=10.0; the sub-pixel remainder is carried. */
+int32_t oyna_session_set_pointer_sensitivity(void *session, float sensitivity);
+int32_t oyna_session_pointer_sensitivity(const void *session,
+                                         float *out_sensitivity);
+/* 1 when the host offers Desk/Game mode, 0 when it does not. */
+int32_t oyna_session_game_capability(const void *session);
+int32_t oyna_session_mode(const void *session, int32_t *out_mode,
+                          int32_t *out_pinned);
+int32_t oyna_session_set_mode(void *session, int32_t mode);
+int32_t oyna_session_clear_mode_pin(void *session);
 
 /* Pause control (Phase 2 D5). */
 int32_t oyna_session_set_paused(void *session, int32_t paused);

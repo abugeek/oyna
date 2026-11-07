@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 8;
+    internal const uint AbiVersionExpected = 9;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -215,6 +215,43 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_send_pen(
         IntPtr session, ushort x, ushort y, ushort pressure, sbyte tiltX, sbyte tiltY, byte buttons, byte action);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_pad_capability(IntPtr session, out byte maxPads);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_attach_pad(
+        IntPtr session, byte pad, byte kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_update_pad(
+        IntPtr session, byte pad, uint buttons, ushort leftTrigger, ushort rightTrigger,
+        short leftStickX, short leftStickY, short rightStickX, short rightStickY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_detach_pad(IntPtr session, byte pad);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_relative(
+        IntPtr session, short dx, short dy, byte buttons);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_pointer_sensitivity(IntPtr session, float sensitivity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_pointer_sensitivity(IntPtr session, out float sensitivity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_game_capability(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_mode(IntPtr session, out int mode, out int pinned);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_mode(IntPtr session, int mode);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_clear_mode_pin(IntPtr session);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_set_paused(IntPtr session, int paused);
@@ -440,6 +477,8 @@ internal unsafe struct SessionCallbacks
     public delegate* unmanaged[Cdecl]<void*, AudioPacket*, void> OnAudio;
     public delegate* unmanaged[Cdecl]<void*, byte*, void> OnClipboard;
     public delegate* unmanaged[Cdecl]<void*, byte*, void> OnNotice;
+    public delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void> OnRumble;
+    public delegate* unmanaged[Cdecl]<void*, int, int, void> OnMode;
     public void* UserData;
 }
 

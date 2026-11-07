@@ -148,6 +148,10 @@ public sealed partial class SessionWindow : Window
                 OnAudio = (delegate* unmanaged[Cdecl]<void*, AudioPacket*, void>)&OnAudio,
                 OnClipboard = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnClipboard,
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
+                // Rumble to the physical pad is 05-M4 and the Desk/Game chip is
+                // 02-M3; the ABI carries both so neither needs another bump.
+                OnRumble = null,
+                OnMode = null,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
             };
             _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out var error);
