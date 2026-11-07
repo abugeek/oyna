@@ -103,6 +103,24 @@ pub struct OynaHostStatus {
     pub pads_refused: u32,
 }
 
+/// `match_screen` value for "the person has never touched the setting".
+#[cfg(windows)]
+pub const MATCH_SCREEN_DEFAULT: u8 = 2;
+
+/// What the caller asked for about the viewer's screen.
+///
+/// The mode itself is not here: it comes from the viewer, which is the only side
+/// that knows its own screen. A value this build does not recognise is read as
+/// the default rather than as off, because a newer shell sending a newer value
+/// should not silently disable a feature the person turned on.
+#[cfg(windows)]
+fn match_screen_request(value: u8) -> oyna_windows_host::host::MatchScreenRequest {
+    match value {
+        0 => oyna_windows_host::host::MatchScreenRequest::Off,
+        _ => oyna_windows_host::host::MatchScreenRequest::Viewer,
+    }
+}
+
 /// Whether the virtual display driver is installed and reachable.
 ///
 /// `1` when it is, `0` when it is not. The shell uses it to say why "Match the
