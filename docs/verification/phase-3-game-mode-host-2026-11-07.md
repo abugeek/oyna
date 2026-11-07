@@ -20,6 +20,8 @@ reconnect, no keyframe, switch ≤ 1 s") still needs a person at the rig.
 | `./gradlew connectedDebugAndroidTest` | TFY-LX1, Android 13 | 28 tests, 0 failures |
 | `./gradlew lintDebug` | Mac mini | 9 errors, all pre-existing; none in the new code |
 | `npm run check:ipc` | Mac mini | 49 commands checked, table matches |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc`, Windows 11, RTX 5070 | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1021 tests, 0 failures — including the three `crates/windows-host` audio tests that only compile on Windows |
 
 **Not verified: the plan's rig check.** Switching 20× in a session and reading
 back "no reconnect, no keyframe, switch ≤ 1 s" needs the rig and a person. The
