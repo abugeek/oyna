@@ -35,9 +35,9 @@ fn query() -> bool {
     use windows_sys::Win32::UI::Shell::{
         QUERY_USER_NOTIFICATION_STATE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
     };
+    let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
     // SAFETY: the call takes one out-pointer to a value this frame owns and
     // writes nothing else; the state is read only after a success code.
-    let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
     let result = unsafe { SHQueryUserNotificationState(&raw mut state) };
     result >= 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN
 }
