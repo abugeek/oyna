@@ -11,17 +11,17 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 01-M5 | [phase-2-close-out](01-phase-2-close-out.md) | Android warm path | not started | | |
 | 01-M6 | [phase-2-close-out](01-phase-2-close-out.md) | Wi-Fi drop split measurement | not started | | |
 | 01-M7 | [phase-2-close-out](01-phase-2-close-out.md) | Update the Phase 2 record and roadmap status line | not started | | |
-| 02-M1 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | `SessionMode`, `SET_MODE`, capability, shared rule table in `crates/protocol` + `crates/viewer` + `crates/host` | not started | | |
+| 02-M1 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | `SessionMode`, `SET_MODE`, capability, shared rule table in `crates/protocol` + `crates/viewer` + `crates/host` | done | `565b21ab` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 02-M2 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Windows host applies the game settings; NVENC reconfigure without IDR | not started | | |
 | 02-M3 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Viewer switch UI on WinUI, Mac, iOS, Android | not started | | |
 | 02-M4 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Viewer `ControllerConnected` source (after 05-M1) | not started | | |
 | 02-M5 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Host `HostFullscreen` detection | not started | | |
-| 03-M1 | [game-input-wire](03-game-input-wire.md) | Kinds 4/5 in `input_udp.rs`, OYN1 38–41 in `header.rs`, OYN2 16 in `packet.rs`, capability structs | not started | | |
-| 03-M2 | [game-input-wire](03-game-input-wire.md) | `crates/host`: running-total relative apply, gamepad snapshots → `GamepadSink`, slot map, keep-alive timeout, rumble out | not started | | |
+| 03-M1 | [game-input-wire](03-game-input-wire.md) | Kinds 4/5 in `input_udp.rs`, OYN1 38–41 in `header.rs`, OYN2 16 in `packet.rs`, capability structs | done | `67b69217` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
+| 03-M2 | [game-input-wire](03-game-input-wire.md) | `crates/host`: running-total relative apply, gamepad snapshots → `GamepadSink`, slot map, keep-alive timeout, rumble out | done | `b7691848` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 03-M3 | [game-input-wire](03-game-input-wire.md) | `crates/viewer`: totals counter, pad state, send scheduler (change + 50 ms keep-alive + 1 ms coalesce), TCP mirror, rumble in with ttl | not started | | |
 | 03-M4 | [game-input-wire](03-game-input-wire.md) | `ControllerOnly` permission + approval role | not started | | |
 | 03-M5 | [game-input-wire](03-game-input-wire.md) | FFI: `oyna-win-ffi` (ABI bump), `host-ffi`/`core-ffi` UniFFI for Swift, JNI for Android: `pad_attach/update/detach`, `relative_total`, rumble callback | not started | | |
-| 04-M1 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | `GamepadSink` trait, `NoGamepads`, engine wiring | not started | | |
+| 04-M1 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | `GamepadSink` trait, `NoGamepads`, engine wiring | done | `b7691848` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 04-M2 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | ViGEm backend: attach/update/detach | not started | | |
 | 04-M3 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Rumble listener → OYN2 16 | not started | | |
 | 04-M4 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Driver detection, status, install prompt, packaging of the installer | not started | | |
