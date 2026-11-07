@@ -373,7 +373,7 @@ mod engine {
     use std::thread::JoinHandle;
 
     use oyna_device::HostAcceptor;
-    use oyna_host_engine::HostObserver;
+    use oyna_host_engine::{GamepadSource, HostObserver};
     use oyna_windows_host::device::build_acceptor;
     use oyna_windows_host::{HostArgs, run_with_shutdown_observer};
     use tokio::sync::watch;
