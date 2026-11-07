@@ -419,8 +419,8 @@ mod engine {
     use tokio::sync::watch;
 
     use super::{
-        OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHostConfig,
-        OynaHostStatus,
+        MATCH_SCREEN_DEFAULT, OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED,
+        OYNA_HOST_STOPPING, OynaHostConfig, OynaHostStatus, match_screen_request,
     };
     use crate::{
         OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK,
@@ -830,7 +830,9 @@ mod engine {
                 view_only: false,
                 headless: false,
                 approvals: None,
-                match_screen: None,
+                // Casting to a room is not a viewer asking for a screen, so
+                // there is nothing to match.
+                match_screen: oyna_windows_host::host::MatchScreenRequest::Off,
                 match_confirmed: false,
             };
             let observer = Arc::new(Observer(Arc::clone(&self.shared)));
