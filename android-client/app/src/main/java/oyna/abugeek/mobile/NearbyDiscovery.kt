@@ -210,3 +210,22 @@ object DeveloperMode {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
     }
 }
+
+/**
+ * Whether a controller drives the desktop cursor instead of the game (05-M3).
+ *
+ * Off by default: a pad plugged into a phone is there to play, and the old
+ * behaviour — sticks as relative mouse, A/B/X as clicks — is only what a person
+ * wants when they are navigating a desktop. When it is on, the pad-as-mouse
+ * path takes the events and the shared gamepad mapping does not see them.
+ */
+object ControllerMouseMode {
+    private const val PREFS = "oyna_settings"
+    private const val KEY = "controller_as_mouse"
+
+    fun isOn(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
+
+    fun set(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    }
+}

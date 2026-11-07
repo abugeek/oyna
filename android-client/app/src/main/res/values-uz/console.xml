@@ -68,6 +68,9 @@
  <string name="settings_name">Nom</string>
  <string name="settings_name_detail">Boshqa qurilmalaringiz shu nomni ko‘radi.</string>
  <string name="settings_trusted_open">Ishonchli qurilmalarni ko‘rish</string>
+ <string name="settings_controllers">Boshqaruv pultlari</string>
+ <string name="settings_controller_mouse">Pultni sichqoncha sifatida ishlatish</string>
+ <string name="settings_controller_mouse_detail">Stiklar kursorni suradi, A, B va X bosadi. O‘chiq bo‘lsa, pult o‘yinni boshqaradi.</string>
  <string name="settings_help">Yordam</string>
  <string name="settings_touch_help">Seansda tekkan joyingizni bosish uchun teging, aylantirish uchun ikki barmoq bilan suring. ⌨ klaviaturani ochadi, ✕ seansni tugatadi.</string>
  <string name="settings_developer">Texnik tafsilotlar</string>

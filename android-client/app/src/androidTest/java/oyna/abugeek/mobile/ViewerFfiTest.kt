@@ -1,0 +1,139 @@
+package oyna.abugeek.mobile
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.oyna_viewer_ffi.PadKindFfi
+import uniffi.oyna_viewer_ffi.PadMapperHandle
+import uniffi.oyna_viewer_ffi.PadSessionHandle
+import uniffi.oyna_viewer_ffi.RawPadReport
+
+/**
+ * Proves the shared viewer logic is reachable from Kotlin through JNI.
+ *
+ * These run on a device because the Rust library is an Android `.so`: a JVM
+ * test would only prove the bindings compile, not that the symbols resolve and
+ * the frames come back. The assertions are about the wire bytes, because those
+ * are what the host reads.
+ */
+@RunWith(AndroidJUnit4::class)
+class ViewerFfiTest {
+    private fun typeOf(frame: ByteArray): Int {
+        assertEquals("OYN1", String(frame, 0, 4, Charsets.US_ASCII))
+        return frame[4].toInt() and 0xFF
+    }
+
+    @Test
+    fun attachReturnsAPadAttachFrame() {
+        val session = PadSessionHandle()
+        val frame = session.attach(0u, PadKindFfi.XBOX, "Test Pad")
+        assertNotNull(frame)
+        assertEquals(TYPE_PAD_ATTACH, typeOf(frame!!))
+        assertEquals(1, session.count().toInt())
+    }
+
+    @Test
+    fun aSecondAttachForTheSamePadSendsNothing() {
+        val session = PadSessionHandle()
+        assertNotNull(session.attach(0u, PadKindFfi.XBOX, "Test Pad"))
+        assertNull(session.attach(0u, PadKindFfi.XBOX, "Test Pad"))
+    }
+
+    @Test
+    fun detachReturnsAPadDetachFrame() {
+        val session = PadSessionHandle()
+        session.attach(0u, PadKindFfi.XBOX, "Test Pad")
+        val frame = session.detach(0u)
+        assertNotNull(frame)
+        assertEquals(TYPE_PAD_DETACH, typeOf(frame!!))
+        assertEquals(0, session.count().toInt())
+        assertNull(session.detach(0u))
+    }
+
+    @Test
+    fun aReportBecomesAGamepadFrame() {
+        val session = PadSessionHandle()
+        session.attach(0u, PadKindFfi.XBOX, "Test Pad")
+        val accepted = session.update(
+            RawPadReport(
+                pad = 0u,
+                kind = PadKindFfi.XBOX,
+                buttons = PadButtons.A.toUInt(),
+                leftTrigger = 0f,
+                rightTrigger = 0f,
+                leftStickX = 0f,
+                leftStickY = 0f,
+                rightStickX = 0f,
+                rightStickY = 0f,
+            ),
+        )
+        assertTrue(accepted)
+        val due = session.due(1_000u)
+        assertEquals(1, due.size)
+        assertEquals(TYPE_GAMEPAD, typeOf(due[0]))
+    }
+
+    @Test
+    fun aReportForAnUnattachedPadIsDropped() {
+        val session = PadSessionHandle()
+        val accepted = session.update(
+            RawPadReport(
+                pad = 3u,
+                kind = PadKindFfi.XBOX,
+                buttons = 0u,
+                leftTrigger = 0f,
+                rightTrigger = 0f,
+                leftStickX = 0f,
+                leftStickY = 0f,
+                rightStickX = 0f,
+                rightStickY = 0f,
+            ),
+        )
+        assertTrue(!accepted)
+    }
+
+    @Test
+    fun theMapperSwapsASwitchPadsFaceButtons() {
+        val mapper = PadMapperHandle(PadKindFfi.SWITCH)
+        // A Switch pad's bottom button is B; the mapper turns it into A.
+        val snapshot = mapper.map(
+            RawPadReport(
+                pad = 0u,
+                kind = PadKindFfi.SWITCH,
+                buttons = PadButtons.B.toUInt(),
+                leftTrigger = 0f,
+                rightTrigger = 0f,
+                leftStickX = 0f,
+                leftStickY = 0f,
+                rightStickX = 0f,
+                rightStickY = 0f,
+            ),
+        )
+        assertEquals(PadButtons.A, snapshot.buttons.toInt() and PadButtons.A)
+    }
+
+    @Test
+    fun rumbleIsDrivenAndExpires() {
+        val session = PadSessionHandle()
+        session.attach(0u, PadKindFfi.XBOX, "Test Pad")
+        val level = session.rumble(0u, 40_000u, 20_000u, 100u, 1_000u)
+        assertNotNull(level)
+        assertEquals(40_000, level!!.low.toInt())
+        // A repeat of the same level is not a new drive.
+        assertNull(session.rumble(0u, 40_000u, 20_000u, 100u, 1_050u))
+        // Past the ttl the motors stop on their own.
+        val expired = session.expireRumble(1_200u)
+        assertEquals(1, expired.size)
+        assertEquals(0, expired[0].low.toInt())
+    }
+
+    private companion object {
+        const val TYPE_GAMEPAD = 16
+        const val TYPE_PAD_ATTACH = 38
+        const val TYPE_PAD_DETACH = 39
+    }
+}

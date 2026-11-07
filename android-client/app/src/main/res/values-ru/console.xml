@@ -68,6 +68,9 @@
  <string name="settings_name">Имя</string>
  <string name="settings_name_detail">Это имя видят другие ваши устройства.</string>
  <string name="settings_trusted_open">Доверенные устройства</string>
+ <string name="settings_controllers">Контроллеры</string>
+ <string name="settings_controller_mouse">Использовать контроллер как мышь</string>
+ <string name="settings_controller_mouse_detail">Стики двигают указатель, A, B и X щёлкают. Если выключено, контроллер играет в игру.</string>
  <string name="settings_help">Помощь</string>
  <string name="settings_touch_help">В сеансе коснитесь, чтобы нажать в этом месте, и проведите двумя пальцами для прокрутки. ⌨ открывает клавиатуру, ✕ завершает сеанс.</string>
  <string name="settings_developer">Технические детали</string>

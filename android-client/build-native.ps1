@@ -25,6 +25,10 @@ try {
         build -p oyna-core-ffi --release
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk (core-ffi) failed with $LASTEXITCODE" }
 
+    cargo ndk -t x86_64 -t arm64-v8a -o $jni `
+        build -p oyna-viewer-ffi --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo ndk (viewer-ffi) failed with $LASTEXITCODE" }
+
     # UniFFI generates the Kotlin bridge for the host build machine, then the
     # Android build compiles it against the .so files above.
     cargo build -p oyna-core-ffi
@@ -32,7 +36,14 @@ try {
     cargo run -p oyna-core-ffi --features bindgen --bin uniffi-bindgen -- `
         generate --library (Join-Path $repo "target\debug\oyna_core_ffi.dll") `
         --language kotlin --out-dir (Join-Path $PSScriptRoot "app\src\main\java")
-    if ($LASTEXITCODE -ne 0) { throw "uniffi-bindgen failed with $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "uniffi-bindgen (core-ffi) failed with $LASTEXITCODE" }
+
+    cargo build -p oyna-viewer-ffi
+    if ($LASTEXITCODE -ne 0) { throw "cargo build (viewer-ffi) failed with $LASTEXITCODE" }
+    cargo run -p oyna-viewer-ffi --features bindgen --bin uniffi-bindgen -- `
+        generate --library (Join-Path $repo "target\debug\oyna_viewer_ffi.dll") `
+        --language kotlin --out-dir (Join-Path $PSScriptRoot "app\src\main\java")
+    if ($LASTEXITCODE -ne 0) { throw "uniffi-bindgen (viewer-ffi) failed with $LASTEXITCODE" }
 }
 finally {
     Pop-Location

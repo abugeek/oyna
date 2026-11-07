@@ -71,6 +71,21 @@ class SettingsSheet(
             activity.startActivity(Intent(activity, RoomPanelActivity::class.java))
         })
 
+        section(column, R.string.settings_controllers)
+        column.addView(
+            row(
+                activity.getString(R.string.settings_controller_mouse),
+                activity.getString(R.string.settings_controller_mouse_detail),
+            ) {
+                ControllerMouseMode.set(activity, !ControllerMouseMode.isOn(activity))
+                render()
+            }.apply {
+                if (ControllerMouseMode.isOn(activity)) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
+
         section(column, R.string.settings_help)
         column.addView(row(activity.getString(R.string.settings_touch_help), null))
 

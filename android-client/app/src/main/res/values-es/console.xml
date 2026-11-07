@@ -68,6 +68,9 @@
  <string name="settings_name">Nombre</string>
  <string name="settings_name_detail">Tus otros dispositivos ven este nombre.</string>
  <string name="settings_trusted_open">Ver dispositivos de confianza</string>
+ <string name="settings_controllers">Mandos</string>
+ <string name="settings_controller_mouse">Usar el mando como ratón</string>
+ <string name="settings_controller_mouse_detail">Los sticks mueven el puntero y A, B y X hacen clic. Desactivado, el mando juega.</string>
  <string name="settings_help">Ayuda</string>
  <string name="settings_touch_help">En una sesión, toca para hacer clic donde tocas y desliza dos dedos para desplazarte. ⌨ abre el teclado y ✕ termina la sesión.</string>
  <string name="settings_developer">Detalles técnicos</string>

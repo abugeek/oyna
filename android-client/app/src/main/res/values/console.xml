@@ -69,6 +69,9 @@
  <string name="settings_name">Name</string>
  <string name="settings_name_detail">Your other devices see this name.</string>
  <string name="settings_trusted_open">See trusted devices</string>
+ <string name="settings_controllers">Controllers</string>
+ <string name="settings_controller_mouse">Use controller as mouse</string>
+ <string name="settings_controller_mouse_detail">Sticks move the pointer and A, B and X click. Off, a controller plays the game.</string>
  <string name="settings_help">Help</string>
  <string name="settings_touch_help">In a session, tap to click where you touch and slide two fingers to scroll. ⌨ opens the keyboard and ✕ ends the session.</string>
  <string name="settings_developer">Technical details</string>

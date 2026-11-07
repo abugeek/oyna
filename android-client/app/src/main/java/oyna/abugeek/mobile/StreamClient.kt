@@ -115,7 +115,7 @@ class StreamClient(
         val lostBefore: Int = 0,
     )
 
-    private data class Packet(val kind: Int, val payload: ByteArray)
+    private data class Packet(val kind: Int, val payload: ByteArray, val raw: ByteArray? = null)
 
     /**
      * Input/control queue that keeps a TCP stall from replaying stale motion.
@@ -529,6 +529,33 @@ class StreamClient(
         outgoingSignal.trySend(Unit)
     }
 
+    /**
+     * Writes one complete OYN1 frame the shared Rust viewer built.
+     *
+     * Pad attach, detach and snapshot frames are assembled in Rust so the
+     * mapping and the keep-alive live in one place; this only puts the bytes on
+     * the wire, which is why the frame is not re-framed here.
+     */
+    fun sendFrame(frame: ByteArray) {
+        if (!connected || frame.isEmpty()) {
+            return
+        }
+        enqueue(Packet(0, EMPTY_PAYLOAD, raw = frame))
+    }
+
+    /**
+     * Where the host's rumble commands go, if a pad layer is listening.
+     *
+     * Called on the reader coroutine; the pad layer marshals to the main
+     * thread itself.
+     */
+    @Volatile
+    var onRumble: ((pad: Int, low: Int, high: Int, ttlMs: Int) -> Unit)? = null
+
+    /** Where the host's player-slot assignments go, if a pad layer is listening. */
+    @Volatile
+    var onPadAssign: ((pad: Int, slot: Int, reason: Int) -> Unit)? = null
+
     fun sendKey(down: Boolean, keysym: Int) {
         if (!connected) {
             return
@@ -684,8 +711,9 @@ class StreamClient(
             }
             val stream = synchronized(lock) { output } ?: continue
             try {
+                val bytes = packet.raw ?: packet(packet.kind, packet.payload)
                 synchronized(lock) {
-                    stream.write(packet(packet.kind, packet.payload))
+                    stream.write(bytes)
                     stream.flush()
                 }
             } catch (error: IOException) {
@@ -1084,6 +1112,26 @@ class StreamClient(
                         packet.payload.copyOfRange(0, minOf(2048, packet.payload.size)),
                         Charsets.UTF_8,
                     )
+                }
+                TYPE_RUMBLE -> {
+                    if (packet.payload.size >= 7) {
+                        val bytes = ByteBuffer.wrap(packet.payload).order(ByteOrder.BIG_ENDIAN)
+                        onRumble?.invoke(
+                            bytes.get(0).toInt() and 0xFF,
+                            bytes.getShort(1).toInt() and 0xFFFF,
+                            bytes.getShort(3).toInt() and 0xFFFF,
+                            bytes.getShort(5).toInt() and 0xFFFF,
+                        )
+                    }
+                }
+                TYPE_PAD_ASSIGN -> {
+                    if (packet.payload.size >= 3) {
+                        onPadAssign?.invoke(
+                            packet.payload[0].toInt() and 0xFF,
+                            packet.payload[1].toInt() and 0xFF,
+                            packet.payload[2].toInt() and 0xFF,
+                        )
+                    }
                 }
             }
         }
@@ -1803,6 +1851,10 @@ class StreamClient(
         private const val TYPE_TRUST = 17
         private const val TYPE_APPROVAL_REQUEST = 18
         private const val TYPE_APPROVAL = 19
+        private const val TYPE_PAD_ATTACH = 38
+        private const val TYPE_PAD_DETACH = 39
+        private const val TYPE_PAD_ASSIGN = 40
+        private const val TYPE_RUMBLE = 41
         private const val CONTROL_REQUEST_KEYFRAME = 1
         private const val CONTROL_SET_BITRATE = 2
         private const val CONTROL_FRAME_RATE = 3
@@ -1815,6 +1867,7 @@ class StreamClient(
         private const val ACTION_MOVE = 0
         private const val ACTION_RELATIVE = 4
         private const val MAX_OUTBOUND_PACKETS = 256
+        private val EMPTY_PAYLOAD = ByteArray(0)
         private const val FEEDBACK_SIZE = 28
         private const val UDP_SILENCE_TIMEOUT_NS = 3_000_000_000L
         /** Startup probe: a path that never delivered a datagram is blocked. */

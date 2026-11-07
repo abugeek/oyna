@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
+    private var pads: ControllerInput? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
     private var sessionStarted = false
@@ -671,6 +672,18 @@ class MainActivity : ComponentActivity() {
         }
         val player = AudioPlayer(clock, writeLeadMs = audioLeadMs).also { it.start() }
         client = stream
+        // The pad layer owns the shared mapping: it reads InputDevice, hands
+        // reports to the Rust PadSessionHandle, and writes the frames that come
+        // back. Nothing here reimplements the deadzone or the keep-alive.
+        val padLayer = ControllerInput(send = { frame -> stream.sendFrame(frame) })
+        stream.onRumble = { pad, low, high, ttlMs ->
+            padLayer.applyRumble(pad, low, high, ttlMs)
+        }
+        stream.onPadAssign = { pad, slot, reason ->
+            padLayer.applyAssign(pad, slot, reason)
+        }
+        padLayer.start(this)
+        pads = padLayer
         decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
@@ -1087,6 +1100,8 @@ class MainActivity : ComponentActivity() {
         lastGamepadScrollAt = 0L
         sessionJob?.cancel()
         sessionJob = null
+        pads?.stop()
+        pads = null
         client?.stop()
         client = null
         policy?.close()
@@ -1956,7 +1971,14 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
-        if (active != null &&
+        // A pad drives the game unless the person asked for the desktop
+        // behaviour, so the two paths never both act on one stick.
+        val padAsMouse = ControllerMouseMode.isOn(this)
+        if (!padAsMouse && pads?.onGenericMotionEvent(event) == true) {
+            return true
+        }
+        if (padAsMouse &&
+            active != null &&
             event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK &&
             event.actionMasked == MotionEvent.ACTION_MOVE
         ) {
@@ -2173,7 +2195,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (handleGamepadButton(event, true)) {
+        val padAsMouse = ControllerMouseMode.isOn(this)
+        if (!padAsMouse && pads?.onKeyEvent(event, true) == true) {
+            return true
+        }
+        if (padAsMouse && handleGamepadButton(event, true)) {
             return true
         }
         val active = client
@@ -2188,7 +2214,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (handleGamepadButton(event, false)) {
+        val padAsMouse = ControllerMouseMode.isOn(this)
+        if (!padAsMouse && pads?.onKeyEvent(event, false) == true) {
+            return true
+        }
+        if (padAsMouse && handleGamepadButton(event, false)) {
             return true
         }
         val active = client
