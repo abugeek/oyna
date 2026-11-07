@@ -130,7 +130,7 @@ pub async fn run_with_shutdown_observer(
     // guard that puts the displays back borrows them.
     let display_config = crate::topology::WindowsDisplayConfig;
     let store = crate::topology::default_store();
-    let matched = start_matched_session(&args, &display_config, &store, &mut config);
+    let matched = start_matched_session(&args, display_config, store, &mut config);
 
     let result =
         oyna_host_engine::run_with_shutdown(config, windows_backends(observer), shutdown_rx).await;
@@ -152,14 +152,13 @@ const ACTIVATION_PAUSE: std::time::Duration = std::time::Duration::from_millis(1
 /// dropping it puts the displays back. `config.monitor` is pointed at the
 /// virtual display, so the capture pipeline reads the screen the viewer is
 /// actually watching.
-fn start_matched_session<'a>(
+fn start_matched_session(
     args: &HostArgs,
-    display_config: &'a crate::topology::WindowsDisplayConfig,
-    store: &'a crate::topology::TopologyStore,
+    display_config: crate::topology::WindowsDisplayConfig,
+    store: crate::topology::TopologyStore,
     config: &mut EngineConfig,
 ) -> Option<
     crate::matched_session::MatchedSession<
-        'a,
         crate::virtual_display::DriverHandle,
         crate::topology::WindowsDisplayConfig,
     >,
@@ -172,7 +171,7 @@ fn start_matched_session<'a>(
         return None;
     };
 
-    let Some(host) = current_mode(display_config) else {
+    let Some(host) = current_mode(&display_config) else {
         tracing::warn!(
             "the display configuration could not be read, so the viewer's screen cannot be matched"
         );

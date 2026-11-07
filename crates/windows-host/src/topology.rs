@@ -87,6 +87,29 @@ pub trait DisplayConfig {
     fn target_named(&self, name: &str) -> Result<Option<u32>, String>;
 }
 
+/// A shared config is still a config.
+///
+/// The guard owns the config it is given, so a caller that wants to look at the
+/// same display afterwards — a test, or a session that reports what it changed
+/// — hands it a shared handle instead of a borrow.
+impl<T: DisplayConfig + ?Sized> DisplayConfig for std::rc::Rc<T> {
+    fn capture(&self) -> Result<DisplayTopology, String> {
+        (**self).capture()
+    }
+
+    fn apply(&self, topology: &DisplayTopology) -> Result<(), String> {
+        (**self).apply(topology)
+    }
+
+    fn isolate(&self, target_id: u32) -> Result<(), String> {
+        (**self).isolate(target_id)
+    }
+
+    fn target_named(&self, name: &str) -> Result<Option<u32>, String> {
+        (**self).target_named(name)
+    }
+}
+
 /// Where the saved topology lives between runs.
 #[derive(Debug, Clone)]
 pub struct TopologyStore {
@@ -138,17 +161,20 @@ impl TopologyStore {
 /// Holds the topology a session changed, and puts it back when the session
 /// ends — including when it ends by panicking.
 #[derive(Debug)]
-pub struct TopologyGuard<'a, C: DisplayConfig> {
-    config: &'a C,
-    store: &'a TopologyStore,
+pub struct TopologyGuard<C: DisplayConfig> {
+    config: C,
+    store: TopologyStore,
     saved: DisplayTopology,
     restored: bool,
 }
 
-impl<'a, C: DisplayConfig> TopologyGuard<'a, C> {
+impl<C: DisplayConfig> TopologyGuard<C> {
     /// Saves the current topology. Nothing has changed yet when this returns,
     /// so a failure here means the caller must not change anything either.
-    pub fn begin(config: &'a C, store: &'a TopologyStore) -> Result<Self, String> {
+    ///
+    /// The guard owns what it is given, so it can outlive the scope that built
+    /// it — a session keeps it for as long as the session runs.
+    pub fn begin(config: C, store: TopologyStore) -> Result<Self, String> {
         let saved = config.capture()?;
         store.save(&saved)?;
         Ok(Self {
@@ -195,9 +221,15 @@ impl<'a, C: DisplayConfig> TopologyGuard<'a, C> {
     pub fn saved(&self) -> &DisplayTopology {
         &self.saved
     }
+
+    /// The display the guard is holding, for reads that do not change it.
+    #[must_use]
+    pub fn config(&self) -> &C {
+        &self.config
+    }
 }
 
-impl<C: DisplayConfig> Drop for TopologyGuard<'_, C> {
+impl<C: DisplayConfig> Drop for TopologyGuard<C> {
     fn drop(&mut self) {
         if let Err(error) = self.restore() {
             tracing::error!(
@@ -531,6 +563,7 @@ pub fn recover_at_start() {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::*;
 
@@ -571,6 +604,11 @@ mod tests {
                 current: RefCell::new(topology),
                 ..Self::default()
             }
+        }
+
+        /// A fake the test keeps a handle on, because the guard takes ownership.
+        fn shared(topology: DisplayTopology) -> Rc<Self> {
+            Rc::new(Self::with(topology))
         }
 
         fn applied(&self) -> Vec<DisplayTopology> {
@@ -638,9 +676,10 @@ mod tests {
     #[test]
     fn begin_saves_the_topology_before_anything_changes() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
-        let guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let guard =
+            TopologyGuard::begin(Rc::clone(&config), store.clone()).expect("the topology is saved");
 
         assert_eq!(guard.saved(), &topology());
         assert_eq!(
@@ -657,10 +696,11 @@ mod tests {
     #[test]
     fn dropping_the_guard_puts_the_topology_back() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
         {
-            let _guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+            let _guard = TopologyGuard::begin(Rc::clone(&config), store.clone())
+                .expect("the topology is saved");
             // The session blanks the physical display.
             config
                 .apply(&DisplayTopology {
@@ -685,13 +725,14 @@ mod tests {
     #[test]
     fn a_restore_that_fails_leaves_the_file_for_the_next_start() {
         let (_directory, store) = store();
-        let config = FakeConfig {
+        let config = Rc::new(FakeConfig {
             fail_apply: true,
             ..FakeConfig::with(topology())
-        };
+        });
 
         {
-            let _guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+            let _guard = TopologyGuard::begin(Rc::clone(&config), store.clone())
+                .expect("the topology is saved");
         }
 
         assert_eq!(
@@ -704,9 +745,10 @@ mod tests {
     #[test]
     fn isolating_leaves_only_the_chosen_display_scanning_out() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
-        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let mut guard =
+            TopologyGuard::begin(Rc::clone(&config), store.clone()).expect("the topology is saved");
         guard.isolate(101).expect("the display is isolated");
 
         let current = config.current.borrow().clone();
@@ -726,10 +768,11 @@ mod tests {
     #[test]
     fn dropping_an_isolating_guard_brings_the_other_display_back() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
         {
-            let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+            let mut guard = TopologyGuard::begin(Rc::clone(&config), store.clone())
+                .expect("the topology is saved");
             guard.isolate(101).expect("the display is isolated");
         }
 
@@ -748,12 +791,13 @@ mod tests {
     #[test]
     fn an_isolation_that_fails_puts_the_topology_back_and_clears_the_file() {
         let (_directory, store) = store();
-        let config = FakeConfig {
+        let config = Rc::new(FakeConfig {
             fail_isolate: true,
             ..FakeConfig::with(topology())
-        };
+        });
 
-        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let mut guard =
+            TopologyGuard::begin(Rc::clone(&config), store.clone()).expect("the topology is saved");
         let error = guard.isolate(101).expect_err("the isolation fails");
 
         assert!(error.contains("busy"), "the reason is passed on: {error}");
@@ -772,9 +816,10 @@ mod tests {
     #[test]
     fn isolating_a_display_that_is_not_scanning_out_is_an_error() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
-        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let mut guard =
+            TopologyGuard::begin(Rc::clone(&config), store.clone()).expect("the topology is saved");
         let error = guard
             .isolate(102)
             .expect_err("target 102 is connected but dark");
@@ -793,9 +838,10 @@ mod tests {
     #[test]
     fn restoring_twice_applies_once() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
-        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let mut guard =
+            TopologyGuard::begin(Rc::clone(&config), store.clone()).expect("the topology is saved");
         guard.restore().expect("the fake accepts");
         guard.restore().expect("the fake accepts");
         drop(guard);
@@ -809,7 +855,7 @@ mod tests {
         store.save(&topology()).expect("the file is written");
 
         // The host died with the physical display dark.
-        let config = FakeConfig::with(DisplayTopology {
+        let config = FakeConfig::shared(DisplayTopology {
             paths: vec![path(9, true)],
             ..DisplayTopology::default()
         });
@@ -822,7 +868,7 @@ mod tests {
     #[test]
     fn recover_does_nothing_when_there_is_no_file() {
         let (_directory, store) = store();
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
         assert!(!recover(&config, &store).expect("nothing to do"));
         assert!(config.applied().is_empty(), "nothing was applied");
@@ -832,7 +878,7 @@ mod tests {
     fn an_unreadable_file_is_discarded_rather_than_retried_forever() {
         let (_directory, store) = store();
         std::fs::write(store.path(), "{ this is not json").expect("the file is written");
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
         assert!(!recover(&config, &store).expect("the bad file is discarded"));
         assert!(config.applied().is_empty(), "nothing was applied");
@@ -849,7 +895,7 @@ mod tests {
         store
             .save(&DisplayTopology::default())
             .expect("the file is written");
-        let config = FakeConfig::with(topology());
+        let config = FakeConfig::shared(topology());
 
         assert!(!recover(&config, &store).expect("nothing to restore"));
         assert!(config.applied().is_empty(), "nothing was applied");

@@ -30,17 +30,17 @@ pub enum MatchedSessionError {
 /// A running session whose only display is the one being captured.
 ///
 /// Dropping it puts the machine back the way it was found.
-pub struct MatchedSession<'a, D: VirtualDisplayDriver, C: DisplayConfig> {
+pub struct MatchedSession<D: VirtualDisplayDriver, C: DisplayConfig> {
     /// Declared before `display` so it is dropped first: the physical display
     /// comes back before the virtual one goes away, so there is never a moment
     /// with nothing to draw on.
-    guard: TopologyGuard<'a, C>,
+    guard: TopologyGuard<C>,
     display: VirtualDisplay<D>,
     monitor: usize,
     target_id: u32,
 }
 
-impl<'a, D: VirtualDisplayDriver, C: DisplayConfig> MatchedSession<'a, D, C> {
+impl<D: VirtualDisplayDriver, C: DisplayConfig> MatchedSession<D, C> {
     /// Adds the virtual display, waits for Windows to activate it, and makes it
     /// the only display.
     ///
@@ -49,8 +49,8 @@ impl<'a, D: VirtualDisplayDriver, C: DisplayConfig> MatchedSession<'a, D, C> {
     /// capture the wrong screen.
     pub fn start<E>(
         driver: D,
-        config: &'a C,
-        store: &'a TopologyStore,
+        config: C,
+        store: TopologyStore,
         request: OynaIddAddMonitor,
         attempts: u32,
         mut pause: impl FnMut(),
@@ -69,7 +69,7 @@ impl<'a, D: VirtualDisplayDriver, C: DisplayConfig> MatchedSession<'a, D, C> {
 
         let monitor = wait_for_virtual_monitor(attempts, &mut pause, &mut enumerate)?;
         let target_id = wait_for_target(attempts, &mut pause, || {
-            config.target_named(VIRTUAL_MONITOR_NAME)
+            guard.config().target_named(VIRTUAL_MONITOR_NAME)
         })?;
 
         guard
@@ -122,7 +122,7 @@ impl<'a, D: VirtualDisplayDriver, C: DisplayConfig> MatchedSession<'a, D, C> {
     }
 }
 
-impl<D: VirtualDisplayDriver, C: DisplayConfig> std::fmt::Debug for MatchedSession<'_, D, C> {
+impl<D: VirtualDisplayDriver, C: DisplayConfig> std::fmt::Debug for MatchedSession<D, C> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("MatchedSession")
@@ -378,8 +378,8 @@ mod tests {
 
         let session = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             5,
             || {},
@@ -413,8 +413,8 @@ mod tests {
 
         let _session = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             5,
             || {},
@@ -438,8 +438,8 @@ mod tests {
         {
             let _session = MatchedSession::start(
                 &driver,
-                &*config,
-                &store,
+                Rc::clone(&config),
+                store.clone(),
                 request(),
                 5,
                 || {},
@@ -473,8 +473,8 @@ mod tests {
 
         let error = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             3,
             || {},
@@ -513,8 +513,8 @@ mod tests {
 
         let error = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             3,
             || {},
@@ -550,8 +550,8 @@ mod tests {
 
         let error = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             3,
             || {},
@@ -579,8 +579,8 @@ mod tests {
 
         let _session = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             5,
             || {},
@@ -603,8 +603,8 @@ mod tests {
 
         let mut session = MatchedSession::start(
             &driver,
-            &*config,
-            &store,
+            Rc::clone(&config),
+            store.clone(),
             request(),
             5,
             || {},
