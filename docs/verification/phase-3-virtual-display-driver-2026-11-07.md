@@ -112,10 +112,40 @@ that the host does not follow fails here instead of becoming a misread IOCTL.
 | `a_viewer_outside_the_range_is_clamped_not_refused` | a viewer slightly outside the range gets the nearest mode, not a failed add |
 | `a_status_with_no_monitor_says_so` | "already there" is distinguishable from "the add failed" |
 
+## Secure Boot blocks test signing on the rig
+
+Tried 2026-11-07, with the owner at the machine:
+
+```
+bcdedit /set testsigning on
+An error has occurred setting the element data.
+The value is protected by Secure Boot policy and cannot be modified or deleted.
+```
+
+`Confirm-SecureBootUEFI` reports `True` on the ASUS board. So the driver cannot
+be installed on the rig by test signing at all. There are exactly two ways
+forward, and both are the owner's call:
+
+1. **Turn Secure Boot off in the UEFI** (Boot → Secure Boot → OS Type: Other OS,
+   or disable it outright). Two minutes at the keyboard, reversible, and
+   BitLocker is off on both volumes so there is no recovery-key risk. It does
+   weaken the machine's boot security while it is off.
+2. **Get the EV certificate** and use attestation signing, which is the shipping
+   path anyway and needs no firmware change.
+
+A Hyper-V VM was considered and rejected: there is no Windows image on the
+machine, so it would mean a multi-gigabyte download and a full install, and it
+would not exercise the real GPU or the capture path.
+
+The self-signed test certificate created while trying this was removed from
+`Root`, `TrustedPublisher` and `My`, and its private key deleted, so the machine
+is as it was found.
+
 ## What is owed
 
-1. **Test signing and a reboot**, then `pnputil /add-driver oyna-idd.inf /install`
-   and the plan's add/remove 50× with Driver Verifier on.
+1. **A way to install the driver**: Secure Boot off, or the EV certificate. Then
+   `pnputil /add-driver oyna-idd.inf /install` and the plan's add/remove 50× with
+   Driver Verifier on.
 2. **The EV certificate**, for attestation signing. Test signing is enough to
    prove the driver works; it is not enough to ship it.
 3. **11-M2**, the host integration: open the interface, add the monitor, wait for

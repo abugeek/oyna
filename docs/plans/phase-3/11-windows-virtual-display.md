@@ -4,10 +4,15 @@ Decision G14 (match the viewer's size, refresh and HDR). Phase 2 D10 kept this
 off the critical path pending signing. Spike G-S7 gates everything here.
 
 **Building (2026-11-07).** The owner is obtaining an EV code-signing
-certificate, so the driver is being written now and tested against test signing.
-M1 is in progress: the driver, its INF and its package build and validate on the
-rig. M0 (G-S7) stays parked until the certificate is in hand, because it is the
-install-and-observe spike.
+certificate, so the driver is being written now. M1 is in progress: the driver,
+its INF and its package build and validate on the rig. M0 (G-S7) stays parked
+until the certificate is in hand, because it is the install-and-observe spike.
+
+**Test signing is not available on the rig.** Secure Boot is on and protects the
+`testsigning` element, so `bcdedit /set testsigning on` fails. Installing the
+driver therefore needs either Secure Boot turned off in the UEFI (reversible;
+BitLocker is off, so no recovery-key risk) or the EV certificate and attestation
+signing. See the [M1 record](../../verification/phase-3-virtual-display-driver-2026-11-07.md).
 
 ## Goal
 
