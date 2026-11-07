@@ -1615,21 +1615,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Updates SurfaceFlinger/ARR votes after a live frame-rate change. */
+    /**
+     * Updates SurfaceFlinger/ARR votes after a live frame-rate change.
+     *
+     * The vote is the stream's rate capped by the panel: asking a 60 Hz panel
+     * for 120 is a vote the system cannot honour, and some ROMs answer it by
+     * dropping the surface.
+     */
     private fun applySurfaceCadence(fps: Int) {
+        val cadence = DisplayRefresh.cadence(fps, currentDisplayHz())
         if (Build.VERSION.SDK_INT >= 35) {
-            runCatching { surfaceView.requestedFrameRate = fps.toFloat() }
+            runCatching { surfaceView.requestedFrameRate = cadence }
                 .onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
         }
         val active = surface
         if (active != null && surfaceView is SurfaceView) {
             runCatching {
                 active.setFrameRate(
-                    fps.toFloat(),
+                    cadence,
                     Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                 )
             }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
         }
+        applyPreferredMode(fps)
+    }
+
+    /**
+     * Asks the panel for the highest mode at the picture's size (plan 08 M5).
+     *
+     * A phone with a 120 Hz panel does not run at 120 Hz by default: the system
+     * picks a mode for its own reasons, and a stream at 120 fps on a 60 Hz mode
+     * judders. The mode is chosen at the picture's own size so the compositor
+     * does not scale every frame.
+     */
+    private fun applyPreferredMode(fps: Int) {
+        val size = lastVideoSize ?: return
+        val modes = runCatching {
+            display?.supportedModes.orEmpty().map {
+                DisplayMode(
+                    id = it.modeId,
+                    width = it.physicalWidth,
+                    height = it.physicalHeight,
+                    hz = it.refreshRate.roundToInt(),
+                )
+            }
+        }.getOrDefault(emptyList())
+        val best = DisplayRefresh.bestMode(modes, size.width, size.height, fps) ?: return
+        val attributes = window.attributes
+        if (attributes.preferredDisplayModeId == best.id) return
+        attributes.preferredDisplayModeId = best.id
+        runCatching { window.attributes = attributes }
+            .onFailure { Log.w("Oyna", "preferredDisplayModeId failed", it) }
     }
 
     /** Active panel rate; this is the hard upper bound for a stream. */
@@ -1648,14 +1684,10 @@ class MainActivity : ComponentActivity() {
      * gets 90, and a 144 Hz phone gets 144 instead of a fixed 120 ceiling.
      */
     private fun displayFrameRates(): List<Int> {
-        val cap = currentDisplayHz()
         val native = runCatching {
             display?.supportedModes?.map { it.refreshRate.roundToInt() }.orEmpty()
         }.getOrDefault(emptyList())
-        return (listOf(30, 60) + native + cap + quality.fps)
-            .filter { it in 30..cap }
-            .distinct()
-            .sorted()
+        return DisplayRefresh.rates(currentDisplayHz(), native, quality.fps)
     }
 
     /**
