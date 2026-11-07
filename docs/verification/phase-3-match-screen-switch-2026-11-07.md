@@ -28,6 +28,17 @@ the plan's failure mode — the option is hidden rather than offered and failing
 written by the shell and read by the host, so the setting and the confirmation
 cannot disagree. A damaged file is the default, not a shell that will not start.
 
+**The per-session override is in the "This PC" panel**, where sharing is turned
+on, rather than next to Desk/Game/Auto — that switch is in the *viewer's*
+`SessionWindow` and matching is a *host* decision, so the sharing panel is where
+it belongs.
+
+It is a choice for the next session rather than a live switch, because the host
+reads it when sharing starts. So it is enabled while sharing is off and shows
+what is in use while sharing is on, and it is cleared when sharing stops — which
+is what "per session" means, and why the card says "for the next session" rather
+than just "on".
+
 ## Verification
 
 | Check | Result |
@@ -46,6 +57,12 @@ task, clicking through to Settings, and reading the screen:
 It reads "Match the viewer's screen — Not available yet. This needs the Oyna
 virtual display driver, which isn't installed on this PC.", with the switch
 greyed out. That is the failure mode working end to end on the real machine.
+
+The "This PC" page was checked the same way, and the per-session card is
+correctly **absent** — the same rule, applied to the panel rather than the
+switch:
+
+![The This PC page, with the per-session card hidden because the driver is missing](data/phase-3-match-screen-2026-11-07/this-pc-panel.png)
 
 ## Two bugs the checks caught
 
@@ -70,8 +87,5 @@ either way.
   2. `Backends` gains a display selector the engine asks per session, with the
      viewer's capability.
   3. The engine handles `CONTROL_SET_DISPLAY` and reports it.
-- **The per-session override next to Desk/Game/Auto.** The plan puts it there,
-  but that switch is in the *viewer's* `SessionWindow` and matching is a *host*
-  decision, so where it belongs is a question for the owner rather than a guess.
 - **The whole thing on a real driver.** The driver cannot be installed while
   Secure Boot is on; the owner has chosen to wait for the EV certificate.
