@@ -185,10 +185,11 @@ receipt-to-draw p95 to capture age for `pipe`; this is capture-to-canvas, not
 glass-to-glass. External-camera measurement is in
 `docs/verification/latency-and-fuzz.md`.
 
-For development only, setting `OYNASTREAM_UDP_LOSS_PERCENT` to `1`-`100`
-drops that percentage of incoming video datagrams in the client before
-reassembly. This exercises FEC, NACK, retransmission, and the frame reorderer
-without changing the host or the production default (unset/zero). A 5% run held
+For development only, setting `OYNA_DEV_UDP_LOSS_PERCENT` to `1`-`100` in the
+**host's** environment
+drops that percentage of outgoing media (video and audio) datagrams just before
+the socket. This exercises FEC, NACK, retransmission, audio redundancy and the reorderers
+with independent random loss and no change to the client or the production default (unset/zero). A 5% run held
 120 decoded / 120 shown with zero output drops on the test link, while the ABR
 lowered the encoder target.
 

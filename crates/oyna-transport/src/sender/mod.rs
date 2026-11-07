@@ -20,6 +20,7 @@
 )]
 
 mod command;
+mod dev_loss;
 mod pipeline;
 mod queue;
 #[cfg(test)]
