@@ -258,6 +258,42 @@
                         </Grid>
                     </Border>
 
+                    <!-- Phase 3 plan 11 M2: the per-session override. The
+                         persistent setting is in Settings; this is the choice
+                         for the next session, so someone can want it for one
+                         game and not another without re-finding the setting. -->
+                    <Border
+                        x:Name="MatchSessionPanel"
+                        Style="{StaticResource PlaceCardStyle}"
+                        AutomationProperties.AutomationId="MatchSessionPanel">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock
+                                    Text="Match the viewer's screen"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    x:Name="MatchSessionText"
+                                    TextWrapping="Wrap"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    AutomationProperties.Name="Screen matching for this session"
+                                    AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="MatchSessionToggle"
+                                Grid.Column="1"
+                                MinWidth="0"
+                                OnContent="On"
+                                OffContent="Off"
+                                Toggled="MatchSessionToggle_Toggled"
+                                AutomationProperties.Name="Match the viewer's screen for this session"
+                                AutomationProperties.AutomationId="MatchSessionToggle" />
+                        </Grid>
+                    </Border>
+
                     <InfoBar
                         x:Name="FilesInfo"
                         IsOpen="False"

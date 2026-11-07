@@ -50,6 +50,8 @@ public sealed partial class MainWindow : Window
     private readonly MatchScreenSettings _matchScreen = MatchScreenSettings.Load();
     /// Keeps a programmatic `IsOn` from looking like a person's click.
     private bool _matchScreenUpdating;
+    /// The same, for the per-session override in the sharing panel.
+    private bool _matchSessionUpdating;
 
     public MainWindow()
     {
@@ -67,6 +69,7 @@ public sealed partial class MainWindow : Window
         MatchScreenToggle.IsOn = _matchScreen.IsOn;
         _matchScreenUpdating = false;
         UpdateMatchScreenText();
+        UpdateMatchSession();
         Nav.SelectedItem = DevicesNav;
         ShowPlace(DevicesNav);
         Rebuild();
@@ -762,6 +765,7 @@ public sealed partial class MainWindow : Window
             _hostTimer.Start();
             Autostart.Enable();
             Log.Write("host", "sharing started");
+            UpdateMatchSession();
             RefreshShareStatus();
         }
         catch (Exception exception)
@@ -810,8 +814,65 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// The per-session override (Phase 3 plan 11 M2).
+    /// </summary>
+    /// <remarks>
+    /// The host reads this when sharing starts, so it is a choice for the next
+    /// session rather than a live switch. It is cleared when sharing stops, so
+    /// the next session follows the persistent setting again — which is what
+    /// "per session" means, and why the card says so.
+    /// </remarks>
+    private void MatchSessionToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_matchSessionUpdating)
+        {
+            return;
+        }
+        _matchScreen.Session = MatchSessionToggle.IsOn;
+        _matchScreen.Save();
+        UpdateMatchSession();
+    }
+
+    /// <summary>
+    /// What the per-session switch will do, and whether it can be changed now.
+    /// </summary>
+    private void UpdateMatchSession()
+    {
+        _matchSessionUpdating = true;
+        MatchSessionToggle.IsOn = _matchScreen.IsOn;
+        _matchSessionUpdating = false;
+
+        if (Native.oyna_virtual_display_available() == 0)
+        {
+            MatchSessionPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        MatchSessionPanel.Visibility = Visibility.Visible;
+
+        var sharing = _host != IntPtr.Zero;
+        MatchSessionToggle.IsEnabled = !sharing;
+        if (sharing)
+        {
+            MatchSessionText.Text = _matchScreen.IsOn
+                ? "On for this session. This PC's own screen goes dark while someone is watching."
+                : "Off for this session. This PC's own screen is used as it is.";
+            return;
+        }
+        MatchSessionText.Text = _matchScreen.IsOn
+            ? "On for the next session. This PC's own screen will go dark while someone is watching."
+            : "Off for the next session. This PC's own screen is used as it is.";
+    }
+
     private void ShowSharingOff()
     {
+        // A session ended, so the per-session choice goes with it.
+        if (_matchScreen.Session is not null)
+        {
+            _matchScreen.Session = null;
+            _matchScreen.Save();
+        }
+        UpdateMatchSession();
         ShareStatusText.Text = "Off. Your other devices can't see this PC.";
         TrustedText.Text = "Turn on sharing to see the devices that can open this PC.";
         AllowPairingButton.IsEnabled = false;
@@ -1105,6 +1166,7 @@ public sealed partial class MainWindow : Window
         MatchScreenToggle.IsOn = false;
         _matchScreenUpdating = false;
         UpdateMatchScreenText();
+        UpdateMatchSession();
     }
 
     /// <summary>
