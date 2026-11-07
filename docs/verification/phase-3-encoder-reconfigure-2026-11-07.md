@@ -13,6 +13,8 @@ keyframe, switch ≤ 1 s — is **owed**: it needs a live session with a viewer.
 |---|---|
 | `880e6155` | 02-M2 (the decision, the nvenc fixes, the worker) |
 | `1e7ca868` | the build record's own copies |
+| `d125f461` | the tuning enum is `Copy` |
+| `fa375b5d` | the two clippy findings the Windows build saw |
 
 ## What was verified, and how
 
@@ -25,11 +27,13 @@ keyframe, switch ≤ 1 s — is **owed**: it needs a live session with a viewer.
 | `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 67 test binaries, 0 failures |
 
 The rig's `master` stayed at `c4d5038a`; the runs used a detached worktree at
-`1e7ca868`.
+`fa375b5d`.
 
-The rig caught one Windows-only failure the Mac could not: `InitParams` takes
+The rig caught three Windows-only failures the Mac could not: `InitParams` takes
 the codec, preset and tuning by value, so the build record a reconfigure reads
-them back from had nothing left.
+them back from had nothing left; `NVencTuningInfo` had no `Copy`, so it could
+not be kept at all; and a `clone` on a type that then became `Copy` is a clippy
+error under `-D warnings`.
 
 ## What the tests actually pin
 
