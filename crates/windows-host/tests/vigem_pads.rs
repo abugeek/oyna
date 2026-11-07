@@ -12,11 +12,13 @@
 //! ```
 
 #![cfg(all(target_os = "windows", feature = "vigem-tests"))]
+// One Win32 call, with the safety argument written at the call site.
+#![allow(unsafe_code)]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use oyna_host_engine::{GamepadSink, GamepadSource};
+use oyna_host_engine::GamepadSource;
 use oyna_protocol::gamepad::{GamepadState, PAD_A, PAD_B, PadKind};
 use oyna_windows_host::gamepad::WindowsGamepads;
 use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
@@ -27,7 +29,9 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// The buttons XInput reports for one user index, or `None` when no pad is
 /// plugged into it.
 fn xinput_buttons(index: u32) -> Option<u16> {
-    let mut state = XINPUT_STATE::default();
+    // SAFETY: `XINPUT_STATE` is a plain C struct of integers; all-zero is a
+    // valid value and `XInputGetState` overwrites it on success.
+    let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
     // SAFETY: `XInputGetState` writes one `XINPUT_STATE` into a value this frame
     // owns and reads nothing else.
     let result = unsafe { XInputGetState(index, &raw mut state) };
