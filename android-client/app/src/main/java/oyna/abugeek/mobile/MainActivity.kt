@@ -281,7 +281,19 @@ class MainActivity : ComponentActivity() {
         // The on-screen gamepad is its own layer above the surface, never
         // composited into the video path: the picture is decoded straight to
         // the surface, and drawing into it would cost a copy per frame.
-        touchPad = TouchPadOverlay(this) { reading -> pads?.updateTouchPad(reading) }.apply {
+        touchPad = TouchPadOverlay(
+            this,
+            onReading = { reading -> pads?.updateTouchPad(reading) },
+            onLook = { dx, dy ->
+                // The look area in relative-mouse mode: the same running-total
+                // path the mouse uses, so a fast flick keeps its travel.
+                val stepX = dx.roundToInt()
+                val stepY = dy.roundToInt()
+                if (stepX != 0 || stepY != 0) {
+                    client?.sendRelative(stepX, stepY, 0)
+                }
+            },
+        ).apply {
             visibility = View.GONE
         }
         root.addView(
@@ -1176,6 +1188,10 @@ class MainActivity : ComponentActivity() {
         sessionJob = null
         touchPad.releaseAll()
         touchPad.visibility = View.GONE
+        // A press that was held when the app went away must not stay held: send
+        // a neutral snapshot before the detach, so the host sees the release
+        // even if the detach frame is the one that is lost.
+        pads?.updateTouchPad(GamepadReading())
         pads?.stop()
         pads = null
         stopModeClock()
@@ -1348,6 +1364,12 @@ class MainActivity : ComponentActivity() {
             OrientationFfi.LANDSCAPE
         }
         val stored = TouchPadLayoutStore.load(this, orientation)
+        // The right half's job is part of the layout, so it is applied to the
+        // layout the overlay draws rather than kept beside it.
+        val rightSide = TouchPadLayoutStore.rightSide(this)
+        if (stored.rightSide() != rightSide) {
+            stored.setRightSide(rightSide)
+        }
         touchPad.setLayout(stored)
     }
 

@@ -180,6 +180,9 @@ class ControllerInput(
     private var inputManager: InputManager? = null
     private var started = false
 
+    /** The phone's own vibrator, for the on-screen gamepad's rumble. */
+    private var deviceVibrator: Vibrator? = null
+
     /** The on-screen gamepad's viewer-local index, when it is attached. */
     private var touchPad: Int? = null
 
@@ -282,6 +285,13 @@ class ControllerInput(
         started = true
         val manager = context.getSystemService(Context.INPUT_SERVICE) as? InputManager
         inputManager = manager
+        deviceVibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
+                ?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }?.takeIf { it.hasVibrator() }
         manager?.registerInputDeviceListener(listener, handler)
         manager?.inputDeviceIds?.forEach { id ->
             manager.getInputDevice(id)?.let { attach(it) }
@@ -296,6 +306,8 @@ class ControllerInput(
         handler.removeCallbacks(pump)
         inputManager?.unregisterInputDeviceListener(listener)
         inputManager = null
+        deviceVibrator?.cancel()
+        deviceVibrator = null
         for ((deviceId, pad) in pads.toList()) {
             session.detach(pad.toUByte())?.let(send)
             vibrators.remove(deviceId)?.cancel()
@@ -484,8 +496,14 @@ class ControllerInput(
     }
 
     private fun drive(level: RumbleLevel) {
-        val deviceId = pads.entries.firstOrNull { it.value == level.pad.toInt() }?.key ?: return
-        val vibrator = vibrators[deviceId] ?: return
+        // The on-screen gamepad has no device, so its rumble goes to the phone's
+        // own vibrator: a person playing with touch only still feels the hit.
+        val vibrator = if (level.pad.toInt() == touchPad) {
+            deviceVibrator
+        } else {
+            val deviceId = pads.entries.firstOrNull { it.value == level.pad.toInt() }?.key
+            deviceId?.let { vibrators[it] }
+        } ?: return
         // Android exposes one motor per pad, so the two the host sends are
         // folded into one: the larger of them is what a person feels.
         val amplitude = maxOf(level.low.toInt(), level.high.toInt())

@@ -92,4 +92,7 @@
  <string name="mode_chip_desk">Modo escritorio · Deshacer</string>
  <string name="settings_touch_pad">Mando en pantalla</string>
  <string name="settings_touch_pad_detail">Muestra un mando sobre la imagen cuando no hay ningún mando conectado.</string>
+ <string name="settings_touch_right_side">Lado derecho del mando</string>
+ <string name="settings_touch_right_side_stick">Un stick derecho.</string>
+ <string name="settings_touch_right_side_mouse">Vista con ratón: arrastra por la mitad derecha para apuntar.</string>
 </resources>

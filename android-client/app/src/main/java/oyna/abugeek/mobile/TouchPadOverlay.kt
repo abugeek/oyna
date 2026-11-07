@@ -28,6 +28,11 @@ import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 class TouchPadOverlay(
     context: Context,
     private val onReading: (GamepadReading) -> Unit,
+    /**
+     * Called with the look area's movement in view pixels, in relative-mouse
+     * mode only. The caller turns it into a relative pointer move.
+     */
+    private val onLook: ((dx: Float, dy: Float) -> Unit)? = null,
 ) : View(context) {
     private var layout: TouchLayoutHandle? = null
     private var state: TouchPadState? = null
@@ -195,6 +200,7 @@ class TouchPadOverlay(
         }
         if (consumed) {
             onReading(current.reading())
+            current.takeLookDelta()?.let { delta -> onLook?.invoke(delta.x, delta.y) }
             invalidate()
         }
         return consumed

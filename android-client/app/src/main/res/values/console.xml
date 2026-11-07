@@ -92,4 +92,7 @@
  <string name="mode_chip_desk">Desk mode · Undo</string>
  <string name="settings_touch_pad">On-screen gamepad</string>
  <string name="settings_touch_pad_detail">Shows a gamepad over the picture when no controller is connected.</string>
+ <string name="settings_touch_right_side">Right side of the gamepad</string>
+ <string name="settings_touch_right_side_stick">A right stick.</string>
+ <string name="settings_touch_right_side_mouse">Mouse look: drag anywhere on the right half to aim.</string>
 </resources>

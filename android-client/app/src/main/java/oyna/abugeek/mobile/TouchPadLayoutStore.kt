@@ -3,6 +3,7 @@ package oyna.abugeek.mobile
 import android.content.Context
 import android.util.Log
 import uniffi.oyna_viewer_ffi.OrientationFfi
+import uniffi.oyna_viewer_ffi.RightSideModeFfi
 import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 
 /**
@@ -16,6 +17,7 @@ import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 object TouchPadLayoutStore {
     private const val TAG = "OynaPads"
     private const val PREFS = "oyna_settings"
+    private const val KEY_RIGHT_SIDE = "touch_right_side"
 
     private fun key(orientation: OrientationFfi): String = when (orientation) {
         OrientationFfi.LANDSCAPE -> "touch_layout_landscape"
@@ -39,6 +41,33 @@ object TouchPadLayoutStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(key(layout.orientation()), layout.toJson())
+            .apply()
+    }
+
+    /**
+     * What the right half of the screen does.
+     *
+     * A right stick suits a game that reads one; relative mouse suits a
+     * mouse-look game, where a stick would be a second, worse pointer. The
+     * choice is stored beside the layout because it is part of it.
+     */
+    fun rightSide(context: Context): RightSideModeFfi {
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_RIGHT_SIDE, null)
+        return when (stored) {
+            "mouse" -> RightSideModeFfi.RELATIVE_MOUSE
+            else -> RightSideModeFfi.RIGHT_STICK
+        }
+    }
+
+    /** Stores what the right half of the screen does. */
+    fun setRightSide(context: Context, mode: RightSideModeFfi) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(
+                KEY_RIGHT_SIDE,
+                if (mode == RightSideModeFfi.RELATIVE_MOUSE) "mouse" else "stick",
+            )
             .apply()
     }
 }

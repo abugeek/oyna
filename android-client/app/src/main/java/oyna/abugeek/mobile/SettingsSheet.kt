@@ -16,6 +16,7 @@ import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.checkbox.MaterialCheckBox
+import uniffi.oyna_viewer_ffi.RightSideModeFfi
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import kotlin.math.roundToInt
@@ -83,6 +84,26 @@ class SettingsSheet(
                 if (TouchPadSetting.isOn(activity)) {
                     (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
                 }
+            },
+        )
+        column.addView(
+            row(
+                activity.getString(R.string.settings_touch_right_side),
+                activity.getString(
+                    if (TouchPadLayoutStore.rightSide(activity) == RightSideModeFfi.RELATIVE_MOUSE) {
+                        R.string.settings_touch_right_side_mouse
+                    } else {
+                        R.string.settings_touch_right_side_stick
+                    },
+                ),
+            ) {
+                val next = if (TouchPadLayoutStore.rightSide(activity) == RightSideModeFfi.RELATIVE_MOUSE) {
+                    RightSideModeFfi.RIGHT_STICK
+                } else {
+                    RightSideModeFfi.RELATIVE_MOUSE
+                }
+                TouchPadLayoutStore.setRightSide(activity, next)
+                render()
             },
         )
         column.addView(

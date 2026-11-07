@@ -36,7 +36,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 06-M2 | [on-screen-gamepad](06-on-screen-gamepad.md) | Android overlay + multi-touch + pad kind `touch` | in progress | `95c668f1` | [Android touch pad](../../verification/phase-3-android-touch-pad-2026-11-07.md) — the overlay, the ownership rule and the defaults are done; the screenshot test and the two games are owed |
 | 06-M3 | [on-screen-gamepad](06-on-screen-gamepad.md) | iOS/iPadOS overlay | not started | | |
 | 06-M4 | [on-screen-gamepad](06-on-screen-gamepad.md) | Editor on both | not started | | |
-| 06-M5 | [on-screen-gamepad](06-on-screen-gamepad.md) | Look area (right stick / relative mouse) and haptics/rumble | not started | | |
+| 06-M5 | [on-screen-gamepad](06-on-screen-gamepad.md) | Look area (right stick / relative mouse) and haptics/rumble | in progress | `95c668f1` | [Android look area](../../verification/phase-3-android-look-area-2026-11-07.md) — the look area and the phone rumble are done; the iOS half and the FPS-title pass are open |
 | 06-M6 | [on-screen-gamepad](06-on-screen-gamepad.md) | Accessibility: VoiceOver/TalkBack labels, larger-controls preset | not started | | |
 | 07-M1 | [pointer-lock](07-pointer-lock.md) | Running totals in `crates/viewer`; sensitivity + remainder | done | `2f90e0a6` | [pointer sensitivity](../../verification/phase-3-pointer-sensitivity-2026-11-07.md) |
 | 07-M2 | [pointer-lock](07-pointer-lock.md) | WinUI: Raw Input + UDP kind 4 | done | `e21f916b` | [WinUI raw mouse](../../verification/phase-3-winui-raw-mouse-2026-11-07.md) |

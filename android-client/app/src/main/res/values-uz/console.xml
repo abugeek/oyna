@@ -92,4 +92,7 @@
  <string name="mode_chip_desk">Ish stoli rejimi · Bekor qilish</string>
  <string name="settings_touch_pad">Ekrandagi pult</string>
  <string name="settings_touch_pad_detail">Pult ulanmagan bo‘lsa, tasvir ustida pult ko‘rsatiladi.</string>
+ <string name="settings_touch_right_side">Pultning o‘ng tomoni</string>
+ <string name="settings_touch_right_side_stick">O‘ng stik.</string>
+ <string name="settings_touch_right_side_mouse">Sichqoncha bilan qarash: nishonga olish uchun o‘ng yarmida suring.</string>
 </resources>

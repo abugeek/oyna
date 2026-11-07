@@ -555,6 +555,25 @@ impl TouchLayoutHandle {
             *target = placement.into();
         }
     }
+
+    /// Sets how the left stick behaves.
+    pub fn set_left_stick(&self, mode: LeftStickModeFfi) {
+        lock(&self.inner).left_stick = match mode {
+            LeftStickModeFfi::Fixed => LeftStickMode::Fixed,
+            LeftStickModeFfi::Floating => LeftStickMode::Floating,
+        };
+    }
+
+    /// Sets what the right half does.
+    ///
+    /// A right stick suits a game that reads one; relative mouse suits a
+    /// mouse-look game, where a stick would be a second, worse pointer.
+    pub fn set_right_side(&self, mode: RightSideModeFfi) {
+        lock(&self.inner).right_side = match mode {
+            RightSideModeFfi::RightStick => RightSideMode::RightStick,
+            RightSideModeFfi::RelativeMouse => RightSideMode::RelativeMouse,
+        };
+    }
 }
 
 // ---- Desk/Game rule table (plan 02 M1) ------------------------------------

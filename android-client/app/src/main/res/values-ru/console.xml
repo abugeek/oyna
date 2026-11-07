@@ -92,4 +92,7 @@
  <string name="mode_chip_desk">Режим рабочего стола · Отменить</string>
  <string name="settings_touch_pad">Экранный геймпад</string>
  <string name="settings_touch_pad_detail">Показывает геймпад поверх изображения, когда контроллер не подключён.</string>
+ <string name="settings_touch_right_side">Правая сторона геймпада</string>
+ <string name="settings_touch_right_side_stick">Правый стик.</string>
+ <string name="settings_touch_right_side_mouse">Обзор мышью: тяните в любом месте правой половины, чтобы целиться.</string>
 </resources>

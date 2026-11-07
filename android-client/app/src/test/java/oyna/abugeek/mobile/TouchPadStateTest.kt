@@ -222,6 +222,52 @@ class TouchPadStateTest {
     }
 
     @Test
+    fun theLookAreaReportsItsTravelInRelativeMouseMode() {
+        val pad = state(rightSideMode = RightSideModeFfi.RELATIVE_MOUSE)
+        pad.down(0, 600f, 500f)
+        pad.move(0, 640f, 470f)
+        val delta = pad.takeLookDelta()
+        assertEquals(40f, delta!!.x, 0.001f)
+        assertEquals(-30f, delta.y, 0.001f)
+        // Reading it clears it, so a caller that polls twice does not move the
+        // pointer twice for one drag.
+        assertNull(pad.takeLookDelta())
+    }
+
+    @Test
+    fun theLookAreaAccumulatesAcrossEvents() {
+        val pad = state(rightSideMode = RightSideModeFfi.RELATIVE_MOUSE)
+        pad.down(0, 600f, 500f)
+        // A fast flick arrives as several events; the total is what moves the
+        // pointer, so a late frame does not lose part of the travel.
+        pad.move(0, 610f, 500f)
+        pad.move(0, 620f, 500f)
+        pad.move(0, 630f, 500f)
+        assertEquals(30f, pad.takeLookDelta()!!.x, 0.001f)
+    }
+
+    @Test
+    fun theLookAreaReportsNothingInRightStickMode() {
+        val pad = state(rightSideMode = RightSideModeFfi.RIGHT_STICK)
+        pad.down(0, 600f, 500f)
+        pad.move(0, 700f, 500f)
+        assertNull(pad.takeLookDelta())
+    }
+
+    @Test
+    fun liftingTheLookAreaStopsTheTravel() {
+        val pad = state(rightSideMode = RightSideModeFfi.RELATIVE_MOUSE)
+        pad.down(0, 600f, 500f)
+        pad.move(0, 640f, 500f)
+        pad.up(0)
+        pad.takeLookDelta()
+        // A new press starts from where the thumb lands, not from the old one.
+        pad.down(1, 900f, 500f)
+        pad.move(1, 910f, 500f)
+        assertEquals(10f, pad.takeLookDelta()!!.x, 0.001f)
+    }
+
+    @Test
     fun theTriggersAndBumpersAreDigital() {
         val pad = state()
         pad.down(0, 200f, 100f)

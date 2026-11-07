@@ -53,6 +53,11 @@ class TouchPadState(
     var floatingOrigin: Point? = null
         private set
 
+    /** The look area's movement since the last read, in view pixels. */
+    private var lookAccumX = 0f
+    private var lookAccumY = 0f
+    private var lastLookPoint: Point? = null
+
     private var width = 1f
     private var height = 1f
 
@@ -85,15 +90,43 @@ class TouchPadState(
         if (control == TouchControlFfi.LEFT_STICK && leftStickMode == LeftStickModeFfi.FLOATING) {
             floatingOrigin = Point(x, y)
         }
+        if (control == TouchControlFfi.LOOK_AREA) {
+            lastLookPoint = Point(x, y)
+        }
         held.add(control)
         return true
     }
 
     /** A pointer moved. Returns whether it was owned. */
     fun move(pointerId: Int, x: Float, y: Float): Boolean {
-        if (!owners.containsKey(pointerId)) return false
+        val control = owners[pointerId] ?: return false
         points[pointerId] = Point(x, y)
+        if (control == TouchControlFfi.LOOK_AREA && rightSideMode == RightSideModeFfi.RELATIVE_MOUSE) {
+            // A running total, not a per-event delta: a frame that arrives late
+            // must still move the pointer by everything the thumb did, or a
+            // fast flick would lose part of its travel.
+            lastLookPoint?.let { previous ->
+                lookAccumX += x - previous.x
+                lookAccumY += y - previous.y
+            }
+            lastLookPoint = Point(x, y)
+        }
         return true
+    }
+
+    /**
+     * The look area's movement since the last call, in view pixels, or `null`.
+     *
+     * Only in relative-mouse mode: in right-stick mode the look area feeds the
+     * stick instead, and a caller that read both would move the pointer and the
+     * view at once.
+     */
+    fun takeLookDelta(): Point? {
+        if (lookAccumX == 0f && lookAccumY == 0f) return null
+        val delta = Point(lookAccumX, lookAccumY)
+        lookAccumX = 0f
+        lookAccumY = 0f
+        return delta
     }
 
     /** A pointer lifted. Returns whether it was owned. */
@@ -105,6 +138,7 @@ class TouchPadState(
         if (owners.values.none { it == control }) {
             held.remove(control)
             if (control == TouchControlFfi.LEFT_STICK) floatingOrigin = null
+            if (control == TouchControlFfi.LOOK_AREA) lastLookPoint = null
         }
         return true
     }
@@ -115,6 +149,9 @@ class TouchPadState(
         points.clear()
         held.clear()
         floatingOrigin = null
+        lastLookPoint = null
+        lookAccumX = 0f
+        lookAccumY = 0f
     }
 
     /**
