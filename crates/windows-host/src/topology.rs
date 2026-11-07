@@ -292,6 +292,14 @@ mod windows_config {
     }
 
     impl DisplayConfig for WindowsDisplayConfig {
+        /// The paths that are scanning out.
+        ///
+        /// `QDC_ONLY_ACTIVE_PATHS`, not `QDC_ALL_PATHS`: the latter needs
+        /// elevation, and the host must not. It is also all we need — a
+        /// display that was connected but dark before the session is never
+        /// turned on, so there is nothing to put back, and supplying only the
+        /// active paths to `SetDisplayConfig` turns everything else off, which
+        /// is exactly the "only the virtual display" step.
         fn capture(&self) -> Result<DisplayTopology, String> {
             // SAFETY: the buffers are sized by the OS's own answer, and the
             // counts are updated by the call to what it actually wrote.
@@ -299,7 +307,7 @@ mod windows_config {
                 let mut path_count = 0u32;
                 let mut mode_count = 0u32;
                 GetDisplayConfigBufferSizes(
-                    QDC_ALL_PATHS,
+                    QDC_ONLY_ACTIVE_PATHS,
                     &raw mut path_count,
                     &raw mut mode_count,
                 )
@@ -309,7 +317,7 @@ mod windows_config {
                 let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
                 let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
                 QueryDisplayConfig(
-                    QDC_ALL_PATHS,
+                    QDC_ONLY_ACTIVE_PATHS,
                     &raw mut path_count,
                     paths.as_mut_ptr(),
                     &raw mut mode_count,
