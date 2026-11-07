@@ -13,6 +13,7 @@
 #![allow(unsafe_code)]
 
 use oyna_host_engine::{CursorSource, CursorState};
+use windows_sys::Win32::Foundation::{POINT, RECT};
 
 /// The Windows answer to "has the game taken the mouse?".
 #[derive(Debug, Default, Clone, Copy)]
@@ -35,7 +36,9 @@ fn query() -> Option<CursorState> {
 
     let mut info = CURSORINFO {
         cbSize: u32::try_from(std::mem::size_of::<CURSORINFO>()).ok()?,
-        ..CURSORINFO::default()
+        flags: 0,
+        hCursor: std::ptr::null_mut(),
+        ptScreenPos: POINT { x: 0, y: 0 },
     };
     // SAFETY: the call takes one in-out pointer to a value this frame owns, and
     // `cbSize` is set to that value's size as the API requires. Nothing else is
@@ -45,7 +48,12 @@ fn query() -> Option<CursorState> {
     }
     let visible = info.flags & CURSOR_SHOWING != 0;
 
-    let mut clip = RECT::default();
+    let mut clip = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     // SAFETY: the call takes one out-pointer to a value this frame owns and
     // writes nothing else.
     if unsafe { GetClipCursor(&raw mut clip) } == 0 {
@@ -96,8 +104,6 @@ fn is_confined(clip: RECT) -> bool {
         || clip.right < left.saturating_add(width)
         || clip.bottom < top.saturating_add(height)
 }
-
-use windows_sys::Win32::Foundation::RECT;
 
 #[cfg(test)]
 mod tests {
