@@ -27,6 +27,9 @@ pub struct CompletedFrame {
     pub keyframe: bool,
     /// Annex-B access unit, exactly `frame_size` bytes.
     pub data: Vec<u8>,
+    /// The highest input sequence the host had applied when this frame was
+    /// captured, or `None` when the host is not tagging (Phase 3 plan 14 M7).
+    pub input_seq: Option<u32>,
 }
 
 /// Result of ingesting one datagram.
@@ -62,6 +65,7 @@ struct FrameState {
     pts_us: u32,
     keyframe: bool,
     checksum: u32,
+    input_seq: Option<u32>,
     fragment_count: u16,
     data: BTreeMap<u16, Vec<u8>>,
     groups: HashMap<u16, GroupState>,
@@ -256,6 +260,7 @@ impl FrameAssembler {
                 pts_us: header.pts_us,
                 keyframe: header.is_keyframe(),
                 checksum: header.frame_checksum,
+                input_seq: header.input_seq,
                 fragment_count: header.fragment_count,
                 data: BTreeMap::new(),
                 groups: HashMap::new(),
@@ -273,6 +278,12 @@ impl FrameAssembler {
             return Err(ReassemblyError::MetadataMismatch(header.frame_id));
         }
         frame.updated_at = now;
+        // A retransmitted packet is re-fragmented from the sender's cache and
+        // carries no tag, so adopt the first one that arrives rather than
+        // treating a later `None` as a disagreement.
+        if frame.input_seq.is_none() {
+            frame.input_seq = header.input_seq;
+        }
         let mut rtt_sample = None;
         if header.is_retransmit()
             && let Some(asked) = frame.last_nack_at
@@ -587,6 +598,7 @@ fn assemble(frame: &FrameState) -> Result<CompletedFrame, ReassemblyError> {
         pts_us: frame.pts_us,
         keyframe: frame.keyframe,
         data,
+        input_seq: frame.input_seq,
     })
 }
 
@@ -637,6 +649,10 @@ mod tests {
     const SESSION: u32 = 42;
 
     fn make_packets(data: &[u8]) -> Vec<Vec<u8>> {
+        make_tagged_packets(data, None)
+    }
+
+    fn make_tagged_packets(data: &[u8], input_seq: Option<u32>) -> Vec<Vec<u8>> {
         let mut fragmenter =
             Fragmenter::new(SESSION, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
         fragmenter
@@ -645,6 +661,7 @@ mod tests {
                 pts_us: 1234,
                 keyframe: true,
                 data,
+                input_seq,
             })
             .unwrap()
     }
@@ -671,6 +688,7 @@ mod tests {
                 pts_us: frame_id * 1000,
                 keyframe: frame_id == 1,
                 data: &vec![u8::try_from(frame_id % 251).unwrap(); len],
+                input_seq: None,
             })
             .unwrap()
     }
@@ -777,6 +795,28 @@ mod tests {
                 assert!(frame.keyframe);
                 assert_eq!(frame.data, data);
             }
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn carries_the_input_tag_through_to_the_completed_frame() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_tagged_packets(&data, Some(9001));
+        let mut assembler = FrameAssembler::new(SESSION);
+        match feed_all(&mut assembler, &packets) {
+            Ingest::Frame(frame) => assert_eq!(frame.input_seq, Some(9001)),
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_untagged_frame_reports_no_input_tag() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let mut assembler = FrameAssembler::new(SESSION);
+        match feed_all(&mut assembler, &packets) {
+            Ingest::Frame(frame) => assert_eq!(frame.input_seq, None),
             other => panic!("expected frame, got {other:?}"),
         }
     }

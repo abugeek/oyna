@@ -604,6 +604,7 @@ async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         Arc::new(AtomicU64::new(0)),
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
+        Arc::new(crate::input_tag::InputTag::new()),
     );
     send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
     sink.on_encoded(EncodedFrame {
@@ -3944,7 +3945,15 @@ fn a_controller_only_guest_injects_its_pad_and_not_its_click() {
             },
         ),
     ];
-    crate::session::feed_input_batch(&input, &pads, 7, access, &events, now);
+    crate::session::feed_input_batch(
+        &input,
+        &pads,
+        &crate::input_tag::InputTag::new(),
+        7,
+        access,
+        &events,
+        now,
+    );
 
     assert!(
         state.pointers.lock().expect("pointers").is_empty(),
@@ -4010,7 +4019,15 @@ fn a_viewer_with_control_still_applies_every_event_in_a_batch() {
             },
         ),
     ];
-    crate::session::feed_input_batch(&input, &pads, 7, access, &events, now);
+    crate::session::feed_input_batch(
+        &input,
+        &pads,
+        &crate::input_tag::InputTag::new(),
+        7,
+        access,
+        &events,
+        now,
+    );
 
     assert_eq!(
         *state.pointers.lock().expect("pointers"),

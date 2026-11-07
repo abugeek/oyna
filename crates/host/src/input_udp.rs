@@ -46,6 +46,9 @@ pub struct Applied {
     pub events: Vec<InputEvent>,
     /// The gap expired: release everything the host still holds first.
     pub released: bool,
+    /// The highest sequence actually applied by this call, for the
+    /// input-to-photon tag (Phase 3 plan 14 M7). `None` when nothing was.
+    pub highest_seq: Option<u32>,
 }
 
 /// Orders, de-duplicates and acknowledges input from both paths.
@@ -169,6 +172,7 @@ impl InputPipeline {
         }
 
         while let Some(event) = self.pending.remove(&self.next) {
+            out.highest_seq = Some(self.next);
             self.next = self.next.wrapping_add(1);
             self.applied = self.applied.saturating_add(1);
             out.events.push(event);

@@ -57,6 +57,7 @@ pub(super) fn sender_loop(
                     pts_us,
                     keyframe,
                     data,
+                    input_seq,
                 } => {
                     let boosted = keyframe && parity < KEYFRAME_MIN_PARITY;
                     if boosted && fragmenter.set_parity_shards(KEYFRAME_MIN_PARITY).is_err() {
@@ -67,6 +68,7 @@ pub(super) fn sender_loop(
                         pts_us,
                         keyframe,
                         data: data.as_slice(),
+                        input_seq,
                     });
                     if boosted && fragmenter.set_parity_shards(parity).is_err() {
                         stats.send_errors.fetch_add(1, Ordering::Relaxed);
@@ -142,6 +144,7 @@ pub(super) fn sender_loop(
                         payload_len: 4,
                         frame_checksum: frame_checksum(&payload),
                         send_time_us: None,
+                        input_seq: None,
                     };
                     if let Ok(packet) = header.encode(&payload) {
                         stats.input_acks_sent.fetch_add(1, Ordering::Relaxed);
@@ -175,6 +178,7 @@ pub(super) fn sender_loop(
                         payload_len: u16::try_from(payload.len()).unwrap_or(u16::MAX),
                         frame_checksum: frame_checksum(&payload),
                         send_time_us: None,
+                        input_seq: None,
                     };
                     if let Ok(packet) = header.encode(&payload) {
                         stats.rumble_sent.fetch_add(1, Ordering::Relaxed);
@@ -299,6 +303,7 @@ fn heartbeat_packet(session_id: u32, sequence: u32, elapsed_us: u64) -> Vec<u8> 
         payload_len: u16::try_from(HEARTBEAT_PAYLOAD_SIZE).unwrap_or(0),
         frame_checksum: frame_checksum(&payload),
         send_time_us: None,
+        input_seq: None,
     };
     header.encode(&payload).unwrap_or_default()
 }

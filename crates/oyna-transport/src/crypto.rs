@@ -410,6 +410,7 @@ mod tests {
             payload_len,
             frame_checksum: 42,
             send_time_us: None,
+            input_seq: None,
         };
         let mut bytes = [0u8; HEADER_SIZE];
         header.write_into(&mut bytes).expect("header");

@@ -39,6 +39,7 @@ pub mod engine;
 pub mod files;
 pub mod game_detect;
 pub mod gamepad;
+pub mod input_tag;
 pub mod input_udp;
 pub mod observer;
 pub mod opus;

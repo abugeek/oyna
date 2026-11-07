@@ -149,6 +149,7 @@ fn queue_evicts_the_oldest_frame() {
                     pts_us: frame_id,
                     keyframe: false,
                     data: FrameData::Owned(vec![frame_id as u8]),
+                    input_seq: None,
                 },
                 &stats,
             )
@@ -194,6 +195,7 @@ fn borrowed_frame_releases_once_on_eviction_and_close() {
                     context,
                     release: release_borrowed,
                 }),
+                input_seq: None,
             },
             &stats,
         )
@@ -205,6 +207,7 @@ fn borrowed_frame_releases_once_on_eviction_and_close() {
                 pts_us: 2,
                 keyframe: false,
                 data: FrameData::Owned(vec![4]),
+                input_seq: None,
             },
             &stats,
         )
@@ -229,6 +232,7 @@ fn borrowed_frame_releases_once_on_eviction_and_close() {
                     context,
                     release: release_borrowed,
                 }),
+                input_seq: None,
             },
             &stats,
         )

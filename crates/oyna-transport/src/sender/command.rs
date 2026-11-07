@@ -67,6 +67,9 @@ pub(super) enum Command {
         pts_us: u32,
         keyframe: bool,
         data: FrameData,
+        /// Highest input sequence the host had applied at capture time
+        /// (Phase 3 plan 14 M7). `None` when the host is not tagging.
+        input_seq: Option<u32>,
     },
     Audio {
         pts_us: u64,

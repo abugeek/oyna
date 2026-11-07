@@ -144,9 +144,19 @@ pub(crate) struct MediaSink {
     fallback_tcp: Arc<AtomicBool>,
     /// Cached initial keyframe produced while encoder was warming during pre-connect (Phase 2 D8).
     warm_keyframe: Mutex<Option<(Vec<u8>, u32, u64)>>,
+    /// The highest input sequence applied, stamped on every frame so the viewer
+    /// can measure input-to-photon (Phase 3 plan 14 M7).
+    input_tag: Arc<crate::input_tag::InputTag>,
 }
 
 impl MediaSink {
+    // The session's shared flags are handed over individually because each is
+    // also held by the capture or writer task; bundling them would mean
+    // threading a struct through those too.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a distinct session-scoped handle"
+    )]
     pub(crate) fn new(
         sender: Option<Arc<ThreadedSender>>,
         write_tx: mpsc::Sender<Vec<u8>>,
@@ -155,6 +165,7 @@ impl MediaSink {
         last_encoded_us: Arc<AtomicU64>,
         paused: Arc<AtomicBool>,
         fallback_tcp: Arc<AtomicBool>,
+        input_tag: Arc<crate::input_tag::InputTag>,
     ) -> Self {
         Self {
             sender,
@@ -169,6 +180,7 @@ impl MediaSink {
             paused,
             fallback_tcp,
             warm_keyframe: Mutex::new(None),
+            input_tag,
         }
     }
 
@@ -247,7 +259,9 @@ impl FrameSink for MediaSink {
         if use_udp {
             if let Some(sender) = &self.sender {
                 self.note_sender_drops();
-                if let Err(error) = sender.send_frame(data, pts_u32, frame.keyframe) {
+                if let Err(error) =
+                    sender.send_frame_tagged(data, pts_u32, frame.keyframe, self.input_tag.get())
+                {
                     tracing::debug!(?error, "OYN2 sender queue rejected a frame");
                 }
                 self.note_sender_drops();
@@ -684,6 +698,9 @@ where
     // The capture increments this for every frame whose content changed; the
     // still detector runs on its own timer (see below) and reads it.
     let motion_frames = Arc::new(AtomicU64::new(0));
+    // Phase 3 plan 14 M7: the highest input sequence applied, stamped on every
+    // captured frame so the viewer can measure input-to-photon without a camera.
+    let input_tag = Arc::new(crate::input_tag::InputTag::new());
     let sink = Arc::new(MediaSink::new(
         sender.clone(),
         packet_tx.clone(),
@@ -692,6 +709,7 @@ where
         Arc::clone(&last_encoded_us),
         Arc::clone(&paused),
         Arc::clone(&fallback_tcp),
+        Arc::clone(&input_tag),
     ));
     send_ack_with_nonce(
         &packet_tx,
@@ -983,6 +1001,7 @@ where
         .map(|sender| {
             let input = Arc::clone(&input);
             let pads = Arc::clone(&pads);
+            let input_tag = Arc::clone(&input_tag);
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_millis(1));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1001,9 +1020,15 @@ where
                             }
                             continue;
                         };
-                        if let Some(ack) =
-                            feed_input_batch(&input, &pads, viewer_id, access, &batch.events, now)
-                            && sender.input_ack(ack).is_err()
+                        if let Some(ack) = feed_input_batch(
+                            &input,
+                            &pads,
+                            &input_tag,
+                            viewer_id,
+                            access,
+                            &batch.events,
+                            now,
+                        ) && sender.input_ack(ack).is_err()
                         {
                             return;
                         }
@@ -1363,6 +1388,7 @@ where
                     && let Some(ack) = feed_input_batch(
                         &input,
                         &pads,
+                        &input_tag,
                         viewer_id,
                         access,
                         &batch.events,
@@ -2288,6 +2314,7 @@ fn apply_pad_state(
 pub(crate) fn feed_input_batch(
     input: &SharedInput,
     pads: &SharedPads,
+    input_tag: &crate::input_tag::InputTag,
     viewer_id: u64,
     access: ViewerAccess,
     events: &[(u32, InputEvent)],
@@ -2302,11 +2329,17 @@ pub(crate) fn feed_input_batch(
     // Pad snapshots are collected here and applied after the input lock is
     // released: the slot map is host-wide and must never be taken inside a
     // per-session lock.
+    // Tag before applying: a frame captured from here on contains this input,
+    // and the viewer measures from the moment it sent it.
+    if let Some(seq) = applied.highest_seq {
+        input_tag.note(seq);
+    }
     let mut snapshots = Vec::new();
     for event in applied.events {
         if !access.allows(event_action(event), now) {
             continue;
         }
+
         if let Some(state) = pipeline.apply(&mut **sink, event) {
             snapshots.push(state);
         }

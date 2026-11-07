@@ -452,6 +452,26 @@ impl ThreadedSender {
     /// [`SenderError::EmptyFrame`] for an empty access unit. A full queue
     /// evicts an older frame instead of blocking the encoder.
     pub fn send_frame(&self, data: &[u8], pts_us: u32, keyframe: bool) -> Result<u32, SenderError> {
+        self.send_frame_tagged(data, pts_us, keyframe, None)
+    }
+
+    /// Queues one encoded access unit, stamped with the highest input sequence
+    /// the host had applied when it was captured.
+    ///
+    /// The viewer knows when it sent that input, so the difference is the whole
+    /// input-to-photon path (Phase 3 plan 14 M7). `None` sends an untagged frame,
+    /// which is what desk mode does.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::send_frame`].
+    pub fn send_frame_tagged(
+        &self,
+        data: &[u8],
+        pts_us: u32,
+        keyframe: bool,
+        input_seq: Option<u32>,
+    ) -> Result<u32, SenderError> {
         if data.is_empty() {
             return Err(SenderError::EmptyFrame);
         }
@@ -461,6 +481,7 @@ impl ThreadedSender {
             pts_us,
             keyframe,
             data: FrameData::Owned(data.to_vec()),
+            input_seq,
         };
         match self.queue.as_ref() {
             Some(queue) => {
@@ -502,6 +523,7 @@ impl ThreadedSender {
                 context,
                 release,
             }),
+            input_seq: None,
         };
         match self.queue.as_ref() {
             Some(queue) => {

@@ -612,6 +612,7 @@ mod tests {
                 pts_us: 42,
                 keyframe: true,
                 data,
+                input_seq: None,
             })
             .unwrap()
     }
@@ -622,6 +623,7 @@ mod tests {
             pts_us: frame_id * 1_000,
             keyframe,
             data: vec![frame_id as u8],
+            input_seq: None,
         }
     }
 
@@ -939,6 +941,7 @@ mod tests {
                 payload_len: 20,
                 frame_checksum: checksum,
                 send_time_us: Some(i * 1_000),
+                input_seq: None,
             };
             let datagram = header.encode(&payload).unwrap();
             let arrival = start + Duration::from_micros(u64::from(i * 1_000 + 5_000));
@@ -964,6 +967,7 @@ mod tests {
                 payload_len: 20,
                 frame_checksum: checksum,
                 send_time_us: Some(i * 1_000),
+                input_seq: None,
             };
             let datagram = header.encode(&payload).unwrap();
             let arrival = start + Duration::from_micros(u64::from(i * 1_000 + 25_000));

@@ -50,6 +50,7 @@ use crate::gamepad::{
 };
 use crate::input::{InputRequest, InputStats, PointerEvent, RelativeTotals, key_packet};
 use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
+use crate::latency::{InputToPhoton, InputToPhotonSample};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
 use crate::sink::{
     CloseReason, HostFeatures, HostFiles, HostGame, HostGamepad, MediaTransport, SessionSink,
@@ -379,6 +380,24 @@ impl SessionLink {
 }
 
 /// State shared by every task and the handle, and kept across a resume.
+/// A copy of the input-to-photon measurement, for the shell's indicator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputToPhotonSnapshot {
+    /// The most recent measurement.
+    pub last: Option<InputToPhotonSample>,
+    /// How many measurements the percentiles are over.
+    pub samples: usize,
+    /// The median of the window.
+    pub p50: Option<Duration>,
+    /// The 95th percentile of the window.
+    pub p95: Option<Duration>,
+}
+
+/// How many input send times are remembered for the input-to-photon
+/// measurement. At a thousand events per second this is a quarter of a second,
+/// far longer than any plausible latency.
+const INPUT_SENT_HISTORY: usize = 256;
+
 pub(crate) struct SessionShared {
     /// The live connection. Swapped by the resumer; every other task reads it.
     link: RwLock<Arc<SessionLink>>,
@@ -425,12 +444,69 @@ pub(crate) struct SessionShared {
     /// Per session, not per link: a resume keeps the person's setting, and the
     /// new link's totals pick it up when they are created.
     pointer_sensitivity: AtomicU32,
+    /// When each recent input sequence left this machine, oldest first.
+    ///
+    /// Kept past the acknowledgement: a frame tagged with a sequence arrives
+    /// after the host has already acked it, and the input-to-photon measurement
+    /// needs the send time then (Phase 3 plan 14 M7).
+    input_sent: Mutex<std::collections::VecDeque<(u32, Instant)>>,
+    /// The rolling input-to-photon measurement.
+    input_to_photon: Mutex<InputToPhoton>,
 }
 
 impl SessionShared {
     /// The live link.
     pub(crate) fn link(&self) -> Arc<SessionLink> {
         Arc::clone(&self.link.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Records that input `seq` left this machine at `at`.
+    ///
+    /// Called for every sequenced input event, whether or not the host ever
+    /// acknowledges it: an unacknowledged input still produced a frame.
+    pub(crate) fn note_input_sent(&self, seq: u32, at: Instant) {
+        let mut sent = self
+            .input_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if sent.len() >= INPUT_SENT_HISTORY {
+            sent.pop_front();
+        }
+        sent.push_back((seq, at));
+    }
+
+    /// Records that a frame tagged with `input_seq` is ready to be shown.
+    ///
+    /// Returns the measurement, or `None` when the frame carried no tag (desk
+    /// mode, or a host that does not tag) or when the send time has already
+    /// fallen out of the history.
+    pub(crate) fn note_frame_ready(
+        &self,
+        input_seq: Option<u32>,
+        at: Instant,
+    ) -> Option<InputToPhotonSample> {
+        let seq = input_seq?;
+        let sent_at = self
+            .input_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(candidate, _)| *candidate == seq)
+            .map(|(_, at)| *at)?;
+        let latency = at.saturating_duration_since(sent_at);
+        Some(
+            self.input_to_photon
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record(seq, latency),
+        )
+    }
+
+    /// The rolling input-to-photon measurement.
+    pub(crate) fn input_to_photon(&self) -> MutexGuard<'_, InputToPhoton> {
+        self.input_to_photon
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Records whether the game on the host has taken the mouse, reporting
@@ -978,6 +1054,39 @@ impl SessionHandle {
     /// calls this once the session window knows which screen it is on, and
     /// again when the window moves. Returns `false` for a closed session and
     /// for a capability that names no rate, which the host would refuse anyway.
+    /// The rolling input-to-photon measurement (Phase 3 plan 14 M7).
+    ///
+    /// `None` until the host has tagged a frame with an input this viewer sent.
+    /// The number is send-to-frame-ready: it includes injection, the game's
+    /// render up to the moment of capture, capture, encode, network and decode.
+    /// A shell that presents the frame itself can call
+    /// [`SessionHandle::report_frame_ready`] to close the measurement at the
+    /// present instead.
+    #[must_use]
+    pub fn input_to_photon(&self) -> InputToPhotonSnapshot {
+        let meter = self.shared.input_to_photon();
+        InputToPhotonSnapshot {
+            last: meter.last(),
+            samples: meter.samples(),
+            p50: meter.p50(),
+            p95: meter.p95(),
+        }
+    }
+
+    /// Closes the input-to-photon measurement for a frame the shell has shown.
+    ///
+    /// The reader already measures to frame-ready; a shell that knows when the
+    /// picture actually reached the screen calls this with the same tag and
+    /// gets the honest number. Returns `None` when the frame carried no tag or
+    /// the send time is gone.
+    pub fn report_frame_ready(
+        &self,
+        input_seq: Option<u32>,
+        at: Instant,
+    ) -> Option<InputToPhotonSample> {
+        self.shared.note_frame_ready(input_seq, at)
+    }
+
     pub fn report_display(&self, display: DisplayCapability) -> bool {
         if self.shared.is_closed() || display.max_hz == 0 {
             return false;
@@ -1387,6 +1496,10 @@ pub(crate) fn start(
         pads_notify: Notify::new(),
         mode: Mutex::new(ModeState::new()),
         pointer_sensitivity: AtomicU32::new(1.0f32.to_bits()),
+        input_sent: Mutex::new(std::collections::VecDeque::with_capacity(
+            INPUT_SENT_HISTORY,
+        )),
+        input_to_photon: Mutex::new(InputToPhoton::new()),
     });
 
     attach(&shared, opened, false);

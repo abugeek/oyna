@@ -109,6 +109,8 @@ pub(crate) struct Accepted {
     pub(crate) forced: Vec<(u32, Vec<u8>)>,
     /// How many wire events got a sequence.
     pub(crate) sequenced: usize,
+    /// The sequences handed out, in order. Filled by [`InputQueue::accept`].
+    pub(crate) seqs: Vec<u32>,
 }
 
 /// The sender's pure state: sequence numbers, the redundancy window, pointer
@@ -175,6 +177,17 @@ impl InputQueue {
     /// the window is the unacknowledged set, and events leave it when the host
     /// acknowledges them or when the mirror takes them.
     pub(crate) fn accept(&mut self, request: InputRequest, now: Instant) -> Accepted {
+        let before = self.next_seq;
+        let mut accepted = self.accept_inner(request, now);
+        // Every sequence handed out in this call left at `now`, which is what
+        // the input-to-photon measurement needs (plan 14 M7). A wrap past
+        // `u32::MAX` makes the range empty, losing one measurement in four
+        // billion rather than mis-recording one.
+        accepted.seqs = (before..self.next_seq).collect();
+        accepted
+    }
+
+    fn accept_inner(&mut self, request: InputRequest, now: Instant) -> Accepted {
         match request {
             InputRequest::Pointer(event) if event.action == MouseAction::Move => {
                 return self.accept_move(event.x, event.y, event.buttons, now);
@@ -984,6 +997,7 @@ mod tests {
             payload_len: 4,
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         };
         let plain = header.encode(&999u32.to_be_bytes()).expect("header");
         let sealed = host.seal(session_id, 7, &plain).expect("seal");
@@ -1040,6 +1054,7 @@ mod tests {
             payload_len: u16::try_from(payload.len()).unwrap(),
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         };
         let plain = header.encode(&payload).expect("header");
         let sealed = host.seal(session_id, 3, &plain).expect("seal");

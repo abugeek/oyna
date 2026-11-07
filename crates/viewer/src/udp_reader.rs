@@ -154,6 +154,8 @@ impl UplinkNacks {
 struct InputSender {
     queue: InputQueue,
     target: SocketAddr,
+    /// Where the input-to-photon measurement keeps its send times.
+    shared: Arc<SessionShared>,
     counters: Arc<InputCounters>,
     /// When the first datagram left; the 300 ms give-up clock.
     first_send: Option<Instant>,
@@ -165,10 +167,11 @@ struct InputSender {
 }
 
 impl InputSender {
-    fn new(target: SocketAddr, counters: Arc<InputCounters>) -> Self {
+    fn new(target: SocketAddr, counters: Arc<InputCounters>, shared: Arc<SessionShared>) -> Self {
         Self {
             queue: InputQueue::new(),
             target,
+            shared,
             counters,
             first_send: None,
             got_ack: false,
@@ -214,6 +217,11 @@ impl InputSender {
             u64::try_from(accepted.sequenced).unwrap_or(u64::MAX),
             std::sync::atomic::Ordering::Relaxed,
         );
+        // Every sequence handed out left at `now`; the frame tagged with it
+        // arrives later and closes the measurement (plan 14 M7).
+        for seq in accepted.seqs {
+            self.shared.note_input_sent(seq, now);
+        }
         for (seq, payload) in accepted.forced {
             if !self.mirror(&payload, link) {
                 self.queue.unmirror(seq);
@@ -380,9 +388,13 @@ pub(crate) async fn run(
     // Plan 10: the sequenced input sender shares this task's socket, receiver
     // (its uplink sealer and counter) and acknowledgement datagrams.
     let mut commands = input.map(|channel| channel.commands);
-    let mut sender = udp
-        .uplink_target
-        .map(|target| InputSender::new(target, Arc::clone(link.input_counters())));
+    let mut sender = udp.uplink_target.map(|target| {
+        InputSender::new(
+            target,
+            Arc::clone(link.input_counters()),
+            Arc::clone(&shared),
+        )
+    });
     if commands.is_some() && sender.is_none() {
         // Defensive: the queue is only installed with an uplink target.
         commands = None;
@@ -475,7 +487,7 @@ pub(crate) async fn run(
                             .metrics()
                             .record_receipt(frame.pts_us, shared.clock.now_us());
                         let output = reorderer.push(frame, now);
-                        emit_frames(&*sink, &mut unwrapper, output.frames);
+                        emit_frames(&*sink, &shared, &mut unwrapper, output.frames);
                         if output.needs_keyframe {
                             request_keyframe(&shared, &mut last_keyframe_request, now);
                         }
@@ -534,7 +546,7 @@ pub(crate) async fn run(
                     }
                 }
                 let output = reorderer.flush(now);
-                emit_frames(&*sink, &mut unwrapper, output.frames);
+                emit_frames(&*sink, &shared, &mut unwrapper, output.frames);
                 if output.needs_keyframe {
                     request_keyframe(&shared, &mut last_keyframe_request, now);
                 }
@@ -577,13 +589,22 @@ pub(crate) async fn run(
     }
 }
 
-fn emit_frames(sink: &dyn SessionSink, unwrapper: &mut PtsUnwrapper, frames: Vec<CompletedFrame>) {
+fn emit_frames(
+    sink: &dyn SessionSink,
+    shared: &SessionShared,
+    unwrapper: &mut PtsUnwrapper,
+    frames: Vec<CompletedFrame>,
+) {
     for frame in frames {
         let pts_us = unwrapper.unwrap(frame.pts_us);
+        // The frame is ready for the decoder now. A shell that wants to measure
+        // to the actual present calls `report_frame_ready` itself instead.
+        shared.note_frame_ready(frame.input_seq, Instant::now());
         sink.on_video(AccessUnit {
             pts_us,
             keyframe: frame.keyframe,
             data: &frame.data,
+            input_seq: frame.input_seq,
         });
     }
 }

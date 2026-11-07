@@ -212,6 +212,7 @@ impl AudioDatagram {
             payload_len,
             frame_checksum: frame_checksum(&payload),
             send_time_us: None,
+            input_seq: None,
         };
         header
             .encode(&payload)

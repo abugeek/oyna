@@ -110,6 +110,13 @@ pub struct AccessUnit<'a> {
     pub keyframe: bool,
     /// Annex-B (H.264/HEVC) or OBU (AV1) bytes for one access unit.
     pub data: &'a [u8],
+    /// The highest input sequence the host had applied when this frame was
+    /// captured, or `None` when the host is not tagging (Phase 3 plan 14 M7).
+    ///
+    /// The session turns this into an input-to-photon measurement; a shell that
+    /// wants to measure to the actual present can call
+    /// [`crate::SessionHandle::report_frame_ready`] itself instead.
+    pub input_seq: Option<u32>,
 }
 
 /// One audio packet, borrowed from the reader's buffer.

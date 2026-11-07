@@ -583,6 +583,7 @@ mod tests {
                     pts_us: id * 1000,
                     keyframe,
                     data: &payload,
+                    input_seq: None,
                 })
                 .unwrap();
             // Lose one data shard; the existing Reed-Solomon receiver repairs it.

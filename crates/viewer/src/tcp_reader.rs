@@ -195,6 +195,9 @@ fn dispatch(
                     pts_us: frame.header.pts_us,
                     keyframe: frame.header.keyframe,
                     data: frame.data,
+                    // OYN1 video carries no input tag. Tagging is a game-mode
+                    // measurement and game mode is OYN2 (plan 14 M7).
+                    input_seq: None,
                 }),
                 Err(error) => tracing::warn!(?error, "dropping a short video payload"),
             }

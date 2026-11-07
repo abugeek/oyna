@@ -332,6 +332,7 @@ fn exporter_keys_work_with_the_transport_ciphers() {
         payload_len: 5,
         frame_checksum: 42,
         send_time_us: None,
+        input_seq: None,
     };
     let mut bytes = [0u8; HEADER_SIZE];
     header.write_into(&mut bytes).unwrap();

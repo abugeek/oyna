@@ -62,7 +62,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 08-M4 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Apple 120 Hz via `CAMetalDisplayLink` (after 09) | not started | | |
 | 08-M5 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Android 120 Hz | in progress | `62225860` | [Android high refresh](../../verification/phase-3-android-high-refresh-2026-11-07.md) — the rate choices, the cadence vote and `preferredDisplayModeId` are done and tested; a 120 Hz device pass is owed |
 | 08-M6 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Decoder warm-up and `decodeFpsMax` | done | `4bca5a98` | [decoder warm-up](../../verification/phase-3-decoder-warm-up-2026-11-07.md) — measured per codec and size on both viewers; a high-refresh device pass is owed |
-| 09-M1 | [native-renderers](09-native-renderers.md) | `OynaRender` Swift module: decode + present option A, counters | done | `PENDING` | [OynaRender](../../verification/phase-3-oyna-render-2026-11-07.md) — decode to the decoder's own IOSurface, one Metal pass, counters with a rolling p95; six tests decode H.264 and HEVC clips and check the colour that comes out. Not wired into the app yet (09-M2) |
+| 09-M1 | [native-renderers](09-native-renderers.md) | `OynaRender` Swift module: decode + present option A, counters | done | `e4415ba1` | [OynaRender](../../verification/phase-3-oyna-render-2026-11-07.md) — decode to the decoder's own IOSurface, one Metal pass, counters with a rolling p95; six tests decode H.264 and HEVC clips and check the colour that comes out. Not wired into the app yet (09-M2) |
 | 09-M2 | [native-renderers](09-native-renderers.md) | Mac session window on `OynaRender` | not started | | |
 | 09-M3 | [native-renderers](09-native-renderers.md) | iOS on `OynaRender` | not started | | |
 | 09-M4 | [native-renderers](09-native-renderers.md) | Option B experiment per G-S4, kept if it wins | not started | | |
@@ -93,6 +93,6 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 14-M4 | [beyond-the-competition](14-beyond-the-competition.md) | Pad identity + slot persistence across takeover (3) | not started | | |
 | 14-M5 | [beyond-the-competition](14-beyond-the-competition.md) | Guest controller via app (4a); web tier (4b) after G-S9 | not started | | |
 | 14-M6 | [beyond-the-competition](14-beyond-the-competition.md) | Spectators via multicast (5) | not started | | |
-| 14-M7 | [beyond-the-competition](14-beyond-the-competition.md) | Input-to-photon tagging (7) | not started | | |
+| 14-M7 | [beyond-the-competition](14-beyond-the-competition.md) | Input-to-photon tagging (7) | in progress | `PENDING` | [input-to-photon](../../verification/phase-3-input-to-photon-2026-11-07.md) — the OYN2 header carries the applied input sequence, the host stamps every frame, the viewer measures send-to-frame-ready with p50/p95; the camera cross-check and the shell indicator are owed |
 | 14-M8 | [beyond-the-competition](14-beyond-the-competition.md) | Per-game memory (8); game-mode grace incl. gap-aware pacing (6) after G-S11 | not started | | |
 | 14-M9 | [beyond-the-competition](14-beyond-the-competition.md) | Polish (9), 4:4:4 (10); **final head-to-head** with every row | not started | | |

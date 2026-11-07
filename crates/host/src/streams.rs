@@ -465,6 +465,9 @@ impl SessionStreams {
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
+            // An extra stream is not the session's input target, so it never
+            // tags frames (plan 14 M7).
+            Arc::new(crate::input_tag::InputTag::new()),
         ));
         self.streams.insert(
             open.stream_id,

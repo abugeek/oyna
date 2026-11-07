@@ -73,6 +73,7 @@ mod files;
 mod gamepad;
 mod input;
 mod input_udp;
+pub mod latency;
 mod metrics;
 pub mod power;
 pub mod qos_windows;
