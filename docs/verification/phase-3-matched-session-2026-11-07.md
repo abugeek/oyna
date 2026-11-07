@@ -47,8 +47,8 @@ moment with nothing to draw on.
 | --- | --- |
 | `cargo fmt --all -- --check` | clean, Mac and rig |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, Mac and rig |
-| `cargo test --workspace --exclude oyna-tauri` | **1159** on Mac, **1071** on rig, 0 failures |
-| `oyna-windows-host` on the rig | 79 passed, 4 ignored |
+| `cargo test --workspace --exclude oyna-tauri` | **1177** on Mac, **1089** on rig, 0 failures |
+| `oyna-windows-host` on the rig | 97 passed, 4 ignored |
 | `isolating_the_only_display_changes_nothing` (real API, session 1) | pass |
 
 The real-API test is the one that matters here. A machine with a single screen
@@ -62,15 +62,52 @@ writing a union field is safe, so the block around the mode-index rewrite was
 an unnecessary `unsafe`; and `DisplayConfigGetDeviceInfo` takes a raw pointer,
 so the borrow is spelled `&raw mut`.
 
+## The switch
+
+`match_screen` holds the rules for whether a session should match, away from the
+display and the UI so they can be tested without either.
+
+`MatchChoice` keeps the persistent setting as `Option<bool>`, so "never touched"
+is not the same as "off". That is what lets the default be on when the viewer's
+rate is higher than the PC's — the case matching exists for — without overriding
+someone who turned it off.
+
+`decide` returns `Match`, `Ask` or `LeaveAlone` with a reason, and the order is
+the interesting part:
+
+1. **No driver wins over everything.** There is nothing to match with, so the
+   option is hidden rather than offered and failing.
+2. **An explicit off wins next**, whether it is the persistent setting or the
+   per-session override.
+3. **A PC display already at least as fast as the viewer is left alone**,
+   whatever the setting says. Blanking the screen to gain nothing is not worth
+   it, and this is the rule that keeps the topology from churning.
+4. **Only then does the confirmation matter.** The first session that would
+   blank the screen asks; the answer is remembered.
+
+`after_asking` remembers agreement so the question is asked once, and turns the
+switch off for the session on a decline without touching the persistent setting:
+that one is the person's, not the session's.
+
+Every reason carries the sentence the session shows, so nobody is left wondering
+why the picture is not what they asked for.
+
+`MatchChoiceStore` keeps it in `%LOCALAPPDATA%\OynaData\match_screen.json`,
+beside the device identity and the saved topology. A damaged file is the
+default, not a host that will not start.
+
 ## What is owed
 
-- **The switch itself.** The persistent "Match this screen" setting, the
-  per-session override next to Desk/Game/Auto, and the first-time-only
-  confirmation. `MatchedSession` is the mechanism; nothing calls it yet.
-- **The capability gate** (plan 08): the switch is only offered when the
-  display can actually do the viewer's mode.
+- **The UI.** The persistent setting in WinUI settings and the per-session
+  override next to Desk/Game/Auto. The rules and the store are here; nothing
+  draws them yet.
+- **The capability gate** (plan 08): the size half of matching. Today the rule
+  is the refresh, because that is the gain that matters and the one plan 08 is
+  about; matching the viewer's *size* needs the display's mode list, which is
+  plan 08's negotiation.
 - **Handing the monitor index to the capture pipeline.** `MatchedSession::monitor`
-  returns it; the engine does not take it yet.
+  returns it; the engine does not take it yet, so nothing calls `MatchedSession`
+  from `host.rs`.
 - **The whole thing on a real driver.** All of the above is tested against a
   fake driver and a fake display configuration, because the driver cannot be
   installed while Secure Boot is on. See the
