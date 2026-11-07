@@ -838,6 +838,36 @@ fn capabilities_offer_game_mode_only_when_it_exists() {
     assert_eq!(without, baseline);
 }
 
+/// Phase 3 plan 08 M1: `maxFps` is additive, and a zero is not a ceiling.
+#[test]
+fn capabilities_advertise_the_host_frame_rate_ceiling() {
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let capped = plain.clone().with_max_fps(Some(144));
+    let json: serde_json::Value = serde_json::from_slice(&capped.payload()).expect("JSON");
+    assert_eq!(json["maxFps"], 144);
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("maxFps");
+    assert_eq!(without, baseline);
+
+    // A host that cannot say, or says zero, advertises nothing: a viewer that
+    // read zero as a ceiling would ask for no frames at all.
+    for absent in [None, Some(0)] {
+        let json: serde_json::Value =
+            serde_json::from_slice(&plain.clone().with_max_fps(absent).payload()).expect("JSON");
+        assert!(
+            json.get("maxFps").is_none(),
+            "{absent:?} must not be advertised"
+        );
+    }
+}
+
 /// A host with no virtual pad never advertises one, so a viewer never attaches
 /// a pad that nothing would inject.
 #[test]

@@ -69,6 +69,14 @@ impl DisplaySource for WindowsDisplay {
         })
     }
 
+    fn output_refresh_hz(&self, index: usize) -> Option<u16> {
+        // The monitor's current mode, not its maximum: a 240 Hz panel running
+        // at 60 Hz scans out at 60, and that is the rate the stream can match.
+        let monitor = monitor(index).ok()?;
+        let hz = monitor.refresh_rate().ok()?;
+        u16::try_from(hz).ok().filter(|hz| *hz > 0)
+    }
+
     fn open(
         &self,
         config: CaptureConfig,

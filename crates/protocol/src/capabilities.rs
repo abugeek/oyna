@@ -341,6 +341,11 @@ pub struct CapabilityExtras<'a> {
     pub gamepad: Option<crate::gamepad::GamepadCapability>,
     /// Phase 3 plan 02: this host offers Desk/Game session mode.
     pub game: Option<crate::mode::GameCapability>,
+    /// Phase 3 plan 08: the highest frame rate this host can produce, which is
+    /// the lower of its capture output's refresh and what the encoder can keep
+    /// up with at the current resolution. Absent means "no limit known", which
+    /// is what an older host says.
+    pub max_fps: Option<u16>,
     /// Plan 14 advertising key; trusted device sessions only.
     pub adv_key: bool,
     /// Phase 2 D5: multi-touch and pen support.
@@ -444,6 +449,12 @@ pub fn capabilities_packet_with_extras(
         if let Some(game) = extras.game {
             map.insert(alloc::string::String::from("game"), game.json());
         }
+        if let Some(max_fps) = extras.max_fps.filter(|fps| *fps > 0) {
+            map.insert(
+                alloc::string::String::from("maxFps"),
+                serde_json::json!(max_fps),
+            );
+        }
         if let Some(interfaces) = extras.wake.filter(|interfaces| !interfaces.is_empty()) {
             let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
                 .iter()
@@ -501,6 +512,7 @@ pub fn capabilities_packet_with_options(
             cursor,
             gamepad: None,
             game: None,
+            max_fps: None,
             adv_key,
             touch: false,
             pause: false,

@@ -833,6 +833,10 @@ where
     .with_udp_input(udp_offered)
     .with_gamepad(gamepad_offered)
     .with_game(game_offered)
+    // Phase 3 plan 08 M1: the highest frame rate this host can produce. A
+    // viewer combines it with its own screen's refresh, so a 120 Hz tablet on a
+    // 60 Hz PC is not asked for frames that never arrive.
+    .with_max_fps(backends.display.output_refresh_hz(config.monitor))
     .with_adv_key(trust.is_some());
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");

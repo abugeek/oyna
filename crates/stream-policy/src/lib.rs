@@ -286,8 +286,11 @@ fn push_spec(specs: &mut Vec<ModeSpec>, resolution: Resolution, fps: u16, displa
 /// Builds the intent ladder. Order is best to worst; a down-step moves toward
 /// the end, an upward move toward the front. The order encodes the intent's
 /// trade-off between sharpness, motion, and bandwidth.
-fn mode_specs(intent: Intent, display_hz: u16) -> Vec<ModeSpec> {
-    let display_hz = display_hz.clamp(30, 120);
+fn mode_specs(intent: Intent, display_hz: u16, host_max_fps: Option<u16>) -> Vec<ModeSpec> {
+    // The screen's refresh is the ceiling only when the host can produce it.
+    // A 120 Hz viewer on a host whose output runs at 60 would otherwise ask for
+    // frames that never arrive, and every one of them would be a late frame.
+    let display_hz = effective_hz(display_hz, host_max_fps);
     let resolutions: &[Resolution] = match intent {
         Intent::Quality => &[R_1440, R_1080, R_720],
         Intent::Balanced | Intent::Latency => &[R_1080, R_720, R_540],
@@ -335,6 +338,16 @@ fn mode_specs(intent: Intent, display_hz: u16) -> Vec<ModeSpec> {
     specs
 }
 
+/// The frame rate both ends can actually do: the screen's refresh, capped by
+/// what the host said it can produce.
+fn effective_hz(display_hz: u16, host_max_fps: Option<u16>) -> u16 {
+    let display_hz = display_hz.clamp(30, 120);
+    match host_max_fps {
+        Some(host) if host > 0 => display_hz.min(host.clamp(30, 120)),
+        _ => display_hz,
+    }
+}
+
 fn supported_codec(
     capabilities: &Capabilities,
     width: u16,
@@ -366,10 +379,14 @@ fn bitrate_cap_for(profile_cap_bps: u32, width: u16, height: u16) -> u32 {
     }
 }
 
-fn build_ladder(capabilities: &Capabilities, intent: Intent) -> Vec<Mode> {
+fn build_ladder(
+    capabilities: &Capabilities,
+    intent: Intent,
+    host_max_fps: Option<u16>,
+) -> Vec<Mode> {
     let profile = profile(intent);
     let mut ladder = Vec::new();
-    for spec in mode_specs(intent, capabilities.display_hz) {
+    for spec in mode_specs(intent, capabilities.display_hz, host_max_fps) {
         if let Some(codec) = supported_codec(capabilities, spec.width, spec.height, spec.fps) {
             ladder.push(Mode {
                 width: spec.width,
@@ -384,7 +401,12 @@ fn build_ladder(capabilities: &Capabilities, intent: Intent) -> Vec<Mode> {
     ladder
 }
 
-fn safe_start(ladder: &[Mode], intent: Intent, display_hz: u16) -> usize {
+fn safe_start(
+    ladder: &[Mode],
+    intent: Intent,
+    display_hz: u16,
+    host_max_fps: Option<u16>,
+) -> usize {
     let (max_width, target_fps) = match intent {
         Intent::Saver => (R_720.width, 60),
         // Quality starts at 1440p30 so a capable device gets the sharper
@@ -393,7 +415,7 @@ fn safe_start(ladder: &[Mode], intent: Intent, display_hz: u16) -> usize {
         Intent::Quality => (R_1440.width, 30),
         Intent::Balanced | Intent::Latency => (R_1080.width, 60),
     };
-    let target_fps = target_fps.min(display_hz.clamp(30, 120));
+    let target_fps = target_fps.min(effective_hz(display_hz, host_max_fps));
     ladder
         .iter()
         .position(|mode| mode.width <= max_width && mode.fps == target_fps)
@@ -422,6 +444,10 @@ pub struct Policy {
     /// be retried until `blocked_until_ms`.
     blocked_above_index: usize,
     blocked_until_ms: u64,
+    /// The host's own frame-rate ceiling (Phase 3 plan 08 M1), from its
+    /// `maxFps` capability. `None` means the host did not say, which is what an
+    /// older host does and is treated as no limit.
+    host_max_fps: Option<u16>,
 }
 
 impl Policy {
@@ -432,8 +458,8 @@ impl Policy {
     /// Returns [`PolicyError::NoSupportedMode`] when neither codec can decode
     /// any mode allowed by the intent.
     pub fn new(capabilities: Capabilities, intent: Intent) -> Result<Self, PolicyError> {
-        let ladder = build_ladder(&capabilities, intent);
-        let index = safe_start(&ladder, intent, capabilities.display_hz);
+        let ladder = build_ladder(&capabilities, intent, None);
+        let index = safe_start(&ladder, intent, capabilities.display_hz, None);
         let Some(current) = ladder.get(index).copied() else {
             return Err(PolicyError::NoSupportedMode);
         };
@@ -450,6 +476,7 @@ impl Policy {
             cooldown_until_ms: 0,
             blocked_above_index: 0,
             blocked_until_ms: 0,
+            host_max_fps: None,
         })
     }
 
@@ -537,6 +564,48 @@ impl Policy {
             changed: self.current != previous,
             reason: Reason::CapabilitiesChanged,
         })
+    }
+
+    /// Sets the host's frame-rate ceiling and rebuilds the ladder.
+    ///
+    /// `None` means the host did not advertise `maxFps`, which is what an older
+    /// host does; it is treated as no limit rather than as zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::NoSupportedMode`] when the ceiling leaves no
+    /// supported mode, which can only happen if the host reports a rate below
+    /// the lowest rung.
+    pub fn set_host_max_fps(&mut self, max_fps: Option<u16>) -> Result<Decision, PolicyError> {
+        let max_fps = max_fps.filter(|fps| *fps > 0);
+        if max_fps == self.host_max_fps {
+            return Ok(self.decision(false, Reason::Hold));
+        }
+        let previous = self.current;
+        self.host_max_fps = max_fps;
+        self.rebuild()?;
+        Ok(Decision {
+            mode: self.current,
+            changed: self.current != previous,
+            reason: Reason::CapabilitiesChanged,
+        })
+    }
+
+    /// The host's frame-rate ceiling, when it advertised one.
+    #[must_use]
+    pub const fn host_max_fps(&self) -> Option<u16> {
+        self.host_max_fps
+    }
+
+    /// Whether the host's own output is what limits the frame rate.
+    ///
+    /// This is what the session says "Limited to 60 fps by the PC's display"
+    /// from: the screen could do more, and the host cannot. Plan 11's virtual
+    /// display is the fix; until then the person should know why.
+    #[must_use]
+    pub fn host_display_limited(&self) -> bool {
+        self.host_max_fps
+            .is_some_and(|host| host < self.capabilities.display_hz)
     }
 
     /// Evaluates one sample interval.
@@ -632,11 +701,16 @@ impl Policy {
     }
 
     fn rebuild(&mut self) -> Result<(), PolicyError> {
-        let ladder = build_ladder(&self.capabilities, self.intent);
+        let ladder = build_ladder(&self.capabilities, self.intent, self.host_max_fps);
         if ladder.is_empty() {
             return Err(PolicyError::NoSupportedMode);
         }
-        let index = safe_start(&ladder, self.intent, self.capabilities.display_hz);
+        let index = safe_start(
+            &ladder,
+            self.intent,
+            self.capabilities.display_hz,
+            self.host_max_fps,
+        );
         self.current = ladder[index];
         self.ladder = ladder;
         self.index = index;
@@ -749,6 +823,27 @@ mod tests {
         }
     }
 
+    /// A device whose decoders keep up with `decoder_fps`, on a screen at
+    /// `display_hz`. The plain `caps` helper caps both decoders at 60, which is
+    /// what a 120 Hz test must not inherit.
+    fn caps_hz(display_hz: u16, decoder_fps: u16) -> Capabilities {
+        Capabilities {
+            display_hz,
+            h264: Some(CodecCapability {
+                hardware: true,
+                max_width: 1920,
+                max_height: 1080,
+                max_fps: decoder_fps,
+            }),
+            hevc: Some(CodecCapability {
+                hardware: true,
+                max_width: 2560,
+                max_height: 1440,
+                max_fps: decoder_fps,
+            }),
+        }
+    }
+
     fn good() -> Measurements {
         Measurements {
             decode_p95_ms: 5,
@@ -811,7 +906,7 @@ mod tests {
             Intent::Quality,
             Intent::Latency,
         ] {
-            let ladder = super::build_ladder(&caps(60), intent);
+            let ladder = super::build_ladder(&caps(60), intent, None);
             let costs: Vec<u64> = ladder
                 .iter()
                 .map(|mode| u64::from(mode.width) * u64::from(mode.height) * u64::from(mode.fps))
@@ -1113,5 +1208,94 @@ mod tests {
             Policy::new(capabilities, Intent::Balanced).unwrap_err(),
             PolicyError::NoSupportedMode
         );
+    }
+
+    // ---- Phase 3 plan 08 M1: the host's frame-rate ceiling ----------------
+
+    #[test]
+    fn a_120_hz_screen_on_a_60_hz_host_tops_out_at_60() {
+        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(Some(60)).unwrap();
+
+        assert!(
+            policy.ladder.iter().all(|mode| mode.fps <= 60),
+            "a 60 Hz host must not be asked for 120 fps: {:?}",
+            policy.ladder
+        );
+        assert!(policy.host_display_limited());
+    }
+
+    #[test]
+    fn a_120_hz_screen_on_a_120_hz_host_reaches_120() {
+        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(Some(120)).unwrap();
+
+        assert!(
+            policy.ladder.iter().any(|mode| mode.fps == 120),
+            "a 120 Hz host and screen must offer 120 fps: {:?}",
+            policy.ladder
+        );
+        assert!(!policy.host_display_limited());
+    }
+
+    #[test]
+    fn moving_to_a_60_hz_screen_rebuilds_the_ladder() {
+        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(Some(120)).unwrap();
+        assert!(policy.ladder.iter().any(|mode| mode.fps == 120));
+
+        let decision = policy.set_capabilities(caps_hz(60, 120)).unwrap();
+
+        assert!(
+            policy.ladder.iter().all(|mode| mode.fps <= 60),
+            "a window moved to a 60 Hz screen must stop asking for 120 fps: {:?}",
+            policy.ladder
+        );
+        assert_eq!(decision.reason, Reason::CapabilitiesChanged);
+        // The host is no longer the limit: the screen is.
+        assert!(!policy.host_display_limited());
+    }
+
+    #[test]
+    fn a_host_that_says_nothing_is_not_a_limit() {
+        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(None).unwrap();
+
+        assert!(policy.ladder.iter().any(|mode| mode.fps == 120));
+        assert!(!policy.host_display_limited());
+        assert_eq!(policy.host_max_fps(), None);
+    }
+
+    #[test]
+    fn a_host_ceiling_of_zero_is_not_a_ceiling() {
+        // A host that advertised `maxFps: 0` is saying nothing, not "no frames".
+        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(Some(0)).unwrap();
+
+        assert_eq!(policy.host_max_fps(), None);
+        assert!(policy.ladder.iter().any(|mode| mode.fps == 120));
+    }
+
+    #[test]
+    fn the_host_ceiling_does_not_raise_a_slow_screen() {
+        let mut policy = Policy::new(caps_hz(60, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(Some(240)).unwrap();
+
+        assert!(
+            policy.ladder.iter().all(|mode| mode.fps <= 60),
+            "a 240 Hz host cannot make a 60 Hz screen show 240 fps: {:?}",
+            policy.ladder
+        );
+        assert!(!policy.host_display_limited());
+    }
+
+    #[test]
+    fn setting_the_same_ceiling_twice_holds() {
+        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        policy.set_host_max_fps(Some(60)).unwrap();
+        let decision = policy.set_host_max_fps(Some(60)).unwrap();
+
+        assert!(!decision.changed);
+        assert_eq!(decision.reason, Reason::Hold);
     }
 }

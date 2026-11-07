@@ -25,6 +25,7 @@ pub mod audio;
 pub mod capabilities;
 pub mod clipboard;
 pub mod control;
+pub mod display;
 pub mod files;
 pub mod gamepad;
 pub mod header;
@@ -77,10 +78,11 @@ pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_pack
 pub use control::{
     AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
     CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
-    CONTROL_SET_BITRATE, CONTROL_SET_FPS, CONTROL_SET_MODE, CONTROL_SPEAKER_MUTE, ControlCommand,
-    ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet,
-    nack_payload,
+    CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY, CONTROL_SET_FPS, CONTROL_SET_MODE,
+    CONTROL_SPEAKER_MUTE, ControlCommand, ControlEvent, FeedbackEvent, NackEvent, control_packet,
+    feedback_packet, nack_packet, nack_payload,
 };
+pub use display::{DisplayCapability, SetDisplay};
 pub use files::{
     CancelReason, DEFAULT_CHUNK_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES,
     DEFAULT_MAX_TRANSFER_BYTES, DEFAULT_WINDOW_BYTES, DoneStatus, FileData, FileDone, FileLimits,

@@ -201,6 +201,17 @@ pub trait DisplaySource: Send + Sync {
         None
     }
 
+    /// The refresh rate of one display, in hertz.
+    ///
+    /// This is what the host advertises as `maxFps` (Phase 3 plan 08 M1): the
+    /// highest frame rate it can produce is the rate its output scans out at.
+    /// The default is `None`, which a viewer reads as "no ceiling known" — the
+    /// safe answer for a backend that cannot say, because a wrong ceiling would
+    /// cap a session that could have run faster.
+    fn output_refresh_hz(&self, _index: usize) -> Option<u16> {
+        None
+    }
+
     /// Whether this backend can run one capture pipeline per display.
     ///
     /// Only this flag makes the host advertise `multiDisplay` (plan 16 MD2).
