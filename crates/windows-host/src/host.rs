@@ -97,6 +97,11 @@ pub async fn run_with_shutdown_observer(
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
     observer: Arc<dyn HostObserver>,
 ) -> Result<(), String> {
+    // A previous run that died mid-session left the displays changed. Put them
+    // back before anything else, so the person is not looking at a dark screen
+    // while the host starts.
+    crate::topology::recover_at_start();
+
     let _wifi_guard = crate::wifi::enable_media_streaming_mode();
     oyna_host_engine::run_with_shutdown(
         engine_config(&args),

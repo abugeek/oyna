@@ -366,6 +366,40 @@ mod windows_config {
 #[cfg(target_os = "windows")]
 pub use windows_config::WindowsDisplayConfig;
 
+/// Where the saved topology lives: `%LOCALAPPDATA%\OynaData\topology.json`,
+/// beside the device identity, so it is per-user and writable without
+/// elevation.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn default_store() -> TopologyStore {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+    TopologyStore::new(base.join("OynaData").join("topology.json"))
+}
+
+/// Puts back a topology a previous run left behind.
+///
+/// Called before the host does anything else, so a person whose screen went
+/// dark with a crashed session is not looking at it while the host starts.
+/// Logged rather than returned: a host that cannot restore must still start,
+/// and the file stays for the next attempt.
+#[cfg(target_os = "windows")]
+pub fn recover_at_start() {
+    let store = default_store();
+    match recover(&WindowsDisplayConfig, &store) {
+        Ok(true) => tracing::info!(
+            path = %store.path().display(),
+            "restored the display topology a previous run left behind"
+        ),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            %error,
+            path = %store.path().display(),
+            "could not restore the display topology; it will be retried at the next start"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -645,6 +679,41 @@ mod tests {
             captured.paths.len(),
             captured.raw_paths.len(),
             captured.raw_modes.len()
+        );
+    }
+
+    /// The crash path end to end: capture, write, read back, apply, clear.
+    ///
+    /// This is what a host that died mid-session leaves, and what the next
+    /// start does about it. Ignored by default for the same two reasons as the
+    /// round-trip below.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "needs the interactive desktop and touches the live displays"]
+    fn the_crash_path_round_trips_through_the_file() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let store = TopologyStore::new(directory.path().join("topology.json"));
+        let config = WindowsDisplayConfig;
+
+        // What a session leaves behind if it dies before restoring.
+        let captured = config
+            .capture()
+            .expect("the display configuration is readable");
+        store.save(&captured).expect("the topology is saved");
+        assert!(
+            store.load().expect("the file is readable").is_some(),
+            "the file is the promise that the screen comes back"
+        );
+
+        // The next start.
+        assert!(
+            recover(&config, &store).expect("the restore works"),
+            "a leftover file is restored"
+        );
+        assert_eq!(
+            store.load().expect("the file is readable"),
+            None,
+            "a restore that worked clears the file"
         );
     }
 
