@@ -361,6 +361,9 @@ public final class ControllerInput {
     private var pump: Timer?
     private var started = false
 
+    /// The on-screen gamepad's viewer-local index, when it is attached.
+    private var touchPad: UInt8?
+
     /// - Parameters:
     ///   - send: called with each complete OYN1 frame to write to the session.
     ///   - onFirstPad: called when the first pad attaches, which is the
@@ -374,6 +377,62 @@ public final class ControllerInput {
 
     /// How many pads are attached.
     public var attachedCount: UInt8 { session.count() }
+
+    /// How many physical pads are attached, which is what hides the overlay.
+    public var physicalCount: Int { pads.count }
+
+    // MARK: The on-screen gamepad
+
+    /// Attaches the on-screen gamepad as a pad of kind `touch`.
+    ///
+    /// It is a pad like any other: the same mapper, the same scheduler, the same
+    /// wire frames. Returns its viewer-local index, or `nil` when all eight are
+    /// taken or the host refused the name.
+    @discardableResult
+    public func attachTouchPad(name: String = "On-screen gamepad") -> UInt8? {
+        guard let pad = allocator.allocate() else { return nil }
+        guard let frame = session.attach(pad: pad, kind: .touch, name: name) else {
+            allocator.release(pad)
+            return nil
+        }
+        touchPad = pad
+        send(frame)
+        if session.count() == 1 {
+            onFirstPad?()
+        }
+        return pad
+    }
+
+    /// Forgets the on-screen gamepad.
+    public func detachTouchPad() {
+        guard let pad = touchPad else { return }
+        touchPad = nil
+        allocator.release(pad)
+        if let frame = session.detach(pad: pad) { send(frame) }
+    }
+
+    /// Applies one reading from the on-screen gamepad.
+    ///
+    /// The overlay computes the reading from its pointers; this only hands it to
+    /// the shared mapping, so the deadzone and the wire format are the same as a
+    /// physical pad's.
+    public func updateTouchPad(_ reading: GamepadReading) {
+        guard let pad = touchPad else { return }
+        _ = session.update(
+            raw: RawPadReport(
+                pad: pad,
+                kind: .touch,
+                buttons: reading.buttons.rawValue,
+                leftTrigger: reading.leftTrigger,
+                rightTrigger: reading.rightTrigger,
+                leftStickX: reading.leftStickX,
+                leftStickY: reading.leftStickY,
+                rightStickX: reading.rightStickX,
+                rightStickY: reading.rightStickY
+            )
+        )
+        flush()
+    }
 
     /// Starts watching for controllers, and attaches the ones already there.
     public func start() {
@@ -419,6 +478,7 @@ public final class ControllerInput {
             if let frame = session.detach(pad: pad) { send(frame) }
             haptics[pad]?.stop()
         }
+        detachTouchPad()
         controllers.removeAll()
         haptics.removeAll()
         pads.removeAll()

@@ -45,7 +45,9 @@
 		C9662A2209C3790511ABEC05 /* AudioSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06ADB7EDD7752D3D49C0FE6C /* AudioSessionController.swift */; };
 		D18EDB273C6491FC75A41932 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = EBC374387E24DF7D2C963A7A /* Localizable.strings */; };
 		D3F5DB531D3ADA5D8BBB9364 /* StreamMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80031FD367070F9F645FB819 /* StreamMetrics.swift */; };
+		E250869D7B3505D8DFB5FDD1 /* TouchPadLayoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96431511D98304FCAA8A69D9 /* TouchPadLayoutStore.swift */; };
 		E3F11DD0FDC803F03BDED491 /* IncomingEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED235927BE0EC0CA56A5EDDD /* IncomingEvent.swift */; };
+		E571E2E7B3029F0AA1E63009 /* TouchPadOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F219E549AEC56D90C5ABD0 /* TouchPadOverlay.swift */; };
 		E78B915A99B030F64D85E6FA /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C9546BAF36B4217BEAEB9E /* SessionView.swift */; };
 		EAB9FE55D8CAAFC0733DA787 /* UDPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D359BD69A6F4856FB995248 /* UDPTransport.swift */; };
 		EAC4F246C6329C65D98A64FC /* HostTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBDA48E0851C9D92E5AF2B7E /* HostTransport.swift */; };
@@ -79,6 +81,7 @@
 		34C4DF6FB24DBC3F0BFD3EDB /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
 		4D541F53D219AA39566B1606 /* VideoDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoDecoder.swift; sourceTree = "<group>"; };
 		4E655982BF224D1B86620546 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
+		51F219E549AEC56D90C5ABD0 /* TouchPadOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchPadOverlay.swift; sourceTree = "<group>"; };
 		55AE9344C7E590214244E8F7 /* OynaBrand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OynaBrand.swift; sourceTree = "<group>"; };
 		598388551EEF9F03D2F26847 /* ClipboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardView.swift; sourceTree = "<group>"; };
 		607B4001339B9252F3DA7D54 /* DecodedFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodedFrame.swift; sourceTree = "<group>"; };
@@ -92,6 +95,7 @@
 		8B50563394638C7D402E318F /* SavedHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedHost.swift; sourceTree = "<group>"; };
 		8C8DD60A34EF7F2DE810C4C4 /* uz */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = uz; path = uz.lproj/Localizable.strings; sourceTree = "<group>"; };
 		9340D16A580CC33CDD5E8D1C /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		96431511D98304FCAA8A69D9 /* TouchPadLayoutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchPadLayoutStore.swift; sourceTree = "<group>"; };
 		9DC620093051859088AE75BC /* HostLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostLibrary.swift; sourceTree = "<group>"; };
 		A06F9DB1D709050B543E0DC6 /* StreamEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamEngine.swift; sourceTree = "<group>"; };
 		A843FE295E95F5DAADCDFD5E /* StreamStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamStatsView.swift; sourceTree = "<group>"; };
@@ -246,6 +250,8 @@
 				D53D35BFE6B8096DCABB8445 /* OynaApp.swift */,
 				55AE9344C7E590214244E8F7 /* OynaBrand.swift */,
 				10C9546BAF36B4217BEAEB9E /* SessionView.swift */,
+				96431511D98304FCAA8A69D9 /* TouchPadLayoutStore.swift */,
+				51F219E549AEC56D90C5ABD0 /* TouchPadOverlay.swift */,
 				DC0DC41B48FD51C8E8D60A98 /* ViewerControls.swift */,
 			);
 			path = App;
@@ -437,6 +443,8 @@
 				B8985B4ED7EDD210B0854039 /* StreamPolicy.swift in Sources */,
 				52DA957426ABDE327A8DF1B7 /* StreamSettingsView.swift in Sources */,
 				70D3E03DABC8169018863D5F /* StreamStatsView.swift in Sources */,
+				E250869D7B3505D8DFB5FDD1 /* TouchPadLayoutStore.swift in Sources */,
+				E571E2E7B3029F0AA1E63009 /* TouchPadOverlay.swift in Sources */,
 				EAB9FE55D8CAAFC0733DA787 /* UDPTransport.swift in Sources */,
 				52B82DF46DFFD1B1FBA185BB /* VideoDecoder.swift in Sources */,
 				BC44CC9FBB1F3567E4E31D07 /* VideoLayerView.swift in Sources */,

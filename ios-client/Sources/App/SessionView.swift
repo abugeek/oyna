@@ -28,6 +28,21 @@ struct SessionView: View {
                         }
                     }
 
+                // The on-screen gamepad (plan 06 M3): its own layer above the
+                // video, never composited into the decode path. It hides while
+                // a real controller is attached, so a person is never fighting
+                // two pads for the same stick.
+                if session.showsTouchPad {
+                    TouchPadOverlay(
+                        layout: session.touchPadLayout,
+                        onReading: { reading in session.updateTouchPad(reading) },
+                        onLook: { dx, dy in session.lookMoved(dx: dx, dy: dy) }
+                    )
+                    .ignoresSafeArea()
+                    .onAppear { session.attachTouchPad() }
+                    .onDisappear { session.detachTouchPad() }
+                }
+
                 if session.isConnecting {
                     ReconnectingVeil(name: session.deviceName)
                         .transition(.opacity)
@@ -61,8 +76,14 @@ struct SessionView: View {
 
                 if showsStats { stats }
             }
-            .onAppear { chooseTouchMode(for: geometry.size) }
-            .onChange(of: geometry.size) { chooseTouchMode(for: geometry.size) }
+            .onAppear {
+                chooseTouchMode(for: geometry.size)
+                session.loadTouchLayout(portrait: geometry.size.height > geometry.size.width)
+            }
+            .onChange(of: geometry.size) {
+                chooseTouchMode(for: geometry.size)
+                session.loadTouchLayout(portrait: geometry.size.height > geometry.size.width)
+            }
         }
         .safeAreaBar(edge: .bottom) {
             if showsKeyboard { RemoteKeyboardView(session: session) }

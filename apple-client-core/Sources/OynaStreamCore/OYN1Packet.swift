@@ -74,6 +74,21 @@ public struct OYN1Packet: Sendable, Equatable {
         return Self(kind: 4, payload: payload)
     }
 
+    /// A relative pointer move (action 4): `dx` and `dy` are signed deltas.
+    ///
+    /// The host applies them as a running total, so a lost packet heals on the
+    /// next one rather than leaving the pointer short.
+    public static func relative(dx: Int16, dy: Int16, buttons: UInt8,
+                                scrollX: Int16 = 0, scrollY: Int16 = 0) -> Self {
+        var payload = Data()
+        payload.appendBE(UInt16(bitPattern: dx))
+        payload.appendBE(UInt16(bitPattern: dy))
+        payload.append(contentsOf: [buttons, 4, 0, 0])
+        payload.appendBE(scrollX)
+        payload.appendBE(scrollY)
+        return Self(kind: 4, payload: payload)
+    }
+
     public static func key(down: Bool, keysym: UInt32) -> Self {
         var payload = Data([down ? 1 : 0, 0])
         payload.appendBE(keysym)

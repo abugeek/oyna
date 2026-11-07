@@ -337,6 +337,64 @@ final class ClientSession {
         startModeClock()
     }
 
+    // MARK: The on-screen gamepad (plan 06 M3)
+
+    /// The layout the overlay draws, for the current orientation.
+    ///
+    /// The schema, the defaults and the validation are Rust; this only picks
+    /// which one to hand over. A stored layout that this build cannot read falls
+    /// back to the default rather than leaving the person with no gamepad.
+    @ObservationIgnored private(set) var touchPadLayout: TouchLayoutHandle = .defaultFor(
+        orientation: .landscape
+    )
+
+    /// Whether the overlay is attached to the session.
+    @ObservationIgnored private(set) var touchPadAttached = false
+
+    /// Whether the on-screen gamepad should be showing.
+    ///
+    /// The plan's rule: it hides while a real controller is attached and comes
+    /// back when it goes, so a person is never fighting two pads for the same
+    /// stick.
+    var showsTouchPad: Bool {
+        TouchPadSetting.isOn && (controllers?.physicalCount ?? 0) == 0
+    }
+
+    /// Loads the layout for an orientation, from storage when there is one.
+    func loadTouchLayout(portrait: Bool) {
+        touchPadLayout = TouchPadLayoutStore.load(portrait: portrait)
+    }
+
+    /// Attaches the on-screen gamepad, if it is not already.
+    func attachTouchPad() {
+        guard !touchPadAttached, let pads = controllers else { return }
+        guard pads.attachTouchPad() != nil else { return }
+        touchPadAttached = true
+    }
+
+    /// Forgets the on-screen gamepad.
+    func detachTouchPad() {
+        guard touchPadAttached else { return }
+        touchPadAttached = false
+        controllers?.detachTouchPad()
+    }
+
+    /// Applies one reading from the overlay.
+    func updateTouchPad(_ reading: GamepadReading) {
+        controllers?.updateTouchPad(reading)
+    }
+
+    /// The look area's movement, in relative-mouse mode.
+    ///
+    /// A relative move, not an absolute one: a mouse-look game reads the delta,
+    /// and an absolute position would fight the game's own cursor handling.
+    func lookMoved(dx: Float, dy: Float) {
+        let stepX = Int16(clamping: Int(dx.rounded()))
+        let stepY = Int16(clamping: Int(dy.rounded()))
+        guard stepX != 0 || stepY != 0 else { return }
+        enqueue([.relative(dx: stepX, dy: stepY, buttons: 0)])
+    }
+
     /// Whether this host offers game mode at all.
     ///
     /// Without the capability the switch is hidden and no `SET_MODE` is sent: a
