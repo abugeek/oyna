@@ -537,7 +537,7 @@ mod driver {
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     buffer.as_ptr(),
-                    std::ptr::from_mut(&raw mut status).cast::<u8>(),
+                    (&raw mut status).cast::<u8>(),
                     buffer.len(),
                 );
             }
