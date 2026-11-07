@@ -29,7 +29,7 @@ must not be able to blank a screen until the store can put it back.
 | `WindowsDisplayConfig` | The real thing: `QueryDisplayConfig` and `SetDisplayConfig` |
 | `TopologyStore` | The file: save, load, clear |
 | `TopologyGuard` | Saves on `begin`, restores on drop, including on a panic |
-| `recover` | Puts back what a crashed run left behind |
+| `recover`, `recover_at_start` | Puts back what a crashed run left behind, at host start |
 
 ## The three rules
 
@@ -56,11 +56,16 @@ warning and removed.
 | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` | clean |
 | `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1059 tests, 0 failures |
 
-| `the_real_display_configuration_is_readable` (ignored, run in the interactive session) | rig `abupc` | passes: the rig's real paths, modes and rates are read and summarised |
+| `the_real_display_configuration_is_readable` (ignored, run in the interactive session) | rig `abupc` | passes: `source 0 -> target 4355: 2560x1440 at 300.002 Hz, desktop (0, 0)`, 1 path, 72 bytes of path info, 128 bytes of mode info |
+| `the_real_display_configuration_round_trips` (ignored, run in the interactive session) | rig `abupc` | passes: the same configuration applied back with no display appearing, vanishing or changing size or rate |
+| `the_crash_path_round_trips_through_the_file` (ignored, run in the interactive session) | rig `abupc` | passes: capture, write, read back, apply, clear — the whole crash path against the machine's own displays |
 
-**Not verified: the restore against a real display.** `SetDisplayConfig` has
-never been called on this machine. The round-trip test exists and is ignored by
-default, because it touches the live displays and needs someone at the machine.
+All three were run with someone at the machine, through a scheduled task in the
+logged-in session, and the task was deleted afterwards.
+
+**Not verified: a session that actually blanks the screen.** Every test above
+applies the configuration that is already there, so nothing has yet turned a
+display off and back on. That needs the switch, which is the rest of M2.
 
 ## Two things running it found
 
@@ -103,11 +108,10 @@ trait, so they run on a Mac with no display attached.
 
 ## What is owed
 
-1. **The restore against a real display**: run
-   `cargo test -p oyna-windows-host -- --ignored real_display` from a terminal
-   on the rig, with someone watching the screen.
-2. **Wiring**: `recover` at host start, `TopologyGuard::begin` around the
-   session, and the store's path under the app's data directory.
+1. **`TopologyGuard::begin` around the session**, which is the half that
+   actually blanks the screen and puts it back.
+2. **The rest of M2**: the "Match this screen" setting and per-session override,
+   the display capability gate, and handing the index to the capture pipeline.
 3. **The rest of M2**: the "Match this screen" setting and per-session override,
    the display capability gate, and handing the index to the capture pipeline.
 4. **Test signing and a reboot**, for the driver checks in the M1 record.
