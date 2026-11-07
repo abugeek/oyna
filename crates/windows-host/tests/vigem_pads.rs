@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 use oyna_host_engine::GamepadSource;
 use oyna_protocol::gamepad::{GamepadState, PAD_A, PAD_B, PadKind};
 use oyna_windows_host::gamepad::WindowsGamepads;
-use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+use windows_sys::Win32::UI::Input::XboxController::{
+    XINPUT_STATE, XINPUT_VIBRATION, XInputGetState, XInputSetState,
+};
 
 /// How long a virtual pad may take to appear, change or vanish.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -132,6 +134,72 @@ fn four_pads_get_four_slots() {
     }
     wait_for("the four virtual pads to unplug", || {
         plugged().len() == before.len()
+    });
+}
+
+/// Phase 3 plan 04 M3: rumble a game asks for reaches the viewer.
+///
+/// A game sets vibration with `XInputSetState`; ViGEmBus forwards it to the bus
+/// client that plugged the pad, which is us. Driving it from the test side is
+/// the same path a game takes, so this is the real check rather than a unit
+/// test of the scaling.
+#[test]
+fn rumble_a_game_asks_for_reaches_the_viewer() {
+    let before = plugged();
+    let rumbles: Arc<Mutex<Vec<(u8, u16, u16)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_rumble = Arc::clone(&rumbles);
+    let mut sink = WindowsGamepads.open(Arc::new(move |slot, low, high| {
+        if let Ok(mut queue) = sink_rumble.lock() {
+            queue.push((slot, low, high));
+        }
+    }));
+    assert!(sink.attach(0, PadKind::Xbox, "oyna rumble pad"), "attach");
+    wait_for("the virtual pad to appear in XInput", || {
+        plugged().len() > before.len()
+    });
+    let index = *plugged()
+        .iter()
+        .find(|index| !before.contains(index))
+        .expect("a new pad index");
+
+    // The left motor harder than the right, so the test can tell them apart.
+    let vibration = XINPUT_VIBRATION {
+        wLeftMotorSpeed: 40_000,
+        wRightMotorSpeed: 20_000,
+    };
+    // SAFETY: `XInputSetState` reads one `XINPUT_VIBRATION` this frame owns and
+    // writes nothing.
+    let result = unsafe { XInputSetState(index, &raw const vibration) };
+    assert_eq!(result, 0, "XInputSetState");
+
+    wait_for("the rumble to reach the viewer", || {
+        rumbles
+            .lock()
+            .is_ok_and(|queue| queue.iter().any(|(_, low, high)| *low > 0 && *high > 0))
+    });
+    let (slot, low, high) = rumbles
+        .lock()
+        .expect("lock")
+        .iter()
+        .copied()
+        .find(|(_, low, high)| *low > 0 && *high > 0)
+        .expect("a rumble report");
+    assert_eq!(slot, 0, "the rumble names the slot that owns the pad");
+    assert!(
+        low > high,
+        "the left motor was the harder one: low={low} high={high}"
+    );
+
+    // Stopping is a report too, so a viewer is never left buzzing.
+    let stop = XINPUT_VIBRATION {
+        wLeftMotorSpeed: 0,
+        wRightMotorSpeed: 0,
+    };
+    // SAFETY: as above.
+    let _ = unsafe { XInputSetState(index, &raw const stop) };
+    sink.detach(0);
+    wait_for("the virtual pad to unplug", || {
+        xinput_buttons(index).is_none()
     });
 }
 
