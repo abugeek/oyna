@@ -326,6 +326,7 @@ where
 }
 
 #[cfg(target_os = "windows")]
+#[allow(unsafe_code)] // SetupAPI and DeviceIoControl are unsafe by nature.
 mod driver {
     //! The real client: opens the driver's device interface and sends the
     //! IOCTLs from `oyna_idd.h`.
