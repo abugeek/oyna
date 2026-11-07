@@ -105,7 +105,7 @@ pub struct OynaHostStatus {
 
 /// `match_screen` value for "the person has never touched the setting".
 #[cfg(windows)]
-pub const MATCH_SCREEN_DEFAULT: u8 = 2;
+pub(crate) const MATCH_SCREEN_DEFAULT: u8 = 2;
 
 /// What the caller asked for about the viewer's screen.
 ///
