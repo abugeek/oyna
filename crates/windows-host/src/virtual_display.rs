@@ -191,6 +191,26 @@ pub trait VirtualDisplayDriver {
     fn status(&self) -> Result<OynaIddStatus, VirtualDisplayError>;
 }
 
+/// A borrowed driver is a driver, so a caller can keep ownership of the handle
+/// and still hand it to [`VirtualDisplay`].
+impl<T: VirtualDisplayDriver + ?Sized> VirtualDisplayDriver for &T {
+    fn add(&self, request: &OynaIddAddMonitor) -> Result<(), VirtualDisplayError> {
+        (**self).add(request)
+    }
+
+    fn update(&self, request: &OynaIddUpdateModes) -> Result<(), VirtualDisplayError> {
+        (**self).update(request)
+    }
+
+    fn remove(&self) -> Result<(), VirtualDisplayError> {
+        (**self).remove()
+    }
+
+    fn status(&self) -> Result<OynaIddStatus, VirtualDisplayError> {
+        (**self).status()
+    }
+}
+
 /// Owns the monitor's lifetime: it is added when a session needs it and removed
 /// when the session ends, including when the session ends by panicking.
 pub struct VirtualDisplay<D: VirtualDisplayDriver> {

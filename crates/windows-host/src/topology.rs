@@ -70,6 +70,21 @@ pub trait DisplayConfig {
     fn capture(&self) -> Result<DisplayTopology, String>;
     /// Makes the topology the one given.
     fn apply(&self, topology: &DisplayTopology) -> Result<(), String>;
+    /// Makes `target_id` the only display that is scanning out, keeping the
+    /// mode it is already running. Every other display goes dark.
+    ///
+    /// This is the step that puts the game on the display being captured
+    /// without moving a window: there is only one display left, so there is
+    /// nowhere else for it to be.
+    fn isolate(&self, target_id: u32) -> Result<(), String>;
+    /// The target id of the display whose friendly name contains `name`, if it
+    /// is scanning out.
+    ///
+    /// The friendly name is the one Windows shows in Display settings, which
+    /// for the virtual display comes from the EDID's monitor-name descriptor.
+    /// It is the same name the capture side matches on, so the display that is
+    /// isolated is the display that is captured.
+    fn target_named(&self, name: &str) -> Result<Option<u32>, String>;
 }
 
 /// Where the saved topology lives between runs.
@@ -144,6 +159,24 @@ impl<'a, C: DisplayConfig> TopologyGuard<'a, C> {
         })
     }
 
+    /// Makes `target_id` the only display that is scanning out.
+    ///
+    /// If it fails, the topology is put back and the file cleared before the
+    /// error is returned: a session that never started must not leave a dark
+    /// screen behind.
+    pub fn isolate(&mut self, target_id: u32) -> Result<(), String> {
+        if let Err(error) = self.config.isolate(target_id) {
+            if let Err(undo) = self.restore() {
+                tracing::error!(
+                    %undo,
+                    "a failed display isolation could not be undone; the next start will retry"
+                );
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Puts the topology back now, rather than at the end of the scope.
     pub fn restore(&mut self) -> Result<(), String> {
         if self.restored {
@@ -208,9 +241,11 @@ mod windows_config {
     use std::mem::size_of;
 
     use windows::Win32::Devices::Display::{
-        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, GetDisplayConfigBufferSizes,
-        QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
-        SDC_USE_SUPPLIED_DISPLAY_CONFIG, SetDisplayConfig,
+        DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS,
+        QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY, SDC_USE_SUPPLIED_DISPLAY_CONFIG,
+        SetDisplayConfig,
     };
     use windows::Win32::Foundation::WIN32_ERROR;
 
@@ -222,6 +257,15 @@ mod windows_config {
     /// The real display configuration, through the OS's own API.
     #[derive(Debug, Default, Clone, Copy)]
     pub struct WindowsDisplayConfig;
+
+    /// A NUL-terminated UTF-16 field as a `String`.
+    fn wide_to_string(wide: &[u16]) -> String {
+        let end = wide
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(wide.len());
+        String::from_utf16_lossy(&wide[..end])
+    }
 
     /// The bytes of a `#[repr(C)]` slice, for the store.
     fn as_bytes<T: Copy>(values: &[T]) -> Vec<u8> {
@@ -360,6 +404,93 @@ mod windows_config {
                 .ok()
                 .map_err(|error| format!("restore the display configuration: {error}"))
         }
+
+        /// Supplies a one-path configuration, so the OS turns every other
+        /// display off.
+        ///
+        /// The mode array is rebuilt to hold just this path's two modes, and
+        /// the path's indices are rewritten to point at them: `SetDisplayConfig`
+        /// wants the modes a path references to be in the array it is given,
+        /// and the original array is indexed for the whole topology.
+        fn isolate(&self, target_id: u32) -> Result<(), String> {
+            let captured = self.capture()?;
+            let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = from_bytes(&captured.raw_paths)?;
+            let modes: Vec<DISPLAYCONFIG_MODE_INFO> = from_bytes(&captured.raw_modes)?;
+
+            let index = paths
+                .iter()
+                .position(|path| path.targetInfo.id == target_id && path.flags & PATH_ACTIVE != 0)
+                .ok_or_else(|| {
+                    format!(
+                        "target {target_id} is not scanning out, so it cannot be made the only display"
+                    )
+                })?;
+            let mut only = paths.swap_remove(index);
+
+            // SAFETY: the unions are read as the mode indices, which is what
+            // the OS fills in for a path it returned.
+            let (source_index, target_index) = unsafe {
+                (
+                    only.sourceInfo.Anonymous.modeInfoIdx as usize,
+                    only.targetInfo.Anonymous.modeInfoIdx as usize,
+                )
+            };
+            let source_mode = *modes.get(source_index).ok_or_else(|| {
+                format!("target {target_id} points at source mode {source_index}, which is missing")
+            })?;
+            let target_mode = *modes.get(target_index).ok_or_else(|| {
+                format!("target {target_id} points at target mode {target_index}, which is missing")
+            })?;
+
+            // SAFETY: the unions are written as the mode indices, which is how
+            // the OS reads them back.
+            unsafe {
+                only.sourceInfo.Anonymous.modeInfoIdx = 0;
+                only.targetInfo.Anonymous.modeInfoIdx = 1;
+            }
+
+            // SAFETY: both arrays outlive the call and the counts are their
+            // lengths.
+            let result = unsafe {
+                SetDisplayConfig(
+                    Some(std::slice::from_ref(&only)),
+                    Some(&[source_mode, target_mode]),
+                    SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_ALLOW_CHANGES,
+                )
+            };
+            WIN32_ERROR(result.cast_unsigned())
+                .ok()
+                .map_err(|error| format!("make target {target_id} the only display: {error}"))
+        }
+
+        fn target_named(&self, name: &str) -> Result<Option<u32>, String> {
+            let captured = self.capture()?;
+            let paths: Vec<DISPLAYCONFIG_PATH_INFO> = from_bytes(&captured.raw_paths)?;
+
+            for path in &paths {
+                if path.flags & PATH_ACTIVE == 0 {
+                    continue;
+                }
+                let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+                    header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                        size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                        adapterId: path.targetInfo.adapterId,
+                        id: path.targetInfo.id,
+                    },
+                    ..DISPLAYCONFIG_TARGET_DEVICE_NAME::default()
+                };
+                // SAFETY: the header names the target and the struct's size,
+                // and the call fills the rest in.
+                if unsafe { DisplayConfigGetDeviceInfo(&mut target.header) } != 0 {
+                    continue;
+                }
+                if wide_to_string(&target.monitorFriendlyDeviceName).contains(name) {
+                    return Ok(Some(path.targetInfo.id));
+                }
+            }
+            Ok(None)
+        }
     }
 }
 
@@ -427,11 +558,14 @@ mod tests {
     }
 
     /// Records what was applied, and can be told to fail.
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     struct FakeConfig {
         current: RefCell<DisplayTopology>,
         applied: RefCell<Vec<DisplayTopology>>,
+        /// Friendly names, as the OS would report them.
+        names: RefCell<Vec<(u32, String)>>,
         fail_apply: bool,
+        fail_isolate: bool,
     }
 
     impl FakeConfig {
@@ -459,6 +593,42 @@ mod tests {
             self.applied.borrow_mut().push(topology.clone());
             *self.current.borrow_mut() = topology.clone();
             Ok(())
+        }
+
+        fn isolate(&self, target_id: u32) -> Result<(), String> {
+            if self.fail_isolate {
+                return Err("the display is busy".to_string());
+            }
+            let only = self
+                .current
+                .borrow()
+                .paths
+                .iter()
+                .find(|path| path.target_id == target_id && path.active)
+                .cloned()
+                .ok_or_else(|| format!("target {target_id} is not scanning out"))?;
+            let isolated = DisplayTopology {
+                paths: vec![only],
+                ..DisplayTopology::default()
+            };
+            self.applied.borrow_mut().push(isolated.clone());
+            *self.current.borrow_mut() = isolated;
+            Ok(())
+        }
+
+        fn target_named(&self, name: &str) -> Result<Option<u32>, String> {
+            let active: Vec<u32> = self
+                .current
+                .borrow()
+                .active()
+                .map(|path| path.target_id)
+                .collect();
+            Ok(self
+                .names
+                .borrow()
+                .iter()
+                .find(|(target_id, friendly)| active.contains(target_id) && friendly.contains(name))
+                .map(|(target_id, _)| *target_id))
         }
     }
 
@@ -531,6 +701,95 @@ mod tests {
             store.load().expect("the file is readable"),
             Some(topology()),
             "a failed restore must be retried, not forgotten"
+        );
+    }
+
+    #[test]
+    fn isolating_leaves_only_the_chosen_display_scanning_out() {
+        let (_directory, store) = store();
+        let config = FakeConfig::with(topology());
+
+        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        guard.isolate(101).expect("the display is isolated");
+
+        let current = config.current.borrow().clone();
+        assert_eq!(current.paths.len(), 1, "every other display is off");
+        assert_eq!(current.paths[0].target_id, 101);
+        assert!(
+            current.paths[0].active,
+            "the chosen display is scanning out"
+        );
+        assert_eq!(
+            guard.saved(),
+            &topology(),
+            "the guard remembers the whole topology, not the isolated one"
+        );
+    }
+
+    #[test]
+    fn dropping_an_isolating_guard_brings_the_other_display_back() {
+        let (_directory, store) = store();
+        let config = FakeConfig::with(topology());
+
+        {
+            let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+            guard.isolate(101).expect("the display is isolated");
+        }
+
+        assert_eq!(
+            config.current.borrow().clone(),
+            topology(),
+            "the session ends with the displays as they were"
+        );
+        assert_eq!(
+            store.load().expect("the file is readable"),
+            None,
+            "a clean end clears the file"
+        );
+    }
+
+    #[test]
+    fn an_isolation_that_fails_puts_the_topology_back_and_clears_the_file() {
+        let (_directory, store) = store();
+        let config = FakeConfig {
+            fail_isolate: true,
+            ..FakeConfig::with(topology())
+        };
+
+        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let error = guard.isolate(101).expect_err("the isolation fails");
+
+        assert!(error.contains("busy"), "the reason is passed on: {error}");
+        assert_eq!(
+            config.current.borrow().clone(),
+            topology(),
+            "a session that never started must not leave a dark screen"
+        );
+        assert_eq!(
+            store.load().expect("the file is readable"),
+            None,
+            "nothing changed, so there is nothing to remember"
+        );
+    }
+
+    #[test]
+    fn isolating_a_display_that_is_not_scanning_out_is_an_error() {
+        let (_directory, store) = store();
+        let config = FakeConfig::with(topology());
+
+        let mut guard = TopologyGuard::begin(&config, &store).expect("the topology is saved");
+        let error = guard
+            .isolate(102)
+            .expect_err("target 102 is connected but dark");
+
+        assert!(
+            error.contains("not scanning out"),
+            "the reason names the problem: {error}"
+        );
+        assert_eq!(
+            config.current.borrow().clone(),
+            topology(),
+            "nothing was changed"
         );
     }
 
@@ -714,6 +973,52 @@ mod tests {
             store.load().expect("the file is readable"),
             None,
             "a restore that worked clears the file"
+        );
+    }
+
+    /// Isolates the display that is already the only one.
+    ///
+    /// A machine with a single screen is already in the state a session wants,
+    /// so this changes nothing — but it does exercise the mode-index remapping
+    /// against the real API, which is the part that cannot be tested with a
+    /// fake. Ignored by default for the same two reasons as the round trip.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "needs the interactive desktop and touches the live displays"]
+    fn isolating_the_only_display_changes_nothing() {
+        let config = WindowsDisplayConfig;
+        let captured = config
+            .capture()
+            .expect("the display configuration is readable");
+        let active: Vec<_> = captured.active().collect();
+        assert_eq!(
+            active.len(),
+            1,
+            "this test assumes a single screen; it would blank the others"
+        );
+        let target_id = active[0].target_id;
+
+        config
+            .isolate(target_id)
+            .expect("the only display can be isolated");
+
+        let after = config
+            .capture()
+            .expect("the display configuration is still readable");
+        let after_active: Vec<_> = after.active().collect();
+        assert_eq!(after_active.len(), 1, "still one display");
+        assert_eq!(after_active[0].target_id, target_id, "the same display");
+        assert_eq!(
+            after_active[0].width, active[0].width,
+            "the mode did not change"
+        );
+        assert_eq!(
+            after_active[0].height, active[0].height,
+            "the mode did not change"
+        );
+        assert_eq!(
+            after_active[0].refresh_millihz, active[0].refresh_millihz,
+            "the rate did not change"
         );
     }
 
