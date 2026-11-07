@@ -40,7 +40,7 @@ Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
 
 ## Phase 2 — classroom casting
 
-Status: **implemented on all platforms; real-device pass done 2026-11-07 with gaps** (Wi-Fi drop recovery is OS-bound, multi-touch, QR pairing, video under loss and the manual TCP button are still unmeasured). See `docs/verification/phase-2-windows-android-hardware.md`.
+Status: **implemented on all platforms; real-device pass done 2026-11-07 with gaps** (Wi-Fi drop recovery is OS-bound, multi-touch, video under loss and the manual TCP button are still unmeasured; QR pairing now has a code to scan but no phone has scanned it). See `docs/verification/phase-2-windows-android-hardware.md`.
 Code, wire messages and per-platform UI have landed; verification records are in
 `docs/verification/phase-2-*.md`. Windows, Android and iOS builds, and the
 classroom quality targets, still need a run on real devices. Design:
@@ -72,8 +72,11 @@ WinUI Desk/Game/Auto switch, WinUI raw-mouse pointer lock, host full-screen
 detection, the display capability and the host's `maxFps`, the pad latency
 probe hook, the ViGEmBus virtual pads with rumble back to the viewer, the viewer
 FFI that carries the shared rules into Swift, physical controllers on the Mac,
-iPad and iPhone, the controller driver's status and its one install offer, and
-an encoder reconfigure that makes a mode switch cost no keyframe.
+iPad and iPhone, the controller driver's status and its one install offer, an
+encoder reconfigure that makes a mode switch cost no keyframe, the engine's
+display selector so "match this screen" actually matches, the viewer's screen
+capping the frame rate, the host reporting when a game takes the mouse, and a
+pairing QR code the Mac sheet draws.
 
 Owed before the phase closes: the hardware passes the plans name (a controller
 on each viewer, a 20× mode switch in a live session, a fresh Windows user for
