@@ -596,19 +596,20 @@ mod tests {
         assert_eq!(active, [1]);
     }
 
-    /// Round-trips the real display configuration.
+    /// Reads the real display configuration.
     ///
-    /// Ignored by default because it touches this machine's displays. Run it
-    /// with `cargo test -p oyna-windows-host -- --ignored real_display`.
+    /// Ignored by default because it needs the interactive desktop: over SSH
+    /// the process is in session 0, where `QueryDisplayConfig` fails with
+    /// access denied. Run it from a terminal on the machine with
+    /// `cargo test -p oyna-windows-host -- --ignored real_display`.
     #[cfg(target_os = "windows")]
     #[test]
-    #[ignore = "touches this machine's displays"]
-    fn the_real_display_configuration_round_trips() {
-        let config = WindowsDisplayConfig;
-
-        let captured = config
+    #[ignore = "needs the interactive desktop, not an SSH session"]
+    fn the_real_display_configuration_is_readable() {
+        let captured = WindowsDisplayConfig
             .capture()
             .expect("the display configuration is readable");
+
         assert!(
             !captured.paths.is_empty(),
             "a machine with a screen has at least one path"
@@ -619,6 +620,30 @@ mod tests {
             captured.active().count() > 0,
             "at least one display is scanning out"
         );
+        for path in captured.active() {
+            assert!(path.width > 0, "a scanning-out display has a width");
+            assert!(path.height > 0, "a scanning-out display has a height");
+            assert!(
+                path.refresh_millihz > 0,
+                "a scanning-out display has a rate"
+            );
+        }
+    }
+
+    /// Round-trips the real display configuration.
+    ///
+    /// Ignored by default for two reasons: it needs the interactive desktop,
+    /// and it calls `SetDisplayConfig` on the machine's live displays. Run it
+    /// with someone at the machine, with
+    /// `cargo test -p oyna-windows-host -- --ignored real_display`.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "needs the interactive desktop and touches the live displays"]
+    fn the_real_display_configuration_round_trips() {
+        let config = WindowsDisplayConfig;
+        let captured = config
+            .capture()
+            .expect("the display configuration is readable");
 
         // Applying what is already there must succeed and change nothing.
         config
