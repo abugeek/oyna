@@ -22,14 +22,21 @@
 // the boundary, so `from_json(text: String)` is the shape the generator needs.
 #![allow(clippy::needless_pass_by_value)]
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
+use oyna_protocol::GamepadEvent;
+use oyna_protocol::gamepad::{PadAttach, PadDetach, Rumble};
 use oyna_protocol::mode::{ModePolicy, ModeSource, SessionMode};
 use oyna_viewer::touch_pad::{
     LeftStickMode, Orientation, RightSideMode, TouchControl, TouchEntry, TouchLayout,
     TouchPlacement,
 };
-use oyna_viewer::{GyroConfig, GyroOutput, GyroSample, PadMapper, RawPad};
+use oyna_viewer::{
+    GyroConfig, GyroOutput, GyroSample, PadMapper, PadScheduler, RawPad, RumbleIn,
+    truncate_pad_name,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -666,6 +673,225 @@ impl ModePolicyHandle {
     }
 }
 
+// ---- The pads a viewer holds (plan 05 M2) ---------------------------------
+
+/// One motor pair to drive, or to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct RumbleLevel {
+    /// Viewer-local pad index.
+    pub pad: u8,
+    /// Low-frequency (large) motor, `0..=65535`.
+    pub low: u16,
+    /// High-frequency (small) motor, `0..=65535`.
+    pub high: u16,
+}
+
+/// The pads this viewer holds, and the packets to send for them.
+///
+/// A platform reads its own controller API, fills a [`RawPadReport`] and calls
+/// [`PadSessionHandle::update`]. This decides *when* a snapshot goes out — on a
+/// change, and every 50 ms so a lost release heals — and hands back the bytes
+/// to send. The alternative is each platform reimplementing the keep-alive,
+/// which is the fourth copy of a rule that already exists once.
+///
+/// Time is the caller's: every method that needs a clock takes `now_ms` from a
+/// monotonic source the platform already has, so the same handle is testable
+/// without sleeping.
+#[derive(Debug, uniffi::Object)]
+pub struct PadSessionHandle {
+    inner: Mutex<PadSession>,
+}
+
+#[derive(Debug)]
+struct PadSession {
+    /// When the caller's clock read zero.
+    origin: Instant,
+    pads: PadScheduler,
+    mappers: BTreeMap<u8, PadMapper>,
+    rumble: RumbleIn,
+}
+
+impl PadSession {
+    /// Turns the caller's monotonic milliseconds into an instant.
+    fn at(&self, now_ms: u64) -> Instant {
+        self.origin + Duration::from_millis(now_ms)
+    }
+}
+
+#[uniffi::export]
+impl PadSessionHandle {
+    /// A session holding no pads.
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(PadSession {
+                origin: Instant::now(),
+                pads: PadScheduler::new(),
+                mappers: BTreeMap::new(),
+                rumble: RumbleIn::new(),
+            }),
+        })
+    }
+
+    /// Records a pad the person is holding, and returns the `PAD_ATTACH` frame
+    /// to send.
+    ///
+    /// `None` for an index at or above the viewer's limit and for a pad that is
+    /// already attached: the caller then sends nothing, because the host would
+    /// see a second attach for a pad it already knows.
+    pub fn attach(&self, pad: u8, kind: PadKindFfi, name: String) -> Option<Vec<u8>> {
+        let mut session = lock(&self.inner);
+        let name = truncate_pad_name(&name);
+        if !session.pads.attach(pad, kind.into(), &name) {
+            return None;
+        }
+        session.mappers.insert(pad, PadMapper::new(kind.into()));
+        match (PadAttach {
+            pad,
+            kind: kind.into(),
+            name,
+        })
+        .packet()
+        {
+            Ok(packet) => Some(packet),
+            Err(error) => {
+                // The name is cosmetic; a pad that cannot be announced is not
+                // attached at all, so the caller is not told it worked.
+                tracing::warn!(?error, pad, "pad name refused");
+                session.pads.detach(pad);
+                session.mappers.remove(&pad);
+                None
+            }
+        }
+    }
+
+    /// Forgets a pad, and returns the `PAD_DETACH` frame to send.
+    ///
+    /// `None` when the pad was not attached, so a duplicate detach sends
+    /// nothing.
+    pub fn detach(&self, pad: u8) -> Option<Vec<u8>> {
+        let mut session = lock(&self.inner);
+        if !session.pads.detach(pad) {
+            return None;
+        }
+        session.mappers.remove(&pad);
+        session.rumble.stop(pad);
+        Some(PadDetach { pad }.packet())
+    }
+
+    /// Applies one raw report through the shared mapping.
+    ///
+    /// Returns `false` when the pad is not attached, which is a caller bug: the
+    /// report is dropped rather than sent for a pad the host never heard of.
+    pub fn update(&self, raw: RawPadReport) -> bool {
+        let mut session = lock(&self.inner);
+        let Some(mapper) = session.mappers.get(&raw.pad) else {
+            return false;
+        };
+        let state = mapper.map(&RawPad {
+            pad: raw.pad,
+            kind: raw.kind.into(),
+            buttons: raw.buttons,
+            left_trigger: raw.left_trigger,
+            right_trigger: raw.right_trigger,
+            left_stick: (raw.left_stick_x, raw.left_stick_y),
+            right_stick: (raw.right_stick_x, raw.right_stick_y),
+        });
+        session.pads.update(state)
+    }
+
+    /// The snapshot frames due at `now_ms`, in pad order.
+    ///
+    /// Empty most of the time: a snapshot goes out when the pad changed and
+    /// then every 50 ms, so a caller may call this as often as it likes.
+    ///
+    /// These are the legacy `gamepad` frames, which carry 8-bit triggers and
+    /// drop the Guide, Share and paddle bits. That is the TCP path; a viewer
+    /// with a UDP input stream sends the 17-byte snapshot instead, and this
+    /// handle does not own that stream's sequence counter.
+    pub fn due(&self, now_ms: u64) -> Vec<Vec<u8>> {
+        let mut session = lock(&self.inner);
+        let now = session.at(now_ms);
+        session
+            .pads
+            .due(now)
+            .into_iter()
+            .map(|state| {
+                oyna_protocol::gamepad_packet(&GamepadEvent {
+                    id: state.pad,
+                    buttons: u16::try_from(state.buttons & 0xFFFF).unwrap_or(u16::MAX),
+                    // 0..=65535 back to 0..=255, the inverse of the host's
+                    // `* 257`.
+                    left_trigger: u8::try_from(state.left_trigger / 257).unwrap_or(u8::MAX),
+                    right_trigger: u8::try_from(state.right_trigger / 257).unwrap_or(u8::MAX),
+                    left_stick_x: state.left_stick_x,
+                    left_stick_y: state.left_stick_y,
+                    right_stick_x: state.right_stick_x,
+                    right_stick_y: state.right_stick_y,
+                })
+            })
+            .collect()
+    }
+
+    /// How many pads are attached.
+    ///
+    /// The first one entering and the last one leaving are what drive the
+    /// `ControllerConnected` mode source (plan 02 M4).
+    pub fn count(&self) -> u8 {
+        u8::try_from(lock(&self.inner).pads.count()).unwrap_or(u8::MAX)
+    }
+
+    /// Applies one rumble command from the host.
+    ///
+    /// Returns the level to drive when it changed, and `None` for a repeat of
+    /// the level already running (the ttl is still extended) and for a stop of
+    /// a pad that was not buzzing.
+    pub fn rumble(
+        &self,
+        pad: u8,
+        low: u16,
+        high: u16,
+        ttl_ms: u16,
+        now_ms: u64,
+    ) -> Option<RumbleLevel> {
+        let mut session = lock(&self.inner);
+        let now = session.at(now_ms);
+        session
+            .rumble
+            .apply(
+                Rumble {
+                    pad,
+                    low,
+                    high,
+                    ttl_ms,
+                },
+                now,
+            )
+            .map(|(pad, low, high)| RumbleLevel { pad, low, high })
+    }
+
+    /// Stops every motor whose ttl has passed, so a lost "stop" ends within
+    /// the ttl instead of buzzing until the next one arrives.
+    pub fn expire_rumble(&self, now_ms: u64) -> Vec<RumbleLevel> {
+        let mut session = lock(&self.inner);
+        let now = session.at(now_ms);
+        session
+            .rumble
+            .expire(now)
+            .into_iter()
+            .map(|(pad, low, high)| RumbleLevel { pad, low, high })
+            .collect()
+    }
+
+    /// Stops one pad's motors. Returns the stop to drive, if it was buzzing.
+    pub fn stop_rumble(&self, pad: u8) -> Option<RumbleLevel> {
+        lock(&self.inner)
+            .rumble
+            .stop(pad)
+            .map(|(pad, low, high)| RumbleLevel { pad, low, high })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -848,5 +1074,153 @@ mod tests {
         assert_eq!(policy.mode(), SessionModeFfi::Game);
         assert_eq!(policy.tick(11_000), None);
         assert_eq!(policy.tick(12_001), Some(SessionModeFfi::Desk));
+    }
+    /// A neutral report for one pad, with the fields a test cares about.
+    fn report(pad: u8, kind: PadKindFfi) -> RawPadReport {
+        RawPadReport {
+            pad,
+            kind,
+            buttons: 0,
+            left_trigger: 0.0,
+            right_trigger: 0.0,
+            left_stick_x: 0.0,
+            left_stick_y: 0.0,
+            right_stick_x: 0.0,
+            right_stick_y: 0.0,
+        }
+    }
+
+    /// The payload of one OYN1 frame, and its type.
+    fn frame(bytes: &[u8]) -> (oyna_protocol::header::PacketType, Vec<u8>) {
+        let frame = oyna_protocol::header::decode_frame_exact(bytes).expect("frame");
+        let kind = frame.header.packet_type().expect("known type");
+        (kind, frame.payload.to_vec())
+    }
+
+    #[test]
+    fn a_pad_attaches_once_and_announces_itself() {
+        let session = PadSessionHandle::new();
+        let attach = session.attach(
+            0,
+            PadKindFfi::Xbox,
+            String::from("Xbox Wireless Controller"),
+        );
+        let (kind, payload) = frame(&attach.expect("attach"));
+        assert_eq!(kind, oyna_protocol::header::PacketType::PadAttach);
+        let decoded = PadAttach::decode(&payload).expect("padAttach");
+        assert_eq!(decoded.pad, 0);
+        assert_eq!(decoded.name, "Xbox Wireless Controller");
+        assert_eq!(session.count(), 1);
+
+        // A second attach for the same index would be a second pad to the host.
+        assert!(
+            session
+                .attach(0, PadKindFfi::Xbox, String::from("again"))
+                .is_none()
+        );
+        assert_eq!(session.count(), 1);
+    }
+
+    #[test]
+    fn a_pad_name_is_cut_to_the_wire_limit_rather_than_refused() {
+        let session = PadSessionHandle::new();
+        let long = "DualSense Wireless Controller ".repeat(8);
+        let attach = session.attach(0, PadKindFfi::PlayStation, long);
+        let (_, payload) = frame(&attach.expect("attach"));
+        let decoded = PadAttach::decode(&payload).expect("padAttach");
+        assert_eq!(decoded.name.len(), oyna_protocol::gamepad::MAX_PAD_NAME);
+    }
+
+    #[test]
+    fn a_snapshot_goes_out_on_a_change_and_then_every_fifty_milliseconds() {
+        let session = PadSessionHandle::new();
+        session.attach(0, PadKindFfi::Xbox, String::from("pad"));
+        // Nothing has been reported yet, so the first snapshot is the neutral
+        // one and it is due at once.
+        assert_eq!(session.due(0).len(), 1);
+        // Nothing changed and the keep-alive has not elapsed.
+        assert_eq!(session.due(10), Vec::<Vec<u8>>::new());
+        // The keep-alive repeats it, so a lost release heals.
+        assert_eq!(session.due(50).len(), 1);
+        // A change is due after the coalesce window, not immediately.
+        let mut pressed = report(0, PadKindFfi::Xbox);
+        pressed.buttons = 0x1000;
+        assert!(session.update(pressed));
+        assert_eq!(session.due(50), Vec::<Vec<u8>>::new());
+        assert_eq!(session.due(51).len(), 1);
+    }
+
+    #[test]
+    fn a_report_for_a_pad_that_is_not_attached_is_dropped() {
+        let session = PadSessionHandle::new();
+        assert!(!session.update(report(3, PadKindFfi::Xbox)));
+        assert_eq!(session.due(0), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn the_legacy_frame_carries_the_mapped_snapshot() {
+        let session = PadSessionHandle::new();
+        session.attach(1, PadKindFfi::Switch, String::from("Switch Pro Controller"));
+        // The pad's own bottom button is B; the mapper swaps it to A.
+        let mut raw = report(1, PadKindFfi::Switch);
+        raw.buttons = 0x2000;
+        raw.left_trigger = 1.0;
+        raw.left_stick_x = 1.0;
+        assert!(session.update(raw));
+        let frames = session.due(0);
+        assert_eq!(frames.len(), 1);
+        let (kind, payload) = frame(&frames[0]);
+        assert_eq!(kind, oyna_protocol::header::PacketType::Gamepad);
+        let event = GamepadEvent::decode(&payload).expect("gamepad");
+        assert_eq!(event.id, 1);
+        assert_eq!(event.buttons, 0x1000);
+        // 65535 back to 8 bits.
+        assert_eq!(event.left_trigger, 255);
+        assert_eq!(event.left_stick_x, 32767);
+    }
+
+    #[test]
+    fn a_detach_announces_the_pad_and_stops_its_motors() {
+        let session = PadSessionHandle::new();
+        session.attach(0, PadKindFfi::Xbox, String::from("pad"));
+        assert!(session.rumble(0, 40_000, 20_000, 250, 0).is_some());
+        let detach = session.detach(0);
+        let (kind, payload) = frame(&detach.expect("detach"));
+        assert_eq!(kind, oyna_protocol::header::PacketType::PadDetach);
+        assert_eq!(PadDetach::decode(&payload).expect("padDetach").pad, 0);
+        assert_eq!(session.count(), 0);
+        // The motors are gone with the pad, so nothing is left to expire.
+        assert_eq!(session.expire_rumble(1_000), Vec::<RumbleLevel>::new());
+        // A duplicate detach sends nothing.
+        assert!(session.detach(0).is_none());
+    }
+
+    #[test]
+    fn a_rumble_repeat_does_not_restart_the_motors_and_the_ttl_ends_them() {
+        let session = PadSessionHandle::new();
+        session.attach(0, PadKindFfi::Xbox, String::from("pad"));
+        assert_eq!(
+            session.rumble(0, 40_000, 20_000, 250, 0),
+            Some(RumbleLevel {
+                pad: 0,
+                low: 40_000,
+                high: 20_000
+            })
+        );
+        // The host repeats the same level every 100 ms; the motors are already
+        // there, so nothing is driven again.
+        assert!(session.rumble(0, 40_000, 20_000, 250, 100).is_none());
+        // The ttl has not passed.
+        assert_eq!(session.expire_rumble(300), Vec::<RumbleLevel>::new());
+        // The host stopped repeating, so the motors stop on their own.
+        assert_eq!(
+            session.expire_rumble(351),
+            vec![RumbleLevel {
+                pad: 0,
+                low: 0,
+                high: 0
+            }]
+        );
+        assert_eq!(session.expire_rumble(400), Vec::<RumbleLevel>::new());
     }
 }

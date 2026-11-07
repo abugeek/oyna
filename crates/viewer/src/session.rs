@@ -45,7 +45,9 @@ use tokio::time::MissedTickBehavior;
 use crate::audio::{AudioNegotiation, UdpAudio};
 use crate::error::ViewerError;
 use crate::files::{FileLink, FileSendOptions, FileTransfer, FileTransferListener, Outgoing};
-use crate::gamepad::{GyroConfig, GyroSample, PadMapper, PadScheduler, RawPad, RumbleIn};
+use crate::gamepad::{
+    GyroConfig, GyroSample, PadMapper, PadScheduler, RawPad, RumbleIn, truncate_pad_name,
+};
 use crate::input::{InputRequest, InputStats, PointerEvent, RelativeTotals, key_packet};
 use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
@@ -1646,19 +1648,6 @@ fn send_pad(link: &SessionLink, state: GamepadState) {
     if let Some(packet) = InputRequest::Gamepad(state).legacy_packet() {
         link.enqueue(packet);
     }
-}
-
-/// Truncates a pad name to the wire limit on a character boundary.
-fn truncate_pad_name(name: &str) -> String {
-    let limit = oyna_protocol::gamepad::MAX_PAD_NAME;
-    if name.len() <= limit {
-        return name.to_owned();
-    }
-    let mut end = limit;
-    while end > 0 && !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    name.get(..end).unwrap_or_default().to_owned()
 }
 
 /// Ends the link after [`STALL_TIMEOUT`] without a single packet.

@@ -93,7 +93,8 @@ pub use files::{
 };
 pub use gamepad::{
     GYRO_FULL_SCALE_DPS, GyroConfig, GyroOutput, GyroSample, MAX_VIEWER_PADS, PAD_COALESCE,
-    PAD_KEEPALIVE, PadMapper, RawPad, STICK_DEADZONE, TRIGGER_THRESHOLD,
+    PAD_KEEPALIVE, PadMapper, PadScheduler, RawPad, RumbleIn, STICK_DEADZONE, TRIGGER_THRESHOLD,
+    truncate_pad_name,
 };
 pub use input::{
     InputMode, InputStats, MAX_POINTER_SENSITIVITY, MIN_POINTER_SENSITIVITY, PointerEvent,

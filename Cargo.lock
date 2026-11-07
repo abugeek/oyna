@@ -3567,6 +3567,7 @@ dependencies = [
  "oyna-protocol",
  "oyna-viewer",
  "thiserror 1.0.69",
+ "tracing",
  "uniffi",
 ]
 

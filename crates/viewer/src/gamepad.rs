@@ -357,6 +357,23 @@ fn clamp_wire(value: i32) -> i16 {
     i16::try_from(value.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).unwrap_or(i16::MAX)
 }
 
+/// Truncates a pad name to the wire limit on a character boundary.
+///
+/// The name is cosmetic — it is what the host's device list shows — so a long
+/// one is cut rather than refused, and the cut never splits a character.
+#[must_use]
+pub fn truncate_pad_name(name: &str) -> String {
+    let limit = oyna_protocol::gamepad::MAX_PAD_NAME;
+    if name.len() <= limit {
+        return name.to_owned();
+    }
+    let mut end = limit;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.get(..end).unwrap_or_default().to_owned()
+}
+
 /// One attached pad and what the host has been told about it.
 #[derive(Debug, Clone)]
 struct Attached {
@@ -376,14 +393,14 @@ struct Attached {
 /// it to a player slot. The scheduler survives a resume (it lives in the
 /// session, not the link), so a reconnected viewer re-attaches the same pads.
 #[derive(Debug, Default)]
-pub(crate) struct PadScheduler {
+pub struct PadScheduler {
     pads: BTreeMap<u8, Attached>,
 }
 
 impl PadScheduler {
     /// A scheduler with no pads.
     #[must_use]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -391,7 +408,7 @@ impl PadScheduler {
     ///
     /// Returns `false` for an index at or above [`MAX_VIEWER_PADS`] and for a
     /// pad that is already attached; the caller then sends no `PAD_ATTACH`.
-    pub(crate) fn attach(&mut self, pad: u8, kind: PadKind, name: &str) -> bool {
+    pub fn attach(&mut self, pad: u8, kind: PadKind, name: &str) -> bool {
         if pad >= MAX_VIEWER_PADS || self.pads.contains_key(&pad) {
             return false;
         }
@@ -409,7 +426,7 @@ impl PadScheduler {
     }
 
     /// Forgets a pad. Returns whether it was attached.
-    pub(crate) fn detach(&mut self, pad: u8) -> bool {
+    pub fn detach(&mut self, pad: u8) -> bool {
         self.pads.remove(&pad).is_some()
     }
 
@@ -418,7 +435,7 @@ impl PadScheduler {
     /// The first one entering and the last one leaving are what drive the
     /// `ControllerConnected` mode source (Phase 3 plan 02 M4).
     #[must_use]
-    pub(crate) fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.pads.len()
     }
 
@@ -426,7 +443,7 @@ impl PadScheduler {
     ///
     /// Returns `false` when the pad is not attached, which is a shell bug: the
     /// snapshot is dropped rather than sent for a pad the host never heard of.
-    pub(crate) fn update(&mut self, state: GamepadState) -> bool {
+    pub fn update(&mut self, state: GamepadState) -> bool {
         let Some(attached) = self.pads.get_mut(&state.pad) else {
             return false;
         };
@@ -439,7 +456,7 @@ impl PadScheduler {
     /// A resume is a new host session with an empty slot map, so the viewer
     /// repeats every `PAD_ATTACH` and the host rebuilds the same slots.
     #[must_use]
-    pub(crate) fn attached(&self) -> Vec<(u8, PadKind, String)> {
+    pub fn attached(&self) -> Vec<(u8, PadKind, String)> {
         self.pads
             .iter()
             .map(|(&pad, attached)| (pad, attached.kind, attached.name.clone()))
@@ -447,7 +464,7 @@ impl PadScheduler {
     }
 
     /// Forces the next snapshot of every pad, for a link that just started.
-    pub(crate) fn reset_sent(&mut self) {
+    pub fn reset_sent(&mut self) {
         for attached in self.pads.values_mut() {
             attached.sent = None;
             attached.last_sent = None;
@@ -459,7 +476,7 @@ impl PadScheduler {
     /// A changed state is due once [`PAD_COALESCE`] has passed since the last
     /// snapshot; an unchanged one once [`PAD_KEEPALIVE`] has. A pad that was
     /// never sent is due at once.
-    pub(crate) fn due(&mut self, now: Instant) -> Vec<GamepadState> {
+    pub fn due(&mut self, now: Instant) -> Vec<GamepadState> {
         let mut due = Vec::new();
         for attached in self.pads.values_mut() {
             let changed = attached.sent != Some(attached.state);
@@ -499,7 +516,7 @@ impl PadScheduler {
 
     /// Whether no pad is attached.
     #[must_use]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.pads.is_empty()
     }
 }
@@ -519,14 +536,14 @@ struct Motor {
 /// repeat. A command that never arrives again stops the motors when its ttl
 /// passes, which is what keeps a pad from buzzing after a dropout.
 #[derive(Debug, Default)]
-pub(crate) struct RumbleIn {
+pub struct RumbleIn {
     motors: BTreeMap<u8, Motor>,
 }
 
 impl RumbleIn {
     /// A state with every motor stopped.
     #[must_use]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -535,7 +552,7 @@ impl RumbleIn {
     /// Returns the motors to drive when the level changed, and `None` for a
     /// repeat of the level already running (the ttl is still extended) and for
     /// a stop of a pad that was not buzzing.
-    pub(crate) fn apply(&mut self, command: Rumble, now: Instant) -> Option<(u8, u16, u16)> {
+    pub fn apply(&mut self, command: Rumble, now: Instant) -> Option<(u8, u16, u16)> {
         // A zero ttl is not a duration; treat it as a stop rather than as a
         // command that expires before it is applied.
         if command.is_stop() || command.ttl_ms == 0 {
@@ -561,12 +578,12 @@ impl RumbleIn {
     }
 
     /// Stops one pad's motors. Returns the stop to drive, if it was buzzing.
-    pub(crate) fn stop(&mut self, pad: u8) -> Option<(u8, u16, u16)> {
+    pub fn stop(&mut self, pad: u8) -> Option<(u8, u16, u16)> {
         self.motors.remove(&pad).map(|_| (pad, 0, 0))
     }
 
     /// Stops every motor whose ttl has passed.
-    pub(crate) fn expire(&mut self, now: Instant) -> Vec<(u8, u16, u16)> {
+    pub fn expire(&mut self, now: Instant) -> Vec<(u8, u16, u16)> {
         let expired: Vec<u8> = self
             .motors
             .iter()
@@ -581,7 +598,7 @@ impl RumbleIn {
 
     /// Whether any motor is running.
     #[must_use]
-    pub(crate) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         !self.motors.is_empty()
     }
 

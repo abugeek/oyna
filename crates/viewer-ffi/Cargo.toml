@@ -23,6 +23,7 @@ oyna-protocol = { path = "../protocol" }
 oyna-viewer = { path = "../viewer" }
 uniffi = "0.32"
 thiserror.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true
