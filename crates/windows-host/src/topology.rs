@@ -442,12 +442,9 @@ mod windows_config {
                 format!("target {target_id} points at target mode {target_index}, which is missing")
             })?;
 
-            // SAFETY: the unions are written as the mode indices, which is how
-            // the OS reads them back.
-            unsafe {
-                only.sourceInfo.Anonymous.modeInfoIdx = 0;
-                only.targetInfo.Anonymous.modeInfoIdx = 1;
-            }
+            // Writing a union field is safe; reading one is what needs care.
+            only.sourceInfo.Anonymous.modeInfoIdx = 0;
+            only.targetInfo.Anonymous.modeInfoIdx = 1;
 
             // SAFETY: both arrays outlive the call and the counts are their
             // lengths.
@@ -482,7 +479,7 @@ mod windows_config {
                 };
                 // SAFETY: the header names the target and the struct's size,
                 // and the call fills the rest in.
-                if unsafe { DisplayConfigGetDeviceInfo(&mut target.header) } != 0 {
+                if unsafe { DisplayConfigGetDeviceInfo(&raw mut target.header) } != 0 {
                     continue;
                 }
                 if wide_to_string(&target.monitorFriendlyDeviceName).contains(name) {
