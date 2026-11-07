@@ -98,6 +98,16 @@
                             Checked="AutoMode_Checked"
                             AutomationProperties.Name="Automatic mode: follow the controller and the host's full-screen game" />
                     </StackPanel>
+                    <!-- Phase 3 plan 07 M2: the manual override. Game mode also
+                         captures on a click into the picture; this is what a
+                         desk-mode session uses, and what releases it. -->
+                    <Button
+                        x:Name="MouseLockButton"
+                        Content="Lock mouse"
+                        Click="MouseLock_Click"
+                        Padding="10,4"
+                        FontSize="12"
+                        AutomationProperties.Name="Capture the mouse for aiming in a game" />
                     <Button
                         x:Name="FallbackTcpButton"
                         Content="Use TCP"
@@ -158,6 +168,29 @@
                 AutomationProperties.Name="Session status"
                 AutomationProperties.LiveSetting="Assertive"
                 IsTextScaleFactorEnabled="True" />
+            <!-- Phase 3 plan 07 M2: while the mouse is captured the person has
+                 no cursor, so the way out has to be on screen. -->
+            <Border
+                x:Name="MouseLockHint"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,16"
+                Padding="12,6"
+                CornerRadius="16"
+                Background="#E6141414"
+                BorderBrush="#4CC2C2C2"
+                BorderThickness="1"
+                Visibility="Collapsed"
+                IsHitTestVisible="False">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Foreground="#F0F0F0"
+                    FontSize="12"
+                    Text="Mouse captured — Ctrl+Alt to release"
+                    AutomationProperties.Name="The mouse is captured. Press Control and Alt to release it."
+                    AutomationProperties.LiveSetting="Polite"
+                    IsTextScaleFactorEnabled="True" />
+            </Border>
             <!-- Phase 3 plan 02 M3: the chip an automatic switch shows for three
                  seconds, with an Undo that pins Desk mode. -->
             <Border

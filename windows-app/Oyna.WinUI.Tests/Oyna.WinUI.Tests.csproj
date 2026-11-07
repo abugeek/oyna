@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The controller mapping's tests (Phase 3 plan 05 M4).
-       A plain net8.0 project, not a WinUI one: `ControllerMapping` is free of
-       Windows SDK types on purpose, so the rules can be checked on any machine
-       and in CI without a controller or a desktop session. -->
+  <!-- The input tests (Phase 3 plans 05 M4 and 07 M2).
+       A plain net8.0 project, not a WinUI one: `ControllerMapping` and
+       `RawMouse` are free of Windows SDK types on purpose, so the rules can be
+       checked on any machine and in CI without a controller, a mouse or a
+       desktop session. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -16,6 +17,7 @@
     <!-- The file under test, compiled directly: the WinUI project is a WinExe
          and cannot be referenced from a plain library. -->
     <Compile Include="..\Oyna.WinUI\Input\ControllerMapping.cs" Link="ControllerMapping.cs" />
+    <Compile Include="..\Oyna.WinUI\Input\RawMouse.cs" Link="RawMouse.cs" />
   </ItemGroup>
 
   <ItemGroup>

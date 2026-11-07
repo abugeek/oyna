@@ -56,6 +56,11 @@ public sealed partial class SessionWindow : Window
     private ushort _pendingMoveY;
     private byte _pendingMoveButtons;
     private byte _pointerButtons;
+    /// Raw mouse capture (Phase 3 plan 07 M2). The accumulator lives in
+    /// `RawMouseInput`; this window only decides when to lock and how to send.
+    private readonly DispatcherTimer _rawMouseTimer;
+    private RawMouseInput? _rawMouseInput;
+    private bool _mouseLocked;
 
 
     // WinUI 3's SwapChainPanel uses the Microsoft.UI.Xaml.Media IID, not the
@@ -126,6 +131,13 @@ public sealed partial class SessionWindow : Window
             _moveScheduled = false;
             FlushPointerMove();
         };
+
+        // Raw reports arrive at the device's rate — up to 1000 a second — and a
+        // datagram each would be a thousand datagrams. One flush per millisecond
+        // is 250 Hz at worst, well above any display, and the accumulator means
+        // a coarse timer batches the motion instead of losing it.
+        _rawMouseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) };
+        _rawMouseTimer.Tick += (_, _) => FlushRawMouse();
     }
 
     internal unsafe void Start()
@@ -183,6 +195,10 @@ public sealed partial class SessionWindow : Window
             _ = _audio.StartAsync();
             _controllers = new ControllerInput(() => _session, message => Log.Write("controller", message));
             _controllers.Start();
+            _rawMouseInput = new RawMouseInput(
+                WinRT.Interop.WindowNative.GetWindowHandle(this),
+                ScheduleRawFlush,
+                OnMouseLockLost);
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -643,6 +659,12 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
+        if (_mouseLocked)
+        {
+            // The cursor is clipped and hidden, so its position says nothing;
+            // the motion comes from raw reports instead.
+            return;
+        }
         var point = e.GetCurrentPoint(VideoPanel);
         var (x, y) = MapPointer(point.Position);
         QueuePointerMove(x, y, _pointerButtons);
@@ -651,6 +673,12 @@ public sealed partial class SessionWindow : Window
     private void InputLayer_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         _ = KeySink.Focus(FocusState.Pointer);
+        if (!_mouseLocked && ShouldCaptureOnClick())
+        {
+            // The click both captures and acts: a person aiming at a game does
+            // not expect their first shot to be swallowed by the capture.
+            LockMouse();
+        }
         var properties = e.GetCurrentPoint(VideoPanel).Properties;
         var bit = ButtonBit(properties.PointerUpdateKind);
         _pointerButtons = bit == 0 ? PointerButtons(properties) : (byte)(_pointerButtons | bit);
@@ -686,6 +714,14 @@ public sealed partial class SessionWindow : Window
     {
         if (_session == IntPtr.Zero || !_hasInfo)
         {
+            return;
+        }
+        if (_mouseLocked)
+        {
+            // While captured the host is in relative mode: a button or wheel
+            // change is a relative event with no motion, and an absolute one
+            // would move the game's cursor to wherever the clipped cursor sits.
+            SendRelative(0, 0, _pointerButtons);
             return;
         }
         var point = e.GetCurrentPoint(VideoPanel);
@@ -865,6 +901,11 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (TryReleaseChord(e))
+        {
+            e.Handled = true;
+            return;
+        }
         SendKey(e, true);
     }
 
@@ -1074,7 +1115,11 @@ public sealed partial class SessionWindow : Window
         _decodeWatchTimer.Stop();
         _modeChipTimer.Stop();
         _moveTimer.Stop();
+        _rawMouseTimer.Stop();
         _moveScheduled = false;
+        ReleaseMouse();
+        _rawMouseInput?.Dispose();
+        _rawMouseInput = null;
         if (_session != IntPtr.Zero)
         {
             Native.oyna_session_free(_session);
@@ -1116,7 +1161,11 @@ public sealed partial class SessionWindow : Window
         _decodeWatchTimer.Stop();
         _modeChipTimer.Stop();
         _moveTimer.Stop();
+        _rawMouseTimer.Stop();
         _moveScheduled = false;
+        ReleaseMouse();
+        _rawMouseInput?.Dispose();
+        _rawMouseInput = null;
         if (_session != IntPtr.Zero)
         {
             _ = Native.oyna_session_disconnect(_session);
@@ -1281,6 +1330,154 @@ public sealed partial class SessionWindow : Window
             return;
         }
         Log.Write("session", "automatic mode change undone");
+    }
+
+    // ---- Mouse capture (plan 07 M2) ---------------------------------------
+
+    /// True when a click into the picture should capture the mouse.
+    ///
+    /// Only in game mode: a desk session is a desktop, and a desktop whose
+    /// cursor vanishes on every click is unusable. The manual button overrides
+    /// this in either direction.
+    private bool ShouldCaptureOnClick()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (Native.oyna_session_mode(_session, out var mode, out _) != Native.Ok)
+        {
+            return false;
+        }
+        return mode == Native.ModeGame;
+    }
+
+    private void MouseLock_Click(object sender, RoutedEventArgs e)
+    {
+        if (_mouseLocked)
+        {
+            ReleaseMouse();
+        }
+        else
+        {
+            LockMouse();
+        }
+    }
+
+    private void LockMouse()
+    {
+        if (_mouseLocked || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (_rawMouseInput is null || !_rawMouseInput.Lock())
+        {
+            ShowNotice("The mouse could not be captured on this window.");
+            return;
+        }
+        _mouseLocked = true;
+        MouseLockHint.Visibility = Visibility.Visible;
+        UpdateMouseLockButton();
+    }
+
+    private void ReleaseMouse()
+    {
+        if (!_mouseLocked)
+        {
+            return;
+        }
+        _mouseLocked = false;
+        _rawMouseTimer.Stop();
+        _rawMouseInput?.Release();
+        MouseLockHint.Visibility = Visibility.Collapsed;
+        UpdateMouseLockButton();
+    }
+
+    /// The capture ended without this window asking: focus loss, or the window
+    /// going away. The clip is already released, so only the UI catches up.
+    private void OnMouseLockLost()
+    {
+        _mouseLocked = false;
+        _rawMouseTimer.Stop();
+        MouseLockHint.Visibility = Visibility.Collapsed;
+        UpdateMouseLockButton();
+    }
+
+    private void UpdateMouseLockButton()
+    {
+        MouseLockButton.Content = _mouseLocked ? "Unlock mouse" : "Lock mouse";
+        AutomationProperties.SetName(
+            MouseLockButton,
+            _mouseLocked
+                ? "Release the captured mouse"
+                : "Capture the mouse for aiming in a game");
+    }
+
+    private void ScheduleRawFlush()
+    {
+        if (!_rawMouseTimer.IsEnabled)
+        {
+            _rawMouseTimer.Start();
+        }
+    }
+
+    private void FlushRawMouse()
+    {
+        _rawMouseTimer.Stop();
+        if (_session == IntPtr.Zero || _rawMouseInput is null)
+        {
+            return;
+        }
+        if (!_rawMouseInput.TryTake(out var dx, out var dy))
+        {
+            return;
+        }
+        if (!SendRelative(dx, dy, _pointerButtons))
+        {
+            return;
+        }
+        if (_rawMouseInput.HasPending)
+        {
+            _rawMouseTimer.Start();
+        }
+    }
+
+    private bool SendRelative(short dx, short dy, byte buttons)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return false;
+        }
+        var result = Native.oyna_session_send_relative(_session, dx, dy, buttons);
+        if (result != Native.Ok)
+        {
+            Log.Write("input", $"relative send failed: {result} {Native.LastError()}");
+            return false;
+        }
+        return true;
+    }
+
+    /// Ctrl+Alt is the plan's release chord. Esc alone is left to the game.
+    private bool TryReleaseChord(KeyRoutedEventArgs e)
+    {
+        if (!_mouseLocked)
+        {
+            return false;
+        }
+        var control = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control);
+        var menu = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Menu);
+        var controlDown = control.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var menuDown = menu.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var chord = (e.Key == VirtualKey.Menu && controlDown) ||
+            (e.Key == VirtualKey.Control && menuDown);
+        if (!chord)
+        {
+            return false;
+        }
+        ReleaseMouse();
+        return true;
     }
 
     private void ShowNotice(string text)
