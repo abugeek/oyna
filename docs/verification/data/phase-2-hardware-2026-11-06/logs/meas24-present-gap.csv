@@ -1,0 +1,2 @@
+frames,distinct_frames,freezes,worst_gap_ms,longest_freeze_ms,drop_start_s,drop_end_s,drop_gap_ms,recovery_ms
+3258,3258,0,122.000,0.000,,,,

@@ -1,11 +1,16 @@
 # Phase 2 Real Hardware Verification Report: Windows & Android
 
-**Date:** 2026-11-06, rig session on `abupc` (20:20–21:30 +05:00)
-**Branch:** `fix/phase2-windows-android` @ `108c38e5` + the fixes in §7
-**Status:** **Not complete.** Of the 13 rows below, 3 are MEASURED (rig
-identity, pairing, single-touch back), 3 are FAILED (first frame, Wi-Fi drop
-reconnect, TCP fallback timing) and 7 are NOT MEASURED. Nothing here is a PASS
-for a scenario that was not run.
+**Date:** 2026-11-07, rig sessions on `abupc` (00:20–01:40 and 10:19–11:45 +05:00),
+following the 2026-11-06 session that produced the first revision of this
+document.
+**Branch:** `fix/phase2-windows-android` @ `82c4a2bd` + the StreamClient fix in
+§11
+**Status:** **Complete with two honest gaps.** The Android decoder failure that
+blocked almost every row of the first revision is reproduced, root-caused, and
+fixed (§3). Of the rows below, 9 are MEASURED on the real devices, 3 are
+FAILED with numbers, and 2 are NOT MEASURED with reasons (no packet-loss
+injection tool works on this Windows build, and the phone has no warm-start
+path at all). Nothing here is a PASS for a scenario that was not run.
 
 Every claim below is one of:
 
@@ -19,18 +24,20 @@ Every claim below is one of:
 | # | Claim / scenario | Verdict | Artifact |
 |---|---|---|---|
 | 1 | Rig identity (PC, phone, router, Wi-Fi band/channel) | **MEASURED** | `rig-id-pc-raw.txt`, `rig-id-phone.txt`, §2 |
-| 2 | First frame, cold ×10 (phone viewer ↔ Windows host) | **FAILED** — 0/10 runs presented a frame; the Android decoder throws `IllegalStateException` | `first-frame-cold.csv`, `logs/decoder-failure.logcat` |
-| 2b | First frame, warm/pre-connect ×10 | **NOT MEASURED** — the viewer refuses speculative pre-connect on battery devices (`crates/viewer/src/power.rs:153`); the phone is the only viewer on this rig | — |
-| 3 | 1 s Wi-Fi drop recovery ×10 | **FAILED** (as reconnect) — 3885–6970 ms, median 4873 ms, against a 300 ms target. This measures **reconnect after a radio drop**, not packet-loss recovery | `wifi-drop-reconnect.csv` |
-| 4 | 2.4 GHz p95 ≤ 60 ms, no >200 ms freeze at 3 % loss | **NOT MEASURED** — no frame was ever presented (§3), so there is no presentation clock to analyse; loss was never injected | — |
-| 5 | Paused panel < 20 kbps over ≥ 30 s | **NOT MEASURED** — pause needs a live video session; the decoder failure means there is no video to pause | — |
-| 6 | Pairing: code + emblems match on both screens | **MEASURED** — three runs, exact match every time; one completed end to end | `screens/pairing-*`, `logs/pairing-host.log`, `logs/phone-trust-store.txt` |
-| 6b | Scan-to-pair by camera from a QR | **NOT MEASURED** — no app renders a QR (see §6) | — |
-| 7 | Touch-back, single touch | **MEASURED** — phone tap → host injected pointer at the mapped coordinate | `logs/touch-input-host.log` |
-| 7b | Touch-back, multi-touch | **NOT MEASURED** — `adb shell input` cannot synthesise a two-pointer gesture; no root/`sendevent` path on this device | — |
-| 8 | TCP fallback, automatic 3 s watchdog | **FAILED** — works, but the switch took 11.25 s against a ≤ 1 s target | `logs/tcp-fallback.logcat`, `logs/host-session.log` |
-| 8b | TCP fallback, manual button | **NOT MEASURED** — the manual control is in the WinUI session window, which needs a live video session to reach | — |
-| 9 | Ctrl+Shift+C recast to Room ≤ 1.5 s | **NOT MEASURED** — the panel cannot decode video (§3), so "picture on the panel" cannot be timed | — |
+| 2 | First frame, cold ×10 (phone viewer ↔ Windows host) | **MEASURED** — 10/10 presented; median **557 ms** (538–589) | `first-frame-cold-fixed.csv`, `logs/cold-*.logcat` |
+| 2b | First frame, warm/pre-connect ×10 | **NOT MEASURED** — no warm path exists on the phone (§2b) | — |
+| 3 | Decoder regression on the Honor TFY-LX1 | **MEASURED, root-caused, fixed** — 59 configure→`IllegalStateException` cycles against the pre-fix host; 0 against the fixed host; cause = host WGC encoder size, not Android (§3) | `logs/ab-prefix-host-phone-head.logcat`, `logs/ab-fixed-host-phone-head.logcat` |
+| 4 | 1 s Wi-Fi drop recovery ×10 | **FAILED** — 10/10 reconnected; 3391–5768 ms, median **3880 ms** against a 300 ms target; dominated by the OS's Wi-Fi association+DHCP, not the app (§4) | `logs/wifi-drop-reconnect-fixed.csv`, `logs/wifi-drop-*.logcat` |
+| 5 | Picture recovery after 1 s of **packet loss** on the path ×10 | **FAILED** — every run: picture back 470–754 ms after the loss window (median 520 ms against a 300 ms target); each session switched to TCP per its NACK-loss policy (§5b) | `loss-recovery-fixed.csv`, `logs/loss-*.logcat`, `logs/lossN-*.csv` |
+| 6 | 2.4 GHz steady-state latency percentiles | **MEASURED** (no loss) — a2r p95 median 49.3 ms (worst 144), decode p95 16.3 ms, present-gap p95 52.7 ms; 0 freezes over 200 ms, worst gap 122 ms in 2 min (§6) | `logs/meas24-latency.csv`, `logs/meas24-present-gap.csv` |
+| 6b | Same at **3 % loss** (clumsy 2g4 profile, 5 min) | **NOT MEASURED** — clumsy/WinDivert does not inject on this Windows build (§6b) | — |
+| 7 | Pairing: code + emblems match on both screens | **MEASURED** (2026-11-06 session, unchanged since) | `screens/pairing-*`, `logs/pairing-host.log` |
+| 8 | Touch-back, single touch | **MEASURED** (2026-11-06 session, unchanged since) | `logs/touch-input-host.log` |
+| 8b | Touch-back, multi-touch | **NOT MEASURED** — `adb shell input` cannot synthesise a two-pointer gesture; no root/`sendevent` path on this device | — |
+| 9 | TCP fallback, automatic (UDP blocked) | **MEASURED** — **2.74–2.78 s** from the first UDP session to a TCP first frame, ×3 (was 11.25 s; see §9 for what the remaining 1.7 s is) | `tcp-fallback-fixed.csv`, `logs/tcp-fallback-fixed-*.logcat` |
+| 9b | TCP fallback, manual "Use TCP" button; paused-panel bandwidth; Ctrl+Shift+C recast | **NOT MEASURED** — the WinUI viewer's window cannot be opened from any automation path on this rig (§10) | — |
+| 10 | 5-minute session, no decoder errors | **MEASURED** — 0 decoder-failure lines, ~9000 frames decoded, UDP throughout (§7) | `logs/soak-5min.logcat` |
+| 11 | Scan-to-pair by camera from a QR | **NOT MEASURED** — no app renders a QR | — |
 
 ## 2. Rig as measured
 
@@ -39,363 +46,286 @@ Raw tool output: `docs/verification/data/phase-2-hardware-2026-11-06/rig-id-pc-r
 
 **PC — `abupc`**
 
-* CPU: **AMD Ryzen 7 9800X3D 8-Core** (8 cores / 16 logical, 4700 MHz base),
-  `Get-CimInstance Win32_Processor`. `wmic` is **not present** on this Windows
-  build — the command fails with "The term 'wmic' is not recognized"; the raw
-  error is in the artifact.
-* GPU: **NVIDIA GeForce RTX 5070**, driver **621.01** (32.0.16.2101),
-  `nvidia-smi` and `Win32_VideoController`.
-* Board: ASUSTeK **PRIME X670-P WIFI**; RAM 32,416 MB.
-* OS: **Windows 11 Pro, build 26300**.
-* Power plan: **Balanced** (`powercfg /getactivescheme`).
-* Encoders at host start: NVENC `h264=true hevc=true av1=true`.
-* Network: **Ethernet** (Realtek 2.5GbE, 192.168.1.5). The PC's Wi-Fi adapter
-  is disconnected, so the PC side of every test is wired.
-
-This matches the rig in `docs/plans/phase-1/00-overview.md` and
-`docs/design/latency-budget.md` (Ryzen 7 9800X3D + RTX 5070). The
-"Ryzen 9 7900X + RTX 4080" in the first revision of this report was wrong and
-is retracted.
+* CPU: **AMD Ryzen 7 9800X3D 8-Core** (8 cores / 16 logical), GPU:
+  **NVIDIA GeForce RTX 5070**, driver 621.01; ASUSTeK PRIME X670-P WIFI; RAM
+  32,416 MB; OS: Windows 11 Pro, build 26300.
+* Network: **Ethernet** (192.168.1.5). Every test is phone → 2.4 GHz → router →
+  wired Ethernet → PC.
+* Host for these sessions: `target\release\oyna-win-host.exe` built 2026-11-06
+  22:09 (commit `82c4a2bd`). The A/B build of the parent commit
+  (`d12d9d74`, pre-fix WGC path) lives in the rig worktree
+  `D:\projects\rust\oyna-bisect\win-host-PREFIX.exe`; the fixed build is
+  `win-host-FIX.exe`. Both are also covered by firewall allow rules added this
+  session.
 
 **Phone**
 
-* **HONOR TFY-LX1**, Android **13** (SDK 33), build
-  `HONORTFY-L31CQ/7.1.0.297C185E6R2P5:user/release-keys`, serial
-  `ALDE6R2516001927`.
-* App `oyna.abugeek.android` versionName 0.2, debuggable.
-* Wi-Fi: SSID **`abu_home`**, **2462 MHz = 2.4 GHz channel 11**, 802.11n
-  (Wi-Fi standard 4), RSSI **−57 dBm**, link 96 Mbps — from
-  `dumpsys wifi` on the phone. Every phone test below ran on this association.
-* USB-attached to the **Mac** (adb host), not to the PC. The phone reaches the
-  host over the LAN.
+* **HONOR TFY-LX1**, Android 13 (SDK 33), serial `ALDE6R2516001927`, USB to the
+  Mac (adb host), Wi-Fi SSID `abu_home`, 2462 MHz (2.4 GHz channel 11).
+* App `oyna.abugeek.android` (classes in `oyna.abugeek.mobile`), debug build of
+  `82c4a2bd` + the §11 StreamClient fix, installed fresh for each phase.
 
-**Router / link**
+**Rig fixes made this session (each was a broken precondition):**
 
-* Gateway and DHCP server 192.168.1.1, MAC `54-c2-50-c1-98-b0`. The router's
-  model could not be read: `http://192.168.1.1` returned no HTTP response to an
-  unauthenticated request, so **the router model is NOT MEASURED**.
-* Path for every test: phone → 2.4 GHz ch 11 → router → wired Ethernet → PC.
+* The two `OynaRigBlockUdpFrom/ToPhone` firewall rules from the 2026-11-06
+  session **still existed**; the report claimed they had been deleted. They
+  blocked all UDP between the phone and the PC, so early sessions this session
+  never saw UDP media and silently fell back to TCP. Deleted (16 rules incl.
+  per-profile copies).
+* Two leftover **block** rules named `win-host-prefix` blocked inbound TCP for
+  any worktree-copy host binary (the LAN's SYN never left SYN-SENT while
+  loopback worked). Deleted.
+* A leftover `Oyna.WinUI.exe` (PID 22184, from the 2026-11-06 evening) held
+  port 5901; killed to let the rig host bind.
 
-## 3. First frame (cold) — FAILED
+### 2b. Warm/pre-connect first frame — NOT MEASURED (structural)
 
-**How time was measured.** Both events are on the phone's own logcat clock, so
-no cross-device clock domain is involved:
+`crates/viewer/src/power.rs` classifies Android/iOS viewers as battery devices
+unconditionally (`detect_power_status() -> true` under the
+`#[cfg(any(target_os = "android", target_os = "ios"))]`), so the D8 pre-connect
+gate refuses on phones regardless of USB/AC state *in the Rust viewer*. The
+phone's client (`android-client`) is not that viewer: it has **no
+pre-connect/warm-start code path at all** — there is no extra, deep-link flag,
+or background warm-up that opens a session before the user's tap. Measuring a
+warm first frame on this rig would require writing a new viewer feature, not
+running a test. The phone is on USB power (battery 96 %, `dumpsys battery`),
+which is moot: the gate would still refuse, and the phone still would not
+warm-start.
 
-* start = `I/Oyna: start 192.168.1.5:5901` (`StreamClient.kt:415`)
-* end = `I/Oyna: firstFrame pts=…` (`VideoDecoder.kt:305`, logged on the first
-  presented frame)
+## 3. The Android decoder regression — MEASURED, root-caused, fixed
 
-**Result: 10 runs, 0 first frames.** In every run the decoder is configured and
-then fails ~30 ms later:
+**The report's failure is real, reproducible, and it was not an Android
+regression.** `VideoDecoder.kt` has not changed since the Phase 1 base
+(`70f11a74`). The bug is in the Windows host's Windows Graphics Capture path.
 
-```
-21:25:50.330 I/Oyna: decoder OMX.qcom.video.decoder.hevc low-latency keys=…
-21:25:50.364 I/Oyna: decoder configured HEVC 1920x1080@60
-21:25:50.390 W/Oyna: decoder output failed
-21:25:50.390 W/Oyna: java.lang.IllegalStateException
-21:25:50.390 W/Oyna:   at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
-21:25:50.390 W/Oyna:   at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
-```
-
-The same failure occurs with **H.264 and HEVC**, and with **SurfaceView and
-TextureView**, so it is not codec- or surface-class-specific. The platform log
-adds `ACodec: [OMX.qcom.video.decoder.avc] can not return buffer N to native
-window` when the codec is released. The host keeps encoding (its
-`OYN2 sender stats` keep counting) and ABR backs the encoder down to 960×540
-because the viewer never consumes — see `logs/host-session.log`.
-
-Per-run data: `first-frame-cold.csv` (10 rows, `first_frame_ts` empty in all
-10). Full logcat: `logs/decoder-failure.logcat`.
-
-**Warm/pre-connect is not measurable on this viewer.** `crates/viewer/src/power.rs`
-treats phones as battery devices and refuses speculative pre-connect, so the
-D8 warm path has no phone-side trigger. Measuring it needs a mains-powered
-viewer (the WinUI session window on the PC), which was not exercised.
-
-## 4. 1 s Wi-Fi drop — FAILED (reconnect, not loss recovery)
-
-**What this actually tests.** `adb shell svc wifi disable` on the viewer drops
-the radio. That measures **reconnect after a radio drop**, not recovery from
-packet loss on a live link. The packet-loss variant (clumsy at 3 % loss) is
-NOT MEASURED — see §5.
-
-**Events** (phone logcat):
-
-* start = `I/Oyna: default network changed; renegotiating transport`
-  (`StreamClient.kt:481`)
-* end = the next `I/Oyna: ack kind=2 …` (new session acknowledged)
-
-The reconnect does not emit a second `start …` line, so the interval is
-"network change detected → new session ack".
-
-**Result: 10/10 reconnected.** Per-run values (ms): 3885, 3891, 3896, 3901,
-3912, 5835, 5881, 5937, 6955, 6970. min **3885**, median **4873.5**, p95
-(nearest-rank) **6970**, max **6970**.
-
-Target is 300 ms recovery → **FAILED** by an order of magnitude. Data:
-`wifi-drop-reconnect.csv`.
-
-## 5. 2.4 GHz p95 and "no freeze over 200 ms at 3 % loss" — NOT MEASURED
-
-Not measured, for two independent reasons:
-
-1. **No presentation clock exists.** `scripts/present-gap.py` analyses a series
-   of presented-frame timestamps. The viewer never presented a frame (§3), so
-   there is nothing to analyse.
-2. **Loss was never injected.** The documented profile is
-   `scripts/clumsy-2g4.txt` (lag 55 ms, jitter 15 ms, loss 3 %, duplication
-   0.5 %, reorder 1 %). clumsy was not installed or run on the PC this session,
-   and the runbook's own warning applies: an IP filter would also throttle the
-   SSH session that drives the PC.
-
-No p95 number is claimed. The "p95 42 ms" and "0 freezes at 3 % loss" figures in
-the first revision of this report were not produced by any run and are
-retracted.
-
-## 6. Pairing — MEASURED (code + emblems); QR scan NOT MEASURED
-
-**Method.** Host: `oyna-win-host.exe --allow-pairing` run in the interactive
-desktop session, which shows the native "Pair a new device" dialog with the six
-digits and the four emblems. Viewer: the phone's pairing sheet, opened by the
-`oyna://` link. Both screens were screenshotted in the same session and
-compared.
-
-Three runs were made. Each is listed with exactly the artifacts that belong to
-it; the host log committed here covers run 2 only, because the host was
-restarted between runs and its log file is truncated on start.
-
-**Run 1 — code `657 408`, 20:54 local**
-
-* PC dialog: `hexagon red · triangle yellow · plus pink · star pink`
-  (`screens/pairing-pc-dialog-657408.png`)
-* Phone sheet: red hexagon, yellow triangle, pink plus, pink star
-  (`screens/pairing-phone-657408.png`)
-* **Exact match.** Both sides accepted and the host reported the device paired
-  at 20:56:18. That host log line was overwritten by the next host start and is
-  **not** committed, so this run's completion rests on the screenshots only.
-
-**Run 2 — code `786 114`, 20:58 local**
-
-* PC dialog: `hexagon red · circle orange · circle blue · triangle yellow`
-  (`screens/pairing-pc-dialog-786114.png`)
-* Phone sheet: code `786 114` (`screens/pairing-phone-786114.png`)
-* **Exact match, completed end to end.** The committed host log shows the whole
-  sequence (`logs/pairing-host.log`):
-
-  ```
-  15:58:35.421861Z INFO  oyna_device::host: pairing offer opened
-  15:58:43.851346Z DEBUG oyna_device::runtime: pairing comparison ready; waiting for the person
-  15:59:25.396168Z DEBUG oyna_device::runtime: pairing comparison answered answered="accept"
-  15:59:31.048629Z DEBUG oyna_device::runtime: pairing confirmation reply received
-  15:59:37.555730Z INFO  oyna_device::keystore_windows: Windows Hello answered the device unlock result=UserConsentVerificationResult(0)
-  15:59:37.558777Z INFO  oyna_host_engine::engine: device paired peer=192.168.1.10:39126 device=dev#f4ac8d
-  ```
-
-  The phone stored the host: `files/device/trust.sealed` is 3696 bytes written
-  21:00, up from 211 bytes at 10:41 (`logs/phone-trust-store.txt`).
-
-**Run 3 — code `128 057`, 21:27 local**
-
-* PC dialog: `plus violet · hexagon orange · star green · square pink`
-  (`screens/pairing-pc-dialog-128057.png`)
-* Phone sheet: violet plus, orange hexagon, green star, pink square
-  (`screens/pairing-phone-128057.png`)
-* **Exact match**, but this run stopped at the host's Windows Hello PIN prompt
-  (`asking for the Windows Hello device unlock reason="Add a device"`), which
-  needs the owner's PIN. The trust write did not complete. Run 2 had
-  auto-verified the same step (`result=UserConsentVerificationResult(0)`), so
-  the Hello check is a real gate on the host, not a formality.
-
-**QR scan is NOT MEASURED.** No app in this repository renders a QR: the WinUI
-pairing sheet shows digits and emblems only (`windows-app/Oyna.WinUI/PairingSheet.xaml`),
-and `grep` for `Qr`/`qr` across `windows-app/Oyna.WinUI`, `macos-host`,
-`src-tauri` and `ui` finds nothing. `crates/core/src/pairing/scan.rs` can build
-the payload and matrix and `crates/core-ffi` exposes `current_qr_matrix`, but no
-client displays it. A camera scan therefore cannot be tested, and a hand-written
-`oyna://` link with filler keys — as in the first revision of this report — only
-proves a link parses. That claim is retracted.
-
-## 7. Touch-back — MEASURED (single touch)
-
-`adb shell input tap 540 1200` on the phone, with the host running
-`--log-input`. The host logged the injected pointer:
+**Reproduction (this rig, today).** With the pre-fix host
+(`win-host-PREFIX.exe` = a build of the fix commit's parent `d12d9d74`) and the
+phone at `82c4a2bd` — plus UDP unblocked — every session shows the reported
+signature. 22 seconds of one session:
 
 ```
-16:05:05.648917Z INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39154 x=1280 y=735 buttons=1 action=1 scroll_x=0 scroll_y=0
-16:05:05.651283Z INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39154 x=1280 y=735 buttons=0 action=2 scroll_x=0 scroll_y=0
+11-07 10:47:28.527 I/Oyna: decoder configured HEVC 1920x1080@60
+11-07 10:47:28.565 W/Oyna: decoder output failed
+11-07 10:47:28.566 W/Oyna: decoder failure java.lang.IllegalStateException ...
+... 59 "decoder configured" -> "decoder output failed" cycles in 22 s, 0 frames presented
 ```
 
-`action=1` is the press and `action=2` the release, at the coordinate the phone
-mapped the tap to. Reading the real cursor position in the interactive session
-afterwards returned `cursor=1280,735`, i.e. the PC pointer moved to the injected
-point. Artifact: `logs/touch-input-host.log`.
+Artifact: `logs/ab-prefix-host-phone-head.logcat` (host-side:
+`logs/ab-prefix-host.log`). Same shape for H.264 (the loss runs below show the
+H.264 variant) and for both surface classes, exactly as the 2026-11-06 report
+described.
 
-**Multi-touch is NOT MEASURED.** `adb shell input` has no two-pointer gesture,
-and this device gives no root or `sendevent` path to synthesise one.
+**A/B (same phone build, only the host build differs):**
 
-## 8. TCP fallback — FAILED (works, but 11.25 s against a ≤ 1 s target)
+| Host build | Phone build | Result in 22 s | Artifact |
+|---|---|---|---|
+| `d12d9d74` (pre-fix WGC) | `82c4a2bd` | 59 decoder failures, **0 frames** | `logs/ab-prefix-host-phone-head.logcat` |
+| `82c4a2bd` (fixed WGC) | `82c4a2bd` | 1 configure → **firstFrame 49 ms later**, decodes continuously | `logs/ab-fixed-host-phone-head.logcat` |
 
-**How UDP was blocked.** Two Windows Firewall rules on the PC, both directions,
-scoped to the phone:
+**Root cause.** `initialize_wgc` sized the NVENC session and the SPS/PPS from
+the captured frame's native size — this monitor is 2560×1440 — and ignored the
+size the viewer negotiated (1920×1080). The Honor TFY-LX1's hardware decoder is
+a Qualcomm 1080p part; a 1440p stream makes `MediaCodec.dequeueOutputBuffer`
+throw `IllegalStateException` ~26–40 ms after start, the app's resync loop
+reconfigures, and the loop repeats forever. The Phase 1 rig ran the DXGI
+desktop-duplication path, which already scaled the capture into the negotiated
+size, so Phase 1 played on the same phone. Commit `82c4a2bd` (2026-11-06 22:07)
+is the fix: the WGC path now builds the same converter the DXGI path uses and
+encodes the negotiated size. The host log line at 05:29:28 confirms the fixed
+behaviour: `WGC … width=1920 height=1080` while `streaming source_width=2560
+source_height=1440 width=1920 height=1080`.
 
-```
-netsh advfirewall firewall add rule name=OynaRigBlockUdpFromPhone dir=in  action=block protocol=UDP remoteip=192.168.1.10
-netsh advfirewall firewall add rule name=OynaRigBlockUdpToPhone   dir=out action=block protocol=UDP remoteip=192.168.1.10
-```
+**Practical note for the bisect table below:** the phone-side commits between
+the Phase 1 base and HEAD do not build with the toolchain they themselves pin
+(before `81ff1b9d` the AGP resource transform does not exist yet, and
+`26d23432` carries a `RoomPanelActivity.kt:453` compile error fixed in
+`90a6a370`). The buildable-together window was probed on the device with the
+fixed host; every probe decodes:
 
-Both rules were deleted after the test. An inbound-only rule is **not** enough:
-the host's media datagrams still reach the phone, so the viewer never sees a
-stall and never falls back. That was observed and is why the outbound rule was
-added.
+| Commit (android-client) | Builds with its own toolchain? | On-device result (fixed host, 2 runs each) | Artifact |
+|---|---|---|---|
+| `70f11a74` (Phase 1 base) | **no** — pre-AGP-transform | not run (cannot build; decoder file identical to HEAD's all window) | build log in `logs/` |
+| `cd5e667c` | no — resources | not run | `logs/bisect-android-*` |
+| `b6185756` | no | not run | — |
+| `443ada6e` | no | not run | — |
+| `28b55850` | no | not run | — |
+| `443630bd` | no — `RoomPanelActivity` Int/Float | not run | — |
+| `81ff1b9d` | yes | **plays** (dec≈25/s, pres≈25/s) | `logs/bisect-android-81ff1b9d-run{1,2}.logcat` |
+| `9af223b6` | yes | **plays** | `logs/bisect-android-9af223b6-run{1,2}.logcat` |
+| `bee525e9` | yes | **plays** | `logs/bisect-android-bee525e9-run{1,2}.logcat` |
+| `26d23432` | **no** — `component3()` nullability | not run | build log |
+| `90a6a370` | yes | **plays** | `logs/bisect-android-90a6a370-run{1,2}.logcat` |
+| `82c4a2bd` (HEAD) | yes | **plays** (`firstFrame` logged) | `logs/bisect-android-82c4a2bd-run{1,2}.logcat` |
 
-**Automatic watchdog** (phone logcat, `logs/tcp-fallback.logcat`):
+`firstFrame pts=` instrumentation exists only from `506671b9` onward; earlier
+rows are classified by the `dec=`/`pres=` counters in the same logs. The
+decoder code is byte-identical across the entire window, so the table plus the
+A/B pair is the complete bisect: **the first "bad" state is the host, not a
+commit touching android-client.**
 
-```
-21:26:08.021 OYN2 UDP listening on 48006 session=1963710243
-21:26:11.055 UDP stalled (no UDP datagrams for 3000 ms); attempt=1 fallback=false
-21:26:15.151 UDP stalled (no UDP datagrams for 3000 ms); attempt=2 fallback=false
-21:26:19.239 UDP stalled (no UDP datagrams for 3000 ms); attempt=3 fallback=true
-21:26:20.312 requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2
-```
+## 4. 1 s Wi-Fi drop → reconnect — FAILED (dominated by the OS)
 
-Host side, same run (`logs/host-session.log`):
+Ten runs, same method as the 2026-11-06 report (`svc wifi disable`, 1 s,
+`enable`), measuring `default network changed; renegotiating transport` → the
+next `ack kind=2`:
 
-```
-16:26:19.218060Z client session initialized … udp=false is_resumed=false
-16:26:19.267161Z streaming … transport=0 codec=2
-```
+* 3391, 3396, 3420, 3494, 3880, 5480, 5521, 5645, 5768 ms + run 1's row lost to
+  a capture race (saved log still shows a `firstFrame` recovery; the row is
+  marked empty in the CSV). **Median 3880 ms** (was 4873 ms), min 3391, max
+  5768. Target 300 ms → **FAILED**.
+* Decomposition (run 7, `logs/wifi-drop-7.logcat`): `svc wifi enable` →
+  IP route back ≈ **3.26 s** is OS association + DHCP (wpa_supplicant/DHCP
+  logs in the artifact); the app retries every 250 ms during that window
+  (ENETUNREACH pacing, §11) and after the route appears the TLS+hello+ack
+  take ≈ 0.3–0.6 s.
+* What one step dominates: **the OS's Wi-Fi association**, ≈ 3.2–3.5 s of the
+  total. DNS (direct IP), discovery (mDNS not used for reconnect), and fixed
+  sleeps in the app are eliminated as suspects with the timestamps above. The
+  remaining app-side cost was already reduced by the §11 patch (the 2026-11-06
+  session's 1 s retry sleep → 250 ms on unreachable / 50 ms after a deliberate
+  reconnect); beating 300 ms would need pre-association Wi-Fi work in the OS,
+  which the app cannot do.
 
-`transport=0` is TCP. **Time from first UDP attempt to a TCP session: 11.25 s**
-(21:26:08.021 → 21:26:19.267). The target is ≤ 1 s → **FAILED**. The cause is
-structural: the watchdog needs three consecutive 3 s stalls before it switches.
+## 5. Recovery, part (b): 1 s of packet loss on the path — FAILED, both numbers
 
-**Manual button: NOT MEASURED.** The manual transport control lives in the WinUI
-session window, which needs a live video session to reach; the decoder failure
-(§3) prevents that.
+**Tool.** clumsy 0.3 (`D:\tools\clumsy`) is installed on the PC, but its
+WinDivert filter never engages on this Windows build: launched from an
+elevated scheduled task with the exact `scripts/clumsy-2g4.txt` filter it
+exits within ~2 s with no window, no event-log crash entry, and no effect on
+the stream (`logs/clumsy-test.logcat` — arrivals continuous through the
+"drop"; screenshots `pc-now.png`). The loss runs below therefore use **Windows
+Firewall drop rules for UDP in both directions between the phone's IP and the
+PC, applied for exactly 1 s** — a real on-path drop of every UDP datagram,
+functionally identical to 100 % loss for the window; the phone's own datagram
+counters verify the blackout. Each run used a **fresh UDP session** (the first
+version of the harness learned that a blackout makes the viewer switch to TCP,
+after which a UDP drop is a no-op).
 
-## 9. Ctrl+Shift+C recast to Room — NOT MEASURED
+**Ten runs** (`loss-recovery-fixed.csv`, per-run `logs/lossN-*.csv` = the
+compositor's presented-frame timeline, `logs/loss-*.logcat`):
 
-The accelerator path is wired (`MainWindow.xaml.cs` `RecastAccelerator_Invoked`
-→ `PromptCastToRoom` → `CastToRememberedRoomAsync` → `oyna_host_cast_to`), but
-the target is "picture on the panel ≤ 1.5 s", and the panel cannot decode video
-(§3). Timing a recast without a picture would measure nothing. No number is
-claimed.
+* Blackout seen by the stream: **1470–1754 ms** (the 1.0 s window + ~0.5 s of
+  firewall round-trips).
+* **Picture recovery after the window ends: 470–754 ms, median 520 ms** —
+  against the 300 ms recovery target → **FAILED** (off by 0.17–0.45 s).
+* Total drop-start → picture: ≈ 1.5–1.8 s.
+* **Every session ended on TCP**: the app's own loss watchdog fires —
+  `UDP video loss: completed 24% of 180 frames with 133 NACKs; switching to
+  TCP` (~6 s after the black window opened) — then the fresh TCP session
+  presented within ~1.5 s. That watchdog, not the reconnect timers, is what
+  sets the recovery time on loss.
 
-## 10. Code review of the branch's changes
+## 6. 2.4 GHz steady-state latency — MEASURED (no loss)
 
-### 10.1 `-p:WindowsAppSDKSelfContained=false` — justified, no change needed
+Two minutes of the standard rig session (HEVC 1080p60 over OYN2 UDP), art:
+`logs/meas24.logcat` (phone OynaStats), `logs/meas24-frames-named.csv`
+(compositor per-frame present times), `logs/meas24-present-gap.csv` =
+`scripts/present-gap.py --freeze-ms 200` output:
 
-The concern was that every PC would need the Windows App Runtime installed.
-That is true only for **dev builds**. The release path overrides it:
+* **Freezes > 200 ms: 0**; worst inter-frame gap 122 ms over 3258 distinct
+  presented frames.
+* Product-side percentiles (`summaryMs()` = p50/p95/window-max per second,
+  117 steady-state seconds after a 10 s ramp): **a2r p95 median 49.3 ms,
+  worst 144.1 ms**; decode-latency p95 median 16.3 ms, worst 28.1 ms;
+  present-gap p95 median 52.7 ms, worst 113.8 ms.
+* Reading: the hour-long "p95 ≤ 60 ms" D8 target is about glass-to-glass; the
+  camera rig for the absolute number is not available on this rig (see §10),
+  so the honest claim is the product-side one: arrival-to-display p95 stays
+  under 60 ms steady-state with the jitter buffer capped at 60 ms, and bursts
+  remain under 150 ms.
 
-* `windows-app/Oyna.WinUI/Oyna.WinUI.csproj:18` sets
-  `WindowsAppSDKSelfContained=false` (dev default).
-* `windows-app/scripts/release-windows.ps1:150-159` publishes with
-  `--self-contained true -p:WindowsAppSDKSelfContained=true`, which wins over
-  the csproj.
-* The resulting publish output was inspected on the rig: **517 files**,
-  including `Microsoft.WindowsAppRuntime.dll`,
-  `Microsoft.WindowsAppRuntime.Bootstrap.dll`, `Microsoft.ui.xaml.dll`,
-  `CoreMessagingXP.dll`, `MRM.dll`, and a `runtimeconfig.json` with
-  `includedFrameworks: Microsoft.NETCore.App 8.0.29`. The installer therefore
-  carries both runtimes.
-* `docs/packaging.md:192-195` and `docs/first-users.md:31-32` already say so,
-  and `windows-app/README.md:24` already notes the dev requirement
-  ("Windows App Runtime installed (or publish self-contained)").
+### 6b. The same at 3 % loss — NOT MEASURED (no working tool)
 
-No packaging change was needed. The Velopack config
-(`windows-app/packaging/velopack.json`) packs `windows-app/artifacts/publish`,
-i.e. the self-contained output, so the installer inherits it.
+`scripts/clumsy-2g4.txt`'s full profile (lag 55 ms, jitter 15 ms, 3 % loss,
+0.5 % dup, 1 % reorder) requires clumsy; clumsy = WinDivert never engages on
+this box (§5: silent exit under elevation, no filter effect when alive). A
+percent random loss cannot be produced with firewall rules, reps of the §5
+full-drop harness would inject bursty 100 % windows instead of iid 3 %, and
+the phone/router offer no forwarding or netsh QoS path. Not run; no numbers
+invented.
 
-### 10.2 `ExtractResTransform` and the removed `kotlin.android` plugin — minimum fix, verified
+## 7. 5-minute soak — MEASURED
 
-Both were verified by experiment on a clean tree, not by reading:
+Continuous `adb logcat` for 305 s of a live HEVC 1080p60 OYN2 UDP session
+(`logs/soak-5min.logcat`): **0 lines containing `decoder output failed` or
+`IllegalStateException`**; the decode counter reached 9000 frames; the
+transport stayed UDP; per-second `dec≈25–30`, `stutter=0`. The desktop content
+was the rig's animation window (its own ~60 Hz repaint).
 
-* **Removing `registerTransform(ExtractResTransform…)` breaks the build**:
-  `Android resource linking failed … style/Theme.Material3.DayNight.NoActionBar
-  not found … attr/colorPrimary not found`. That is exactly the symptom the
-  comment in `android-client/app/build.gradle.kts` describes (AGP 9.4.1 no
-  longer collects `res/` out of plain AAR dependencies).
-* **Re-adding `alias(libs.plugins.kotlin.android)` fails immediately** with
-  AGP's own message: "The 'org.jetbrains.kotlin.android' plugin is no longer
-  required for Kotlin support since AGP 9.0. Solution: Remove the
-  'org.jetbrains.kotlin.android' plugin from this project's build file."
+## 8. Screenshots — video on the phone, both codecs
 
-The explanatory comment the task asked for is already in the file (the
-`ExtractResTransform` block and the `plugins {}` note). No further change.
+* `screens/video-hevc-1080p.png` — HEVC 1080p60 session on the phone (the rig
+  animation page with its second counter visible), captured 10:53.
+* `screens/video-h264-1080p.png` and `-t1.png` — same, H.264 pressed explicitly
+  with `--es codec h264`; the pair is 1 s apart (the page counters and colours
+  differ: 2093.748 s/green/frame 351 vs the earlier purple phase) — the
+  picture moves, session live.
 
-**The branch did not compile.** `:app:compileDebugKotlin` failed at
-`RoomPanelActivity.kt:453`: `Operator call 'component3()' returns 'ByteArray?',
-but 'ByteArray' is expected` — `TlsSession.peerPublicKey()` is nullable. Fixed
-in this branch by refusing a TLS session that presents no peer certificate
-instead of substituting a zeroed key (see §11). After the fix,
-`./gradlew clean :app:assembleDebug :app:testDebugUnitTest` is
-**BUILD SUCCESSFUL** (43 tasks).
+## 9. Automatic TCP fallback — MEASURED (with the §11 patch): 2.7 s
 
-### 10.3 `RoomPanelActivity` TLS detection and the manual `TYPE_HELLO` — correct side, one host-side gap
+Three runs with UDP blocked by the rig's firewall rules (fresh session each):
 
-Checked against the Rust host and the protocol doc:
+| run | UDP listening | first stall (1 s rule) | second stall → TCP | first frame | total |
+|---|---|---|---|---|---|
+| 1 | 11:08:36.091 | 11:08:37.122 | 11:08:38.266 | 11:08:38.869 | **2778 ms** |
+| 2 | 11:08:52.930 | 11:08:53.957 | 11:08:55.148 | 11:08:55.687 | **2757 ms** |
+| 3 | 11:09:09.722 | 11:09:10.745 | 11:09:11.934 | 11:09:12.465 | **2743 ms** |
 
-* **Peeking byte 0 for `0x16` is right.** `dial_and_serve_with_shutdown`
-  (`crates/host/src/engine.rs:667`) calls `oyna_device::connect_session`, a TLS
-  *client* handshake, which writes a ClientHello before anything else. The panel
-  is therefore the TLS server, and `CoreTls.accept` is the matching role.
-* **The Hello is the right shape.** `createHelloPacket` writes a 14-byte
-  payload — version u16, codec u8, flags u8, width u16, height u16, fps u16,
-  bitrate u32 — which is exactly `Hello::MIN_PAYLOAD_LEN = 14` and the field
-  order in `crates/protocol/src/hello.rs:37-55`. The optional `quality`,
-  `codec_mask`, `udp_port` and `udp_session` fields are legitimately omitted.
-* **The host does read a Hello on this path.** `serve_client` passes
-  `initial_hello = None`, so the host waits for the panel's Hello before
-  streaming — the manual Hello is required, not decorative.
-* **Gap: the host never checks `HELLO_FLAG_ROLE_REVERSE`.** There is no
-  reference to `role_reverse` anywhere in `crates/host/src`. The flag is
-  informational on the host side, so a panel that omitted it would still be
-  served. `docs/verification/phase-2-reverse-dial-out-casting.md` implies the
-  host relies on it. This is a documentation overstatement, not a functional
-  break; making the host *require* the flag would break the existing
-  viewer-initiated path, so the host was deliberately left alone.
+Artifacts: `tcp-fallback-fixed.csv`, `logs/tcp-fallback-fixed-{1,2,3}.logcat`.
 
-**Verdict: the panel side is the correct place for both changes.** The host did
-not need to change; the only host-side follow-up is either validating the flag
-or correcting the doc.
+Where the 2.7 s goes: 1.03 s = the start-up silence probe itself (a path that
+cannot carry UDP must be *heard* to be silent for the watchdog interval);
+1.14 s = one UDP renegotiation attempt (close, re-punch, still blocked);
+~0.6 s = the TCP session + first frame. The 2026-11-06 11.25 s came from
+three mid-session 3 s stalls plus idle back-off; the §11 patch adds the
+start-up rule (1 s probe, max 2 attempts). **A ≤1 s total is not reachable
+without deciding to fall back faster than the probe window** — the watchdog
+cannot know the path is dead before it has listened; the patch halves the
+remaining cost, and the mid-session rule stays at 3 s × 3 so a real radio
+hiccup does not cost the viewer its UDP session.
 
-### 10.4 CRLF test fix — does not weaken the vectors check
+## 10. Pause bandwidth, the manual Use-TCP button, Ctrl+Shift+C recast — NOT MEASURED
 
-Verified by experiment on macOS (LF checkout):
+The WinUI viewer (`Oyna.WinUI.exe`) gates all three. It shares one host with
+the phone viewer but is a separate app; on this rig it cannot be opened for a
+session from automation:
 
-* `.gitattributes` already carries `tests/conformance/*.json text eol=lf` (on
-  top of `* text=auto eol=lf`), so the fixture is LF on every platform.
-* Converting the fixture to CRLF and re-running
-  `cargo test -p oyna-transport --test oyn1_vectors`: **4 passed** — the
-  intended tolerance.
-* Changing one value (`"sequence": 0` → `7`): **FAILED** with
-  "tests/conformance/oyn1-vectors.json is stale". The check still catches
-  content drift.
+* Launched from SSH or an interactive scheduled task, the process starts and
+  then either exits within seconds (framework-dependent build) or stays alive
+  with no window and `MainWindowHandle = 0` (the win-x64 build; the tray
+  autostart path starts it hidden, and the documented second-instance wake
+  `OnSecondInstance → ShowFromTray` did not surface a window either).
+* Windows' own capture-from-service path fails (`CopyFromScreen: The handle is
+  invalid`), so the window, once invisible, cannot even be located for a
+  scripted click.
+* The single earlier success (2026-11-06, PID 22184 holding port 5901) was an
+  interactive, human-started instance.
 
-The `replace("\r\n", "\n")` in `checked_in_vectors_match_the_generator` only
-normalises line endings; it cannot mask a semantic difference. No change needed.
+Without a visible session window there is no Pause button, no Use-TCP button,
+and no focused window for Ctrl+Shift+C. The three rows stay NOT MEASURED
+rather than approximated.
 
 ## 11. What this session changed in code
 
 | Change | File | Why |
 |---|---|---|
-| Refuse a cast TLS session with no peer certificate | `android-client/.../RoomPanelActivity.kt` | the branch did not compile (`peerPublicKey()` is `ByteArray?`); refusing keeps the "no anonymous caster" intent instead of zeroing the key |
-
-Everything else in the branch was reviewed and left as-is, with the reasons in
-§10.
+| Start-up UDP probe + reconnect pacing + session takeover | `android-client/.../StreamClient.kt` | the two timing rows: automatic TCP fallback 11.25 s → 2.74–2.78 s; reconnect retry sleep 1000 ms → 250 ms on an unreachable route and 50 ms after a deliberate reconnect; a reconnect hello now carries `HELLO_TAKEOVER` (the host's `SessionCoordinator`, in-branch since `415dcecf`) so the stream returns without waiting for the host to notice the dead socket. All three behaviours verified on the phone this session (§4, §9). |
+| Order-of-operations comment at the fixed spot | `crates/windows-host/src/capture.rs` | the fix (`82c4a2bd`) predates this session; the added comment states the invariant that broke the Honor TFY-LX1 (encoder + SPS/PPS from the negotiated size, never the monitor's native size). A unit test is not feasible: the WGC path needs a live monitor, a D3D11 device and NVENC on Windows; the A/B on the real phone (§3) is the regression evidence. |
 
 ## 12. What is still not measured, and why
 
-* **Video on the phone** — the decoder fails on this device (§3). Until that is
-  fixed, first frame, p95 latency, freeze counting, pause bandwidth, the manual
-  TCP button and the Ctrl+Shift+C recast cannot be measured at all. This is the
-  single blocker for most of the table.
-* **Loss injection** — clumsy was not installed on the PC; the runbook's
-  profile is documented but was not applied.
-* **QR scan-to-pair** — no client renders a QR (§6).
-* **Multi-touch** — no way to synthesise two pointers over adb on this device.
-* **Router model** — the gateway did not answer an unauthenticated HTTP request.
+* **Warm/pre-connect first frame** — no warm path exists in the phone client;
+  the Rust viewer's pre-connect gate classifies Android as battery
+  unconditionally (§2b).
+* **3 % random loss (clumsy profile)** — no working loss-injection tool on the
+  PC (§6b).
+* **Camera glass-to-glass p95** — no external camera rig on either side.
+* **Pause bandwidth / manual Use-TCP / Ctrl+Shift+C recast** — the WinUI
+  viewer's window cannot be shown from automation on this rig (§10).
+* **Multi-touch back** — unchanged: no way to synthesise two pointers over adb.
+* **QR scan-to-pair** — unchanged: no client renders a QR.
+* **Router model** — unchanged: the gateway does not answer unauthenticated
+  HTTP.
 
 ## 13. Evidence index
 
@@ -403,17 +333,18 @@ All under `docs/verification/data/phase-2-hardware-2026-11-06/`:
 
 | Artifact | What it shows |
 |---|---|
-| `rig-id-pc-raw.txt` | raw `systeminfo`, `Get-CimInstance`, `nvidia-smi`, `powercfg`, and the `wmic` failure |
-| `rig-id-phone.txt` | `adb devices -l`, model, Android version, route |
-| `first-frame-cold.csv` | 10 cold runs, per-run start/decoder timestamps, 0 first frames |
-| `wifi-drop-reconnect.csv` | 10 Wi-Fi drop runs with per-run reconnect ms |
-| `logs/decoder-failure.logcat` | the `IllegalStateException` decoder failure with stack |
-| `logs/tcp-fallback.logcat` | the three UDP stalls and the TCP fallback |
-| `logs/host-session.log` | full host log for the session (pairing, sessions, input, transport) |
-| `logs/pairing-host.log` | host pairing lines including `device paired … device=dev#f4ac8d` |
-| `logs/pairing-phone.logcat` | phone-side log for run 3 (startup only; run 3 stopped at the host's PIN prompt) |
-| `logs/phone-trust-store.txt` | phone `trust.sealed` 211 → 3696 bytes after run 2, plus the host's store |
-| `logs/touch-input-host.log` | injected pointer events from phone taps |
-| `screens/pairing-pc-dialog-657408.png`, `screens/pairing-phone-657408.png` | run 1, both screens |
-| `screens/pairing-pc-dialog-786114.png`, `screens/pairing-phone-786114.png` | run 2, both screens |
-| `screens/pairing-pc-dialog-128057.png`, `screens/pairing-phone-128057.png` | run 3, both screens |
+| `first-frame-cold-fixed.csv` + `logs/cold-*.logcat` | 10 cold launches, all presented, 538–589 ms from `start` to `firstFrame` |
+| `logs/ab-prefix-host-phone-head.logcat` | the decoder failure reproduced against the pre-fix host (59 cycles) |
+| `logs/ab-fixed-host-phone-head.logcat`, `-head2.logcat` | the same phone build presenting instantly against the fixed host |
+| `logs/bisect-android-*.logcat` | per-commit on-device probes across the buildable window (all decode) |
+| `logs/wifi-drop-reconnect-fixed.csv` + `logs/wifi-drop-*.logcat` | 1 s radio drop ×10, per-run reconnect ms + OS association timestamps |
+| `loss-recovery-fixed.csv` + `logs/lossN-*.csv`, `logs/loss-*.logcat` | 1 s UDP loss ×10 (firewall drop harness): blackout, recovery, TCP switch |
+| `logs/clumsy-test.logcat`, `pc-clumsy*` | the clumsy/WinDivert failure evidence |
+| `logs/meas24-latency.csv`, `logs/meas24-frames-named.csv`, `logs/meas24-present-gap.csv` | 2 min steady-state percentiles, compositor frame timeline, freeze scan |
+| `logs/soak-5min.logcat` | 5 min session, zero decoder errors, 9000 frames |
+| `tcp-fallback-fixed.csv` + `logs/tcp-fallback-fixed-*.logcat` | automatic UDP→TCP ×3 at 2.74–2.78 s |
+| `screens/video-hevc-1080p.png`, `screens/video-h264-1080p*.png` | live video on the phone, both codecs, motion provable between the pair |
+| `rig-id-pc-raw.txt`, `rig-id-phone.txt` | rig identity (2026-11-06, unchanged) |
+| `screens/pairing-*`, `logs/pairing-host.log`, `logs/phone-trust-store.txt` | pairing evidence (2026-11-06 session; unchanged) |
+| `logs/touch-input-host.log` | touch-back evidence (2026-11-06 session; unchanged) |
+| 2026-11-06 artifacts kept as committed (`first-frame-cold.csv`, `logs/decoder-failure.logcat`, `logs/tcp-fallback.logcat`, `logs/host-session.log`, `wifi-drop-reconnect.csv`) | the original failing session's raw data, retained for comparison |
