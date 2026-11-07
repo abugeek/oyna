@@ -3,6 +3,7 @@ package oyna.abugeek.mobile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.oyna_viewer_ffi.SessionModeFfi
 
 class PlaybackClockTest {
 
@@ -506,5 +507,126 @@ class PlaybackClockTest {
         val diag = clock.diagnosticSummary()
         assertTrue("Diagnostic summary must contain jb target: $diag", diag.contains("jb="))
         assertTrue("Diagnostic summary must contain reason: $diag", diag.contains("why="))
+    }
+
+    @Test
+    fun gameModeHoldsTwoFramesOfAudio() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.mode = SessionModeFfi.GAME
+        val ptsUs = 1_000_000L
+        val receivedNs = 5_000_000_000L
+
+        val target = clock.audioTargetNanos(ptsUs, receivedNs, 10_000L)
+
+        // Two 10 ms frames and no measured jitter yet: 20 ms after arrival.
+        assertEquals(receivedNs + 20_000_000L, target)
+        assertEquals(20L, clock.audioTargetMs)
+    }
+
+    @Test
+    fun deskModeKeepsItsOwnAudioTarget() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.mode = SessionModeFfi.DESK
+        val ptsUs = 1_000_000L
+        val receivedNs = 5_000_000_000L
+
+        val target = clock.audioTargetNanos(ptsUs, receivedNs, 20_000L)
+
+        // Desk mode is unchanged: the video-derived hold, not the game rule.
+        assertEquals(receivedNs + 25_000_000L, target)
+        assertEquals(25L, clock.audioTargetMs)
+    }
+
+    @Test
+    fun aJitteryGameLinkHoldsMoreAudio() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.mode = SessionModeFfi.GAME
+        val base = 5_000_000_000L
+        // Twenty calm 10 ms packets, then twenty that each arrive 9 ms late.
+        for (index in 0 until 20) {
+            clock.audioTargetNanos(index * 10_000L, base + index * 10_000_000L, 10_000L)
+        }
+        for (index in 20 until 40) {
+            clock.audioTargetNanos(
+                index * 10_000L,
+                base + index * 10_000_000L + 9_000_000L,
+                10_000L,
+            )
+        }
+
+        assertEquals(9L, clock.audioJitterP95Ms)
+        // Two 10 ms frames plus the 9 ms p95.
+        assertEquals(29L, clock.audioTargetMs)
+    }
+
+    @Test
+    fun aBadGameLinkIsCappedAtFortyMilliseconds() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.mode = SessionModeFfi.GAME
+        val base = 5_000_000_000L
+        // Calm first, so the baseline is the calm path, then a 60 ms outage.
+        for (index in 0 until 20) {
+            clock.audioTargetNanos(index * 10_000L, base + index * 10_000_000L, 10_000L)
+        }
+        for (index in 20 until 40) {
+            clock.audioTargetNanos(
+                index * 10_000L,
+                base + index * 10_000_000L + 60_000_000L,
+                10_000L,
+            )
+        }
+
+        assertEquals(40L, clock.audioTargetMs)
+    }
+
+    @Test
+    fun switchingModeChangesTheAudioTargetWithoutAReset() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        val ptsUs = 1_000_000L
+        val receivedNs = 5_000_000_000L
+        clock.mode = SessionModeFfi.DESK
+        assertEquals(receivedNs + 25_000_000L, clock.audioTargetNanos(ptsUs, receivedNs, 10_000L))
+
+        clock.mode = SessionModeFfi.GAME
+        assertEquals(receivedNs + 20_000_000L, clock.audioTargetNanos(ptsUs, receivedNs, 10_000L))
+    }
+
+    @Test
+    fun gameModeNeverDelaysTheVideo() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        val ptsUs = 1_000_000L
+        val arrivedNs = 5_000_000_000L
+        clock.mode = SessionModeFfi.DESK
+        val deskVideo = clock.videoTargetNanos(ptsUs, arrivedNs)
+        clock.mode = SessionModeFfi.GAME
+        val gameVideo = clock.videoTargetNanos(ptsUs, arrivedNs)
+
+        // The mode moves the audio target, never the picture.
+        assertEquals(deskVideo, gameVideo)
     }
 }

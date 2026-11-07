@@ -1,5 +1,7 @@
 package oyna.abugeek.mobile
 
+import uniffi.oyna_viewer_ffi.SessionModeFfi
+
 /**
  * Maps host presentation timestamps onto the local monotonic clock with an
  * adaptive jitter buffer.
@@ -52,6 +54,18 @@ class PlaybackClock(
     private var lastP90ExcessNs = 0L
     private var lastReasonCode = "init"
     private var lastAvSampleNs = 0L
+    /**
+     * Arrival jitter of the audio stream, for the game-mode target (plan 12 M2).
+     *
+     * Two seconds of 10 ms packets: long enough to see a burst of Wi-Fi
+     * retries, short enough to forget a one-off outage.
+     */
+    private val audioExcess = TransitJitterEstimator(AUDIO_EXCESS_WINDOW, EXCESS_BUCKET_NS)
+    private var audioFrameDurationUs = 20_000L
+
+    /** The session mode, as the host confirmed it. */
+    @Volatile
+    var mode: SessionModeFfi = SessionModeFfi.DESK
 
     /** Buffering currently applied above the fastest recent path, for telemetry. */
     val currentDelayMs: Long
@@ -189,12 +203,31 @@ class PlaybackClock(
         ptsUs * 1_000L + offset + avCorrectionNs
     }
 
-    /** Playout time for an audio packet received at [receivedNs]. */
-    fun audioTargetNanos(ptsUs: Long, receivedNs: Long): Long = synchronized(lock) {
+    /**
+     * Playout time for an audio packet received at [receivedNs].
+     *
+     * [frameDurationUs] is the packet's own duration, which the host varies by
+     * mode: 20 ms in desk mode, 10 ms in game mode.
+     */
+    fun audioTargetNanos(
+        ptsUs: Long,
+        receivedNs: Long,
+        frameDurationUs: Long = 20_000L,
+    ): Long = synchronized(lock) {
         val transit = receivedNs - ptsUs * 1_000L
         audio.observe(transit, receivedNs)
-        val videoBaseline = video.value
         val audioBaseline = audio.value ?: transit
+        // Measured in both modes, so the target is already right when the mode
+        // switches rather than starting from nothing.
+        audioFrameDurationUs = frameDurationUs.coerceIn(1L, 100_000L)
+        audioExcess.add((transit - audioBaseline).coerceAtLeast(0L))
+        if (mode == SessionModeFfi.GAME) {
+            // Game mode favours video: audio plays as soon as its own jitter
+            // target allows, and is never allowed to delay the picture.
+            return@synchronized ptsUs * 1_000L + audioBaseline +
+                audioTargetMs * 1_000_000L
+        }
+        val videoBaseline = video.value
         val videoOffset = appliedOffsetNs
         if (videoBaseline != null && videoOffset != null &&
             kotlin.math.abs(audioBaseline - videoBaseline) < TIMELINE_MATCH_NS
@@ -204,6 +237,24 @@ class PlaybackClock(
         }
         ptsUs * 1_000L + audioBaseline + appliedDelayNs
     }
+
+    /** The audio playout target for the current mode, for telemetry. */
+    val audioTargetMs: Long
+        get() = synchronized(lock) {
+            AudioTargetRule.targetMs(
+                mode = mode,
+                deskMs = defaultDelayNs / 1_000_000L,
+                frameDurationUs = audioFrameDurationUs,
+                // The estimator works in nanoseconds; the rule takes microseconds.
+                jitterP95Us = audioExcess.percentile(AudioTargetRule.JITTER_PERCENTILE) / 1_000L,
+            )
+        }
+
+    /** The measured audio arrival jitter p95, for telemetry. */
+    val audioJitterP95Ms: Long
+        get() = synchronized(lock) {
+            audioExcess.percentile(AudioTargetRule.JITTER_PERCENTILE) / 1_000_000L
+        }
 
     /**
      * Frame lead: a frame must be decoded with sufficient margin before its
@@ -223,6 +274,7 @@ class PlaybackClock(
     private fun reset() {
         video.reset()
         audio.reset()
+        audioExcess.clear()
         excess.clear()
         controller.reset(defaultDelayNs)
         avAnchor.reset()
@@ -240,6 +292,8 @@ class PlaybackClock(
         const val TIMELINE_MATCH_NS = 1_000_000_000L
         /** About four seconds of 30 fps history. */
         const val EXCESS_WINDOW = 120
+        /** About two seconds of 10 ms audio packets. */
+        const val AUDIO_EXCESS_WINDOW = 200
         const val EXCESS_BUCKET_NS = 1_000_000L
         /** High percentile of recent transit variation (85th: tails grow the floor). */
         const val EXCESS_PERCENTILE = 0.85

@@ -48,7 +48,12 @@ final class ClientSession {
     /// The session-wide Desk/Game mode, as the host confirmed it (Phase 3 plan
     /// 02). The viewer applies its settings on the confirmation, not on its own
     /// request, so both ends switch on the same frame boundary.
-    private(set) var mode: SessionModeFfi = .desk
+    private(set) var mode: SessionModeFfi = .desk {
+        didSet {
+            // The audio playout target follows the mode (plan 12 M2).
+            clock.mode = mode
+        }
+    }
     /// Whether a person pinned the mode, so the automatic sources are ignored.
     private(set) var modePinned = false
     /// The chip that says "Game mode" for three seconds after an automatic

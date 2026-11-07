@@ -34,8 +34,8 @@ use oyna_viewer::touch_pad::{
     TouchPlacement,
 };
 use oyna_viewer::{
-    DecodeBudget, DecodeCodec, GyroConfig, GyroOutput, GyroSample, PadMapper, PadScheduler, RawPad,
-    RumbleIn, truncate_pad_name,
+    AudioTarget, DecodeBudget, DecodeCodec, GyroConfig, GyroOutput, GyroSample, PadMapper,
+    PadScheduler, RawPad, RumbleIn, truncate_pad_name,
 };
 
 uniffi::setup_scaffolding!();
@@ -756,6 +756,69 @@ impl From<SessionModeFfi> for SessionMode {
     }
 }
 
+/// The audio playout target a viewer holds, per session mode (plan 12 M2).
+///
+/// In game mode a gunshot and its muzzle flash have to feel simultaneous, so
+/// the target is two frame durations plus the jitter the viewer measured,
+/// floored at 15 ms and capped at 40 ms. Desk mode keeps the target it was
+/// built with. The rule is here so all four viewers cannot drift apart.
+#[derive(uniffi::Object)]
+pub struct AudioTargetHandle {
+    inner: Mutex<AudioTarget>,
+}
+
+impl std::fmt::Debug for AudioTargetHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioTargetHandle")
+            .field("target", &*lock(&self.inner))
+            .finish()
+    }
+}
+
+#[uniffi::export]
+impl AudioTargetHandle {
+    /// A target that keeps `desk_ms` in desk mode.
+    #[uniffi::constructor]
+    pub fn new(desk_ms: u32) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(AudioTarget::new(desk_ms)),
+        })
+    }
+
+    /// Records one packet's arrival excess, in microseconds.
+    pub fn observe(&self, excess_us: u32) {
+        lock(&self.inner).observe(excess_us);
+    }
+
+    /// The frame duration the host is sending, in microseconds.
+    ///
+    /// The host puts this on the wire per packet, so the viewer learns it
+    /// rather than assuming 20 ms: game mode sends 10 ms frames.
+    pub fn set_frame_duration_us(&self, us: u32) {
+        lock(&self.inner).set_frame_duration_us(us);
+    }
+
+    /// The frame duration in use, in microseconds.
+    pub fn frame_duration_us(&self) -> u32 {
+        lock(&self.inner).frame_duration_us()
+    }
+
+    /// The measured jitter p95, in microseconds.
+    pub fn jitter_p95_us(&self) -> u32 {
+        lock(&self.inner).jitter_p95_us()
+    }
+
+    /// The target to hold in `mode`, in milliseconds.
+    pub fn target_ms(&self, mode: SessionModeFfi) -> u32 {
+        lock(&self.inner).target_ms(mode.into())
+    }
+
+    /// Forgets the measurements, keeping the desk target and frame duration.
+    pub fn reset(&self) {
+        lock(&self.inner).reset();
+    }
+}
+
 /// Why the mode is what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ModeSourceFfi {
@@ -1243,6 +1306,29 @@ mod tests {
         assert_eq!(decode_warm_up_fps(120, 1_000), Some(120));
         assert_eq!(decode_warm_up_fps(3, 1_000), None);
         assert_eq!(decode_warm_up_fps(120, 0), None);
+    }
+
+    #[test]
+    fn the_audio_target_follows_the_mode_through_the_ffi() {
+        let target = AudioTargetHandle::new(50);
+        assert_eq!(target.target_ms(SessionModeFfi::Desk), 50);
+        // 10 ms frames and no jitter yet: two frames, above the floor.
+        target.set_frame_duration_us(10_000);
+        assert_eq!(target.target_ms(SessionModeFfi::Game), 20);
+
+        // A burst of retries raises the p95, and the target with it.
+        for _ in 0..20 {
+            target.observe(9_000);
+        }
+        assert_eq!(target.jitter_p95_us(), 9_000);
+        assert_eq!(target.target_ms(SessionModeFfi::Game), 29);
+        // Desk mode is untouched by the measurement.
+        assert_eq!(target.target_ms(SessionModeFfi::Desk), 50);
+
+        target.reset();
+        assert_eq!(target.jitter_p95_us(), 0);
+        assert_eq!(target.target_ms(SessionModeFfi::Game), 20);
+        assert_eq!(target.frame_duration_us(), 10_000);
     }
 
     #[test]

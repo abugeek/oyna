@@ -763,6 +763,7 @@ class MainActivity : ComponentActivity() {
             avAnchorEnabled = intent.getBooleanExtra("avAnchor", false),
         )
         playbackClock = clock
+        updateClockMode()
         currentHostFps = quality.fps
         decodeBudget = DecodeBudgetStore.load(this)
         val videoDecoder = VideoDecoder(
@@ -1269,6 +1270,14 @@ class MainActivity : ComponentActivity() {
     // MARK: Desk and Game mode (plan 02)
 
     /**
+     * Tells the playout clock which mode it is in, so the audio target follows
+     * (plan 12 M2). Called wherever [mode] changes.
+     */
+    private fun updateClockMode() {
+        playbackClock?.mode = mode
+    }
+
+    /**
      * A person chose Desk or Game. This pins the mode for the session.
      */
     private fun setMode(next: SessionModeFfi) {
@@ -1287,6 +1296,7 @@ class MainActivity : ComponentActivity() {
             mode = confirmed
         }
         modePinned = modePolicy.pinned()
+        updateClockMode()
         updateModeButton()
     }
 
@@ -1306,6 +1316,7 @@ class MainActivity : ComponentActivity() {
         }
         modePinned = modePolicy.pinned()
         mode = modePolicy.mode()
+        updateClockMode()
         updateModeButton()
     }
 
@@ -1321,6 +1332,7 @@ class MainActivity : ComponentActivity() {
         val changed = confirmed != mode
         mode = confirmed
         modePinned = modePolicy.pinned()
+        updateClockMode()
         updateModeButton()
         if (changed && source != ModeSourceFfi.MANUAL) {
             showModeChip(confirmed)

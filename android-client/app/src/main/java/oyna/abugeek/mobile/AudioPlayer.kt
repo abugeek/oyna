@@ -220,7 +220,11 @@ class AudioPlayer(
         if (durationNs <= 0) {
             return
         }
-        val initialTarget = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
+        // The packet's own duration is the frame duration the host is sending:
+        // 20 ms in desk mode, 10 ms in game mode (plan 12 M2).
+        val frameDurationUs = durationNs / NANOS_PER_MICRO
+        val initialTarget =
+            clock.audioTargetNanos(packet.ptsUs, packet.receivedNs, frameDurationUs)
         val initialNow = System.nanoTime()
         if (kotlin.math.abs(initialTarget - initialNow) > RESET_JUMP_NS) {
             // Host/encoder restart or a corrupt timestamp. Discard the stale
@@ -237,7 +241,7 @@ class AudioPlayer(
             return
         }
         val current = ensureTrack(packet.sampleRate, packet.channels) ?: return
-        val target = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
+        val target = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs, frameDurationUs)
         var now = System.nanoTime()
         if (writeEndNs == 0L || writeEndNs < now - UNDERRUN_NS) {
             // The track underran or was just created; its playhead is at
@@ -462,6 +466,7 @@ class AudioPlayer(
         private const val TAG = "Oyna"
         private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
+        private const val NANOS_PER_MICRO = 1_000L
         /** A target this far from now is a new/corrupt timeline, not jitter. */
         private const val RESET_JUMP_NS = 2_000 * NANOS_PER_MILLI
 

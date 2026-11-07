@@ -65,6 +65,7 @@
 //!   for the duration of the callback; copy what must outlive it.
 
 mod audio;
+pub mod audio_target;
 mod connect;
 pub mod decode_budget;
 mod error;
@@ -85,6 +86,7 @@ mod udp_reader;
 pub mod wake;
 pub mod wifi_windows;
 
+pub use audio_target::{AudioTarget, JitterWindow};
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
 pub use decode_budget::{DecodeBudget, DecodeCodec, DecodeMeasurement};
 pub use error::{Rejection, ViewerError};
