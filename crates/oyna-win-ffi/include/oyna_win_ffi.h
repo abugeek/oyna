@@ -464,6 +464,13 @@ typedef struct OynaHostConfig {
     uint8_t reserved[2];
     const char *device_dir;   /* null = %LOCALAPPDATA%\Oyna\device */
     const char *instance_name;/* null = COMPUTERNAME */
+    /* ABI 11: match the viewer's screen. 0 = off, 1 = match whatever the
+     * viewer's screen turns out to be, 2 = never touched (the default). The
+     * mode itself comes from the viewer, which is the only side that knows its
+     * own screen. */
+    uint8_t match_screen;
+    uint8_t match_confirmed;  /* the person has been told the screen goes dark */
+    uint8_t reserved2[2];
 } OynaHostConfig;
 
 typedef struct OynaHostStatus {
@@ -479,6 +486,10 @@ typedef struct OynaHostStatus {
     int32_t controller_driver; /* ABI 10: OYNA_DRIVER_* */
     uint32_t pads_refused;    /* ABI 10: pads a viewer attached and we refused */
 } OynaHostStatus;
+
+/* ABI 11: 1 when the virtual display driver is installed and reachable, 0 when
+ * it is not. */
+int32_t oyna_virtual_display_available(void);
 
 void *oyna_host_start(const OynaHostConfig *config, int32_t *out_error);
 void oyna_host_stop(void *host);

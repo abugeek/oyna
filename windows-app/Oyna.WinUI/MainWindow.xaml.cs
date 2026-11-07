@@ -44,6 +44,12 @@ public sealed partial class MainWindow : Window
     /// Whether the driver prompt has been shown this run. One ask, not a nag.
     private bool _driverPromptShown;
     private readonly RoomSettings _roomSettings = RoomSettings.Load();
+    /// The persistent "Match this screen" setting (Phase 3 plan 11 M2). The
+    /// same file the Rust host reads, so the setting and the first-time
+    /// confirmation cannot disagree.
+    private readonly MatchScreenSettings _matchScreen = MatchScreenSettings.Load();
+    /// Keeps a programmatic `IsOn` from looking like a person's click.
+    private bool _matchScreenUpdating;
 
     public MainWindow()
     {
@@ -57,6 +63,10 @@ public sealed partial class MainWindow : Window
         DeviceNameText.Text = Environment.MachineName;
         VersionText.Text = $"Oyna {AppVersion()}";
         DetailsToggle.IsOn = _memory.ShowDetails;
+        _matchScreenUpdating = true;
+        MatchScreenToggle.IsOn = _matchScreen.IsOn;
+        _matchScreenUpdating = false;
+        UpdateMatchScreenText();
         Nav.SelectedItem = DevicesNav;
         ShowPlace(DevicesNav);
         Rebuild();
@@ -820,6 +830,10 @@ public sealed partial class MainWindow : Window
             AllowPairing = 0,
             DeviceDir = IntPtr.Zero,
             InstanceName = IntPtr.Zero,
+            MatchScreen = _matchScreen.IsOn
+                ? Native.MatchScreenViewer
+                : Native.MatchScreenOff,
+            MatchConfirmed = _matchScreen.Confirmed ? (byte)1 : (byte)0,
         };
         return Native.oyna_host_start(&config, out error);
     }
@@ -1040,6 +1054,86 @@ public sealed partial class MainWindow : Window
     {
         _memory.ShowDetails = DetailsToggle.IsOn;
         Rebuild();
+    }
+
+    /// <summary>
+    /// The persistent "Match this screen" setting (Phase 3 plan 11 M2).
+    /// </summary>
+    /// <remarks>
+    /// Turning it on does not blank anything by itself: the host decides per
+    /// session, and only when the viewer's screen is faster than this PC's. The
+    /// first session that would blank the screen asks first.
+    /// </remarks>
+    private async void MatchScreenToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_matchScreenUpdating)
+        {
+            return;
+        }
+        if (MatchScreenToggle.IsOn && !_matchScreen.Confirmed)
+        {
+            // Told before it happens, and asked once. Declining puts the switch
+            // back rather than leaving it on and doing nothing.
+            var root = await EnsureShownAsync(toFront: true);
+            if (root is null)
+            {
+                RevertMatchScreenToggle();
+                return;
+            }
+            var sheet = new MatchScreenSheet { XamlRoot = root };
+            var answer = await _dialogs.ShowAsync(sheet);
+            if (answer != ContentDialogResult.Primary)
+            {
+                Log.Write("match", "screen matching declined");
+                RevertMatchScreenToggle();
+                return;
+            }
+            _matchScreen.Confirmed = true;
+        }
+        _matchScreen.Enabled = MatchScreenToggle.IsOn;
+        // A person who just chose is not a person who has not chosen, so the
+        // per-session override from an earlier session no longer applies.
+        _matchScreen.Session = null;
+        _matchScreen.Save();
+        UpdateMatchScreenText();
+    }
+
+    /// <summary>Puts the switch back without looking like a person's click.</summary>
+    private void RevertMatchScreenToggle()
+    {
+        _matchScreenUpdating = true;
+        MatchScreenToggle.IsOn = false;
+        _matchScreenUpdating = false;
+        UpdateMatchScreenText();
+    }
+
+    /// <summary>
+    /// What the switch will do, in the person's words, including why it cannot
+    /// do it when the driver is missing.
+    /// </summary>
+    private void UpdateMatchScreenText()
+    {
+        if (Native.oyna_virtual_display_available() == 0)
+        {
+            // The plan's failure mode: the option is hidden rather than offered
+            // and failing, and the card says why.
+            MatchScreenToggle.IsEnabled = false;
+            MatchScreenText.Text = "Not available yet.";
+            MatchScreenDetailText.Text =
+                "This needs the Oyna virtual display driver, which isn't installed on this PC.";
+            return;
+        }
+        MatchScreenToggle.IsEnabled = true;
+        if (!MatchScreenToggle.IsOn)
+        {
+            MatchScreenText.Text = "Off. This PC's own screen is used as it is.";
+            MatchScreenDetailText.Text =
+                "Turn this on to use a display shaped like the viewer's when theirs is faster than this PC's.";
+            return;
+        }
+        MatchScreenText.Text = "On. Used when the viewer's screen is faster than this PC's.";
+        MatchScreenDetailText.Text =
+            "Oyna adds a display shaped like the viewer's and uses only that one, so the game is on the screen being sent. This PC's own screen goes dark until the session ends, then comes back.";
     }
 
     /// Pilot report: version, OS, state, log paths and the last few error

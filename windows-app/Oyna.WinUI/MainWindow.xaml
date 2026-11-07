@@ -338,6 +338,45 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Phase 3 plan 11 M2: match the viewer's screen. The
+                         PC's own screen goes dark for the session, so the card
+                         says so before the switch is touched. -->
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="Match the viewer's screen"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="MatchScreenText"
+                                        TextWrapping="Wrap"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        AutomationProperties.Name="Screen matching status"
+                                        AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="MatchScreenToggle"
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    OnContent="On"
+                                    OffContent="Off"
+                                    Toggled="MatchScreenToggle_Toggled"
+                                    AutomationProperties.Name="Match the viewer's screen"
+                                    AutomationProperties.AutomationId="MatchScreenToggle" />
+                            </Grid>
+                            <TextBlock
+                                x:Name="MatchScreenDetailText"
+                                TextWrapping="Wrap"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
                             <TextBlock Text="Help" Style="{StaticResource BodyStrongTextBlockStyle}" />

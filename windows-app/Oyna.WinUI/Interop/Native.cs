@@ -67,6 +67,11 @@ internal static unsafe class Native
     internal const int PromptNo = 0;
     internal const int PromptYes = 1;
 
+    // ABI 11: match the viewer's screen (Phase 3 plan 11 M2).
+    internal const byte MatchScreenOff = 0;
+    internal const byte MatchScreenViewer = 1;
+    internal const byte MatchScreenDefault = 2;
+
     // ABI 9: the session's Desk/Game mode (Phase 3 plan 02 M3). "Auto" is not a
     // mode but the absence of a pin, so it has no constant of its own.
     internal const int ModeDesk = 0;
@@ -90,6 +95,10 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_discovery_stop(IntPtr discovery);
+
+    /// <summary>ABI 11: 1 when the virtual display driver is installed.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_virtual_display_available();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_host_start(HostConfig* config, out int error);
@@ -479,6 +488,16 @@ internal struct HostConfig
     public byte Reserved1;
     public IntPtr DeviceDir;
     public IntPtr InstanceName;
+    /// <summary>
+    /// ABI 11: match the viewer's screen. 0 off, 1 match whatever the viewer's
+    /// screen turns out to be, 2 never touched. The mode itself comes from the
+    /// viewer, which is the only side that knows its own screen.
+    /// </summary>
+    public byte MatchScreen;
+    /// <summary>ABI 11: the person has been told the screen goes dark.</summary>
+    public byte MatchConfirmed;
+    public byte Reserved2a;
+    public byte Reserved2b;
 }
 
 [StructLayout(LayoutKind.Sequential)]

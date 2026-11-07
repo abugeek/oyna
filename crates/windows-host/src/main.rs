@@ -141,8 +141,12 @@ fn parse_args() -> HostArgs {
                     .next()
                     .and_then(|value| oyna_windows_host::match_screen::parse_mode(&value))
                 {
-                    args.match_screen = Some(mode);
+                    args.match_screen = oyna_windows_host::host::MatchScreenRequest::Mode(mode);
                 }
+            }
+            "--match-viewer" => {
+                // Match whatever the viewer's screen turns out to be.
+                args.match_screen = oyna_windows_host::host::MatchScreenRequest::Viewer;
             }
             "--match-confirmed" => {
                 args.match_confirmed = true;

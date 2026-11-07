@@ -56,6 +56,14 @@ pub struct OynaHostConfig {
     pub device_dir: *const c_char,
     /// Name other devices see, UTF-8.
     pub instance_name: *const c_char,
+    /// Match the viewer's screen: `0` off, `1` match whatever the viewer's
+    /// screen turns out to be, `2` never touched so the default applies.
+    pub match_screen: u8,
+    /// Whether the person has already been told that matching blanks this PC's
+    /// screen.
+    pub match_confirmed: u8,
+    /// Keeps the struct's size a multiple of its alignment.
+    pub reserved2: [u8; 2],
 }
 
 /// Live host state, filled by `oyna_host_status`.
@@ -93,6 +101,38 @@ pub struct OynaHostStatus {
     /// offers to fix: someone tried to use a controller and nothing injected
     /// it.
     pub pads_refused: u32,
+}
+
+/// Whether the virtual display driver is installed and reachable.
+///
+/// `1` when it is, `0` when it is not. The shell uses it to say why "Match the
+/// viewer's screen" cannot be used yet, rather than offering a switch that would
+/// fail when a viewer connects.
+///
+/// # Safety
+///
+/// No arguments, so nothing to promise.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_virtual_display_available() -> i32 {
+    match oyna_windows_host::virtual_display::DriverHandle::open() {
+        Ok(_) => 1,
+        Err(error) => {
+            tracing::debug!(%error, "the virtual display driver is not available");
+            0
+        }
+    }
+}
+
+/// Whether the virtual display driver is installed: never, off Windows.
+///
+/// # Safety
+///
+/// No arguments, so nothing to promise.
+#[cfg(not(windows))]
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_virtual_display_available() -> i32 {
+    0
 }
 
 /// The opaque host handle.
@@ -494,6 +534,9 @@ mod engine {
             reserved: [0; 2],
             device_dir: std::ptr::null(),
             instance_name: std::ptr::null(),
+            match_screen: MATCH_SCREEN_DEFAULT,
+            match_confirmed: 0,
+            reserved2: [0; 2],
         };
         let config = if config.is_null() {
             &defaults
@@ -565,8 +608,8 @@ mod engine {
             view_only: config.view_only != 0,
             headless: false,
             approvals: None,
-            match_screen: None,
-            match_confirmed: false,
+            match_screen: match_screen_request(config.match_screen),
+            match_confirmed: config.match_confirmed != 0,
         };
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);

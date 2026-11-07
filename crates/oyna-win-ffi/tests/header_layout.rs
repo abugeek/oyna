@@ -28,7 +28,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 10);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 11);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -273,7 +273,7 @@ fn prompt_constants_match_the_header() {
 
 #[test]
 fn host_config_matches_the_header() {
-    assert_eq!(size_of::<OynaHostConfig>(), 32);
+    assert_eq!(size_of::<OynaHostConfig>(), 40);
     assert_eq!(align_of::<OynaHostConfig>(), 8);
     assert_eq!(offset_of!(OynaHostConfig, port), 0);
     assert_eq!(offset_of!(OynaHostConfig, fps), 2);
@@ -283,6 +283,10 @@ fn host_config_matches_the_header() {
     assert_eq!(offset_of!(OynaHostConfig, reserved), 10);
     assert_eq!(offset_of!(OynaHostConfig, device_dir), 16);
     assert_eq!(offset_of!(OynaHostConfig, instance_name), 24);
+    // ABI 11: match the viewer's screen.
+    assert_eq!(offset_of!(OynaHostConfig, match_screen), 32);
+    assert_eq!(offset_of!(OynaHostConfig, match_confirmed), 33);
+    assert_eq!(offset_of!(OynaHostConfig, reserved2), 34);
 }
 
 #[test]

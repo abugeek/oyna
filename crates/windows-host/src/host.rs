@@ -50,13 +50,25 @@ pub struct HostArgs {
     pub headless: bool,
     /// Live approval delivery for a headless host.
     pub approvals: Option<Arc<oyna_device::ApprovalHub>>,
-    /// Match the viewer's screen: add a virtual display at this mode and make
-    /// it the only one, so the game is necessarily on the display being
-    /// captured. `None` uses this PC's display as it is.
-    pub match_screen: Option<crate::match_screen::ScreenMode>,
+    /// What to do about the viewer's screen.
+    pub match_screen: MatchScreenRequest,
     /// Whether the person has already been told that matching blanks this PC's
     /// screen. The WinUI sheet sets it after asking; the CLI flag sets it too.
     pub match_confirmed: bool,
+}
+
+/// What the caller asked for about the viewer's screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MatchScreenRequest {
+    /// Use this PC's display as it is.
+    #[default]
+    Off,
+    /// Match whatever the viewer's screen turns out to be, when a viewer
+    /// connects. This is what the WinUI switch sends.
+    Viewer,
+    /// Match this mode, whatever the viewer's screen is. For the CLI, and for
+    /// testing a mode the viewer did not ask for.
+    Mode(crate::match_screen::ScreenMode),
 }
 
 impl Default for HostArgs {
@@ -79,7 +91,7 @@ impl Default for HostArgs {
             view_only: false,
             headless: false,
             approvals: None,
-            match_screen: None,
+            match_screen: MatchScreenRequest::Off,
             match_confirmed: false,
         }
     }
@@ -154,7 +166,11 @@ fn start_matched_session<'a>(
 > {
     use crate::match_screen::{MatchChoiceStore, MatchDecision, decide};
 
-    let viewer = args.match_screen?;
+    // `Viewer` needs the viewer's screen, which the engine does not report yet;
+    // it is handled where a session learns it, not here.
+    let MatchScreenRequest::Mode(viewer) = args.match_screen else {
+        return None;
+    };
 
     let Some(host) = current_mode(display_config) else {
         tracing::warn!(
