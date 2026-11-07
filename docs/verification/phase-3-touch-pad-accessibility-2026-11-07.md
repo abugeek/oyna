@@ -23,6 +23,11 @@ can be drawn half again as big without moving it.
 | `bash macos-host/build.sh` | Mac mini | Swift bindings regenerated, host builds |
 | `swift build` + `swift test` | Mac mini | 108 tests (71 swift-testing + 37 XCTest), 0 failures (13 new) |
 | `bash ios-client/build.sh` | Mac mini, iOS simulator | `** BUILD SUCCEEDED **` |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 973 tests, 0 failures |
+
+The rig's `master` stayed at `c4d5038a`; the run used a detached worktree at
+`a33d2825`.
 
 **Not verified: the plan's check, "accessibility audits".** The audits are the
 platform tools — TalkBack and VoiceOver walking the tree on a device, and
