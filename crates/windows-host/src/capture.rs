@@ -753,14 +753,13 @@ pub fn run_wgc_worker(
                 // wants. The frame loop decides what that costs — a
                 // reconfigure for a rate change, a rebuild for a new size —
                 // so this only records the request (Phase 3 plan 02 M2).
-                match parse_resize(other) {
-                    Some((width, height, bitrate, fps)) => {
-                        flags.desired_width.store(width, Ordering::Relaxed);
-                        flags.desired_height.store(height, Ordering::Relaxed);
-                        flags.desired_bitrate_bps.store(bitrate, Ordering::Relaxed);
-                        flags.desired_fps.store(fps, Ordering::Relaxed);
-                    }
-                    None => tracing::warn!(command = other, "unreadable WGC worker resize"),
+                if let Some((width, height, bitrate, fps)) = parse_resize(other) {
+                    flags.desired_width.store(width, Ordering::Relaxed);
+                    flags.desired_height.store(height, Ordering::Relaxed);
+                    flags.desired_bitrate_bps.store(bitrate, Ordering::Relaxed);
+                    flags.desired_fps.store(fps, Ordering::Relaxed);
+                } else {
+                    tracing::warn!(command = other, "unreadable WGC worker resize");
                 }
             }
             "" => {}
@@ -1111,7 +1110,7 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
         resolution: [width, height],
         aspect_ratio: [width, height],
         frame_rate: [fps, 1],
-        tuning_info: tuning.clone(),
+        tuning_info: tuning,
         buffer_format: NVencBufferFormat::ABGR,
         encode_config: &mut config.preset_cfg,
         enable_ptd: true,
