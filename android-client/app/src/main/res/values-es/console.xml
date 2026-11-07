@@ -95,4 +95,7 @@
  <string name="settings_touch_right_side">Lado derecho del mando</string>
  <string name="settings_touch_right_side_stick">Un stick derecho.</string>
  <string name="settings_touch_right_side_mouse">Vista con ratón: arrastra por la mitad derecha para apuntar.</string>
+ <string name="pointer_capture_symbol">🖱</string>
+ <string name="pointer_capture_description">Capturar el ratón para apuntar</string>
+ <string name="pointer_capture_on_description">Ratón capturado. Mantén Escape un segundo para soltarlo.</string>
 </resources>

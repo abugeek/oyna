@@ -95,4 +95,7 @@
  <string name="settings_touch_right_side">Pultning o‘ng tomoni</string>
  <string name="settings_touch_right_side_stick">O‘ng stik.</string>
  <string name="settings_touch_right_side_mouse">Sichqoncha bilan qarash: nishonga olish uchun o‘ng yarmida suring.</string>
+ <string name="pointer_capture_symbol">🖱</string>
+ <string name="pointer_capture_description">Nishonga olish uchun sichqonchani ushlash</string>
+ <string name="pointer_capture_on_description">Sichqoncha ushlandi. Qo‘yib yuborish uchun Escape’ni bir soniya ushlab turing.</string>
 </resources>

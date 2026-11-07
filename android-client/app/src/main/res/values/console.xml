@@ -95,4 +95,7 @@
  <string name="settings_touch_right_side">Right side of the gamepad</string>
  <string name="settings_touch_right_side_stick">A right stick.</string>
  <string name="settings_touch_right_side_mouse">Mouse look: drag anywhere on the right half to aim.</string>
+ <string name="pointer_capture_symbol">🖱</string>
+ <string name="pointer_capture_description">Capture the mouse for aiming</string>
+ <string name="pointer_capture_on_description">Mouse captured. Hold Escape for a second to let go.</string>
 </resources>

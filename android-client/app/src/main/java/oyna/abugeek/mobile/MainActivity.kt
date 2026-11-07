@@ -98,6 +98,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var modeButton: Button
     private lateinit var modeChip: TextView
     private lateinit var touchPad: TouchPadOverlay
+    private lateinit var pointerButton: Button
+    private val pointerCapture = PointerCapture()
     private lateinit var keyboardInput: RemoteEditText
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
@@ -277,6 +279,15 @@ class MainActivity : ComponentActivity() {
                 Gravity.CENTER,
             ),
         )
+        // The captured pointer's deltas arrive here, not through
+        // onGenericMotionEvent: while captured the window owns the mouse.
+        surfaceView.setOnCapturedPointerListener { _, event ->
+            if (pointerCapture.isCaptured) {
+                handleCapturedPointer(event)
+            } else {
+                false
+            }
+        }
 
         // The on-screen gamepad is its own layer above the surface, never
         // composited into the video path: the picture is decoded straight to
@@ -426,6 +437,14 @@ class MainActivity : ComponentActivity() {
         ) { showModeMenu() }.apply {
             visibility = View.GONE
         }
+        // Pointer capture (plan 07 M5): the cursor stops at the window edge and
+        // the deltas are the mouse's own, which is what makes aiming feel local.
+        pointerButton = actionButton(
+            getString(R.string.pointer_capture_symbol),
+            getString(R.string.pointer_capture_description),
+        ) { togglePointerCapture() }.apply {
+            visibility = View.GONE
+        }
         if (!developer) {
             pairingButton.visibility = View.GONE
             qualityButton.visibility = View.GONE
@@ -438,6 +457,7 @@ class MainActivity : ComponentActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
             addView(modeButton)
+            addView(pointerButton)
             addView(relativeButton)
             addView(keyboardButton)
             // "✕" renders in every font; U+23FB (power) is missing on some
@@ -857,6 +877,9 @@ class MainActivity : ComponentActivity() {
                     // than no command.
                     modeButton.visibility = if (features.game) View.VISIBLE else View.GONE
                     updateModeButton()
+                    // A pointer is only worth capturing when there is one.
+                    pointerButton.visibility = if (hasPointer()) View.VISIBLE else View.GONE
+                    updatePointerButton()
                     clipboardButton.visibility = if (features.clipboard) View.VISIBLE else View.GONE
                     displayButton.visibility = if (features.displays.size > 1) View.VISIBLE else View.GONE
                     player.setEnabled(features.audio && stream.audioEnabled.value)
@@ -1345,6 +1368,83 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun nowMs(): ULong = android.os.SystemClock.uptimeMillis().toULong()
+
+    // MARK: Pointer capture (plan 07 M5)
+
+    /**
+     * Asks the window for the pointer, or lets it go.
+     *
+     * The state machine decides whether the request is worth making; this only
+     * carries it out and shows the result.
+     */
+    private fun togglePointerCapture() {
+        if (pointerCapture.isCaptured || pointerCapture.isRequested) {
+            releasePointerCapture("the toolbar button")
+            return
+        }
+        requestPointerCapture()
+    }
+
+    private fun requestPointerCapture() {
+        if (!pointerCapture.request()) return
+        // The window answers through the listener below; a refusal arrives as a
+        // release with no capture in between.
+        surfaceView.requestPointerCapture()
+        updatePointerButton()
+    }
+
+    private fun releasePointerCapture(why: String) {
+        if (!pointerCapture.release(why)) return
+        surfaceView.releasePointerCapture()
+        client?.sendRelative(0, 0, 0)
+        updatePointerButton()
+    }
+
+    /**
+     * Whether a mouse is attached.
+     *
+     * A pointer is only worth capturing when there is one, so the button stays
+     * hidden on a phone with no mouse rather than offering a control that would
+     * do nothing.
+     */
+    private fun hasPointer(): Boolean {
+        val manager = getSystemService(android.hardware.input.InputManager::class.java) ?: return false
+        return manager.inputDeviceIds.any { id ->
+            val device = manager.getInputDevice(id) ?: return@any false
+            val sources = device.sources
+            sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE ||
+                sources and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
+        }
+    }
+
+    private fun updatePointerButton() {
+        if (!::pointerButton.isInitialized) return
+        pointerButton.setBackgroundColor(
+            getColor(if (pointerCapture.isCaptured) R.color.overlay_on else R.color.overlay_off),
+        )
+        pointerButton.contentDescription = getString(
+            if (pointerCapture.isCaptured) {
+                R.string.pointer_capture_on_description
+            } else {
+                R.string.pointer_capture_description
+            },
+        )
+    }
+
+    /**
+     * One captured pointer event: the mouse's own deltas, with no acceleration
+     * and no window edge in the way.
+     */
+    private fun handleCapturedPointer(event: MotionEvent): Boolean {
+        val active = client ?: return false
+        val dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X).roundToInt()
+        val dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y).roundToInt()
+        val buttons = hostButtonMask(event.buttonState)
+        if (dx != 0 || dy != 0 || buttons != 0) {
+            active.sendRelative(dx, dy, buttons)
+        }
+        return true
+    }
 
     // MARK: The on-screen gamepad (plan 06)
 
@@ -2212,6 +2312,12 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_DOWN -> {
                 mouseLastX = mouseX
                 mouseLastY = mouseY
+                // Game mode plus a click into the picture is the plan's cue to
+                // take the pointer: a person who clicks into a game is about to
+                // aim, and a cursor that stops at the window edge is not aiming.
+                if (mode == SessionModeFfi.GAME && !pointerCapture.isCaptured) {
+                    requestPointerCapture()
+                }
                 if (!relativeMode && buttons != 0) {
                     pendingMousePress = true
                     pendingMouseButtons = buttons
@@ -2478,6 +2584,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // Escape is held, not tapped: a game uses it for its own menus, so a tap
+        // must reach the game and only a deliberate hold takes the pointer back.
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && pointerCapture.isCaptured) {
+            if (pointerCapture.escapeDown(SystemClock.uptimeMillis())) {
+                releasePointerCapture("Escape held")
+            }
+            return true
+        }
         val padAsMouse = ControllerMouseMode.isOn(this)
         if (!padAsMouse && pads?.onKeyEvent(event, true) == true) {
             return true
@@ -2497,6 +2611,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && pointerCapture.escapeHeld) {
+            pointerCapture.escapeUp()
+            return true
+        }
         val padAsMouse = ControllerMouseMode.isOn(this)
         if (!padAsMouse && pads?.onKeyEvent(event, false) == true) {
             return true
@@ -2577,6 +2695,11 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+        } else if (pointerCapture.focusLost()) {
+            // A capture that outlived focus would keep the pointer away from
+            // whatever the person switched to.
+            surfaceView.releasePointerCapture()
+            updatePointerButton()
         }
     }
 
