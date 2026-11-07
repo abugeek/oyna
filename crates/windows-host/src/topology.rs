@@ -627,7 +627,25 @@ mod tests {
                 path.refresh_millihz > 0,
                 "a scanning-out display has a rate"
             );
+            // Printed so a person running this can see what was read.
+            println!(
+                "source {} -> target {}: {}x{} at {}.{:03} Hz, desktop ({}, {})",
+                path.source_id,
+                path.target_id,
+                path.width,
+                path.height,
+                path.refresh_millihz / 1000,
+                path.refresh_millihz % 1000,
+                path.x,
+                path.y
+            );
         }
+        println!(
+            "{} paths, {} bytes of path info, {} bytes of mode info",
+            captured.paths.len(),
+            captured.raw_paths.len(),
+            captured.raw_modes.len()
+        );
     }
 
     /// Round-trips the real display configuration.
