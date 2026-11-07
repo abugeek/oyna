@@ -37,6 +37,43 @@ impl ScreenMode {
     }
 }
 
+/// Parses `2732x2048@120` into a screen mode.
+///
+/// The rate may have a fraction, because 59.94 Hz is a real mode and rounding it
+/// to 60 would ask the display for something it does not have. It is read as
+/// digits rather than as a float, so `59.94` is exactly 59940 millihertz and not
+/// whatever the nearest double happens to be.
+#[must_use]
+pub fn parse_mode(text: &str) -> Option<ScreenMode> {
+    let (size, rate) = text.split_once('@')?;
+    let (width, height) = size.split_once('x')?;
+    let width: u32 = width.trim().parse().ok()?;
+    let height: u32 = height.trim().parse().ok()?;
+    let refresh_millihz = parse_millihz(rate)?;
+    if width == 0 || height == 0 || !(1_000..=1_000_000).contains(&refresh_millihz) {
+        return None;
+    }
+    Some(ScreenMode::new(width, height, refresh_millihz))
+}
+
+/// `59.94` as 59940. More than three decimal places is refused rather than
+/// silently truncated, because a rate that precise is a typo.
+fn parse_millihz(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if fraction.len() > 3 || !fraction.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let whole: u32 = whole.parse().ok()?;
+    // `94` is 940 millihertz, `002` is 2, and no fraction is 0.
+    let mut fraction = fraction.to_string();
+    while fraction.len() < 3 {
+        fraction.push('0');
+    }
+    let milli: u32 = fraction.parse().ok()?;
+    whole.checked_mul(1000)?.checked_add(milli)
+}
+
 impl std::fmt::Display for ScreenMode {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -454,6 +491,46 @@ mod tests {
             ScreenMode::new(1920, 1080, 59_940).to_string(),
             "1920x1080 at 59.94 Hz"
         );
+    }
+
+    #[test]
+    fn a_mode_is_parsed_from_the_way_a_person_writes_it() {
+        assert_eq!(
+            parse_mode("2732x2048@120"),
+            Some(ScreenMode::new(2732, 2048, 120_000))
+        );
+        assert_eq!(
+            parse_mode("1920x1080@59.94"),
+            Some(ScreenMode::new(1920, 1080, 59_940)),
+            "a fractional rate is a real mode, not a rounding error"
+        );
+        assert_eq!(
+            parse_mode(" 2560 x 1440 @ 300.002 "),
+            Some(ScreenMode::new(2560, 1440, 300_002)),
+            "spaces around the parts are forgiven"
+        );
+    }
+
+    #[test]
+    fn a_mode_that_is_not_a_mode_is_refused() {
+        for text in [
+            "",
+            "2560x1440",
+            "2560x1440@",
+            "x1440@120",
+            "2560x@120",
+            "0x1440@120",
+            "2560x0@120",
+            "2560x1440@0",
+            "2560x1440@-60",
+            "2560x1440@5000",
+            "2560x1440@fast",
+            "2560*1440@120",
+            "2560x1440@120.0001",
+            "2560x1440@120.0.0",
+        ] {
+            assert_eq!(parse_mode(text), None, "{text:?} is not a mode");
+        }
     }
 
     #[test]

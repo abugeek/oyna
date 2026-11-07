@@ -50,6 +50,13 @@ pub struct HostArgs {
     pub headless: bool,
     /// Live approval delivery for a headless host.
     pub approvals: Option<Arc<oyna_device::ApprovalHub>>,
+    /// Match the viewer's screen: add a virtual display at this mode and make
+    /// it the only one, so the game is necessarily on the display being
+    /// captured. `None` uses this PC's display as it is.
+    pub match_screen: Option<crate::match_screen::ScreenMode>,
+    /// Whether the person has already been told that matching blanks this PC's
+    /// screen. The WinUI sheet sets it after asking; the CLI flag sets it too.
+    pub match_confirmed: bool,
 }
 
 impl Default for HostArgs {
@@ -72,6 +79,8 @@ impl Default for HostArgs {
             view_only: false,
             headless: false,
             approvals: None,
+            match_screen: None,
+            match_confirmed: false,
         }
     }
 }
@@ -103,12 +112,144 @@ pub async fn run_with_shutdown_observer(
     crate::topology::recover_at_start();
 
     let _wifi_guard = crate::wifi::enable_media_streaming_mode();
-    oyna_host_engine::run_with_shutdown(
-        engine_config(&args),
-        windows_backends(observer),
-        shutdown_rx,
-    )
-    .await
+
+    let mut config = engine_config(&args);
+    // The display configuration and the store outlive the session, because the
+    // guard that puts the displays back borrows them.
+    let display_config = crate::topology::WindowsDisplayConfig;
+    let store = crate::topology::default_store();
+    let matched = start_matched_session(&args, &display_config, &store, &mut config);
+
+    let result =
+        oyna_host_engine::run_with_shutdown(config, windows_backends(observer), shutdown_rx).await;
+
+    // Dropped before returning rather than at the end of the scope, so the
+    // displays are back by the time the caller sees the result.
+    drop(matched);
+    result
+}
+
+/// How long to wait for Windows to bring a new display up: 50 × 100 ms.
+const ACTIVATION_ATTEMPTS: u32 = 50;
+const ACTIVATION_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Starts a session that matches the viewer's screen, if the person asked for
+/// one and it would gain anything.
+///
+/// Returns the session, which must be kept alive for as long as the host runs:
+/// dropping it puts the displays back. `config.monitor` is pointed at the
+/// virtual display, so the capture pipeline reads the screen the viewer is
+/// actually watching.
+fn start_matched_session<'a>(
+    args: &HostArgs,
+    display_config: &'a crate::topology::WindowsDisplayConfig,
+    store: &'a crate::topology::TopologyStore,
+    config: &mut EngineConfig,
+) -> Option<
+    crate::matched_session::MatchedSession<
+        'a,
+        crate::virtual_display::DriverHandle,
+        crate::topology::WindowsDisplayConfig,
+    >,
+> {
+    use crate::match_screen::{MatchChoiceStore, MatchDecision, ScreenMode, decide};
+    use crate::topology::DisplayConfig;
+
+    let viewer = args.match_screen?;
+
+    let host = match current_mode(display_config) {
+        Some(host) => host,
+        None => {
+            tracing::warn!(
+                "the display configuration could not be read, so the viewer's screen cannot be matched"
+            );
+            return None;
+        }
+    };
+
+    let driver = match crate::virtual_display::DriverHandle::open() {
+        Ok(driver) => Some(driver),
+        Err(error) => {
+            tracing::info!(%error, "the virtual display driver is not available");
+            None
+        }
+    };
+
+    let mut choice = MatchChoiceStore::new(MatchChoiceStore::default_path()).load();
+    if args.match_confirmed {
+        choice.confirmed = true;
+    }
+
+    match decide(choice, viewer, host, driver.is_some()) {
+        MatchDecision::Match => {}
+        MatchDecision::Ask => {
+            tracing::info!(
+                %viewer,
+                %host,
+                "matching the viewer's screen needs a first-time confirmation; using this PC's display"
+            );
+            return None;
+        }
+        MatchDecision::LeaveAlone(reason) => {
+            tracing::info!(
+                reason = reason.explanation(),
+                %viewer,
+                %host,
+                "not matching the viewer's screen"
+            );
+            return None;
+        }
+    }
+
+    let driver = driver?;
+    let request = crate::virtual_display::OynaIddAddMonitor::new(
+        viewer.width,
+        viewer.height,
+        viewer.refresh_millihz,
+        0,
+        1,
+    );
+
+    match crate::matched_session::MatchedSession::start(
+        driver,
+        display_config,
+        store,
+        request,
+        ACTIVATION_ATTEMPTS,
+        || std::thread::sleep(ACTIVATION_PAUSE),
+        crate::virtual_display::monitors,
+    ) {
+        Ok(session) => {
+            config.monitor = session.monitor();
+            tracing::info!(
+                monitor = session.monitor(),
+                target_id = session.target_id(),
+                %viewer,
+                "matching the viewer's screen; this PC's own screen is dark for the session"
+            );
+            Some(session)
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "could not match the viewer's screen; using this PC's display"
+            );
+            None
+        }
+    }
+}
+
+/// The mode this PC's own display is running, as the topology reports it.
+fn current_mode(
+    config: &impl crate::topology::DisplayConfig,
+) -> Option<crate::match_screen::ScreenMode> {
+    let topology = config.capture().ok()?;
+    let path = topology.active().next()?;
+    Some(crate::match_screen::ScreenMode::new(
+        path.width,
+        path.height,
+        path.refresh_millihz,
+    ))
 }
 
 /// Dials out to a remote panel or viewer and serves this PC's screen (Phase 2 D1).
