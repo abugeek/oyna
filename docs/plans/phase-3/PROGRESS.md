@@ -62,7 +62,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 08-M4 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Apple 120 Hz via `CAMetalDisplayLink` (after 09) | not started | | |
 | 08-M5 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Android 120 Hz | in progress | `62225860` | [Android high refresh](../../verification/phase-3-android-high-refresh-2026-11-07.md) — the rate choices, the cadence vote and `preferredDisplayModeId` are done and tested; a 120 Hz device pass is owed |
 | 08-M6 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Decoder warm-up and `decodeFpsMax` | done | `4bca5a98` | [decoder warm-up](../../verification/phase-3-decoder-warm-up-2026-11-07.md) — measured per codec and size on both viewers; a high-refresh device pass is owed |
-| 09-M1 | [native-renderers](09-native-renderers.md) | `OynaRender` Swift module: decode + present option A, counters | not started | | |
+| 09-M1 | [native-renderers](09-native-renderers.md) | `OynaRender` Swift module: decode + present option A, counters | done | `PENDING` | [OynaRender](../../verification/phase-3-oyna-render-2026-11-07.md) — decode to the decoder's own IOSurface, one Metal pass, counters with a rolling p95; six tests decode H.264 and HEVC clips and check the colour that comes out. Not wired into the app yet (09-M2) |
 | 09-M2 | [native-renderers](09-native-renderers.md) | Mac session window on `OynaRender` | not started | | |
 | 09-M3 | [native-renderers](09-native-renderers.md) | iOS on `OynaRender` | not started | | |
 | 09-M4 | [native-renderers](09-native-renderers.md) | Option B experiment per G-S4, kept if it wins | not started | | |

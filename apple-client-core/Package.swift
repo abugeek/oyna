@@ -42,7 +42,27 @@ let package = Package(
                 .linkedFramework("Security")
             ]
         ),
-        .testTarget(name: "OynaStreamCoreTests", dependencies: ["OynaStreamCore"])
+        .testTarget(name: "OynaStreamCoreTests", dependencies: ["OynaStreamCore"]),
+        // Decode and present for every Apple viewer. Separate from
+        // `OynaStreamCore` so the identity/pairing code does not drag Metal and
+        // VideoToolbox into a process that never draws a frame.
+        .target(
+            name: "OynaRender",
+            dependencies: ["OynaStreamCore"],
+            path: "Sources/OynaRender",
+            linkerSettings: [
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("Metal"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("VideoToolbox")
+            ]
+        ),
+        .testTarget(
+            name: "OynaRenderTests",
+            dependencies: ["OynaRender"],
+            path: "Tests/OynaRenderTests",
+            resources: [.copy("Fixtures")]
+        )
     ],
     swiftLanguageModes: [.v6]
 )
