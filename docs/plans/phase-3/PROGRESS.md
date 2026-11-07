@@ -1,0 +1,86 @@
+# Phase 3 progress
+
+One row per milestone. Update with each merge: status (not started / in progress / done / blocked), the commit, and the verification record that proves it.
+
+| Milestone | Plan | Change | Status | Commit | Record |
+|---|---|---|---|---|---|
+| 01-M1 | [phase-2-close-out](01-phase-2-close-out.md) | Test clip + loss run script; run 6b at 3 % and 10 % | not started | | |
+| 01-M2 | [phase-2-close-out](01-phase-2-close-out.md) | `androidTest` two-pointer injection; manual panel pass | not started | | |
+| 01-M3 | [phase-2-close-out](01-phase-2-close-out.md) | WinUI AutomationIds + FlaUI smoke tests (open session, Use TCP, Pause, recast) | not started | | |
+| 01-M4 | [phase-2-close-out](01-phase-2-close-out.md) | QR render in the WinUI and Mac pairing sheets | not started | | |
+| 01-M5 | [phase-2-close-out](01-phase-2-close-out.md) | Android warm path | not started | | |
+| 01-M6 | [phase-2-close-out](01-phase-2-close-out.md) | Wi-Fi drop split measurement | not started | | |
+| 01-M7 | [phase-2-close-out](01-phase-2-close-out.md) | Update the Phase 2 record and roadmap status line | not started | | |
+| 02-M1 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | `SessionMode`, `SET_MODE`, capability, shared rule table in `crates/protocol` + `crates/viewer` + `crates/host` | not started | | |
+| 02-M2 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Windows host applies the game settings; NVENC reconfigure without IDR | not started | | |
+| 02-M3 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Viewer switch UI on WinUI, Mac, iOS, Android | not started | | |
+| 02-M4 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Viewer `ControllerConnected` source (after 05-M1) | not started | | |
+| 02-M5 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Host `HostFullscreen` detection | not started | | |
+| 03-M1 | [game-input-wire](03-game-input-wire.md) | Kinds 4/5 in `input_udp.rs`, OYN1 38–41 in `header.rs`, OYN2 16 in `packet.rs`, capability structs | not started | | |
+| 03-M2 | [game-input-wire](03-game-input-wire.md) | `crates/host`: running-total relative apply, gamepad snapshots → `GamepadSink`, slot map, keep-alive timeout, rumble out | not started | | |
+| 03-M3 | [game-input-wire](03-game-input-wire.md) | `crates/viewer`: totals counter, pad state, send scheduler (change + 50 ms keep-alive + 1 ms coalesce), TCP mirror, rumble in with ttl | not started | | |
+| 03-M4 | [game-input-wire](03-game-input-wire.md) | `ControllerOnly` permission + approval role | not started | | |
+| 03-M5 | [game-input-wire](03-game-input-wire.md) | FFI: `oyna-win-ffi` (ABI bump), `host-ffi`/`core-ffi` UniFFI for Swift, JNI for Android: `pad_attach/update/detach`, `relative_total`, rumble callback | not started | | |
+| 04-M1 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | `GamepadSink` trait, `NoGamepads`, engine wiring | not started | | |
+| 04-M2 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | ViGEm backend: attach/update/detach | not started | | |
+| 04-M3 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Rumble listener → OYN2 16 | not started | | |
+| 04-M4 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Driver detection, status, install prompt, packaging of the installer | not started | | |
+| 04-M5 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Latency probe hook: host timestamp of every `update` for 13-M0 | not started | | |
+| 05-M1 | [viewer-controllers](05-viewer-controllers.md) | `crates/viewer/src/gamepad.rs` mapping + gyro mapper + FFI; golden vectors | not started | | |
+| 05-M2 | [viewer-controllers](05-viewer-controllers.md) | Mac + iPad/iPhone in `apple-client-core` (one Swift module) | not started | | |
+| 05-M3 | [viewer-controllers](05-viewer-controllers.md) | Android | not started | | |
+| 05-M4 | [viewer-controllers](05-viewer-controllers.md) | WinUI | not started | | |
+| 05-M5 | [viewer-controllers](05-viewer-controllers.md) | Gyro aiming on all four (settings UI per platform) | not started | | |
+| 05-M6 | [viewer-controllers](05-viewer-controllers.md) | Controller latency recorded per viewer (13-M0 harness) | not started | | |
+| 06-M1 | [on-screen-gamepad](06-on-screen-gamepad.md) | Layout schema, defaults, validation in Rust + FFI | not started | | |
+| 06-M2 | [on-screen-gamepad](06-on-screen-gamepad.md) | Android overlay + multi-touch + pad kind `touch` | not started | | |
+| 06-M3 | [on-screen-gamepad](06-on-screen-gamepad.md) | iOS/iPadOS overlay | not started | | |
+| 06-M4 | [on-screen-gamepad](06-on-screen-gamepad.md) | Editor on both | not started | | |
+| 06-M5 | [on-screen-gamepad](06-on-screen-gamepad.md) | Look area (right stick / relative mouse) and haptics/rumble | not started | | |
+| 06-M6 | [on-screen-gamepad](06-on-screen-gamepad.md) | Accessibility: VoiceOver/TalkBack labels, larger-controls preset | not started | | |
+| 07-M1 | [pointer-lock](07-pointer-lock.md) | Running totals in `crates/viewer`; sensitivity + remainder | not started | | |
+| 07-M2 | [pointer-lock](07-pointer-lock.md) | WinUI: Raw Input + UDP kind 4 | not started | | |
+| 07-M3 | [pointer-lock](07-pointer-lock.md) | Mac pointer lock | not started | | |
+| 07-M4 | [pointer-lock](07-pointer-lock.md) | iPad pointer lock | not started | | |
+| 07-M5 | [pointer-lock](07-pointer-lock.md) | Android pointer capture | not started | | |
+| 07-M6 | [pointer-lock](07-pointer-lock.md) | Auto-relative from host cursor state | not started | | |
+| 08-M1 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | `display` / `maxFps` capabilities; policy picks game fps | not started | | |
+| 08-M2 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Host: 240 Hz capture timing, NVENC settings per fps, NACK window per fps | not started | | |
+| 08-M3 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | WinUI: tearing/VRR in full screen | not started | | |
+| 08-M4 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Apple 120 Hz via `CAMetalDisplayLink` (after 09) | not started | | |
+| 08-M5 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Android 120 Hz | not started | | |
+| 08-M6 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Decoder warm-up and `decodeFpsMax` | not started | | |
+| 09-M1 | [native-renderers](09-native-renderers.md) | `OynaRender` Swift module: decode + present option A, counters | not started | | |
+| 09-M2 | [native-renderers](09-native-renderers.md) | Mac session window on `OynaRender` | not started | | |
+| 09-M3 | [native-renderers](09-native-renderers.md) | iOS on `OynaRender` | not started | | |
+| 09-M4 | [native-renderers](09-native-renderers.md) | Option B experiment per G-S4, kept if it wins | not started | | |
+| 09-M5 | [native-renderers](09-native-renderers.md) | Android NDK decoder from Rust behind a setting | not started | | |
+| 09-M6 | [native-renderers](09-native-renderers.md) | Windows D3D11VA + overlay plane behind a setting | not started | | |
+| 09-M7 | [native-renderers](09-native-renderers.md) | Remove legacy Apple paths after plan 13 sign-off | not started | | |
+| 10-M1 | [hdr10](10-hdr10.md) | `color`/`hdr` in stream description and capabilities; VUI/SEI checks in `crates/bitstream` (built in 09-M6; NVENC writes the VUI/SEI, we verify and parse them) | not started | | |
+| 10-M2 | [hdr10](10-hdr10.md) | Host compute pass (HDR→P010 PQ, and HDR→SDR tone-map), NVENC Main10 | not started | | |
+| 10-M3 | [hdr10](10-hdr10.md) | Apple EDR presentation | not started | | |
+| 10-M4 | [hdr10](10-hdr10.md) | Android HDR | not started | | |
+| 10-M5 | [hdr10](10-hdr10.md) | WinUI HDR swap chain | not started | | |
+| 10-M6 | [hdr10](10-hdr10.md) | Mode changes mid-session, SDR fallback, window moved between HDR/SDR screens | not started | | |
+| 10-M7 | [hdr10](10-hdr10.md) | 3 HDR games checked by eye side-by-side with the local monitor; photos in the verification record | not started | | |
+| 11-M0 | [windows-virtual-display](11-windows-virtual-display.md) | G-S7: signing in hand; sample driver installs; HDR + 240 Hz modes visible | not started | | |
+| 11-M1 | [windows-virtual-display](11-windows-virtual-display.md) | Driver with control IOCTLs | not started | | |
+| 11-M2 | [windows-virtual-display](11-windows-virtual-display.md) | Host integration: add, select, capture, remove | not started | | |
+| 11-M3 | [windows-virtual-display](11-windows-virtual-display.md) | Topology save/restore, crash recovery | not started | | |
+| 11-M4 | [windows-virtual-display](11-windows-virtual-display.md) | HDR virtual monitor | not started | | |
+| 11-M5 | [windows-virtual-display](11-windows-virtual-display.md) | Packaging and install prompt | not started | | |
+| 12-M1 | [game-audio](12-game-audio.md) | G-S8 result; frame-size switch on the host, `IAudioClient3` capture | not started | | |
+| 12-M2 | [game-audio](12-game-audio.md) | Viewer jitter target per mode (all four) | not started | | |
+| 12-M3 | [game-audio](12-game-audio.md) | Low-latency output per viewer; Bluetooth hint | not started | | |
+| 12-M4 | [game-audio](12-game-audio.md) | Loss behaviour at 3 %/10 % (host loss injection) | not started | | |
+| 13-M0 | [verification-and-rollout](13-verification-and-rollout.md) | Baseline before any change: 120 fps glass-to-glass per viewer, present gaps, game fps cost | not started | | |
+| 14-M1 | [beyond-the-competition](14-beyond-the-competition.md) | Head-to-head baseline: install Moonlight+Sunshine, Parsec, Steam Link on the rig; measure every row of "the bar" and the setup timeline (video-recorded, taps counted) | not started | | |
+| 14-M2 | [beyond-the-competition](14-beyond-the-competition.md) | Pick up and play (1) on all viewers | not started | | |
+| 14-M3 | [beyond-the-competition](14-beyond-the-competition.md) | `oyna-win-svc` secure-desktop service (2), after G-S10 | not started | | |
+| 14-M4 | [beyond-the-competition](14-beyond-the-competition.md) | Pad identity + slot persistence across takeover (3) | not started | | |
+| 14-M5 | [beyond-the-competition](14-beyond-the-competition.md) | Guest controller via app (4a); web tier (4b) after G-S9 | not started | | |
+| 14-M6 | [beyond-the-competition](14-beyond-the-competition.md) | Spectators via multicast (5) | not started | | |
+| 14-M7 | [beyond-the-competition](14-beyond-the-competition.md) | Input-to-photon tagging (7) | not started | | |
+| 14-M8 | [beyond-the-competition](14-beyond-the-competition.md) | Per-game memory (8); game-mode grace incl. gap-aware pacing (6) after G-S11 | not started | | |
+| 14-M9 | [beyond-the-competition](14-beyond-the-competition.md) | Polish (9), 4:4:4 (10); **final head-to-head** with every row | not started | | |
