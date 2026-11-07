@@ -57,8 +57,18 @@ classroom quality targets, still need a run on real devices. Design:
 
 ## Phase 3 — game mode
 
+Status: **design proposed 2026-11-07, awaiting approval.** Design:
+[design/phase-3-game-mode.md](design/phase-3-game-mode.md); plans:
+[plans/phase-3/00-overview.md](plans/phase-3/00-overview.md). Host is the
+Windows PC; viewers are Windows, Mac, iPad/iPhone and Android. Starts by
+closing the Phase 2 gaps (Milestone 0).
+
 - 120 fps, controllers with rumble, relative mouse, on-screen gamepad.
 - Native renderers on Mac, iPad and Android; HDR.
+- Added 2026-11-07: up to 4 controllers (couch co-op from several devices),
+  gyro aiming, 144–240 fps and VRR, game audio, a Windows virtual display that
+  matches the viewer, a game compatibility table, and a measured bar against
+  Moonlight + Sunshine, Parsec and Steam Link that gates the close (plan 14).
 
 ## Phase 4 — beyond the local network
 
@@ -79,6 +89,9 @@ A phase passes only when it meets these on the rig.
 | Trusted device to first frame | ≤ 1 s on LAN |
 | Latency, desk mode, good Wi-Fi | ≤ 35 ms glass to glass |
 | Latency, game mode, wired or 5 GHz, 120 fps | ≤ 20 ms |
+| Latency, game mode, wired, 240 fps *(proposed, Phase 3)* | ≤ 14 ms |
+| Controller press → game sees it, 5 GHz p95 *(proposed, Phase 3)* | ≤ 8 ms |
+| Game audio, host → viewer output *(Phase 3)* | ≤ 40 ms |
 | Latency on bad 2.4 GHz (p95) | ≤ 60 ms |
 | Freezes at 3% random loss | none longer than 200 ms |
 | Recovery after a 1 s Wi-Fi drop | picture back ≤ 300 ms after the network returns |
