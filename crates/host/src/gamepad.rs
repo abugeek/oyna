@@ -88,6 +88,12 @@ struct Attached {
     /// The last rumble command sent for this pad, and when.
     last_rumble: Option<(u16, u16)>,
     rumble_sent_at: Option<Instant>,
+    /// The buttons in the last snapshot, so a change can be told from a repeat.
+    last_buttons: u32,
+    /// When the buttons last changed, and what they changed to. This is the
+    /// host's own timestamp of the moment a game could first see the press
+    /// (Phase 3 plan 04 M5).
+    button_change: Option<(Instant, u32)>,
 }
 
 /// The host's player slots and the sink behind them.
@@ -229,6 +235,8 @@ impl PadSlots {
                 last_seen: now,
                 last_rumble: None,
                 rumble_sent_at: None,
+                last_buttons: 0,
+                button_change: None,
             },
         );
         self.attached = self.attached.saturating_add(1);
@@ -247,8 +255,43 @@ impl PadSlots {
             return false;
         };
         attached.last_seen = now;
+        if state.buttons != attached.last_buttons {
+            attached.last_buttons = state.buttons;
+            attached.button_change = Some((now, state.buttons));
+        }
         self.sink.update(attached.slot, state);
         true
+    }
+
+    /// When a slot last received any snapshot.
+    ///
+    /// The probe uses this to tell "the viewer stopped sending" from "the game
+    /// did not see the press": a stale update timestamp means the fault is on
+    /// the wire, not in the sink.
+    #[must_use]
+    pub fn last_update(&self, slot: u8) -> Option<Instant> {
+        self.pads
+            .values()
+            .find(|attached| attached.slot == slot)
+            .map(|attached| attached.last_seen)
+    }
+
+    /// When a slot's buttons last changed, and what they changed to.
+    ///
+    /// This is the host's own timestamp of the moment a game could first see
+    /// the press: the snapshot has been applied to the sink by the time it is
+    /// recorded. 13-M0's latency probe polls `XInputGetState` and compares the
+    /// moment it sees the button with this, which is the part of the chain the
+    /// host owns (Phase 3 plan 04 M5).
+    ///
+    /// A repeated snapshot does not move it: a viewer sends a keep-alive every
+    /// 50 ms, and a timestamp that followed those would measure nothing.
+    #[must_use]
+    pub fn last_button_change(&self, slot: u8) -> Option<(Instant, u32)> {
+        self.pads
+            .values()
+            .find(|attached| attached.slot == slot)
+            .and_then(|attached| attached.button_change)
     }
 
     /// Detaches one pad. Returns the slot it held.
@@ -382,6 +425,7 @@ impl PadSlots {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use oyna_protocol::gamepad::PAD_A;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     /// A sink that records every call, so the tests can assert on the exact
@@ -520,6 +564,39 @@ mod tests {
             source.calls.lock().unwrap().as_slice(),
             ["attach 0 Xbox a", "update 0 0x1000"]
         );
+    }
+
+    /// Phase 3 plan 04 M5: the host timestamps the moment a game could first
+    /// see a press, so 13-M0 can measure the part of the chain the host owns.
+    #[test]
+    fn a_button_change_is_timestamped_and_a_repeat_is_not() {
+        let (_source, mut pads) = recording();
+        let start = Instant::now();
+        pads.attach(1, 0, PadKind::Xbox, "a", start);
+        assert_eq!(pads.last_button_change(0), None, "nothing pressed yet");
+
+        let pressed = start + Duration::from_millis(10);
+        assert!(pads.update(1, &state(0, PAD_A), pressed));
+        assert_eq!(pads.last_button_change(0), Some((pressed, PAD_A)));
+
+        // A keep-alive repeats the same buttons; it must not move the stamp,
+        // or the probe would measure the keep-alive interval instead.
+        let keep_alive = start + Duration::from_millis(60);
+        assert!(pads.update(1, &state(0, PAD_A), keep_alive));
+        assert_eq!(pads.last_button_change(0), Some((pressed, PAD_A)));
+
+        let released = start + Duration::from_millis(120);
+        assert!(pads.update(1, &state(0, 0), released));
+        assert_eq!(pads.last_button_change(0), Some((released, 0)));
+        // Every snapshot moves the update stamp, including the keep-alive: the
+        // probe needs to tell a silent viewer from a slow sink.
+        assert_eq!(pads.last_update(0), Some(released));
+    }
+
+    #[test]
+    fn a_slot_that_was_never_attached_has_no_button_change() {
+        let (_source, pads) = recording();
+        assert_eq!(pads.last_button_change(0), None);
     }
 
     #[test]
