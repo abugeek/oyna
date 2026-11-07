@@ -267,6 +267,47 @@ async fn pointer_locked_motion_arrives_as_the_difference_of_the_totals() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_sensitivity_scales_the_motion_the_host_injects() {
+    // Phase 3 plan 07 M1: the multiplier is applied on the viewer, to the
+    // totals, with the sub-pixel remainder carried.
+    let host = pinned_host().await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let handle = connect(&host, Arc::clone(&sink)).await;
+
+    assert_eq!(handle.pointer_sensitivity(), 1.0, "the default");
+    handle.set_pointer_sensitivity(2.0);
+    assert_eq!(handle.pointer_sensitivity(), 2.0);
+    handle.send_pointer(PointerEvent::relative(10, -4, 0));
+    eventually("the doubled motion", || {
+        host.host
+            .input_events()
+            .iter()
+            .any(|event| event == "relative 0 20 -8 0 0")
+    })
+    .await;
+
+    // Half speed: one pixel twice is 0 px then 1 px, not 0 px twice.
+    handle.set_pointer_sensitivity(0.5);
+    handle.send_pointer(PointerEvent::relative(1, 0, 0));
+    handle.send_pointer(PointerEvent::relative(1, 0, 0));
+    eventually("the carried remainder", || {
+        host.host
+            .input_events()
+            .iter()
+            .any(|event| event == "relative 0 1 0 0 0")
+    })
+    .await;
+
+    // A value outside the range is clamped rather than refused, so a shell
+    // cannot leave the mouse dead.
+    handle.set_pointer_sensitivity(0.0);
+    assert_eq!(
+        handle.pointer_sensitivity(),
+        oyna_viewer::MIN_POINTER_SENSITIVITY
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_click_inside_pointer_lock_is_injected_even_without_motion() {
     let host = pinned_host().await;
     let sink = Arc::new(support::RecordingSink::default());

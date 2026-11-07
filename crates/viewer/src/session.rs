@@ -262,13 +262,23 @@ impl SessionLink {
 
     /// Adds one pointer-locked delta to this link's running total.
     ///
-    /// The counter advances even when the queue is full, so the next event
-    /// carries the motion instead of losing it.
-    pub(crate) fn add_relative(&self, dx: i16, dy: i16) -> (i32, i32) {
+    /// Returns the new totals and the motion this report contributed, which is
+    /// what the legacy path sends as a signed delta. The counter advances even
+    /// when the queue is full, so the next event carries the motion instead of
+    /// losing it.
+    pub(crate) fn add_relative(&self, dx: i16, dy: i16) -> ((i32, i32), (i16, i16)) {
         self.relative_totals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .add(dx, dy)
+    }
+
+    /// Applies a sensitivity to this link's totals (Phase 3 plan 07 M1).
+    pub(crate) fn set_relative_sensitivity(&self, sensitivity: f32) {
+        self.relative_totals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_sensitivity(sensitivity);
     }
 
     /// The counters the OYN2 task updates and the handle reads.
@@ -388,6 +398,11 @@ pub(crate) struct SessionShared {
     pads_notify: Notify,
     /// The Desk/Game state (Phase 3 plan 02 M4).
     mode: Mutex<ModeState>,
+    /// The pointer sensitivity the shell set (Phase 3 plan 07 M1).
+    ///
+    /// Per session, not per link: a resume keeps the person's setting, and the
+    /// new link's totals pick it up when they are created.
+    pointer_sensitivity: AtomicU32,
 }
 
 impl SessionShared {
@@ -439,6 +454,19 @@ impl SessionShared {
     /// guessing. Returns the confirmed mode when it changed.
     pub(crate) fn apply_host_mode(&self, command: SetMode, now_ms: u64) -> Option<SessionMode> {
         self.mode().confirm(command.mode, command.source, now_ms)
+    }
+
+    /// The pointer sensitivity in force.
+    pub(crate) fn pointer_sensitivity(&self) -> f32 {
+        f32::from_bits(self.pointer_sensitivity.load(Ordering::Relaxed))
+    }
+
+    /// Sets the pointer sensitivity, on this session and on the live link.
+    pub(crate) fn set_pointer_sensitivity(&self, sensitivity: f32) {
+        let clamped = crate::input::clamp_pointer_sensitivity(sensitivity);
+        self.pointer_sensitivity
+            .store(clamped.to_bits(), Ordering::Relaxed);
+        self.link().set_relative_sensitivity(clamped);
     }
 
     /// Milliseconds since this session started, the clock the rule table uses.
@@ -757,9 +785,11 @@ impl SessionHandle {
         }
         let link = self.shared.link();
         if event.action == MouseAction::Relative {
+            let (dx, dy) = event.relative_delta();
+            // The sensitivity and its sub-pixel remainder live with the totals,
+            // so both paths scale the same way (Phase 3 plan 07 M1).
+            let ((total_x, total_y), (step_x, step_y)) = link.add_relative(dx, dy);
             if link.udp_input_ready() {
-                let (dx, dy) = event.relative_delta();
-                let (total_x, total_y) = link.add_relative(dx, dy);
                 // A full queue drops this event, not the motion: the total has
                 // already advanced, so the next one carries it.
                 if !link.try_send_input(InputRequest::Relative {
@@ -771,7 +801,7 @@ impl SessionHandle {
                 }
                 return;
             }
-            link.enqueue(event.packet());
+            link.enqueue(PointerEvent::relative(step_x, step_y, event.buttons).packet());
             return;
         }
         let sequenced = link.udp_input_ready();
@@ -784,6 +814,24 @@ impl SessionHandle {
             return;
         }
         link.enqueue(event.packet());
+    }
+
+    /// The pointer sensitivity applied to pointer-locked motion (Phase 3 plan
+    /// 07 M1). Defaults to 1.0.
+    #[must_use]
+    pub fn pointer_sensitivity(&self) -> f32 {
+        self.shared.pointer_sensitivity()
+    }
+
+    /// Sets the pointer sensitivity for pointer-locked motion.
+    ///
+    /// A multiplier on every relative report, clamped to
+    /// [`crate::MIN_POINTER_SENSITIVITY`]..=[`crate::MAX_POINTER_SENSITIVITY`].
+    /// The sub-pixel remainder is carried, so a slow drag at a sensitivity below
+    /// 1.0 still moves the cursor. It applies to both paths and survives a
+    /// resume.
+    pub fn set_pointer_sensitivity(&self, sensitivity: f32) {
+        self.shared.set_pointer_sensitivity(sensitivity);
     }
 
     /// Send a key press or release with an X11 keysym.
@@ -1284,6 +1332,7 @@ pub(crate) fn start(
         mappers: Mutex::new(std::collections::BTreeMap::new()),
         pads_notify: Notify::new(),
         mode: Mutex::new(ModeState::new()),
+        pointer_sensitivity: AtomicU32::new(1.0f32.to_bits()),
     });
 
     attach(&shared, opened, false);
@@ -1335,6 +1384,9 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         tcp_fallback: AtomicBool::new(false),
         _wifi_guard: wifi_guard,
     });
+    // A new link's totals start at zero, so the session's sensitivity has to be
+    // applied to them here (Phase 3 plan 07 M1).
+    link.set_relative_sensitivity(shared.pointer_sensitivity());
     shared.install(Arc::clone(&link));
 
     {

@@ -142,22 +142,84 @@ fn legacy_gamepad_packet(state: &GamepadState) -> Vec<u8> {
     oyna_protocol::gamepad_packet(&event)
 }
 
-/// Running totals for pointer-locked motion (Phase 3 plan 03).
+/// The smallest pointer sensitivity a shell may set.
+///
+/// Zero would make the mouse dead with no way back except a settings reset.
+pub const MIN_POINTER_SENSITIVITY: f32 = 0.1;
+/// The largest pointer sensitivity a shell may set.
+///
+/// Ten is already a screen width per report on a high-DPI mouse; beyond that a
+/// single report becomes a violent jump.
+pub const MAX_POINTER_SENSITIVITY: f32 = 10.0;
+
+/// Clamps a shell's sensitivity to the range this crate accepts.
+///
+/// A value that is not finite becomes 1.0 rather than poisoning the totals with
+/// a NaN, which would make every later report zero.
+#[must_use]
+pub fn clamp_pointer_sensitivity(sensitivity: f32) -> f32 {
+    if sensitivity.is_finite() {
+        sensitivity.clamp(MIN_POINTER_SENSITIVITY, MAX_POINTER_SENSITIVITY)
+    } else {
+        1.0
+    }
+}
+
+/// Running totals for pointer-locked motion (Phase 3 plan 03 and 07 M1).
 ///
 /// The sequenced path carries totals and the host injects `total − last
 /// applied`, so a lost datagram loses no motion. The counter starts at zero
 /// with the link, which is also where the host's per-stream total starts.
-#[derive(Debug, Default)]
+///
+/// The sensitivity multiplier is applied here rather than by the shell, so both
+/// paths scale the same way and the sub-pixel remainder is carried: at 0.5, two
+/// reports of one pixel are 0 px then 1 px, not 0 px twice.
+#[derive(Debug)]
 pub(crate) struct RelativeTotals {
     total: (i32, i32),
+    /// Motion below one pixel, carried to the next report.
+    remainder: (f32, f32),
+    sensitivity: f32,
+}
+
+impl Default for RelativeTotals {
+    fn default() -> Self {
+        Self {
+            total: (0, 0),
+            remainder: (0.0, 0.0),
+            sensitivity: 1.0,
+        }
+    }
 }
 
 impl RelativeTotals {
-    /// Adds one delta and returns the new totals.
-    pub(crate) fn add(&mut self, dx: i16, dy: i16) -> (i32, i32) {
-        self.total.0 = self.total.0.wrapping_add(i32::from(dx));
-        self.total.1 = self.total.1.wrapping_add(i32::from(dy));
-        self.total
+    /// Sets the multiplier applied to every delta.
+    ///
+    /// Clamped to [`MIN_POINTER_SENSITIVITY`]..=[`MAX_POINTER_SENSITIVITY`]; a
+    /// value that is not finite is treated as 1.0 rather than poisoning the
+    /// totals with a NaN.
+    pub(crate) fn set_sensitivity(&mut self, sensitivity: f32) {
+        self.sensitivity = clamp_pointer_sensitivity(sensitivity);
+    }
+
+    /// The multiplier in force.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn sensitivity(&self) -> f32 {
+        self.sensitivity
+    }
+
+    /// Adds one delta and returns the new totals and the motion this report
+    /// contributed.
+    ///
+    /// The contribution is the scaled delta with the remainder carried, which
+    /// is what the legacy path sends as a signed delta; the totals are what the
+    /// sequenced path sends.
+    pub(crate) fn add(&mut self, dx: i16, dy: i16) -> ((i32, i32), (i16, i16)) {
+        let step = self.scale(dx, dy);
+        self.total.0 = self.total.0.wrapping_add(i32::from(step.0));
+        self.total.1 = self.total.1.wrapping_add(i32::from(step.1));
+        (self.total, step)
     }
 
     /// The totals as they stand.
@@ -165,6 +227,21 @@ impl RelativeTotals {
     #[must_use]
     pub(crate) fn totals(&self) -> (i32, i32) {
         self.total
+    }
+
+    /// Scales one report, carrying the fraction to the next one.
+    fn scale(&mut self, dx: i16, dy: i16) -> (i16, i16) {
+        if (self.sensitivity - 1.0).abs() < f32::EPSILON {
+            return (dx, dy);
+        }
+        let low = f32::from(i16::MIN);
+        let high = f32::from(i16::MAX);
+        let x = (f32::from(dx) * self.sensitivity + self.remainder.0).clamp(low, high);
+        let y = (f32::from(dy) * self.sensitivity + self.remainder.1).clamp(low, high);
+        let whole_x = x.trunc();
+        let whole_y = y.trunc();
+        self.remainder = (x - whole_x, y - whole_y);
+        (whole_x as i16, whole_y as i16)
     }
 }
 
@@ -375,15 +452,64 @@ mod tests {
     #[test]
     fn relative_totals_accumulate_and_wrap() {
         let mut totals = RelativeTotals::default();
-        assert_eq!(totals.add(3, -4), (3, -4));
-        assert_eq!(totals.add(-1, 10), (2, 6));
+        assert_eq!(totals.add(3, -4), ((3, -4), (3, -4)));
+        assert_eq!(totals.add(-1, 10), ((2, 6), (-1, 10)));
         assert_eq!(totals.totals(), (2, 6));
         // A total that wraps `i32` still describes the motion: the host applies
         // the wrapping difference.
         totals.add(i16::MAX, 0);
-        let (before, _) = totals.totals();
-        let (after, _) = totals.add(i16::MAX, 0);
+        let before = totals.totals();
+        let after = totals.add(i16::MAX, 0).0;
         assert!(after > before);
+    }
+
+    #[test]
+    fn a_sensitivity_scales_the_totals_and_carries_the_remainder() {
+        let mut totals = RelativeTotals::default();
+        totals.set_sensitivity(0.5);
+        // Half a pixel is not lost: it is carried, so two reports of one pixel
+        // are 0 px then 1 px rather than 0 px twice.
+        assert_eq!(totals.add(1, 0), ((0, 0), (0, 0)));
+        assert_eq!(totals.add(1, 0), ((1, 0), (1, 0)));
+        assert_eq!(totals.add(1, 0), ((1, 0), (0, 0)));
+        assert_eq!(totals.add(1, 0), ((2, 0), (1, 0)));
+        assert_eq!(totals.totals(), (2, 0));
+        // And the remainder is per axis, so a diagonal does not borrow from the
+        // other axis.
+        assert_eq!(totals.add(1, 1), ((2, 0), (0, 0)));
+        assert_eq!(totals.add(1, 1), ((3, 1), (1, 1)));
+    }
+
+    #[test]
+    fn a_sensitivity_above_one_multiplies_each_report() {
+        let mut totals = RelativeTotals::default();
+        totals.set_sensitivity(2.5);
+        assert_eq!(totals.add(4, -4), ((10, -10), (10, -10)));
+        assert_eq!(totals.add(1, 1), ((12, -8), (2, 2)));
+    }
+
+    #[test]
+    fn a_sensitivity_is_clamped_and_a_nan_is_ignored() {
+        let mut totals = RelativeTotals::default();
+        totals.set_sensitivity(0.0);
+        assert_eq!(totals.sensitivity(), MIN_POINTER_SENSITIVITY);
+        totals.set_sensitivity(1_000.0);
+        assert_eq!(totals.sensitivity(), MAX_POINTER_SENSITIVITY);
+        totals.set_sensitivity(f32::NAN);
+        assert_eq!(totals.sensitivity(), 1.0);
+        // A huge multiplier cannot overflow the signed delta the legacy path
+        // sends: the step is clamped, and the total follows the step.
+        totals.set_sensitivity(MAX_POINTER_SENSITIVITY);
+        let ((total, _), (step, _)) = totals.add(i16::MAX, 0);
+        assert_eq!(step, i16::MAX);
+        assert_eq!(total, i32::from(i16::MAX));
+    }
+
+    #[test]
+    fn a_sensitivity_of_one_is_the_identity() {
+        let mut totals = RelativeTotals::default();
+        assert_eq!(totals.sensitivity(), 1.0);
+        assert_eq!(totals.add(-3, 7), ((-3, 7), (-3, 7)));
     }
 
     #[test]
