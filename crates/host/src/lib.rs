@@ -33,6 +33,7 @@ pub mod av1;
 pub mod backend;
 pub mod capabilities;
 pub mod control;
+pub mod encoder_change;
 pub mod engine;
 pub mod files;
 pub mod game_detect;
@@ -65,6 +66,7 @@ pub use backend::{
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+pub use encoder_change::{EncoderChange, EncoderSettings, RebuildReason};
 pub use engine::{
     EngineConfig, dial_and_serve, dial_and_serve_with_shutdown, run, run_with_shutdown,
 };

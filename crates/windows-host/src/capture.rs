@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use nvenc::bitstream::BitStream;
-use nvenc::encoder::{Encoder, RegisteredResource};
+use nvenc::encoder::{Encoder, ReconfigureParams, RegisteredResource};
 use nvenc::session::{InitParams, Session};
 use nvenc::sys::enums::{
     NVencBufferFormat, NVencParamsRcMode, NVencPicStruct, NVencPicType, NVencTuningInfo,
@@ -29,7 +29,7 @@ use nvenc::sys::guids::{
     NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID,
     NV_ENC_PRESET_P6_GUID,
 };
-use nvenc::sys::structs::{Guid, NVencRcParams};
+use nvenc::sys::structs::{Guid, NVencConfig, NVencRcParams};
 use oyna_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
@@ -65,6 +65,7 @@ use windows_capture::settings::{
 /// The engine's sink and frame type, re-exported so the capture code and the
 /// examples keep their existing names.
 pub use oyna_host_engine::{EncodedFrame, FrameSink};
+use oyna_host_engine::{EncoderChange, EncoderSettings};
 
 /// WGC runs in a short-lived child process. WinRT's capture teardown can fault
 /// when a second session starts in the same process, so each WGC session owns a
@@ -614,6 +615,7 @@ fn start_wgc_worker(
             let mut last_width = controller_flags.desired_width.load(Ordering::Relaxed);
             let mut last_height = controller_flags.desired_height.load(Ordering::Relaxed);
             let mut last_bitrate = controller_flags.desired_bitrate_bps.load(Ordering::Relaxed);
+            let mut last_fps = controller_flags.desired_fps.load(Ordering::Relaxed);
             while !controller_flags.stop.load(Ordering::Relaxed) {
                 if controller_flags
                     .force_keyframe
@@ -630,9 +632,12 @@ fn start_wgc_worker(
                 let width = controller_flags.desired_width.load(Ordering::Relaxed);
                 let height = controller_flags.desired_height.load(Ordering::Relaxed);
                 let bitrate = controller_flags.desired_bitrate_bps.load(Ordering::Relaxed);
-                if (width, height, bitrate) != (last_width, last_height, last_bitrate) {
+                let fps = controller_flags.desired_fps.load(Ordering::Relaxed);
+                if (width, height, bitrate, fps)
+                    != (last_width, last_height, last_bitrate, last_fps)
+                {
                     if let Ok(mut stdin) = controller_stdin.lock() {
-                        if let Err(error) = writeln!(stdin, "R {width} {height} {bitrate}") {
+                        if let Err(error) = writeln!(stdin, "R {width} {height} {bitrate} {fps}") {
                             tracing::warn!(?error, "writeln! failed");
                         }
                         if let Err(error) = stdin.flush() {
@@ -642,6 +647,7 @@ fn start_wgc_worker(
                     last_width = width;
                     last_height = height;
                     last_bitrate = bitrate;
+                    last_fps = fps;
                 }
                 thread::sleep(Duration::from_millis(50));
             }
@@ -742,10 +748,19 @@ pub fn run_wgc_worker(
             "Q" | "q" => break,
             "K" | "k" => flags.force_keyframe.store(true, Ordering::Relaxed),
             other if other.starts_with('R') => {
-                // WGC's encoder is rebuilt only between sessions in this
-                // compatibility path. Keep the live session's geometry; a new
-                // client session starts a fresh worker with the new values.
-                tracing::info!(command = other, "WGC worker keeps its initial encoder");
+                // `R width height bitrate fps`: the viewer changed what it
+                // wants. The frame loop decides what that costs — a
+                // reconfigure for a rate change, a rebuild for a new size —
+                // so this only records the request (Phase 3 plan 02 M2).
+                match parse_resize(other) {
+                    Some((width, height, bitrate, fps)) => {
+                        flags.desired_width.store(width, Ordering::Relaxed);
+                        flags.desired_height.store(height, Ordering::Relaxed);
+                        flags.desired_bitrate_bps.store(bitrate, Ordering::Relaxed);
+                        flags.desired_fps.store(fps, Ordering::Relaxed);
+                    }
+                    None => tracing::warn!(command = other, "unreadable WGC worker resize"),
+                }
             }
             "" => {}
             other => tracing::warn!(command = other, "unknown WGC worker command"),
@@ -753,6 +768,24 @@ pub fn run_wgc_worker(
     }
     control.stop();
     Ok(())
+}
+
+/// Reads `R width height bitrate fps`.
+///
+/// A malformed line is ignored rather than guessed at: a wrong size would
+/// rebuild the encoder for nothing, and a wrong bitrate would be applied to a
+/// live stream.
+fn parse_resize(line: &str) -> Option<(u32, u32, u32, u32)> {
+    let mut parts = line.split_whitespace();
+    if parts.next()? != "R" {
+        return None;
+    }
+    let width = parts.next()?.parse().ok()?;
+    let height = parts.next()?.parse().ok()?;
+    let bitrate = parts.next()?.parse().ok()?;
+    let fps = parts.next()?.parse().ok()?;
+    // A zero in any of them would make the encoder or the pacer divide by it.
+    (width > 0 && height > 0 && bitrate > 0 && fps > 0).then_some((width, height, bitrate, fps))
 }
 
 struct WgcWorkerSink {
@@ -834,10 +867,25 @@ struct WgcCapture {
     last_emit: Option<Instant>,
 }
 
+/// What the encoder was built with.
+///
+/// The config is kept alive because a reconfigure block points at it: NVENC
+/// re-reads the whole initialise block, so the pointer has to outlive the call.
+struct EncoderBuild {
+    settings: EncoderSettings,
+    codec_guid: Guid,
+    preset_guid: Guid,
+    tuning: NVencTuningInfo,
+    config: Box<NVencConfig>,
+}
+
 struct WgcState {
     encoder: Encoder,
     registered: RegisteredResource,
     bitstream: BitStream,
+    /// What the encoder was built with, so a change can be applied without
+    /// guessing at the block it was initialised from (Phase 3 plan 02 M2).
+    build: EncoderBuild,
     /// Scales the captured monitor frame into the size the viewer negotiated.
     /// The encoder is registered against `converter.encoder_texture`, never
     /// against the raw capture texture: a viewer that asked for 1080p must not
@@ -845,6 +893,45 @@ struct WgcState {
     converter: Converter,
     frame_count: u64,
     gop: u64,
+}
+
+impl WgcState {
+    /// Applies a new frame rate and bitrate without restarting the stream.
+    ///
+    /// Both flags stay off: a reset drops the reference frames and a forced
+    /// IDR is a keyframe, and the point of a mode switch is that a viewer sees
+    /// neither.
+    fn reconfigure(&mut self, fps: u32, bitrate_bps: u32) -> Result<(), NVencError> {
+        configure_rate_control(
+            &mut self.build.config.rc_params,
+            bitrate_bps,
+            fps,
+            self.build.settings.quality,
+        );
+        self.build.config.gop_len = fps.saturating_mul(2);
+        let init = InitParams {
+            encode_guid: self.build.codec_guid.clone(),
+            preset_guid: self.build.preset_guid.clone(),
+            resolution: [self.build.settings.width, self.build.settings.height],
+            aspect_ratio: [self.build.settings.width, self.build.settings.height],
+            frame_rate: [fps, 1],
+            tuning_info: self.build.tuning,
+            buffer_format: NVencBufferFormat::ABGR,
+            encode_config: &mut self.build.config,
+            enable_ptd: true,
+            max_encoder_resolution: [self.build.settings.width, self.build.settings.height],
+        };
+        self.encoder.reconfigure(ReconfigureParams {
+            init,
+            reset_encoder: false,
+            force_idr: false,
+        })?;
+        self.build.settings.fps = fps;
+        self.build.settings.bitrate_bps = bitrate_bps;
+        self.gop = u64::from(fps.saturating_mul(2));
+        tracing::info!(fps, bitrate_bps, "encoder reconfigured without a keyframe");
+        Ok(())
+    }
 }
 
 unsafe impl Send for WgcCapture {}
@@ -878,6 +965,42 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         let capture_host_us = host_monotonic_us();
         if self.state.is_none() {
             self.state = Some(initialize_wgc(frame, &self.flags)?);
+        }
+        let Some(state) = self.state.as_mut() else {
+            return Ok(());
+        };
+        // A Desk/Game switch changes the frame rate and the bitrate; a
+        // geometry change needs a new encoder. The decision is in the engine
+        // crate so it is tested without a GPU (Phase 3 plan 02 M2).
+        let (width, height) = desired_size(&self.flags, frame.width(), frame.height());
+        let target = EncoderSettings {
+            width,
+            height,
+            fps: self.flags.desired_fps.load(Ordering::Relaxed).max(1),
+            bitrate_bps: self
+                .flags
+                .desired_bitrate_bps
+                .load(Ordering::Relaxed)
+                .max(1),
+            quality: self.flags.encode_quality,
+        };
+        match EncoderChange::between(&state.build.settings, &target) {
+            EncoderChange::Nothing => {}
+            EncoderChange::Reconfigure { fps, bitrate_bps } => {
+                if let Err(error) = state.reconfigure(fps, bitrate_bps) {
+                    // A refused reconfigure is not fatal: the stream keeps the
+                    // settings it has, and the next change tries again.
+                    tracing::warn!(?error, fps, bitrate_bps, "encoder reconfigure refused");
+                }
+            }
+            EncoderChange::Rebuild { reason } => {
+                // The input resource is registered at a fixed size and the
+                // preset is read at initialisation, so this is the only way.
+                // It costs a keyframe, which is why it is not the common case.
+                tracing::info!(?reason, width, height, "rebuilding the encoder");
+                self.state = None;
+                return Ok(());
+            }
         }
         let Some(state) = self.state.as_mut() else {
             return Ok(());
@@ -932,6 +1055,25 @@ impl GraphicsCaptureApiHandler for WgcCapture {
     }
 }
 
+/// The size to encode, from the viewer's request clamped to the source.
+///
+/// Even, because a 4:2:0 encoder rejects an odd dimension, and never larger
+/// than the monitor: a viewer that asked for 1080p on a 1440p monitor must get
+/// 1080p, or a 1080p-only hardware decoder rejects the stream outright.
+fn desired_size(flags: &CaptureFlags, source_width: u32, source_height: u32) -> (u32, u32) {
+    let width = flags
+        .desired_width
+        .load(Ordering::Relaxed)
+        .clamp(2, source_width.max(2))
+        & !1;
+    let height = flags
+        .desired_height
+        .load(Ordering::Relaxed)
+        .clamp(2, source_height.max(2))
+        & !1;
+    (width, height)
+}
+
 fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, WgcError> {
     // Encode the size the viewer negotiated, not the monitor's native size.
     // The session clamps the hello to the source, so this only ever scales
@@ -944,18 +1086,7 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     // frames are encoded from the converter's output texture at that same
     // size. The capture frame's own width()/height() (the monitor's native
     // size) must never reach the encoder or the SPS/PPS.
-    let source_width = frame.width();
-    let source_height = frame.height();
-    let width = flags
-        .desired_width
-        .load(Ordering::Relaxed)
-        .clamp(2, source_width.max(2))
-        & !1;
-    let height = flags
-        .desired_height
-        .load(Ordering::Relaxed)
-        .clamp(2, source_height.max(2))
-        & !1;
+    let (width, height) = desired_size(flags, frame.width(), frame.height());
     let codec_guid = nvenc_codec_guid(flags.codec);
     let session: Session<nvenc::session::NeedsConfig> =
         Session::open_dx(frame.device()).map_err(wgc_nvenc_error)?;
@@ -986,6 +1117,20 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
         max_encoder_resolution: [width, height],
     };
     let encoder = session.init_encoder(init).map_err(wgc_nvenc_error)?;
+    // The config has to outlive the encoder: a reconfigure block points at it.
+    let build = EncoderBuild {
+        settings: EncoderSettings {
+            width,
+            height,
+            fps,
+            bitrate_bps: flags.bitrate_bps,
+            quality: flags.encode_quality,
+        },
+        codec_guid,
+        preset_guid,
+        tuning,
+        config: Box::new(config.preset_cfg),
+    };
     let desc = *frame.desc();
     let converter = create_converter(frame.device(), &desc, width, height, None)
         .map_err(|error| -> WgcError { format!("create WGC converter: {error}").into() })?;
@@ -999,6 +1144,7 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
             encoder,
             registered,
             bitstream,
+            build,
             converter,
             frame_count: 0,
             gop: u64::from(fps.saturating_mul(2)),

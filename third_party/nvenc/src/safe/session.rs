@@ -158,10 +158,13 @@ pub struct InitParams<'a> {
     // TODO: Support for async encoding and bit fields
 }
 
-impl Session<NeedsInit> {
-    pub fn init_encoder(self, init_params: InitParams) -> Result<Encoder, NVencError> {
-        // This sucks, lol
-        let raw_init_params = NVencInitializeParams {
+/// Builds the raw initialise block from the safe parameters.
+///
+/// Shared by `init_encoder` and `Encoder::reconfigure`, because NVENC re-reads
+/// the whole block on a reconfigure: a field left at zero there would silently
+/// change the stream.
+pub(crate) fn raw_init_params(init_params: InitParams) -> NVencInitializeParams {
+    NVencInitializeParams {
             encode_guid: init_params.encode_guid,
             preset_guid: init_params.preset_guid,
             encode_width: init_params.resolution[0],
@@ -187,9 +190,12 @@ impl Session<NeedsInit> {
             output_stats_level: crate::sys::enums::NVencOutputStatsLevel::None,
             rsvd1: unsafe { std::mem::zeroed() },
             rsvd2: unsafe { std::mem::zeroed() },
-        };
+    }
+}
 
-        self.encoder.init_encoder(raw_init_params)?;
+impl Session<NeedsInit> {
+    pub fn init_encoder(self, init_params: InitParams) -> Result<Encoder, NVencError> {
+        self.encoder.init_encoder(raw_init_params(init_params))?;
         Ok(Encoder {
             encoder: self.encoder,
             marker: PhantomData,

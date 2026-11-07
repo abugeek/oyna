@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 use crate::input_buffer::InputBuffer;
 use crate::safe::bitstream::BitStream;
+use crate::safe::session::InitParams;
 use crate::sys::enums::{
     NVencBufferFormat, NVencBufferUsage, NVencInputResourceType, NVencMemoryHeap, NVencPicStruct,
     NVencPicType,
@@ -25,7 +26,7 @@ use crate::sys::{
         NV_ENC_CONFIG_VER, NV_ENC_CREATE_BITSTREAM_BUFFER_VER, NV_ENC_LOCK_BITSTREAM_VER,
         NV_ENC_MAP_INPUT_RESOURCE_VER, NV_ENC_PIC_PARAMS_VER, NV_ENC_PRESET_CONFIG_VER,
         NV_ENC_REGISTER_RESOURCE_VER, NVencCreateBitstreamBuffer, NVencInitializeParams,
-        NVencLockBitStream, NVencPicParams, NVencPresetConfig,
+        NVencLockBitStream, NVencPicParams, NVencPresetConfig, NVencReconfigureParams,
     },
 };
 
@@ -41,6 +42,23 @@ pub trait EncoderInput {
     fn pitch(&self) -> u32;
     fn height(&self) -> u32;
     fn width(&self) -> u32;
+}
+
+/// What a reconfigure asks for (Phase 3 plan 02 M2).
+///
+/// NVENC re-reads the whole initialise block, so this carries the same
+/// [`InitParams`] an init would, plus the two flags that decide whether the
+/// stream survives: both off means the next frame is a P frame.
+pub struct ReconfigureParams<'a> {
+    /// The new initialise block. `encode_config` must be the config the caller
+    /// keeps alive for the call.
+    pub init: InitParams<'a>,
+    /// Drop the reference frames. Off for a rate-control change: a reset costs
+    /// a keyframe, which is the thing this exists to avoid.
+    pub reset_encoder: bool,
+    /// Force an IDR on the next frame. Off for a mode switch, on for a caller
+    /// that wants a clean start without a new session.
+    pub force_idr: bool,
 }
 
 impl EncoderInput for RegisteredResource {
@@ -134,6 +152,27 @@ impl Encoder {
     }
 
     /// Ends the encoder session
+    /// Changes the encoder's settings without restarting the stream.
+    ///
+    /// This is what a Desk/Game switch uses (Phase 3 plan 02 M2): the frame
+    /// rate and the rate-control parameters change, and the next frame is a P
+    /// frame, so a viewer sees no keyframe and no reconnect. A geometry change
+    /// is not this — the input resource is registered at a fixed size — so a
+    /// caller that needs one rebuilds instead.
+    ///
+    /// # Errors
+    ///
+    /// [`NVencError`] when the driver refuses the new block, which it does for
+    /// a change it cannot apply in place (a different codec, for instance).
+    pub fn reconfigure(&self, params: ReconfigureParams) -> Result<(), NVencError> {
+        let raw = NVencReconfigureParams::new(
+            crate::safe::session::raw_init_params(params.init),
+            params.reset_encoder,
+            params.force_idr,
+        );
+        self.encoder.reconfigure(raw)
+    }
+
     pub fn end_encode(&self) -> Result<(), NVencError> {
         self.encoder.end_encode()
     }
@@ -203,6 +242,23 @@ impl EncoderInternal {
         };
 
         Ok(unsafe { config.assume_init() })
+    }
+
+    pub(crate) fn reconfigure(
+        &self,
+        mut params: NVencReconfigureParams,
+    ) -> Result<(), NVencError> {
+        // SAFETY: `self.encoder` is a live session and `params` is a fully
+        // initialised NV_ENC_RECONFIGURE_PARAMS whose `reInitEncodeParams`
+        // points at a config the caller keeps alive for this call.
+        unsafe {
+            (self.function_list.nvenc_reconfigure_encoder)(
+                self.encoder.as_ptr(),
+                &raw mut params,
+            )
+        }
+        .into_error()?;
+        Ok(())
     }
 
     pub(crate) fn init_encoder(
