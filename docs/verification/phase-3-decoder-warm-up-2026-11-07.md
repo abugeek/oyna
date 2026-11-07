@@ -24,6 +24,8 @@ measured.
 | `./gradlew connectedDebugAndroidTest` | TFY-LX1, Android 13 | 28 tests, 0 failures |
 | `./gradlew lintDebug` | Mac mini | 9 errors, all pre-existing; none in the new code |
 | `npm run check:ipc` | Mac mini | 49 commands checked, table matches |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc`, Windows 11, RTX 5070 | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 996 tests, 0 failures |
 
 **Not verified: the plan's rig check, "a 120 Hz phone and the panel both at
 their max, with the measured ceiling in the log".** That is a device pass: the
