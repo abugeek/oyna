@@ -1,0 +1,19 @@
+{
+  "" : {
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/OynaHostFfi-primary.dia",
+    "emit-module-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/OynaHostFfi-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/OynaHostFfi-primary-emit-module.dia",
+    "pch" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/OynaHostFfi-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/OynaHostFfi-primary.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostFfi/oyna_host_ffi.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostFfi-t.build/Objects-normal/arm64/oyna_host_ffi~partial.swiftmodule"
+  }
+}

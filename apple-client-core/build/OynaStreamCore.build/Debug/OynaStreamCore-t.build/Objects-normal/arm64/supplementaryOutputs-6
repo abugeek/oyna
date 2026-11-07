@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/CoreTls.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/CoreTls.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/CoreTls.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/CoreTls.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/CoreTls.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/CoreTls.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/DecodeRate.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/DecodeRate.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/DecodeRate.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/DecodeRate.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/DecodeRate.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/DecodeRate.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/EmblemRender.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/EmblemRender.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/EmblemRender.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/EmblemRender.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/EmblemRender.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/EmblemRender.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/Generated/oyna_core_ffi.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.swiftdeps"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/Generated/oyna_viewer_ffi.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/oyna_viewer_ffi.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/oyna_viewer_ffi.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/oyna_viewer_ffi.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/oyna_viewer_ffi.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/oyna_viewer_ffi.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/HostAdvertisement.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostAdvertisement.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostAdvertisement.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostAdvertisement.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostAdvertisement.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostAdvertisement.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/HostFeatures.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostFeatures.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostFeatures.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostFeatures.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostFeatures.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/HostFeatures.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/InputCoalescer.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/InputCoalescer.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/InputCoalescer.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/InputCoalescer.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/InputCoalescer.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/InputCoalescer.swiftdeps"
+  }
+}

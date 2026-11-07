@@ -1,0 +1,30 @@
+Target dependency graph (12 targets)
+Target 'OynaHostApp' in project 'OynaHostApp'
+➜ Explicit dependency on target 'OynaPrivileged' in project 'OynaHostApp'
+➜ Explicit dependency on target 'OynaHostKit-product' in project 'OynaHost'
+➜ Explicit dependency on target 'OynaHostFfi-product' in project 'OynaHost'
+Target 'OynaHostFfi-product' in project 'OynaHost'
+➜ Explicit dependency on target 'OynaHostFfi' in project 'OynaHost'
+➜ Explicit dependency on target 'CHostFfi' in project 'OynaHost'
+Target 'OynaHostFfi' in project 'OynaHost'
+➜ Explicit dependency on target 'CHostFfi' in project 'OynaHost'
+Target 'CHostFfi' in project 'OynaHost' (no dependencies)
+Target 'OynaPrivileged' in project 'OynaHostApp'
+➜ Explicit dependency on target 'OynaHostKit-product' in project 'OynaHost'
+Target 'OynaHostKit-product' in project 'OynaHost'
+➜ Explicit dependency on target 'OynaHostKit' in project 'OynaHost'
+➜ Explicit dependency on target 'COYN2' in project 'OynaHost'
+➜ Explicit dependency on target 'OynaStreamCore-product' in project 'OynaStreamCore'
+Target 'OynaHostKit' in project 'OynaHost'
+➜ Explicit dependency on target 'COYN2' in project 'OynaHost'
+➜ Explicit dependency on target 'OynaStreamCore-product' in project 'OynaStreamCore'
+Target 'OynaStreamCore-product' in project 'OynaStreamCore'
+➜ Explicit dependency on target 'OynaStreamCore' in project 'OynaStreamCore'
+➜ Explicit dependency on target 'CCoreFfi' in project 'OynaStreamCore'
+➜ Explicit dependency on target 'CViewerFfi' in project 'OynaStreamCore'
+Target 'OynaStreamCore' in project 'OynaStreamCore'
+➜ Explicit dependency on target 'CCoreFfi' in project 'OynaStreamCore'
+➜ Explicit dependency on target 'CViewerFfi' in project 'OynaStreamCore'
+Target 'CViewerFfi' in project 'OynaStreamCore' (no dependencies)
+Target 'CCoreFfi' in project 'OynaStreamCore' (no dependencies)
+Target 'COYN2' in project 'OynaHost' (no dependencies)

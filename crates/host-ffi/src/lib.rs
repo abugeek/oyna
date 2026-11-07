@@ -89,6 +89,8 @@ pub enum HostError {
     Engine(String),
     #[error("internal error: {0}")]
     Internal(String),
+    #[error("no scan offer is open")]
+    NoScanOffer,
 }
 
 /// What the call returned: the person's choice for a viewer.
@@ -190,6 +192,44 @@ pub struct DeviceInfo {
     pub name: String,
     pub platform: String,
     pub permissions: String,
+}
+
+/// A QR code a shell draws, one byte per module.
+///
+/// `modules` is row-major and `width * width` long; `1` is a dark module and `0`
+/// a light one. The shell adds the quiet zone, because how much white space a
+/// code needs depends on the surface it is drawn on.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QrCode {
+    /// Modules per side.
+    pub width: u32,
+    /// Row-major modules, `width * width` of them.
+    pub modules: Vec<u8>,
+}
+
+impl QrCode {
+    fn from_matrix(matrix: oyna_core::QrMatrix) -> Self {
+        Self {
+            width: matrix.width,
+            modules: matrix.modules.into_iter().map(u8::from).collect(),
+        }
+    }
+}
+
+/// The addresses a phone could reach this host on, as `ip:port`.
+///
+/// Loopback is dropped: a phone that scanned the code cannot reach it, and a
+/// code that lists it only wastes a connection attempt. IPv6 is dropped too,
+/// because the scan payload's address list is comma-separated and a bare IPv6
+/// literal is ambiguous in it.
+fn local_addresses(port: u16) -> Vec<String> {
+    let mut addresses: Vec<String> = oyna_bonjour_discovery::get_local_ip_set()
+        .into_iter()
+        .filter(|ip| ip.is_ipv4() && !ip.is_loopback())
+        .map(|ip| format!("{ip}:{port}"))
+        .collect();
+    addresses.sort();
+    addresses
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -584,6 +624,49 @@ impl HostEngine {
         lock(&self.inner)
             .as_ref()
             .is_some_and(|running| running.acceptor.pairing_offer_open())
+    }
+
+    /// Opens a scan offer and returns the QR code to draw.
+    ///
+    /// A second way to pair beside the six digits: a phone that scans the code
+    /// proves it holds the offer's secret, so nobody compares anything by eye.
+    /// The offer is kept, because its secret is what the host verifies the
+    /// phone's proof against.
+    pub fn open_scan_offer(&self) -> Result<QrCode, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let payload = running
+            .acceptor
+            .open_scan_offer(local_addresses(running.port), None)
+            .map_err(|error| HostError::Device(error.to_string()))?;
+        let matrix = payload
+            .qr(None)
+            .map_err(|error| HostError::Device(error.to_string()))?;
+        Ok(QrCode::from_matrix(matrix))
+    }
+
+    /// The QR code for the scan offer that is open, if one is.
+    ///
+    /// A shell calls this on a timer: the offer rotates every 30 s, and a code
+    /// that has rotated is a code a phone would refuse.
+    pub fn scan_offer_qr(&self) -> Result<QrCode, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let payload = running
+            .acceptor
+            .current_scan_payload()
+            .ok_or(HostError::NoScanOffer)?;
+        let matrix = payload
+            .qr(None)
+            .map_err(|error| HostError::Device(error.to_string()))?;
+        Ok(QrCode::from_matrix(matrix))
+    }
+
+    /// Closes the scan offer, so a code already on screen stops working.
+    pub fn close_scan_offer(&self) {
+        if let Some(running) = lock(&self.inner).as_ref() {
+            running.acceptor.close_scan_offer();
+        }
     }
 
     /// The trusted devices, for the Trusted Devices window.

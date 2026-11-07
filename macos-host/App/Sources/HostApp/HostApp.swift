@@ -364,7 +364,12 @@ final class HostModel: ObservableObject {
     func pairDevice() {
         do {
             let expiry = try engine.openPairingOffer()
-            PairingWindowController.shared.show(expiresAt: expiry)
+            // The same offer, drawn as a code a phone can scan. A host that
+            // cannot make one still pairs by comparing the six digits.
+            PairingWindowController.shared.show(
+                expiresAt: expiry,
+                qr: engine.scanOfferQr()
+            )
             // Close by itself when the two minutes run out, so the window never
             // outlives the offer it describes.
             let delay = max(0, expiry.timeIntervalSinceNow)

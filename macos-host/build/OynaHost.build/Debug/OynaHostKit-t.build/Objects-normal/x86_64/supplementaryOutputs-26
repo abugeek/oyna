@@ -1,0 +1,23 @@
+{
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/LoginWindowInstaller.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/LoginWindowService.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/OpusEncoder.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.swiftdeps"
+  }
+}

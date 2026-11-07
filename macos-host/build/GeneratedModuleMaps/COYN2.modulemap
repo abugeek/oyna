@@ -1,0 +1,4 @@
+module COYN2 {
+umbrella "/Users/abugeek/projects/rust/oyna/macos-host/Sources/COYN2/include"
+export *
+}

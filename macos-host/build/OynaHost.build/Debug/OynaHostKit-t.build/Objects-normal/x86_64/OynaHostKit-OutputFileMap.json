@@ -1,0 +1,349 @@
+{
+  "" : {
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OynaHostKit-primary.dia",
+    "emit-module-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OynaHostKit-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OynaHostKit-primary-emit-module.dia",
+    "pch" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OynaHostKit-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OynaHostKit-primary.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Advertiser.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/ApprovalRelay.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/AudioCapture.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/CallerCheck.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Capturer.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Capturer~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/CoreListener.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CoreListener~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/DisplayMode.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/DisplayMode~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/EmblemSpeech.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EmblemSpeech~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/EncodeGate.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EncodeGate~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Encoder.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Encoder~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/EnergySettings.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/EnergySettings~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/FramePacer.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/FramePacer~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/HostClipboard.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostClipboard~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/HostEvents.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostEvents~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/HostOptions.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostOptions~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/HostPrompter.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/HostPrompter~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/IdleFrameDumper.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/IdleFrameDumper~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Input.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Input~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Log.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Log~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/LoginWindowInstaller.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowInstaller~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/LoginWindowService.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/LoginWindowService~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/OpusEncoder.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/OpusEncoder~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PairedBridge.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedBridge~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PairedListener.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairedListener~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PairingIdentity.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PairingIdentity~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PauseNotice.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PrivilegedClient.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PrivilegedInstaller.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PrivilegedService.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedService~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Protocol.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Protocol~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/ReplayClip.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ReplayClip~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Server.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Server~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/SyncBridge.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/SyncBridge~partial.swiftmodule"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/VirtualDisplay.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.dia",
+    "index-unit-output-path" : "/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.o",
+    "llvm-bc" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.bc",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay.swiftdeps",
+    "swiftmodule" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/VirtualDisplay~partial.swiftmodule"
+  }
+}

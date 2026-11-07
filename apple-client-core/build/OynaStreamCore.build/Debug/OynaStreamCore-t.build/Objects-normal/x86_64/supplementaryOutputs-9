@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/KeySym.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeySym.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeySym.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeySym.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeySym.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeySym.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/KeyboardState.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeyboardState.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeyboardState.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeyboardState.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeyboardState.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/KeyboardState.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/OYN1Framer.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Framer.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Framer.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Framer.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Framer.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Framer.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/OYN1Packet.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Packet.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Packet.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Packet.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Packet.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/OYN1Packet.swiftdeps"
+  }
+}
