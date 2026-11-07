@@ -83,7 +83,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 11-M4 | [windows-virtual-display](11-windows-virtual-display.md) | HDR virtual monitor | parked | | |
 | 11-M5 | [windows-virtual-display](11-windows-virtual-display.md) | Packaging and install prompt | parked | | |
 | 12-M1 | [game-audio](12-game-audio.md) | G-S8 result; frame-size switch on the host, `IAudioClient3` capture | not started | | |
-| 12-M2 | [game-audio](12-game-audio.md) | Viewer jitter target per mode (all four) | done | `PENDING` | [audio jitter per mode](../../verification/phase-3-audio-jitter-per-mode-2026-11-07.md) — Android and iOS done; the Mac viewer reuses the same Rust rule, and WinUI has no playout clock until plan 04 M4 |
+| 12-M2 | [game-audio](12-game-audio.md) | Viewer jitter target per mode (all four) | done | `03c69d86` | [audio jitter per mode](../../verification/phase-3-audio-jitter-per-mode-2026-11-07.md) — Android and iOS done; the Mac viewer reuses the same Rust rule, and WinUI has no playout clock until plan 04 M4 |
 | 12-M3 | [game-audio](12-game-audio.md) | Low-latency output per viewer; Bluetooth hint | not started | | |
 | 12-M4 | [game-audio](12-game-audio.md) | Loss behaviour at 3 %/10 % (host loss injection) | not started | | |
 | 13-M0 | [verification-and-rollout](13-verification-and-rollout.md) | Baseline before any change: 120 fps glass-to-glass per viewer, present gaps, game fps cost | not started | | |
