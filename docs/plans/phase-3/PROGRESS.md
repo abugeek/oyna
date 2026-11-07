@@ -39,7 +39,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 06-M5 | [on-screen-gamepad](06-on-screen-gamepad.md) | Look area (right stick / relative mouse) and haptics/rumble | not started | | |
 | 06-M6 | [on-screen-gamepad](06-on-screen-gamepad.md) | Accessibility: VoiceOver/TalkBack labels, larger-controls preset | not started | | |
 | 07-M1 | [pointer-lock](07-pointer-lock.md) | Running totals in `crates/viewer`; sensitivity + remainder | done | `2f90e0a6` | [pointer sensitivity](../../verification/phase-3-pointer-sensitivity-2026-11-07.md) |
-| 07-M2 | [pointer-lock](07-pointer-lock.md) | WinUI: Raw Input + UDP kind 4 | not started | | |
+| 07-M2 | [pointer-lock](07-pointer-lock.md) | WinUI: Raw Input + UDP kind 4 | done | `e21f916b` | [WinUI raw mouse](../../verification/phase-3-winui-raw-mouse-2026-11-07.md) |
 | 07-M3 | [pointer-lock](07-pointer-lock.md) | Mac pointer lock | not started | | |
 | 07-M4 | [pointer-lock](07-pointer-lock.md) | iPad pointer lock | not started | | |
 | 07-M5 | [pointer-lock](07-pointer-lock.md) | Android pointer capture | not started | | |
