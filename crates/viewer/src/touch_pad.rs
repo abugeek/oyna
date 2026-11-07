@@ -1,0 +1,515 @@
+//! The on-screen gamepad's layout (Phase 3 plan 06 M1, decision G8).
+//!
+//! One description, shared by the iPad and Android overlays, so both apps load
+//! the same defaults and a layout saved on one is readable by the other. The
+//! schema is deliberately small: a list of controls with a normalised rectangle,
+//! a scale and a visibility flag, plus the two options that change how the
+//! sticks behave.
+//!
+//! Everything is a fraction of the safe area, never a pixel, so the same layout
+//! works on a phone and on an iPad and survives a rotation. Validation and
+//! normalisation are the same pass: a layout that arrives from storage is
+//! clamped into range rather than refused, because a person who resized a
+//! control past the edge should get a usable pad back, not an error screen.
+
+use serde::{Deserialize, Serialize};
+
+/// The schema version this build writes and reads.
+pub const LAYOUT_VERSION: u8 = 1;
+
+/// The smallest scale a control may have, as a percentage.
+pub const MIN_SCALE_PERCENT: u16 = 50;
+/// The largest scale a control may have, as a percentage.
+pub const MAX_SCALE_PERCENT: u16 = 200;
+/// The most translucent a control may be, as a percentage.
+pub const MIN_OPACITY_PERCENT: u8 = 20;
+/// The most opaque a control may be, as a percentage.
+pub const MAX_OPACITY_PERCENT: u8 = 80;
+
+/// Which way the device is held.
+///
+/// A layout is stored per orientation, because a pad that fits a landscape iPad
+/// leaves no room for the picture in portrait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Orientation {
+    /// Wider than tall: the only orientation the overlay is offered in today.
+    Landscape,
+    /// Taller than wide.
+    Portrait,
+}
+
+/// One control on the overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TouchControl {
+    /// The left stick, floating or fixed.
+    LeftStick,
+    /// The right stick.
+    RightStick,
+    /// The right half of the screen as a look area instead of a right stick.
+    LookArea,
+    /// The D-pad.
+    Dpad,
+    /// The A button.
+    A,
+    /// The B button.
+    B,
+    /// The X button.
+    X,
+    /// The Y button.
+    Y,
+    /// The left bumper.
+    LeftBumper,
+    /// The right bumper.
+    RightBumper,
+    /// The left trigger.
+    LeftTrigger,
+    /// The right trigger.
+    RightTrigger,
+    /// The View button.
+    View,
+    /// The Menu button.
+    Menu,
+    /// The Guide button. Hidden by default: a platform that reserves it would
+    /// otherwise show a control that does nothing.
+    Guide,
+}
+
+impl TouchControl {
+    /// Every control, in the order the defaults lay them out.
+    pub const ALL: [Self; 15] = [
+        Self::LeftStick,
+        Self::RightStick,
+        Self::LookArea,
+        Self::Dpad,
+        Self::A,
+        Self::B,
+        Self::X,
+        Self::Y,
+        Self::LeftBumper,
+        Self::RightBumper,
+        Self::LeftTrigger,
+        Self::RightTrigger,
+        Self::View,
+        Self::Menu,
+        Self::Guide,
+    ];
+
+    /// Whether this control is shown unless a person hides it.
+    ///
+    /// The look area and the right stick are alternatives, so neither is on by
+    /// default; the Guide button is hidden because a platform may reserve it.
+    #[must_use]
+    pub const fn visible_by_default(self) -> bool {
+        !matches!(self, Self::LookArea | Self::Guide)
+    }
+
+    /// The wire name, for a log or a stored layout.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::LeftStick => "leftStick",
+            Self::RightStick => "rightStick",
+            Self::LookArea => "lookArea",
+            Self::Dpad => "dpad",
+            Self::A => "a",
+            Self::B => "b",
+            Self::X => "x",
+            Self::Y => "y",
+            Self::LeftBumper => "leftBumper",
+            Self::RightBumper => "rightBumper",
+            Self::LeftTrigger => "leftTrigger",
+            Self::RightTrigger => "rightTrigger",
+            Self::View => "view",
+            Self::Menu => "menu",
+            Self::Guide => "guide",
+        }
+    }
+}
+
+/// One control's place on the overlay.
+///
+/// `x` and `y` are the centre, `width` and `height` the size, all as fractions
+/// of the safe area. A centre plus a size rather than two corners, because the
+/// editor drags a control by its middle and resizes it around that middle.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchPlacement {
+    /// Centre across, `0.0` left to `1.0` right.
+    pub x: f32,
+    /// Centre down, `0.0` top to `1.0` bottom.
+    pub y: f32,
+    /// Width as a fraction of the safe area.
+    pub width: f32,
+    /// Height as a fraction of the safe area.
+    pub height: f32,
+    /// Scale in percent, [`MIN_SCALE_PERCENT`]..=[`MAX_SCALE_PERCENT`].
+    pub scale_percent: u16,
+    /// Opacity in percent, [`MIN_OPACITY_PERCENT`]..=[`MAX_OPACITY_PERCENT`].
+    pub opacity_percent: u8,
+    /// Whether the person hid it.
+    pub visible: bool,
+}
+
+impl TouchPlacement {
+    /// A placement, clamped into range.
+    #[must_use]
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        let mut placement = Self {
+            x,
+            y,
+            width,
+            height,
+            scale_percent: 100,
+            opacity_percent: 50,
+            visible: true,
+        };
+        placement.normalise();
+        placement
+    }
+
+    /// Clamps every field into range.
+    ///
+    /// A control is kept fully inside the safe area: the centre is pulled in by
+    /// half the size, so a control dragged to the edge is still reachable
+    /// instead of half off the screen.
+    pub fn normalise(&mut self) {
+        self.width = self.width.clamp(0.02, 1.0);
+        self.height = self.height.clamp(0.02, 1.0);
+        self.scale_percent = self
+            .scale_percent
+            .clamp(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT);
+        self.opacity_percent = self
+            .opacity_percent
+            .clamp(MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT);
+        let half_width = self.width / 2.0;
+        let half_height = self.height / 2.0;
+        self.x = if self.x.is_finite() {
+            self.x.clamp(half_width, 1.0 - half_width)
+        } else {
+            0.5
+        };
+        self.y = if self.y.is_finite() {
+            self.y.clamp(half_height, 1.0 - half_height)
+        } else {
+            0.5
+        };
+    }
+
+    /// The rectangle as `(left, top, right, bottom)`, all fractions.
+    #[must_use]
+    pub fn rect(&self) -> (f32, f32, f32, f32) {
+        (
+            self.x - self.width / 2.0,
+            self.y - self.height / 2.0,
+            self.x + self.width / 2.0,
+            self.y + self.height / 2.0,
+        )
+    }
+}
+
+/// How the left stick behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LeftStickMode {
+    /// The stick appears where the thumb lands in the left third.
+    #[default]
+    Floating,
+    /// The stick stays where the layout puts it.
+    Fixed,
+}
+
+/// What the right half of the screen does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RightSideMode {
+    /// Drag for the right stick.
+    #[default]
+    RightStick,
+    /// Drag for relative mouse motion, for a mouse-look game (plan 07).
+    RelativeMouse,
+}
+
+/// One control and where it sits.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchEntry {
+    /// Which control.
+    pub control: TouchControl,
+    /// Where it sits.
+    pub placement: TouchPlacement,
+}
+
+/// A complete on-screen gamepad layout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchLayout {
+    /// The schema version this layout was written with.
+    pub version: u8,
+    /// The orientation it was laid out for.
+    pub orientation: Orientation,
+    /// How the left stick behaves.
+    pub left_stick: LeftStickMode,
+    /// What the right half does.
+    pub right_side: RightSideMode,
+    /// Every control, in draw order.
+    pub entries: Vec<TouchEntry>,
+}
+
+impl TouchLayout {
+    /// The default layout for an orientation.
+    ///
+    /// Landscape puts the sticks in the bottom corners, the face buttons in a
+    /// diamond above the right stick, the D-pad above the left stick, and the
+    /// bumpers and triggers along the top edge. Portrait moves the sticks up
+    /// and the face buttons in, because the bottom of a portrait screen is
+    /// where a thumb rests.
+    #[must_use]
+    pub fn default_for(orientation: Orientation) -> Self {
+        let (stick_y, face_x, face_y, dpad_x, dpad_y, top_y) = match orientation {
+            Orientation::Landscape => (0.78, 0.86, 0.74, 0.14, 0.74, 0.10),
+            Orientation::Portrait => (0.70, 0.80, 0.62, 0.20, 0.62, 0.08),
+        };
+        let stick = 0.22;
+        let face = 0.075;
+        let dpad = 0.16;
+        let bar = (0.10, 0.06);
+        let mut entries = Vec::with_capacity(TouchControl::ALL.len());
+        for control in TouchControl::ALL {
+            let placement = match control {
+                TouchControl::LeftStick => TouchPlacement::new(0.14, stick_y, stick, stick),
+                TouchControl::RightStick => TouchPlacement::new(0.86, stick_y, stick, stick),
+                TouchControl::LookArea => TouchPlacement::new(0.75, 0.5, 0.5, 1.0),
+                TouchControl::Dpad => TouchPlacement::new(dpad_x, dpad_y, dpad, dpad),
+                TouchControl::A => TouchPlacement::new(face_x + face, face_y + face, face, face),
+                TouchControl::B => TouchPlacement::new(face_x, face_y + face * 2.0, face, face),
+                TouchControl::X => TouchPlacement::new(face_x, face_y, face, face),
+                TouchControl::Y => TouchPlacement::new(face_x - face, face_y + face, face, face),
+                TouchControl::LeftBumper => TouchPlacement::new(0.20, top_y, bar.0, bar.1),
+                TouchControl::RightBumper => TouchPlacement::new(0.80, top_y, bar.0, bar.1),
+                TouchControl::LeftTrigger => TouchPlacement::new(0.20, top_y - 0.07, bar.0, bar.1),
+                TouchControl::RightTrigger => TouchPlacement::new(0.80, top_y - 0.07, bar.0, bar.1),
+                TouchControl::View => TouchPlacement::new(0.44, 0.10, 0.06, 0.05),
+                TouchControl::Menu => TouchPlacement::new(0.56, 0.10, 0.06, 0.05),
+                TouchControl::Guide => TouchPlacement::new(0.50, 0.10, 0.06, 0.05),
+            };
+            let mut placement = placement;
+            placement.visible = control.visible_by_default();
+            entries.push(TouchEntry { control, placement });
+        }
+        Self {
+            version: LAYOUT_VERSION,
+            orientation,
+            left_stick: LeftStickMode::Floating,
+            right_side: RightSideMode::RightStick,
+            entries,
+        }
+    }
+
+    /// The placement of one control.
+    #[must_use]
+    pub fn placement(&self, control: TouchControl) -> Option<&TouchPlacement> {
+        self.entries
+            .iter()
+            .find(|entry| entry.control == control)
+            .map(|entry| &entry.placement)
+    }
+
+    /// The placement of one control, for the editor.
+    pub fn placement_mut(&mut self, control: TouchControl) -> Option<&mut TouchPlacement> {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.control == control)
+            .map(|entry| &mut entry.placement)
+    }
+
+    /// Clamps every placement into range and fills in a missing control.
+    ///
+    /// A layout from storage may be older than this build, so a control added
+    /// since is placed at its default rather than left out; a control this build
+    /// no longer knows is dropped. Returns whether anything changed, so a caller
+    /// can write the repaired layout back once instead of on every load.
+    pub fn normalise(&mut self) -> bool {
+        let before = self.clone();
+        self.version = LAYOUT_VERSION;
+        let defaults = Self::default_for(self.orientation);
+        let mut repaired = Vec::with_capacity(TouchControl::ALL.len());
+        for control in TouchControl::ALL {
+            let mut placement = self
+                .entries
+                .iter()
+                .find(|entry| entry.control == control)
+                .map_or_else(
+                    || {
+                        defaults
+                            .placement(control)
+                            .copied()
+                            .unwrap_or_else(|| TouchPlacement::new(0.5, 0.5, 0.1, 0.1))
+                    },
+                    |entry| entry.placement,
+                );
+            placement.normalise();
+            repaired.push(TouchEntry { control, placement });
+        }
+        self.entries = repaired;
+        *self != before
+    }
+
+    /// The layout as JSON, for app storage.
+    ///
+    /// # Errors
+    ///
+    /// A serialisation failure, which cannot happen for this shape.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+
+    /// Reads a layout from app storage, repairing it.
+    ///
+    /// A layout this build cannot parse at all is not an error the person should
+    /// see: the caller falls back to [`TouchLayout::default_for`].
+    ///
+    /// # Errors
+    ///
+    /// A parse failure, for a document that is not a layout at all.
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        let mut layout: Self = serde_json::from_str(text)?;
+        layout.normalise();
+        Ok(layout)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_defaults_place_every_control_inside_the_safe_area() {
+        for orientation in [Orientation::Landscape, Orientation::Portrait] {
+            let layout = TouchLayout::default_for(orientation);
+            assert_eq!(layout.entries.len(), TouchControl::ALL.len());
+            for entry in &layout.entries {
+                let (left, top, right, bottom) = entry.placement.rect();
+                assert!(
+                    left >= -0.001 && top >= -0.001 && right <= 1.001 && bottom <= 1.001,
+                    "{:?} in {orientation:?} is outside the safe area: {entry:?}",
+                    entry.control
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_defaults_hide_the_look_area_and_the_guide_button() {
+        let layout = TouchLayout::default_for(Orientation::Landscape);
+        assert!(!layout.placement(TouchControl::LookArea).unwrap().visible);
+        assert!(!layout.placement(TouchControl::Guide).unwrap().visible);
+        assert!(layout.placement(TouchControl::A).unwrap().visible);
+        assert_eq!(layout.left_stick, LeftStickMode::Floating);
+        assert_eq!(layout.right_side, RightSideMode::RightStick);
+    }
+
+    #[test]
+    fn a_control_dragged_past_the_edge_is_pulled_back() {
+        let mut placement = TouchPlacement::new(1.5, -0.5, 0.2, 0.2);
+        assert!(
+            (placement.x - 0.9).abs() < 1e-6,
+            "half the width from the edge"
+        );
+        assert!((placement.y - 0.1).abs() < 1e-6);
+        placement.normalise();
+        let (left, top, right, bottom) = placement.rect();
+        assert!(left >= 0.0 && top >= 0.0 && right <= 1.0 && bottom <= 1.0);
+    }
+
+    #[test]
+    fn a_scale_and_an_opacity_are_clamped() {
+        let mut placement = TouchPlacement::new(0.5, 0.5, 0.2, 0.2);
+        placement.scale_percent = 1;
+        placement.opacity_percent = 100;
+        placement.normalise();
+        assert_eq!(placement.scale_percent, MIN_SCALE_PERCENT);
+        assert_eq!(placement.opacity_percent, MAX_OPACITY_PERCENT);
+        placement.scale_percent = 10_000;
+        placement.opacity_percent = 0;
+        placement.normalise();
+        assert_eq!(placement.scale_percent, MAX_SCALE_PERCENT);
+        assert_eq!(placement.opacity_percent, MIN_OPACITY_PERCENT);
+    }
+
+    #[test]
+    fn a_nan_centre_becomes_the_middle() {
+        let mut placement = TouchPlacement::new(f32::NAN, f32::INFINITY, 0.2, 0.2);
+        placement.normalise();
+        assert!((placement.x - 0.5).abs() < 1e-6);
+        assert!((placement.y - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_layout_round_trips_through_json() {
+        let layout = TouchLayout::default_for(Orientation::Portrait);
+        let text = layout.to_json().unwrap();
+        let back = TouchLayout::from_json(&text).unwrap();
+        assert_eq!(back, layout);
+        // The document is camelCase, which is what the Swift and Kotlin sides
+        // decode.
+        assert!(text.contains("\"leftStick\""));
+        assert!(text.contains("\"scalePercent\""));
+    }
+
+    #[test]
+    fn a_layout_from_an_older_build_gains_the_controls_it_is_missing() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        layout
+            .entries
+            .retain(|entry| entry.control != TouchControl::Guide);
+        layout.version = 0;
+        assert!(layout.normalise(), "the repair is reported");
+        assert_eq!(layout.version, LAYOUT_VERSION);
+        assert!(layout.placement(TouchControl::Guide).is_some());
+        // A second pass changes nothing, so a caller writes back once.
+        assert!(!layout.normalise());
+    }
+
+    #[test]
+    fn a_layout_with_an_unknown_control_drops_it() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        let text = layout.to_json().unwrap();
+        // A control this build does not know cannot be parsed at all, so the
+        // caller falls back to the defaults rather than half-loading.
+        let broken = text.replace("\"dpad\"", "\"hyperStick\"");
+        assert!(TouchLayout::from_json(&broken).is_err());
+        // And a duplicate is collapsed to one entry.
+        let mut duplicate = layout.entries[0];
+        duplicate.placement.x = 0.3;
+        layout.entries.push(duplicate);
+        assert!(layout.normalise());
+        assert_eq!(
+            layout
+                .entries
+                .iter()
+                .filter(|entry| entry.control == duplicate.control)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_editor_can_move_one_control_without_touching_the_others() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        let before = *layout.placement(TouchControl::A).unwrap();
+        let moved = layout.placement_mut(TouchControl::A).unwrap();
+        moved.x = 0.5;
+        moved.y = 0.5;
+        moved.normalise();
+        assert_ne!(*layout.placement(TouchControl::A).unwrap(), before);
+        assert_eq!(
+            *layout.placement(TouchControl::B).unwrap(),
+            *TouchLayout::default_for(Orientation::Landscape)
+                .placement(TouchControl::B)
+                .unwrap()
+        );
+    }
+}

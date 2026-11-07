@@ -79,6 +79,7 @@ pub mod resume;
 mod session;
 mod sink;
 mod tcp_reader;
+pub mod touch_pad;
 mod udp_reader;
 pub mod wake;
 pub mod wifi_windows;
