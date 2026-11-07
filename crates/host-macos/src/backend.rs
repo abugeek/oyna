@@ -87,6 +87,9 @@ pub fn mac_backends_with_audio(
         // Plan 02 M5: the Mac host has no full-screen detector yet, so the
         // session never enters game mode on its own.
         fullscreen: None,
+        // Plan 11: matching the viewer's screen needs a virtual display, which
+        // is Windows-only for now.
+        display_selector: None,
     }
 }
 

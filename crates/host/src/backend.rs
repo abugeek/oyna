@@ -674,6 +674,65 @@ pub trait PermissionSource: Send + Sync {
     fn missing(&self) -> Vec<String>;
 }
 
+/// The screen a viewer is watching, as the host understands it.
+///
+/// The viewer's hello carries the size and rate it asked to stream at, which is
+/// the shape the host has to produce. A host that can make a display of that
+/// shape — the Windows virtual display — makes one and captures it, so the
+/// game is on the display being captured without anything having to be moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewerScreen {
+    /// The width the viewer asked for, in pixels.
+    pub width: u32,
+    /// The height the viewer asked for, in pixels.
+    pub height: u32,
+    /// The rate the viewer asked for, in millihertz.
+    pub refresh_millihz: u32,
+}
+
+impl ViewerScreen {
+    /// The screen a hello asks for.
+    ///
+    /// A hello with no size or no rate names no screen: the viewer did not say
+    /// what it is watching, so there is nothing to match.
+    #[must_use]
+    pub fn from_hello(hello: &oyna_protocol::Hello) -> Option<Self> {
+        if hello.width == 0 || hello.height == 0 || hello.fps == 0 {
+            return None;
+        }
+        Some(Self {
+            width: u32::from(hello.width),
+            height: u32::from(hello.height),
+            refresh_millihz: u32::from(hello.fps) * 1_000,
+        })
+    }
+}
+
+/// A display a session is running on, held for as long as the session runs.
+///
+/// Dropping it puts the machine back the way it was found: the physical screen
+/// comes back and the display the session added goes away.
+pub trait DisplayLease: Send {
+    /// The monitor index the capture pipeline should read.
+    fn monitor(&self) -> usize;
+}
+
+/// Makes a display shaped like the viewer's, when the platform can.
+///
+/// The engine asks once per session, before capture starts, and keeps the lease
+/// until the session ends. A selector that cannot make one returns an error and
+/// the session uses the display it was configured with — a host that cannot
+/// match must still serve.
+pub trait DisplaySelector: Send + Sync {
+    /// Prepares a display for this viewer and returns the lease that holds it.
+    ///
+    /// # Errors
+    ///
+    /// A human-readable reason the display could not be made. The session logs
+    /// it and carries on with the configured monitor.
+    fn select(&self, viewer: ViewerScreen) -> Result<Box<dyn DisplayLease>, String>;
+}
+
 /// Everything the engine needs from the platform.
 ///
 /// One value per host process; the engine never replaces a backend after
@@ -716,6 +775,11 @@ pub struct Backends {
     /// `None` on a platform that cannot tell, which is also what a host without
     /// the `game` capability uses: the source is then never consulted.
     pub fullscreen: Option<Arc<dyn crate::game_detect::FullscreenSource>>,
+    /// Makes a display shaped like the viewer's, when the platform can.
+    ///
+    /// `None` on a platform that cannot, and on a host where the person turned
+    /// matching off: the session then captures the configured monitor.
+    pub display_selector: Option<Arc<dyn DisplaySelector>>,
 }
 
 impl fmt::Debug for Backends {
@@ -734,6 +798,7 @@ impl fmt::Debug for Backends {
             .field("wake", &self.wake.is_some())
             .field("permissions", &self.permissions.is_some())
             .field("fullscreen", &self.fullscreen.is_some())
+            .field("display_selector", &self.display_selector.is_some())
             .finish_non_exhaustive()
     }
 }

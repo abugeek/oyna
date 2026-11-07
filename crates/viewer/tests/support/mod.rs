@@ -635,6 +635,7 @@ pub(crate) fn backends(
         wake: Some(Arc::new(FakeWake)),
         permissions: None,
         fullscreen: None,
+        display_selector: None,
     }
 }
 

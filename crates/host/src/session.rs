@@ -34,7 +34,7 @@ use crate::admission::ViewerAccess;
 use crate::audio_redundancy::AudioRedundancyTuner;
 use crate::backend::{
     AudioConfig, AudioOutput, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink, MuteGuard,
+    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink, MuteGuard, ViewerScreen,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -512,7 +512,40 @@ where
     let codec = chosen.wire_id();
     tracing::info!(%peer, codec = chosen.name(), "session codec selected");
 
-    let display = backends.display.display(config.monitor)?;
+    // Plan 11-M3: a host that can make a display shaped like the viewer's makes
+    // one and captures it, so the game is on the display being captured without
+    // anything having to be moved. The lease is held for the whole session and
+    // puts the machine back when it drops.
+    let lease = match (
+        backends.display_selector.as_deref(),
+        ViewerScreen::from_hello(&hello),
+    ) {
+        (Some(selector), Some(viewer)) => match selector.select(viewer) {
+            Ok(lease) => {
+                tracing::info!(
+                    monitor = lease.monitor(),
+                    width = viewer.width,
+                    height = viewer.height,
+                    refresh_millihz = viewer.refresh_millihz,
+                    "capturing a display matched to the viewer's screen"
+                );
+                Some(lease)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "could not match the viewer's screen; using this PC's display"
+                );
+                None
+            }
+        },
+        _ => None,
+    };
+    let monitor = lease
+        .as_ref()
+        .map_or(config.monitor, |lease| lease.monitor());
+
+    let display = backends.display.display(monitor)?;
     let width = display.width & !1;
     let height = display.height & !1;
     let target_width = u32::from(hello.width).clamp(320, width) & !1;
@@ -524,10 +557,7 @@ where
     // refresh rate to the frame rate it wants (hello flag bit 0). A panel that
     // cannot scan that fast caps the stream instead of duplicating frames.
     let fps = if hello.wants_match_refresh() {
-        match backends
-            .display
-            .match_refresh(config.monitor, width, height, fps)
-        {
+        match backends.display.match_refresh(monitor, width, height, fps) {
             Some(actual) if actual < fps => {
                 let actual = actual.clamp(1, 240);
                 tracing::info!(requested = fps, actual, "display refresh limits the stream");
@@ -840,7 +870,7 @@ where
     // Phase 3 plan 08 M1: the highest frame rate this host can produce. A
     // viewer combines it with its own screen's refresh, so a 120 Hz tablet on a
     // 60 Hz PC is not asked for frames that never arrive.
-    .with_max_fps(backends.display.output_refresh_hz(config.monitor))
+    .with_max_fps(backends.display.output_refresh_hz(monitor))
     .with_adv_key(trust.is_some());
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
@@ -848,7 +878,7 @@ where
 
     let mut capture: Option<Box<dyn CaptureHandle>> = match backends.display.open(
         CaptureConfig {
-            display_index: config.monitor,
+            display_index: monitor,
             display_width: width,
             display_height: height,
             width: target_width,
@@ -893,7 +923,7 @@ where
     // Plan 16 MD2: the extra pipelines. The manager owns them; this loop owns
     // the messages and stream 0, whose capture handle lives above.
     let mut display_streams =
-        SessionStreams::new(config.monitor, fps, target_bitrate_bps, config.fps.max(1));
+        SessionStreams::new(monitor, fps, target_bitrate_bps, config.fps.max(1));
     let mut last_display_check = Instant::now();
 
     let mut encoder_target =

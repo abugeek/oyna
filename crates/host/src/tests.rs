@@ -27,9 +27,10 @@ use crate::admission::{
     self, AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot, authorize_viewer,
 };
 use crate::backend::{
-    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
-    EncodedFrame, FileSinkSource, FrameSink, GamepadSink, GamepadSource, HostClock, InputSink,
-    InputSource, PermissionSource, RumbleCallback, WakeSource,
+    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplayLease,
+    DisplaySelector, DisplaySource, EncodedFrame, FileSinkSource, FrameSink, GamepadSink,
+    GamepadSource, HostClock, InputSink, InputSource, PermissionSource, RumbleCallback,
+    ViewerScreen, WakeSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -438,6 +439,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         wake: None,
         permissions: None,
         fullscreen: None,
+        display_selector: None,
     }
 }
 
@@ -463,6 +465,7 @@ fn test_backends_with_files(
         wake: None,
         permissions: None,
         fullscreen: None,
+        display_selector: None,
     }
 }
 
@@ -2120,6 +2123,20 @@ fn spawn_display_session(
     tokio::task::JoinHandle<Result<(), String>>,
     Arc<PipelineState>,
 ) {
+    spawn_display_session_with(state, access, config, None)
+}
+
+/// Like [`spawn_display_session`], with a display selector the test supplies.
+fn spawn_display_session_with(
+    state: &Arc<PipelineState>,
+    access: ViewerAccess,
+    config: EngineConfig,
+    display_selector: Option<Arc<dyn crate::backend::DisplaySelector>>,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+    Arc<PipelineState>,
+) {
     let backends = Arc::new(Backends {
         display: Arc::new(PipelineDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::new(FakeState::default()))),
@@ -2136,6 +2153,7 @@ fn spawn_display_session(
         wake: None,
         permissions: None,
         fullscreen: None,
+        display_selector,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);
@@ -2156,6 +2174,48 @@ fn spawn_display_session(
         .await
     });
     (client, server, Arc::clone(state))
+}
+
+/// A selector that hands out one fixed monitor and records what it was asked.
+#[derive(Debug, Default)]
+struct FakeSelector {
+    monitor: usize,
+    asked: Mutex<Vec<ViewerScreen>>,
+    fail: bool,
+}
+
+impl FakeSelector {
+    fn asked(&self) -> Vec<ViewerScreen> {
+        self.asked
+            .lock()
+            .map(|asked| asked.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl DisplaySelector for FakeSelector {
+    fn select(&self, viewer: ViewerScreen) -> Result<Box<dyn DisplayLease>, String> {
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.push(viewer);
+        }
+        if self.fail {
+            return Err("no room for another display".to_string());
+        }
+        Ok(Box::new(FakeLease {
+            monitor: self.monitor,
+        }))
+    }
+}
+
+/// The lease a [`FakeSelector`] hands out. Dropping it is the whole restore.
+struct FakeLease {
+    monitor: usize,
+}
+
+impl DisplayLease for FakeLease {
+    fn monitor(&self) -> usize {
+        self.monitor
+    }
 }
 
 /// A hello for a 1280x720@60 session at 8 Mbps.
@@ -2410,6 +2470,119 @@ async fn stream_refusals_name_the_requested_stream_and_status() {
     let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
     assert_eq!(ack.stream_id, 1);
     assert_eq!(ack.status, oyna_protocol::StreamStatus::Busy as u8);
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_matched_display_is_what_the_session_captures() {
+    let state = PipelineState::with_displays(4);
+    let selector = Arc::new(FakeSelector {
+        monitor: 2,
+        ..FakeSelector::default()
+    });
+    let (mut client, server, state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    assert_eq!(
+        selector.asked(),
+        [ViewerScreen {
+            width: 1280,
+            height: 720,
+            refresh_millihz: 60_000,
+        }],
+        "the selector is asked for the screen the hello names"
+    );
+    assert_eq!(
+        state.opened_displays(),
+        vec![2],
+        "the session captures the display the selector made, not the configured one"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_selector_that_cannot_match_falls_back_to_the_configured_display() {
+    let state = PipelineState::with_displays(4);
+    let selector = Arc::new(FakeSelector {
+        monitor: 2,
+        fail: true,
+        ..FakeSelector::default()
+    });
+    let (mut client, server, state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(
+        read_kind(&mut client, TYPE_ACK).await[0],
+        0,
+        "a host that cannot match must still serve"
+    );
+
+    assert_eq!(selector.asked().len(), 1, "the selector was tried");
+    assert_eq!(
+        state.opened_displays(),
+        vec![0],
+        "the session falls back to the monitor it was configured with"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_hello_that_names_no_screen_is_not_matched() {
+    let state = PipelineState::with_displays(4);
+    let selector = Arc::new(FakeSelector {
+        monitor: 2,
+        ..FakeSelector::default()
+    });
+    let (mut client, server, state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+    );
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 0,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello");
+
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    assert!(
+        selector.asked().is_empty(),
+        "a viewer that did not say what rate it is watching at is not matched"
+    );
+    assert_eq!(
+        state.opened_displays(),
+        vec![0],
+        "the session still serves, on the configured display"
+    );
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
