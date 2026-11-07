@@ -937,6 +937,13 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     // The session clamps the hello to the source, so this only ever scales
     // down; a viewer that asked for 1080p on a 1440p monitor must get 1080p,
     // or a 1080p-only hardware decoder rejects the stream outright.
+    //
+    // Ordering that must hold (the Honor TFY-LX1 regression, 2026-11-06):
+    // the NVENC session here is created from `desired_width/height` — the
+    // negotiated size the session stored before the WGC worker started — and
+    // frames are encoded from the converter's output texture at that same
+    // size. The capture frame's own width()/height() (the monitor's native
+    // size) must never reach the encoder or the SPS/PPS.
     let source_width = frame.width();
     let source_height = frame.height();
     let width = flags

@@ -408,6 +408,21 @@ class StreamClient(
     @Volatile
     private var lastAckStatus = -1
 
+    /**
+     * This client already carried a session on this host. A reconnect hello then
+     * carries HELLO_TAKEOVER: the stream may come back without waiting for the
+     * host to notice the dead socket.
+     */
+    @Volatile
+    private var hadSession = false
+
+    /**
+     * Set when this client itself closed the socket to reconnect (a UDP stall),
+     * so the next connection attempt skips the idle retry delay.
+     */
+    @Volatile
+    private var reconnectImmediately = false
+
     @Volatile
     private var handshakeComplete = false
 
@@ -682,6 +697,9 @@ class StreamClient(
 
     private suspend fun connectionLoop() {
         while (currentCoroutineContext().isActive) {
+            // The radio is gone (ENETUNREACH while Wi-Fi reassociates): retrying
+            // sooner costs nothing and rejoins the moment the route returns.
+            var unreachable = false
             try {
                 connectOnce()
             } catch (cancelled: CancellationException) {
@@ -700,6 +718,7 @@ class StreamClient(
                 }
             } catch (closed: SocketException) {
                 Log.e(TAG, "socket error: ${closed.message}")
+                unreachable = closed.message?.contains("ENETUNREACH") == true
                 if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.RECONNECTING
                     _status.value = "disconnected; reconnecting"
@@ -727,6 +746,7 @@ class StreamClient(
                 }
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
+                unreachable = error.message?.contains("ENETUNREACH") == true
                 if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.RECONNECTING
                     _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
@@ -753,7 +773,9 @@ class StreamClient(
                 _status.value = "one-off session ended"
                 break
             }
-            delay(1_000)
+            val immediate = reconnectImmediately
+            reconnectImmediately = false
+            delay(if (immediate) 50L else if (unreachable) 250L else 1_000L)
         }
     }
 
@@ -989,6 +1011,7 @@ class StreamClient(
             sendTrustRecords()
         }
         handshakeComplete = true
+        hadSession = true
         requestKeyframe()
         sendControl(CONTROL_CAPABILITIES)
 
@@ -1410,8 +1433,25 @@ class StreamClient(
                 // static. A long silence means the AP roamed, the NAT mapping
                 // changed, or the radio path died while TCP stayed healthy.
                 if (_features.value.heartbeat) {
-                    if (now - lastDatagramAt >= UDP_SILENCE_TIMEOUT_NS) {
-                        recoverUdp("no UDP datagrams for ${UDP_SILENCE_TIMEOUT_NS / 1_000_000} ms")
+                    // A path that has never delivered a datagram is blocked,
+                    // not lossy: the host answers the punch within a frame or
+                    // two and then sends a heartbeat every second. Probe that
+                    // case for 1 s and give up after two attempts, so a
+                    // UDP-blocked network reaches TCP in about two seconds
+                    // instead of the eleven the mid-session rule needs. A
+                    // path that has carried datagrams keeps the 3 s rule, so
+                    // a real radio hiccup does not cost the viewer UDP.
+                    val startup = firstDatagramAt == 0L
+                    val silenceTimeout = if (startup) {
+                        UDP_STARTUP_SILENCE_TIMEOUT_NS
+                    } else {
+                        UDP_SILENCE_TIMEOUT_NS
+                    }
+                    if (now - lastDatagramAt >= silenceTimeout) {
+                        recoverUdp(
+                            "no UDP datagrams for ${silenceTimeout / 1_000_000} ms",
+                            if (startup) MAX_UDP_STARTUP_RECOVERIES else MAX_UDP_RECOVERIES,
+                        )
                         return
                     }
                     if (udpRecoveryAttempts > 0 && firstDatagramAt != 0L &&
@@ -1506,9 +1546,9 @@ class StreamClient(
      * that cannot carry UDP at all does not reconnect forever. A later network
      * change resets the budget and tries UDP again.
      */
-    private fun recoverUdp(reason: String) {
+    private fun recoverUdp(reason: String, maxRecoveries: Int = MAX_UDP_RECOVERIES) {
         udpRecoveryAttempts += 1
-        val fallback = udpRecoveryAttempts >= MAX_UDP_RECOVERIES
+        val fallback = udpRecoveryAttempts >= maxRecoveries
         Log.w(TAG, "UDP stalled ($reason); attempt=$udpRecoveryAttempts fallback=$fallback")
         if (fallback) {
             wantsUdp = false
@@ -1516,6 +1556,10 @@ class StreamClient(
         } else {
             _status.value = "UDP stalled; renegotiating"
         }
+        // The stall was already three seconds (or a full startup probe) of
+        // silence: waiting another second before the fresh handshake only adds
+        // to the outage, so this reconnect skips connectionLoop's idle delay.
+        reconnectImmediately = true
         closeSocket()
     }
 
@@ -1616,14 +1660,18 @@ class StreamClient(
                 writeShort(1)
                 writeByte(requestedCodec.wire)
                 // Bit 1 requests OYN2 UDP; bit 2 says a paired session can use per-session
-                // media keys (docs/design/oyn2-session-keys.md).
+                // media keys (docs/design/oyn2-session-keys.md). Bit 4 is only set when
+                // this client is reconnecting over a session it already had: it asks the
+                // host to hand the stream straight back instead of replying IN_USE while
+                // the dead session is still being torn down.
                 writeByte(
                     (if (hasUdp) 2 else 0) or
                         (if (hasUdp && (pairing?.token != null || coreMediaSecret != null)) {
                             HELLO_SESSION_KEYS
                         } else {
                             0
-                        }),
+                        }) or
+                        (if (hadSession) HELLO_TAKEOVER else 0),
                 )
                 writeShort(width)
                 writeShort(height)
@@ -1739,6 +1787,14 @@ class StreamClient(
 
         /** Hello flags bit 2: this client can use per-session media keys. */
         private const val HELLO_SESSION_KEYS = 0x04
+
+        /**
+         * Hello flags bit 4 (Phase 2 D9 / SC3): reclaim a session the host still
+         * lists as active. Sent only on reconnects, so a viewer that just lost
+         * its radio is served by the next handshake instead of being rejected
+         * with ACK_STATUS_IN_USE while the host tears the stale session down.
+         */
+        private const val HELLO_TAKEOVER = 0x10
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13
@@ -1761,6 +1817,9 @@ class StreamClient(
         private const val MAX_OUTBOUND_PACKETS = 256
         private const val FEEDBACK_SIZE = 28
         private const val UDP_SILENCE_TIMEOUT_NS = 3_000_000_000L
+        /** Startup probe: a path that never delivered a datagram is blocked. */
+        private const val UDP_STARTUP_SILENCE_TIMEOUT_NS = 1_000_000_000L
+        private const val MAX_UDP_STARTUP_RECOVERIES = 2
         private const val UDP_RECOVERY_STABLE_NS = 10_000_000_000L
         private const val LEGACY_UDP_PROBE_TIMEOUT_NS = 3_000_000_000L
         private const val MAX_UDP_RECOVERIES = 3
