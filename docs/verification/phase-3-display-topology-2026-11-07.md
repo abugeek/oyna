@@ -26,6 +26,7 @@ must not be able to blank a screen until the store can put it back.
 | `DisplayPath` | One path: source, target, active, position, size, refresh |
 | `DisplayTopology` | Every path, active or not |
 | `DisplayConfig` | The OS calls the store needs, as a trait |
+| `WindowsDisplayConfig` | The real thing: `QueryDisplayConfig` and `SetDisplayConfig` |
 | `TopologyStore` | The file: save, load, clear |
 | `TopologyGuard` | Saves on `begin`, restores on drop, including on a panic |
 | `recover` | Puts back what a crashed run left behind |
@@ -55,10 +56,30 @@ warning and removed.
 | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` | clean |
 | `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1059 tests, 0 failures |
 
-**Not verified: anything that touches a real display.** The `DisplayConfig`
-trait has no Windows implementation yet, so no topology has actually been saved
-or restored. The rules above are tested against a fake that records what was
-applied and can be told to fail.
+| `the_real_display_configuration_is_readable` (ignored, run in the interactive session) | rig `abupc` | passes: the rig's real paths, modes and rates are read and summarised |
+
+**Not verified: the restore against a real display.** `SetDisplayConfig` has
+never been called on this machine. The round-trip test exists and is ignored by
+default, because it touches the live displays and needs someone at the machine.
+
+## Two things running it found
+
+**`QDC_ALL_PATHS` needs elevation.** The first version captured every path,
+including the ones that were connected but dark, on the reasoning that a dark
+display has to be restored dark. On the rig it failed with
+`ERROR_ACCESS_DENIED` for an ordinary user — which would have made the host
+demand admin just to save a topology. `QDC_ONLY_ACTIVE_PATHS` is both
+unprivileged and sufficient: a display that was dark before the session is never
+turned on, so there is nothing to put back, and supplying only the active paths
+to `SetDisplayConfig` turns everything else off, which is exactly the "only the
+virtual display" step.
+
+**`QueryDisplayConfig` needs the interactive desktop.** Over SSH the process is
+in session 0 and the call fails with access denied, so the test cannot be run
+the way the rest of the rig checks are. It was run through a scheduled task in
+the logged-in session instead, and the task was deleted afterwards. This is
+worth knowing for the host itself: it runs in the user's session, so it is fine,
+but any future service-shaped host would not be.
 
 ## What the tests pin
 
@@ -76,13 +97,15 @@ trait, so they run on a Mac with no display attached.
 | `an_unreadable_file_is_discarded_rather_than_retried_forever` | a corrupt file does not fail every start |
 | `an_empty_topology_is_not_restored` | an empty file is not a topology |
 | `the_topology_round_trips_through_the_file` | negative coordinates and millihertz survive the file |
+| `the_real_display_configuration_is_readable` | the rig's real display configuration is read and summarised (ignored by default) |
+| `the_real_display_configuration_round_trips` | the same configuration applies back unchanged (ignored by default) |
 | `only_the_active_paths_are_reported_as_scanning_out` | an inactive path is a connected-but-dark display, and is not counted as scanning out |
 
 ## What is owed
 
-1. **The Windows `DisplayConfig`**: `GetDisplayConfigBufferSizes`,
-   `QueryDisplayConfig` and `SetDisplayConfig`, including the
-   `SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE` flags.
+1. **The restore against a real display**: run
+   `cargo test -p oyna-windows-host -- --ignored real_display` from a terminal
+   on the rig, with someone watching the screen.
 2. **Wiring**: `recover` at host start, `TopologyGuard::begin` around the
    session, and the store's path under the app's data directory.
 3. **The rest of M2**: the "Match this screen" setting and per-session override,
