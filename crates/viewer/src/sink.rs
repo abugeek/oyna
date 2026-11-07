@@ -209,6 +209,30 @@ pub struct HostFeatures {
     /// The host offers Desk/Game session mode (Phase 3 plan 02); `None` means
     /// the viewer hides the switch and never sends `SET_MODE`.
     pub game: Option<HostGame>,
+    /// The host injects virtual pads (Phase 3 plan 03); `None` means a pad this
+    /// viewer attaches would go nowhere, so the shell hides its controller UI.
+    pub gamepad: Option<HostGamepad>,
+}
+
+/// The host's `gamepad` object (Phase 3 plan 03).
+///
+/// Present only on a host with a working virtual-pad sink, so a viewer that
+/// sees it can attach pads and expect rumble back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostGamepad {
+    /// Protocol version; currently 1.
+    pub version: u8,
+    /// Pads the host accepts across all viewers.
+    pub max_pads: u8,
+}
+
+impl HostGamepad {
+    /// Whether this build speaks the advertised version.
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        self.version == 1 && self.max_pads > 0
+    }
 }
 
 /// The host's `game` object (Phase 3 plan 02).
@@ -430,6 +454,14 @@ pub trait SessionSink: Send + Sync {
 
     /// The host's capabilities document, once per request and once at connect.
     fn on_capabilities(&self, _features: &HostFeatures) {}
+
+    /// The host asked a pad's motors to run (Phase 3 plan 03).
+    ///
+    /// `low` is the large motor and `high` the small one, both `0..=65535`.
+    /// `(0, 0)` is a stop: the host sent one, or its ttl passed without a
+    /// refresh, so a lost "stop" never leaves a pad buzzing. Called from the
+    /// session's tasks, so it must not block.
+    fn on_rumble(&self, _pad: u8, _low: u16, _high: u16) {}
 
     /// The automatic resume made progress after a network blip.
     ///

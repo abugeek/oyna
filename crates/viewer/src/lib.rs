@@ -68,6 +68,7 @@ mod audio;
 mod connect;
 mod error;
 mod files;
+mod gamepad;
 mod input;
 mod input_udp;
 mod metrics;
@@ -89,6 +90,7 @@ pub use files::{
     FileTransferError, FileTransferListener, FileTransferSnapshot, HostCancelReason,
     LocalPathError, TransferOutcome, TransferState,
 };
+pub use gamepad::{MAX_VIEWER_PADS, PAD_COALESCE, PAD_KEEPALIVE};
 pub use input::{InputMode, InputStats, PointerEvent};
 pub use metrics::{MediaPathStats, StreamMetricsSnapshot};
 pub use power::{is_mains_powered, is_on_battery, set_test_battery_override};
@@ -96,11 +98,12 @@ pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostUdpInput,
-    HostWake, HostWakeInterface, InputSpace, MediaTransport, ResumeProgress, SessionSink,
-    StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostGamepad,
+    HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport, ResumeProgress,
+    SessionSink, StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second
 // dependency for two enums.
+pub use oyna_protocol::gamepad::{GamepadState, PadKind};
 pub use oyna_protocol::{AudioEncoding, MouseAction as PointerAction};

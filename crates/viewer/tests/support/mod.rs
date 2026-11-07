@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 use oyna_host_engine::FileSinkSource;
 use oyna_host_engine::{
     AudioConfig, AudioHandle, AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FrameSink, HostClock,
-    HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
-    ViewerDecision, WakeSource, run_with_shutdown,
+    Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FrameSink, GamepadSink,
+    GamepadSource, HostClock, HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision,
+    PromptFuture, RumbleCallback, ViewerDecision, WakeSource, run_with_shutdown,
 };
 use oyna_pairing::{HostIdentity, accept_paired, open_paired};
 use oyna_protocol::{
@@ -274,11 +274,107 @@ impl InputSink for RecordingInput {
     }
 }
 
+/// A virtual-pad sink that records instead of injecting (Phase 3 plan 03).
+///
+/// The host's slot map, keep-alive expiry and rumble routing are the engine's
+/// own code; only the driver edge is replaced, so a test sees exactly what a
+/// game would.
+pub(crate) struct RecordingGamepads {
+    events: Arc<Mutex<Vec<String>>>,
+    /// The engine's rumble callback, once a session opened the sink.
+    rumble: Arc<Mutex<Option<RumbleCallback>>>,
+}
+
+impl Default for RecordingGamepads {
+    fn default() -> Self {
+        Self {
+            events: Arc::new(Mutex::new(Vec::new())),
+            rumble: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
+impl std::fmt::Debug for RecordingGamepads {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RecordingGamepads")
+            .field("events", &self.events())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecordingGamepads {
+    pub(crate) fn events(&self) -> Vec<String> {
+        self.events
+            .lock()
+            .map(|events| events.clone())
+            .unwrap_or_default()
+    }
+
+    /// Fires the engine's rumble callback, as a game's driver would.
+    pub(crate) fn rumble(&self, slot: u8, low: u16, high: u16) {
+        let callback = self
+            .rumble
+            .lock()
+            .ok()
+            .and_then(|callback| callback.clone());
+        if let Some(callback) = callback {
+            callback(slot, low, high);
+        }
+    }
+}
+
+impl GamepadSource for RecordingGamepads {
+    fn open(&self, rumble: RumbleCallback) -> Box<dyn GamepadSink> {
+        if let Ok(mut slot) = self.rumble.lock() {
+            *slot = Some(rumble);
+        }
+        Box::new(RecordingGamepadSink {
+            events: Arc::clone(&self.events),
+        })
+    }
+}
+
+struct RecordingGamepadSink {
+    events: Arc<Mutex<Vec<String>>>,
+}
+
+impl RecordingGamepadSink {
+    fn record(&self, event: String) {
+        if let Ok(mut events) = self.events.lock() {
+            events.push(event);
+        }
+    }
+}
+
+impl GamepadSink for RecordingGamepadSink {
+    fn attach(&mut self, slot: u8, kind: oyna_protocol::PadKind, name: &str) -> bool {
+        self.record(format!("attach {slot} {} {name}", kind.wire_id()));
+        true
+    }
+
+    fn update(&mut self, slot: u8, state: &oyna_protocol::GamepadState) {
+        self.record(format!(
+            "update {slot} {:#x} {} {} {} {} {} {}",
+            state.buttons,
+            state.left_trigger,
+            state.right_trigger,
+            state.left_stick_x,
+            state.left_stick_y,
+            state.right_stick_x,
+            state.right_stick_y
+        ));
+    }
+
+    fn detach(&mut self, slot: u8) {
+        self.record(format!("detach {slot}"));
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct FakeClipboard {
     text: Mutex<String>,
 }
-
 impl FakeClipboard {
     pub(crate) fn new(text: &str) -> Self {
         Self {
@@ -407,6 +503,9 @@ pub(crate) struct HostOptions {
     pub(crate) max_viewers: Option<usize>,
     /// Optional custom prompter for consent / cast switch tests.
     pub(crate) prompter: Option<Arc<dyn HostPrompter>>,
+    /// Install a recording virtual-pad sink, so the host advertises `gamepad`
+    /// and a viewer can attach pads (Phase 3 plan 03).
+    pub(crate) gamepads: bool,
 }
 
 /// A running host on loopback.
@@ -414,6 +513,7 @@ pub(crate) struct Host {
     pub(crate) port: u16,
     pub(crate) state: Arc<FakeState>,
     pub(crate) recorder: Arc<Recorder>,
+    pub(crate) gamepads: Arc<RecordingGamepads>,
     clipboard: Arc<FakeClipboard>,
     shutdown: watch::Sender<bool>,
 }
@@ -427,6 +527,16 @@ impl Host {
     /// What the host clipboard holds now.
     pub(crate) fn clipboard_text(&self) -> String {
         self.clipboard.text()
+    }
+
+    /// What the virtual-pad sink was told, in order.
+    pub(crate) fn pad_events(&self) -> Vec<String> {
+        self.gamepads.events()
+    }
+
+    /// Asks the game for rumble on `slot`, as a real pad's driver would.
+    pub(crate) fn rumble(&self, slot: u8, low: u16, high: u16) {
+        self.gamepads.rumble(slot, low, high);
     }
 
     /// Stops the listener. Sessions already accepted keep their socket, exactly
@@ -474,6 +584,7 @@ pub(crate) fn backends(
     state: Arc<FakeState>,
     recorder: Arc<Recorder>,
     clipboard: Arc<FakeClipboard>,
+    gamepads: &RecordingGamepads,
 ) -> Backends {
     let clock = Arc::new(FakeClock::new());
     Backends {
@@ -485,7 +596,11 @@ pub(crate) fn backends(
             state,
         }),
         input: recorder,
-        gamepads: oyna_host_engine::no_gamepads(),
+        gamepads: if options.gamepads {
+            Arc::new(Mutex::new(oyna_host_engine::PadSlots::open(gamepads)))
+        } else {
+            oyna_host_engine::no_gamepads()
+        },
         audio: options
             .audio
             .then(|| Arc::new(FakeAudio) as Arc<dyn AudioSource>),
@@ -562,11 +677,13 @@ pub(crate) async fn start_host_at(port: u16, options: HostOptions) -> Host {
     let state = Arc::new(FakeState::default());
     let recorder = Arc::new(Recorder::default());
     let clipboard = Arc::new(FakeClipboard::new(&options.clipboard));
+    let gamepads = Arc::new(RecordingGamepads::default());
     let backends = backends(
         &options,
         Arc::clone(&state),
         Arc::clone(&recorder),
         Arc::clone(&clipboard),
+        &gamepads,
     );
     let (shutdown, shutdown_rx) = watch::channel(false);
     let engine_config = config(port, &options);
@@ -589,6 +706,7 @@ pub(crate) async fn start_host_at(port: u16, options: HostOptions) -> Host {
         port,
         state,
         recorder,
+        gamepads,
         clipboard,
         shutdown,
     }
@@ -624,6 +742,8 @@ pub(crate) struct Collected {
     pub(crate) notices: Vec<String>,
     /// Resume progress, in the order the resumer reported it.
     pub(crate) resume: Vec<ResumeProgress>,
+    /// Rumble the host asked for, as `(pad, low, high)`.
+    pub(crate) rumble: Vec<(u8, u16, u16)>,
     pub(crate) closed: Option<CloseReason>,
 }
 
@@ -678,6 +798,12 @@ impl RecordingSink {
 }
 
 impl SessionSink for RecordingSink {
+    fn on_rumble(&self, pad: u8, low: u16, high: u16) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.rumble.push((pad, low, high));
+        }
+    }
+
     fn on_info(&self, info: &StreamInfo) {
         if let Ok(mut seen) = self.seen.lock() {
             seen.info = Some(*info);

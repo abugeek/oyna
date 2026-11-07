@@ -122,6 +122,7 @@ async fn reverse_dial_out_laptop_serves_panel_displays_and_injects_touch() {
         state,
         Arc::clone(&recorder),
         clipboard,
+        &support::RecordingGamepads::default(),
     ));
     let config = Arc::new(support::config(0, &options));
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -260,6 +261,7 @@ async fn reverse_dial_out_rejected_if_not_authorized_for_casting() {
         state,
         Arc::clone(&recorder),
         clipboard,
+        &support::RecordingGamepads::default(),
     ));
     let config = Arc::new(support::config(0, &options));
     let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);

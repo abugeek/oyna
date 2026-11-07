@@ -38,7 +38,8 @@ use tokio::time::MissedTickBehavior;
 use crate::audio::UdpAudio;
 use crate::input::InputRequest;
 use crate::input_udp::{
-    Accepted, AckOpener, InputChannel, InputCounters, InputQueue, UDP_GIVE_UP_AFTER, legacy_packet,
+    Accepted, ControlOpener, InputChannel, InputCounters, InputQueue, UDP_GIVE_UP_AFTER,
+    legacy_packet,
 };
 use crate::session::{SessionLink, SessionShared, UdpSession, emit_audio};
 use crate::sink::{AccessUnit, CloseReason, SessionSink};
@@ -184,7 +185,15 @@ impl InputSender {
         link: &SessionLink,
     ) {
         if self.fallback {
-            link.enqueue(legacy_packet(request));
+            // A relative request carries a running total and the legacy path
+            // carries deltas, so it cannot be converted here: the shell sends
+            // the delta itself once the sequenced path is gone. Anything still
+            // in the window was mirrored on OYN1 28 when the path was given up.
+            if let Some(packet) = legacy_packet(request) {
+                link.enqueue(packet);
+            } else {
+                tracing::debug!("dropping a relative total after the UDP fallback");
+            }
             return;
         }
         let now = Instant::now();
@@ -399,8 +408,8 @@ pub(crate) async fn run(
                             sender
                                 .accept(request, &udp.socket, &mut udp.receiver, &link)
                                 .await;
-                        } else {
-                            link.enqueue(legacy_packet(request));
+                        } else if let Some(packet) = legacy_packet(request) {
+                            link.enqueue(packet);
                         }
                     }
                     None => commands = None,
@@ -421,9 +430,9 @@ pub(crate) async fn run(
                 // Plan 10: an InputAck is not media. Its clear header names the
                 // type, so only acks are decrypted; a bad one is counted and
                 // dropped, never a session error.
-                if AckOpener::looks_like_ack(datagram) {
+                if ControlOpener::looks_like_ack(datagram) {
                     if let Some(ack) = udp
-                        .ack_opener
+                        .control_opener
                         .as_ref()
                         .and_then(|opener| opener.open(datagram))
                     {
@@ -435,6 +444,20 @@ pub(crate) async fn run(
                             .malformed_acks
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         tracing::debug!(length, "dropping an unauthenticated input ack");
+                    }
+                    continue;
+                }
+                // Phase 3 plan 03: rumble is a sealed control datagram too, and
+                // its ttl is what stops a motor whose "stop" was lost.
+                if ControlOpener::looks_like_rumble(datagram) {
+                    if let Some(command) = udp
+                        .control_opener
+                        .as_ref()
+                        .and_then(|opener| opener.open_rumble(datagram))
+                    {
+                        shared.apply_rumble(command, now);
+                    } else {
+                        tracing::debug!(length, "dropping an unauthenticated rumble");
                     }
                     continue;
                 }

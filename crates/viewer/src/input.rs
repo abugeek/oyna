@@ -1,4 +1,5 @@
-//! Input packets a viewer sends: pointer, wheel, relative motion and keys.
+//! Input packets a viewer sends: pointer, wheel, relative motion, keys and
+//! gamepads.
 //!
 //! The wire encoders live in `oyna_protocol`; this module only gives the shell
 //! a typed event instead of six loose numbers. Keysyms are the host's
@@ -6,6 +7,7 @@
 //! the shell's job, as it is for the Tauri webview today.
 
 use oyna_protocol::MouseAction;
+use oyna_protocol::gamepad::GamepadState;
 use oyna_protocol::input_udp::InputEvent;
 
 /// Coordinates of the session's hello display stream.
@@ -16,8 +18,8 @@ pub(crate) const INPUT_STREAM: u8 = 0;
 
 /// One shell input event on its way to the host.
 ///
-/// The session turns this into either the legacy OYN1 type 4/5 packets or the
-/// sequenced `InputEvent`s of plan 10, depending on whether the host offered
+/// The session turns this into either the legacy OYN1 type 4/5/16 packets or
+/// the sequenced `InputEvent`s of plan 10, depending on whether the host offered
 /// `udpInput`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputRequest {
@@ -30,6 +32,21 @@ pub(crate) enum InputRequest {
         /// X11 keysym.
         keysym: u32,
     },
+    /// Pointer-locked motion as a running total (Phase 3 plan 03).
+    ///
+    /// The totals are counted by [`RelativeTotals`] where the shell's event is
+    /// accepted, not where it is queued, so a full queue loses no motion: the
+    /// next event carries the newer total.
+    Relative {
+        /// Wrapping total of horizontal motion since the link started.
+        total_dx: i32,
+        /// Wrapping total of vertical motion since the link started.
+        total_dy: i32,
+        /// Mouse button mask at the time of the move.
+        buttons: u8,
+    },
+    /// One complete pad snapshot (Phase 3 plan 03).
+    Gamepad(GamepadState),
 }
 
 impl InputRequest {
@@ -43,6 +60,10 @@ impl InputRequest {
     /// mask and the position it happened at, which is what the host's injector
     /// takes. A scroll is the pointer position (only when it moved) followed by
     /// the deltas.
+    ///
+    /// [`InputRequest::Relative`] and [`InputRequest::Gamepad`] are sequenced by
+    /// [`crate::input_udp::InputQueue`] itself, because their replacement rule
+    /// is per stream and per pad rather than "the newest position".
     pub(crate) fn wire(self) -> Vec<(InputEvent, bool)> {
         match self {
             Self::Key { down, keysym } => vec![(
@@ -55,6 +76,9 @@ impl InputRequest {
                 },
                 false,
             )],
+            // Sequenced by `InputQueue` itself, which owns their replacement
+            // rule (newest total per stream, newest snapshot per pad).
+            Self::Relative { .. } | Self::Gamepad(_) => Vec::new(),
             Self::Pointer(event) => match event.action {
                 MouseAction::Move => vec![(pointer(event), true)],
                 MouseAction::Down | MouseAction::Up => vec![(pointer(event), false)],
@@ -72,19 +96,75 @@ impl InputRequest {
                         false,
                     ),
                 ],
-                // Relative motion (the pointer-locked gaming path) has no
-                // `InputEvent` kind in the plan; it stays on OYN1 type 4.
+                // Relative motion is a running total on the sequenced path and
+                // a signed delta on the legacy one; the session decides which
+                // before it queues anything.
                 MouseAction::Relative => Vec::new(),
             },
         }
     }
 
-    /// The legacy OYN1 packet for this request (type 4 or type 5).
-    pub(crate) fn legacy_packet(self) -> Vec<u8> {
+    /// The legacy OYN1 packet for this request, for a fallback or a host
+    /// without `udpInput`.
+    ///
+    /// `None` for [`InputRequest::Relative`]: the legacy path carries deltas
+    /// and this request carries totals, so the session sends the delta itself
+    /// once the sequenced path is gone. Sending a total as a delta would apply
+    /// the whole session's motion again.
+    pub(crate) fn legacy_packet(self) -> Option<Vec<u8>> {
         match self {
-            Self::Pointer(event) => event.packet(),
-            Self::Key { down, keysym } => key_packet(down, keysym),
+            Self::Pointer(event) => Some(event.packet()),
+            Self::Key { down, keysym } => Some(key_packet(down, keysym)),
+            Self::Gamepad(state) => Some(legacy_gamepad_packet(&state)),
+            Self::Relative { .. } => None,
         }
+    }
+}
+
+/// The legacy 13-byte `gamepad` frame for a snapshot.
+///
+/// The old message has 8-bit triggers and 16-bit buttons, so a snapshot loses
+/// the Guide, Share and paddle bits and the trigger resolution. It exists for a
+/// viewer whose UDP path is blocked and for a host that never offered
+/// `udpInput` version 2.
+fn legacy_gamepad_packet(state: &GamepadState) -> Vec<u8> {
+    let event = oyna_protocol::GamepadEvent {
+        id: state.pad,
+        buttons: u16::try_from(state.buttons & 0xFFFF).unwrap_or(u16::MAX),
+        // 0..=65535 back to 0..=255, the inverse of the host's `* 257`.
+        left_trigger: u8::try_from(state.left_trigger / 257).unwrap_or(u8::MAX),
+        right_trigger: u8::try_from(state.right_trigger / 257).unwrap_or(u8::MAX),
+        left_stick_x: state.left_stick_x,
+        left_stick_y: state.left_stick_y,
+        right_stick_x: state.right_stick_x,
+        right_stick_y: state.right_stick_y,
+    };
+    oyna_protocol::gamepad_packet(&event)
+}
+
+/// Running totals for pointer-locked motion (Phase 3 plan 03).
+///
+/// The sequenced path carries totals and the host injects `total − last
+/// applied`, so a lost datagram loses no motion. The counter starts at zero
+/// with the link, which is also where the host's per-stream total starts.
+#[derive(Debug, Default)]
+pub(crate) struct RelativeTotals {
+    total: (i32, i32),
+}
+
+impl RelativeTotals {
+    /// Adds one delta and returns the new totals.
+    pub(crate) fn add(&mut self, dx: i16, dy: i16) -> (i32, i32) {
+        self.total.0 = self.total.0.wrapping_add(i32::from(dx));
+        self.total.1 = self.total.1.wrapping_add(i32::from(dy));
+        self.total
+    }
+
+    /// The totals as they stand.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn totals(&self) -> (i32, i32) {
+        self.total
     }
 }
 
@@ -222,6 +302,18 @@ impl PointerEvent {
         Self { buttons, ..self }
     }
 
+    /// The signed deltas of a [`MouseAction::Relative`] event.
+    ///
+    /// [`PointerEvent::relative`] stores them in the unsigned `x`/`y` fields so
+    /// one struct carries both spaces; this is the inverse.
+    #[must_use]
+    pub const fn relative_delta(self) -> (i16, i16) {
+        (
+            i16::from_ne_bytes(self.x.to_ne_bytes()),
+            i16::from_ne_bytes(self.y.to_ne_bytes()),
+        )
+    }
+
     pub(crate) fn packet(self) -> Vec<u8> {
         oyna_protocol::mouse_packet(
             self.x,
@@ -278,5 +370,68 @@ mod tests {
             .expect("mouse payload");
         assert_eq!(event.action, MouseAction::Scroll.wire_id());
         assert_eq!((event.scroll_x, event.scroll_y), (-120, 240));
+    }
+
+    #[test]
+    fn relative_totals_accumulate_and_wrap() {
+        let mut totals = RelativeTotals::default();
+        assert_eq!(totals.add(3, -4), (3, -4));
+        assert_eq!(totals.add(-1, 10), (2, 6));
+        assert_eq!(totals.totals(), (2, 6));
+        // A total that wraps `i32` still describes the motion: the host applies
+        // the wrapping difference.
+        totals.add(i16::MAX, 0);
+        let (before, _) = totals.totals();
+        let (after, _) = totals.add(i16::MAX, 0);
+        assert!(after > before);
+    }
+
+    #[test]
+    fn a_relative_event_roundtrips_its_signed_deltas() {
+        let event = PointerEvent::relative(-7, 12, 1);
+        assert_eq!(event.relative_delta(), (-7, 12));
+        assert_eq!(event.action, MouseAction::Relative);
+    }
+
+    #[test]
+    fn a_gamepad_snapshot_becomes_the_legacy_thirteen_byte_frame() {
+        use oyna_protocol::gamepad::{PAD_A, PAD_GUIDE};
+        let state = oyna_protocol::gamepad::GamepadState {
+            pad: 1,
+            buttons: PAD_A | PAD_GUIDE,
+            left_trigger: 65_535,
+            right_trigger: 0,
+            left_stick_x: -100,
+            left_stick_y: 200,
+            right_stick_x: 0,
+            right_stick_y: 0,
+        };
+        let packet = InputRequest::Gamepad(state)
+            .legacy_packet()
+            .expect("legacy frame");
+        let event = oyna_protocol::GamepadEvent::decode(&packet[16..]).expect("gamepad payload");
+        assert_eq!(event.id, 1);
+        assert_eq!(
+            event.buttons, PAD_A as u16,
+            "the legacy frame has no Guide bit"
+        );
+        assert_eq!(event.left_trigger, 255);
+        assert_eq!(event.left_stick_x, -100);
+        assert_eq!(event.left_stick_y, 200);
+    }
+
+    #[test]
+    fn a_relative_request_has_no_legacy_packet() {
+        // The legacy path carries deltas and this request carries totals, so
+        // the session sends the delta itself instead of replaying the total.
+        assert!(
+            InputRequest::Relative {
+                total_dx: 40,
+                total_dy: -2,
+                buttons: 0,
+            }
+            .legacy_packet()
+            .is_none()
+        );
     }
 }

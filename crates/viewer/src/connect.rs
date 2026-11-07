@@ -734,8 +734,9 @@ impl ViewerRuntime {
                 if let Some(target) = uplink_target {
                     tracing::info!(%target, "OYN2 NACKs use the authenticated UDP uplink");
                 }
-                // Plan 10: the host seals InputAck with the same session key.
-                let ack_opener = crate::input_udp::AckOpener::new(
+                // Plan 10 and Phase 3 plan 03: the host seals InputAck and
+                // Rumble with the same session key.
+                let control_opener = crate::input_udp::ControlOpener::new(
                     session_id,
                     connected.media_token.as_ref(),
                     session_nonce.as_ref(),
@@ -755,7 +756,7 @@ impl ViewerRuntime {
                     socket,
                     receiver,
                     uplink_target,
-                    ack_opener,
+                    control_opener,
                     _qos_guard: qos_guard,
                 })
             }

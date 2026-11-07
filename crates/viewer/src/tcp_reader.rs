@@ -323,6 +323,14 @@ fn dispatch(
                 shared.save_resume_token(token);
             }
         }
+        PacketType::Rumble => {
+            // Phase 3 plan 03: the TCP fallback for a viewer whose UDP path is
+            // blocked. The ttl is the same, so a lost stop still ends.
+            match oyna_protocol::gamepad::Rumble::decode(payload) {
+                Ok(command) => shared.apply_rumble(command, std::time::Instant::now()),
+                Err(error) => tracing::debug!(?error, "dropping a malformed rumble command"),
+            }
+        }
         _ => {}
     }
 }

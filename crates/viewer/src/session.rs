@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use oyna_device::DeviceRuntime;
+use oyna_protocol::gamepad::{GamepadState, PadAttach, PadDetach, PadKind, Rumble};
 use oyna_protocol::{
     CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
     CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, MouseAction, TYPE_CLIPBOARD, packet,
@@ -38,16 +39,19 @@ use oyna_protocol::{
 use oyna_transport::Receiver;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::UdpSocket;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::MissedTickBehavior;
 
 use crate::audio::{AudioNegotiation, UdpAudio};
 use crate::error::ViewerError;
 use crate::files::{FileLink, FileSendOptions, FileTransfer, FileTransferListener, Outgoing};
-use crate::input::{InputRequest, InputStats, PointerEvent, key_packet};
+use crate::gamepad::{PadScheduler, RumbleIn};
+use crate::input::{InputRequest, InputStats, PointerEvent, RelativeTotals, key_packet};
 use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
-use crate::sink::{CloseReason, HostFeatures, HostFiles, MediaTransport, SessionSink, StreamInfo};
+use crate::sink::{
+    CloseReason, HostFeatures, HostFiles, HostGamepad, MediaTransport, SessionSink, StreamInfo,
+};
 
 /// How many outgoing packets may wait for the socket before input is dropped.
 const WRITE_QUEUE: usize = 64;
@@ -68,6 +72,17 @@ const PING_INTERVAL: Duration = Duration::from_millis(250);
 const STALL_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How often the stall watchdog looks at the clock.
 const STALL_TICK: Duration = Duration::from_millis(50);
+/// How often the pad task looks at the schedule while a pad is attached.
+///
+/// One millisecond is the plan's coalescing window for a 1 kHz controller; the
+/// task sleeps on [`SessionShared::pads_notify`] instead when no pad is
+/// attached and no motor is running.
+const PAD_TICK: Duration = Duration::from_millis(1);
+/// How long the idle pad task waits before it looks again.
+///
+/// A resume re-attaches every pad from the new link's task, so this only has to
+/// notice a pad the shell attached while the task was asleep.
+const PAD_IDLE: Duration = Duration::from_millis(250);
 
 /// The control stream of a session, before it is split into tasks.
 pub(crate) trait LinkStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -83,8 +98,9 @@ pub(crate) struct UdpSession {
     pub(crate) receiver: Receiver,
     /// The host sender's address when it accepts sealed uplink NACKs.
     pub(crate) uplink_target: Option<SocketAddr>,
-    /// Authenticates the host's sealed `InputAck` datagrams (plan 10).
-    pub(crate) ack_opener: Option<crate::input_udp::AckOpener>,
+    /// Authenticates the host's sealed `InputAck` and `Rumble` datagrams
+    /// (plan 10, Phase 3 plan 03).
+    pub(crate) control_opener: Option<crate::input_udp::ControlOpener>,
     pub(crate) _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
 }
 
@@ -128,6 +144,12 @@ pub(crate) struct SessionLink {
     /// Live counters for [`SessionHandle::input_stats`]; always present so a
     /// TCP-only link reports a sensible zero snapshot.
     input_counters: Arc<InputCounters>,
+    /// Running totals for pointer-locked motion (Phase 3 plan 03).
+    ///
+    /// Per link, because the host's per-stream total starts at zero with its
+    /// session: a resume is a new host session, so the viewer's counter starts
+    /// again too and no motion is applied twice.
+    relative_totals: Mutex<RelativeTotals>,
     /// Fallback to TCP video (Phase 2 D7).
     tcp_fallback: AtomicBool,
     /// Windows WLAN background scan suppression during session (Plan 10 N1 / M4).
@@ -151,6 +173,7 @@ impl SessionLink {
             reported: AtomicBool::new(true),
             input_tx: None,
             input_counters: Arc::new(InputCounters::default()),
+            relative_totals: Mutex::new(RelativeTotals::default()),
             tcp_fallback: AtomicBool::new(false),
             _wifi_guard: None,
         }
@@ -229,6 +252,17 @@ impl SessionLink {
     #[must_use]
     pub(crate) fn input_stats(&self) -> InputStats {
         self.input_counters.snapshot()
+    }
+
+    /// Adds one pointer-locked delta to this link's running total.
+    ///
+    /// The counter advances even when the queue is full, so the next event
+    /// carries the motion instead of losing it.
+    pub(crate) fn add_relative(&self, dx: i16, dy: i16) -> (i32, i32) {
+        self.relative_totals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(dx, dy)
     }
 
     /// The counters the OYN2 task updates and the handle reads.
@@ -334,6 +368,15 @@ pub(crate) struct SessionShared {
     preconnected: AtomicBool,
     /// Whether the session is currently paused on the host (Phase 2 D5).
     paused: AtomicBool,
+    /// The pads this viewer holds (Phase 3 plan 03).
+    ///
+    /// Kept across a resume: a new link re-attaches the same pads so the host
+    /// rebuilds the same player slots.
+    pads: Mutex<PadScheduler>,
+    /// The rumble the host asked for, with the ttl that ends it.
+    rumble: Mutex<RumbleIn>,
+    /// Wakes the pad task when a pad is attached, updated or detached.
+    pads_notify: Notify,
 }
 
 impl SessionShared {
@@ -471,6 +514,43 @@ impl SessionShared {
     pub(crate) fn close(&self) {
         self.finish(&CloseReason::Closed);
     }
+
+    /// The pads this viewer holds.
+    pub(crate) fn pads(&self) -> MutexGuard<'_, PadScheduler> {
+        self.pads.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the pad task has anything to do: a pad to schedule or a motor to
+    /// stop when its ttl passes.
+    pub(crate) fn pads_active(&self) -> bool {
+        !self.pads().is_empty() || self.rumble().is_active()
+    }
+
+    /// The rumble state.
+    pub(crate) fn rumble(&self) -> MutexGuard<'_, RumbleIn> {
+        self.rumble.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies one rumble command and tells the shell what to drive.
+    ///
+    /// The lock is released before the sink is called: a shell may call back
+    /// into the session from a callback.
+    pub(crate) fn apply_rumble(&self, command: Rumble, now: Instant) {
+        let drive = self.rumble().apply(command, now);
+        if let Some((pad, low, high)) = drive {
+            self.sink.on_rumble(pad, low, high);
+        }
+    }
+
+    /// Stops every motor whose ttl has passed, and returns the stops to drive.
+    pub(crate) fn expire_rumble(&self, now: Instant) -> Vec<(u8, u16, u16)> {
+        self.rumble().expire(now)
+    }
+
+    /// Stops one pad's motors, for a detach.
+    pub(crate) fn stop_rumble(&self, pad: u8) -> Option<(u8, u16, u16)> {
+        self.rumble().stop(pad)
+    }
 }
 
 /// The shell's control over one running session.
@@ -525,9 +605,12 @@ impl SessionHandle {
     ///
     /// When the host offered `udpInput` this travels as a sequenced `InputBatch`
     /// on the OYN2 socket, with a TCP mirror for anything the host does not
-    /// acknowledge; otherwise it is the legacy OYN1 type 4 packet. Relative
-    /// motion (pointer lock) always stays on the legacy path because the
-    /// sequenced codec has no relative kind.
+    /// acknowledge; otherwise it is the legacy OYN1 type 4 packet.
+    ///
+    /// Relative motion (pointer lock) is a running total on the sequenced path
+    /// (kind 4), so a lost datagram loses no motion, and the legacy signed
+    /// delta on the OYN1 path. The two counters are independent, so a link that
+    /// switches paths never applies the same motion twice.
     pub fn send_pointer(&self, event: PointerEvent) {
         if self.shared.is_closed() {
             return;
@@ -536,7 +619,25 @@ impl SessionHandle {
             tracing::debug!(action = ?event.action, buttons = event.buttons, "viewer: sending a pointer event");
         }
         let link = self.shared.link();
-        let sequenced = event.action != MouseAction::Relative && link.udp_input_ready();
+        if event.action == MouseAction::Relative {
+            if link.udp_input_ready() {
+                let (dx, dy) = event.relative_delta();
+                let (total_x, total_y) = link.add_relative(dx, dy);
+                // A full queue drops this event, not the motion: the total has
+                // already advanced, so the next one carries it.
+                if !link.try_send_input(InputRequest::Relative {
+                    total_dx: total_x,
+                    total_dy: total_y,
+                    buttons: event.buttons,
+                }) {
+                    tracing::debug!("input queue full; the next relative event carries the motion");
+                }
+                return;
+            }
+            link.enqueue(event.packet());
+            return;
+        }
+        let sequenced = link.udp_input_ready();
         if sequenced && link.try_send_input(InputRequest::Pointer(event)) {
             return;
         }
@@ -569,6 +670,84 @@ impl SessionHandle {
     #[must_use]
     pub fn input_stats(&self) -> InputStats {
         self.shared.link().input_stats()
+    }
+
+    /// The host's `gamepad` object, when it injects virtual pads.
+    ///
+    /// `None` means a pad this viewer attaches would go nowhere, so a shell
+    /// hides its controller UI. The document arrives after the handshake, so a
+    /// shell reads this from [`SessionSink::on_capabilities`].
+    #[must_use]
+    pub fn gamepad_capability(&self) -> Option<HostGamepad> {
+        self.shared
+            .features()
+            .and_then(|features| features.gamepad)
+            .filter(|gamepad| gamepad.is_usable())
+    }
+
+    /// Attaches a pad the person is holding (Phase 3 plan 03).
+    ///
+    /// `pad` is this viewer's own index, 0-7; the host maps it to a player slot
+    /// and answers with `PAD_ASSIGN`. The name is for the host's device list and
+    /// is truncated to the wire limit. Returns `false` for an index at or above
+    /// [`crate::gamepad::MAX_VIEWER_PADS`], for a pad that is already attached,
+    /// and for a closed session.
+    ///
+    /// Snapshots follow through [`SessionHandle::update_pad`]; the engine sends
+    /// one on every change and repeats it every 50 ms so a lost release heals.
+    pub fn attach_pad(&self, pad: u8, kind: PadKind, name: &str) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        let name = truncate_pad_name(name);
+        if !self.shared.pads().attach(pad, kind, &name) {
+            return false;
+        }
+        match (PadAttach { pad, kind, name }).packet() {
+            Ok(packet) => self.shared.link().enqueue(packet),
+            Err(error) => {
+                // The name is cosmetic; a pad that cannot be announced is not
+                // attached at all, so the shell is not told it worked.
+                tracing::warn!(?error, pad, "pad name refused");
+                self.shared.pads().detach(pad);
+                return false;
+            }
+        }
+        self.shared.pads_notify.notify_one();
+        true
+    }
+
+    /// Applies one complete pad snapshot.
+    ///
+    /// Returns `false` when the pad is not attached, which is a shell bug: the
+    /// snapshot is dropped rather than sent for a pad the host never heard of.
+    pub fn update_pad(&self, state: GamepadState) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        if !self.shared.pads().update(state) {
+            return false;
+        }
+        self.shared.pads_notify.notify_one();
+        true
+    }
+
+    /// Detaches a pad, and stops its motors.
+    ///
+    /// Returns `false` when the pad was not attached.
+    pub fn detach_pad(&self, pad: u8) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        if !self.shared.pads().detach(pad) {
+            return false;
+        }
+        self.shared.link().enqueue(PadDetach { pad }.packet());
+        if let Some((pad, low, high)) = self.shared.stop_rumble(pad) {
+            self.shared.sink().on_rumble(pad, low, high);
+        }
+        self.shared.pads_notify.notify_one();
+        true
     }
 
     /// Replace the host's clipboard.
@@ -800,6 +979,9 @@ pub(crate) fn start(
         resume_token: Mutex::new(None),
         preconnected: AtomicBool::new(request.preconnect),
         paused: AtomicBool::new(false),
+        pads: Mutex::new(PadScheduler::new()),
+        rumble: Mutex::new(RumbleIn::new()),
+        pads_notify: Notify::new(),
     });
 
     attach(&shared, opened, false);
@@ -847,6 +1029,7 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         reported: AtomicBool::new(false),
         input_tx: input_capable.then_some(input_tx),
         input_counters: Arc::clone(&input_counters),
+        relative_totals: Mutex::new(RelativeTotals::default()),
         tcp_fallback: AtomicBool::new(false),
         _wifi_guard: wifi_guard,
     });
@@ -874,6 +1057,11 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         close_rx.clone(),
     ));
     tokio::spawn(stall_task(Arc::clone(&link)));
+    tokio::spawn(pads_task(
+        Arc::clone(shared),
+        Arc::clone(&link),
+        close_rx.clone(),
+    ));
     tokio::spawn(reader_task(
         Arc::clone(shared),
         Arc::clone(&link),
@@ -986,6 +1174,87 @@ async fn clock_task(
             }
         }
     }
+}
+
+/// Sends this link's pad snapshots and ends rumble whose ttl has passed.
+///
+/// One task per link, because a resume is a new host session: the first thing
+/// it does is repeat `PAD_ATTACH` for every pad the viewer still holds, so the
+/// host rebuilds the same player slots, and it forces one snapshot per pad so
+/// the host's state is right immediately.
+///
+/// While a pad is attached (or a motor is running) it ticks at [`PAD_TICK`],
+/// which is the plan's coalescing window for a 1 kHz controller. With nothing
+/// attached it sleeps on [`SessionShared::pads_notify`] instead, so an idle
+/// session costs no wake-ups.
+async fn pads_task(
+    shared: Arc<SessionShared>,
+    link: Arc<SessionLink>,
+    mut close: watch::Receiver<bool>,
+) {
+    for (pad, kind, name) in shared.pads().attached() {
+        match (PadAttach { pad, kind, name }).packet() {
+            Ok(packet) => link.enqueue(packet),
+            Err(error) => tracing::warn!(?error, pad, "could not re-attach a pad"),
+        }
+    }
+    shared.pads().reset_sent();
+
+    let mut tick = tokio::time::interval(PAD_TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        if *close.borrow() {
+            return;
+        }
+        let active = shared.pads_active();
+        tokio::select! {
+            biased;
+            changed = close.changed() => {
+                if changed.is_err() || *close.borrow() {
+                    return;
+                }
+            }
+            () = shared.pads_notify.notified(), if !active => {}
+            _ = tick.tick(), if active => {}
+            () = tokio::time::sleep(PAD_IDLE), if !active => {}
+        }
+        let now = Instant::now();
+        // Bound before sending so the pad lock is not held across the queue.
+        let due = shared.pads().due(now);
+        for state in due {
+            send_pad(&link, state);
+        }
+        for (pad, low, high) in shared.expire_rumble(now) {
+            shared.sink().on_rumble(pad, low, high);
+        }
+    }
+}
+
+/// Sends one pad snapshot on the best path this link has.
+///
+/// A snapshot is a full state, so sending it on both paths would be harmless;
+/// the sequenced one is preferred because it is the low-latency path and the
+/// legacy frame loses the Guide, Share and paddle bits.
+fn send_pad(link: &SessionLink, state: GamepadState) {
+    if link.udp_input_ready() && link.try_send_input(InputRequest::Gamepad(state)) {
+        return;
+    }
+    if let Some(packet) = InputRequest::Gamepad(state).legacy_packet() {
+        link.enqueue(packet);
+    }
+}
+
+/// Truncates a pad name to the wire limit on a character boundary.
+fn truncate_pad_name(name: &str) -> String {
+    let limit = oyna_protocol::gamepad::MAX_PAD_NAME;
+    if name.len() <= limit {
+        return name.to_owned();
+    }
+    let mut end = limit;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.get(..end).unwrap_or_default().to_owned()
 }
 
 /// Ends the link after [`STALL_TIMEOUT`] without a single packet.
