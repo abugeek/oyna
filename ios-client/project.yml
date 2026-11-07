@@ -13,7 +13,7 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
     SWIFT_APPROACHABLE_CONCURRENCY: NO
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Transport
-    LIBRARY_SEARCH_PATHS: $(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME)
+    LIBRARY_SEARCH_PATHS: $(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME)
     OTHER_LDFLAGS: $(inherited) -loyna_transport
     DEVELOPMENT_TEAM: JVSN9NMGVQ
     CODE_SIGN_STYLE: Automatic

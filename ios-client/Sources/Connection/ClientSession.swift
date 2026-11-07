@@ -43,6 +43,8 @@ final class ClientSession {
     @ObservationIgnored private var engine: StreamEngine?
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
     @ObservationIgnored private var inputCoalescer = InputCoalescer()
+    /// The physical pads connected to this device (Phase 3 plan 05 M2).
+    @ObservationIgnored private var controllers: ControllerInput?
     @ObservationIgnored private var inputTransport: HostTransport?
     @ObservationIgnored private var inputEngine: StreamEngine?
     @ObservationIgnored private var inputAttempt = UUID()
@@ -273,7 +275,19 @@ final class ClientSession {
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.notice = text
             if text == "Recovering video…" { self.presenter.reset() }
+        }, onRumble: { [weak self] command in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.controllers?.apply(command, nowMilliseconds: Self.monotonicMilliseconds)
+        }, onPadAssign: { [weak self] assign in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.controllers?.apply(assign)
         })
+    }
+
+    /// A monotonic clock in milliseconds, which is what the shared pad
+    /// scheduler takes: it must not jump when the wall clock is adjusted.
+    static var monotonicMilliseconds: UInt64 {
+        DispatchTime.now().uptimeNanoseconds / 1_000_000
     }
 
     /// Logs the host PTS audible at the hardware output against the frame the
@@ -302,10 +316,43 @@ final class ClientSession {
         inputEngine = engine
         inputAttempt = attempt
         inputDraining = false
+        startControllers()
+    }
+
+    /// Attaches the pads already connected, and watches for more.
+    ///
+    /// The first pad is the `ControllerConnected` game-mode source (plan 02
+    /// M4): a person who picks up a controller is about to play, so the host
+    /// switches to the latency-first settings without being asked. A second pad
+    /// changes nothing, so the mode does not flap.
+    private func startControllers() {
+        controllers?.stop()
+        let pads = ControllerInput(
+            send: { [weak self] frame in self?.sendFrame(frame) },
+            onFirstPad: { [weak self] in
+                self?.enqueue([.control(28, value: 1 | (1 << 8))])
+            }
+        )
+        controllers = pads
+        pads.start()
+    }
+
+    private func stopControllers() {
+        controllers?.stop()
+        controllers = nil
+    }
+
+    /// Sends one already-encoded frame, such as a pad snapshot from the shared
+    /// scheduler, through the same queue as every other input packet.
+    private func sendFrame(_ frame: Data) {
+        var framer = OYN1Framer()
+        guard let packets = try? framer.append(frame) else { return }
+        enqueue(packets)
     }
 
     private func endAttempt() {
         releaseInput()
+        stopControllers()
         inputTransport = nil
         inputEngine = nil
         inputCoalescer.removeAll()
@@ -413,6 +460,7 @@ final class ClientSession {
         wantsConnection = false
         resumeRequested = false
         releaseInput()
+        stopControllers()
         let oldEngine = engine
         inputTransport = nil
         inputEngine = nil

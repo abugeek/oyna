@@ -8,4 +8,8 @@ struct StreamCallbacks: Sendable {
     let onMetrics: @MainActor @Sendable (StreamMetrics) -> Void
     let onClipboard: @MainActor @Sendable (String) -> Void
     let onNotice: @MainActor @Sendable (String) -> Void
+    /// The host spun a pad's motors (Phase 3 plan 05 M2).
+    let onRumble: @MainActor @Sendable (RumbleCommand) -> Void
+    /// The host said which player slot a pad got.
+    let onPadAssign: @MainActor @Sendable (PadAssignCommand) -> Void
 }

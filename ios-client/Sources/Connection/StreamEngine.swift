@@ -285,6 +285,13 @@ actor StreamEngine {
             } catch {
                 await callbacks.onNotice("Could not approve one-off access.")
             }
+        case 40:
+            // Which player slot a pad got. A refused pad keeps no number, so a
+            // person can see that the fifth controller did not get in.
+            if let assign = packet.padAssign { await callbacks.onPadAssign(assign) }
+        case 41:
+            // Rumble on the TCP path, for a viewer whose UDP input is blocked.
+            if let rumble = packet.rumble { await callbacks.onRumble(rumble) }
         default: break
         }
     }
