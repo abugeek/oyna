@@ -80,4 +80,14 @@
  <string name="settings_developer_off">Hide technical details</string>
  <string name="settings_about">About</string>
  <string name="settings_version">Version</string>
+ <string name="mode_desk_symbol">🖥</string>
+ <string name="mode_game_symbol">🎮</string>
+ <string name="mode_description">Desk, Game or Auto</string>
+ <string name="mode_desk_description">Desk mode. Choose Desk, Game or Auto.</string>
+ <string name="mode_game_description">Game mode. Choose Desk, Game or Auto.</string>
+ <string name="mode_desk">Desk</string>
+ <string name="mode_game">Game</string>
+ <string name="mode_auto">Auto</string>
+ <string name="mode_chip_game">Game mode · Undo</string>
+ <string name="mode_chip_desk">Desk mode · Undo</string>
 </resources>

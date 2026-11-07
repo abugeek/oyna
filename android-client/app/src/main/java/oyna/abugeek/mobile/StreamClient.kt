@@ -44,6 +44,8 @@ import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.CoreException
 import uniffi.oyna_core_ffi.Permissions
 import uniffi.oyna_core_ffi.TlsSession
+import uniffi.oyna_viewer_ffi.ModeSourceFfi
+import uniffi.oyna_viewer_ffi.SessionModeFfi
 
 /**
  * OYN1 TCP client for the OynaStream host.
@@ -102,6 +104,13 @@ class StreamClient(
         val heartbeat: Boolean = false,
         /** Encodings the host can send; empty means PCM only. */
         val audioCodecs: List<String> = emptyList(),
+        /**
+         * Whether the host offers Desk/Game mode (Phase 3 plan 02).
+         *
+         * Without it the switch is hidden and no `SET_MODE` is sent: a command
+         * nothing would answer is worse than no command.
+         */
+        val game: Boolean = false,
     )
 
     data class AudioPacket(
@@ -556,6 +565,14 @@ class StreamClient(
     @Volatile
     var onPadAssign: ((pad: Int, slot: Int, reason: Int) -> Unit)? = null
 
+    /**
+     * Where the host's `SET_MODE` confirmations go.
+     *
+     * Called on the reader coroutine; the session marshals to the main thread.
+     */
+    @Volatile
+    var onMode: ((mode: SessionModeFfi, source: ModeSourceFfi) -> Unit)? = null
+
     fun sendKey(down: Boolean, keysym: Int) {
         if (!connected) {
             return
@@ -663,6 +680,21 @@ class StreamClient(
             outgoing.add(Packet(TYPE_TRUST, record))
         }
         outgoingSignal.trySend(Unit)
+    }
+
+    /**
+     * Sends one `SET_MODE` (control 28).
+     *
+     * The mode and the source ride the ordinary control payload packed into its
+     * value, so no new control shape was needed. Only sent when the host
+     * advertised the capability.
+     */
+    fun sendMode(mode: SessionModeFfi, source: ModeSourceFfi) {
+        if (!connected || !_features.value.game) {
+            return
+        }
+        sendControl(CONTROL_SET_MODE, SessionModeWire.value(mode, source))
+        Log.i(TAG, "session mode ${mode.name.lowercase()} from ${source.name.lowercase()}")
     }
 
     private fun sendControl(command: Int, value: Int? = null) {
@@ -1124,6 +1156,16 @@ class StreamClient(
                         )
                     }
                 }
+                TYPE_CONTROL -> {
+                    if (packet.payload.size >= 5 && (packet.payload[0].toInt() and 0xFF) == CONTROL_SET_MODE) {
+                        val value = ByteBuffer.wrap(packet.payload, 1, 4).order(ByteOrder.BIG_ENDIAN).int
+                        val mode = SessionModeWire.mode(value)
+                        val source = SessionModeWire.source(value)
+                        if (mode != null && source != null) {
+                            onMode?.invoke(mode, source)
+                        }
+                    }
+                }
                 TYPE_PAD_ASSIGN -> {
                     if (packet.payload.size >= 3) {
                         onPadAssign?.invoke(
@@ -1262,6 +1304,7 @@ class StreamClient(
             displays = displays,
             frameRateControl = json.optBoolean("frameRateControl", false),
             heartbeat = json.optBoolean("heartbeat", false),
+            game = json.optJSONObject("game")?.optInt("version", 0) == 1,
             audioCodecs = buildList {
                 val array = json.optJSONArray("audioCodecs") ?: return@buildList
                 for (index in 0 until minOf(8, array.length())) {
@@ -1272,7 +1315,7 @@ class StreamClient(
         Log.i(
             TAG,
             "capabilities audio=${updated.audio} clipboard=${updated.clipboard} " +
-                "displays=${displays.size} heartbeat=${updated.heartbeat} " +
+                "displays=${displays.size} heartbeat=${updated.heartbeat} game=${updated.game} " +
                 "audioCodecs=${updated.audioCodecs} opusDecoder=${opusDecoder != null}",
         )
         _features.value = updated
@@ -1862,6 +1905,7 @@ class StreamClient(
         private const val CONTROL_AUDIO = 21
         private const val CONTROL_SELECT_DISPLAY = 22
         private const val CONTROL_CLIPBOARD_READ = 23
+        private const val CONTROL_SET_MODE = 28
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048
         private const val ACTION_MOVE = 0

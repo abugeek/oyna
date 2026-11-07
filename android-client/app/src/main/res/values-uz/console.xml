@@ -80,4 +80,14 @@
  <string name="settings_about">Ilova haqida</string>
  <string name="settings_version">Versiya</string>
  <string name="console_one_off">Yordam so‘rash (boshqa odam nima qila olishingizni hal qiladi)</string>
+ <string name="mode_desk_symbol">🖥</string>
+ <string name="mode_game_symbol">🎮</string>
+ <string name="mode_description">Ish stoli, o‘yin yoki avto</string>
+ <string name="mode_desk_description">Ish stoli rejimi. Ish stoli, o‘yin yoki avtoni tanlang.</string>
+ <string name="mode_game_description">O‘yin rejimi. Ish stoli, o‘yin yoki avtoni tanlang.</string>
+ <string name="mode_desk">Ish stoli</string>
+ <string name="mode_game">O‘yin</string>
+ <string name="mode_auto">Avto</string>
+ <string name="mode_chip_game">O‘yin rejimi · Bekor qilish</string>
+ <string name="mode_chip_desk">Ish stoli rejimi · Bekor qilish</string>
 </resources>

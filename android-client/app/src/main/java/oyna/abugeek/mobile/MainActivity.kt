@@ -58,6 +58,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import uniffi.oyna_viewer_ffi.ModePolicyHandle
+import uniffi.oyna_viewer_ffi.ModeSourceFfi
+import uniffi.oyna_viewer_ffi.SessionModeFfi
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -91,6 +94,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var audioButton: Button
     private lateinit var clipboardButton: Button
     private lateinit var displayButton: Button
+    private lateinit var modeButton: Button
+    private lateinit var modeChip: TextView
     private lateinit var keyboardInput: RemoteEditText
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
@@ -133,6 +138,11 @@ class MainActivity : ComponentActivity() {
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
     private var pads: ControllerInput? = null
+    private val modePolicy = ModePolicyHandle()
+    private var mode = SessionModeFfi.DESK
+    private var modePinned = false
+    private var modeClock: Job? = null
+    private var modeChipJob: Job? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
     private var sessionStarted = false
@@ -377,6 +387,16 @@ class MainActivity : ComponentActivity() {
             getString(R.string.quality_button, quality.height),
             getString(R.string.quality_description, quality.summary),
         ) { showQuality() }
+        // The plan asks for a segmented control on a desktop and a compact icon
+        // on a phone; the capsule has five controls already, so the icon opens
+        // the three choices. "Auto" is the absence of a pin, which is why it is
+        // a separate action rather than a third segment.
+        modeButton = actionButton(
+            getString(R.string.mode_desk_symbol),
+            getString(R.string.mode_description),
+        ) { showModeMenu() }.apply {
+            visibility = View.GONE
+        }
         if (!developer) {
             pairingButton.visibility = View.GONE
             qualityButton.visibility = View.GONE
@@ -388,6 +408,7 @@ class MainActivity : ComponentActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
+            addView(modeButton)
             addView(relativeButton)
             addView(keyboardButton)
             // "✕" renders in every font; U+23FB (power) is missing on some
@@ -435,6 +456,26 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP,
         ))
+        // The automatic-switch chip: a small pill under the toolbar that names
+        // the mode for three seconds and offers a way back.
+        modeChip = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(ConsoleStyle.text(this@MainActivity))
+            setBackgroundColor(ConsoleStyle.canvas(this@MainActivity))
+            textSize = 14f
+            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                setMode(if (mode == SessionModeFfi.GAME) SessionModeFfi.DESK else SessionModeFfi.GAME)
+                visibility = View.GONE
+            }
+        }
+        root.addView(modeChip, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = 96.dp })
         setContentView(root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
@@ -675,7 +716,14 @@ class MainActivity : ComponentActivity() {
         // The pad layer owns the shared mapping: it reads InputDevice, hands
         // reports to the Rust PadSessionHandle, and writes the frames that come
         // back. Nothing here reimplements the deadzone or the keep-alive.
-        val padLayer = ControllerInput(send = { frame -> stream.sendFrame(frame) })
+        stream.onMode = { next, source -> runOnUiThread { receiveMode(next, source) } }
+        val padLayer = ControllerInput(
+            send = { frame -> stream.sendFrame(frame) },
+            // The first pad is the ControllerConnected game-mode source: a
+            // person who picks up a controller is about to play. A second pad
+            // changes nothing, so the mode does not flap.
+            onFirstPad = { applyMode(SessionModeFfi.GAME, ModeSourceFfi.CONTROLLER_CONNECTED) },
+        )
         stream.onRumble = { pad, low, high, ttlMs ->
             padLayer.applyRumble(pad, low, high, ttlMs)
         }
@@ -684,6 +732,7 @@ class MainActivity : ComponentActivity() {
         }
         padLayer.start(this)
         pads = padLayer
+        startModeClock()
         decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
@@ -771,6 +820,11 @@ class MainActivity : ComponentActivity() {
             launch {
                 stream.features.collect { features ->
                     audioButton.visibility = if (features.audio) View.VISIBLE else View.GONE
+                    // Without the capability the switch is hidden and no
+                    // SET_MODE is sent: a command nothing would answer is worse
+                    // than no command.
+                    modeButton.visibility = if (features.game) View.VISIBLE else View.GONE
+                    updateModeButton()
                     clipboardButton.visibility = if (features.clipboard) View.VISIBLE else View.GONE
                     displayButton.visibility = if (features.displays.size > 1) View.VISIBLE else View.GONE
                     player.setEnabled(features.audio && stream.audioEnabled.value)
@@ -1102,6 +1156,9 @@ class MainActivity : ComponentActivity() {
         sessionJob = null
         pads?.stop()
         pads = null
+        stopModeClock()
+        mode = SessionModeFfi.DESK
+        modePinned = false
         client?.stop()
         client = null
         policy?.close()
@@ -1114,6 +1171,142 @@ class MainActivity : ComponentActivity() {
         playbackClock = null
         lastVideoSize = null
     }
+
+    // MARK: Desk and Game mode (plan 02)
+
+    /**
+     * A person chose Desk or Game. This pins the mode for the session.
+     */
+    private fun setMode(next: SessionModeFfi) {
+        val active = client ?: return
+        if (!active.features.value.game) return
+        applyMode(next, ModeSourceFfi.MANUAL)
+    }
+
+    /** Hands the mode back to the automatic sources. */
+    private fun setModeAuto() {
+        val active = client ?: return
+        if (!active.features.value.game) return
+        val confirmed = modePolicy.clearPin(nowMs())
+        if (confirmed != null) {
+            active.sendMode(confirmed, ModeSourceFfi.AUTO)
+            mode = confirmed
+        }
+        modePinned = modePolicy.pinned()
+        updateModeButton()
+    }
+
+    /**
+     * Feeds one mode event to the shared table and sends what it decided.
+     *
+     * The table is the rule: a manual choice pins, an automatic source is
+     * ignored while pinned, and leaving game mode waits for both sources to be
+     * gone for ten seconds. Sending only what it returns is what keeps the two
+     * ends from flapping.
+     */
+    private fun applyMode(next: SessionModeFfi, source: ModeSourceFfi) {
+        val active = client ?: return
+        val confirmed = modePolicy.apply(next, source, nowMs())
+        if (confirmed != null) {
+            active.sendMode(confirmed, source)
+        }
+        modePinned = modePolicy.pinned()
+        mode = modePolicy.mode()
+        updateModeButton()
+    }
+
+    /**
+     * Applies a `SET_MODE` the host sent, which is its confirmation.
+     *
+     * The viewer applies the host's confirmation, not its own request, so both
+     * ends switch on the same frame boundary.
+     */
+    private fun receiveMode(next: SessionModeFfi, source: ModeSourceFfi) {
+        modePolicy.apply(next, source, nowMs())
+        val confirmed = modePolicy.mode()
+        val changed = confirmed != mode
+        mode = confirmed
+        modePinned = modePolicy.pinned()
+        updateModeButton()
+        if (changed && source != ModeSourceFfi.MANUAL) {
+            showModeChip(confirmed)
+        }
+    }
+
+    /**
+     * Runs the ten-second rule once a second.
+     *
+     * Leaving game mode is the only thing that needs a clock; entering it is
+     * immediate, so a person who picks up a controller sees the switch at once.
+     */
+    private fun startModeClock() {
+        modeClock?.cancel()
+        modeClock = lifecycleScope.launch {
+            while (isActive) {
+                delay(1_000)
+                val confirmed = modePolicy.tick(nowMs()) ?: continue
+                client?.sendMode(confirmed, ModeSourceFfi.AUTO)
+                mode = confirmed
+                updateModeButton()
+                showModeChip(confirmed)
+            }
+        }
+    }
+
+    private fun stopModeClock() {
+        modeClock?.cancel()
+        modeClock = null
+        modeChipJob?.cancel()
+        modeChipJob = null
+        if (::modeChip.isInitialized) modeChip.visibility = View.GONE
+    }
+
+    private fun updateModeButton() {
+        if (!::modeButton.isInitialized) return
+        modeButton.text = getString(
+            if (mode == SessionModeFfi.GAME) R.string.mode_game_symbol else R.string.mode_desk_symbol,
+        )
+        modeButton.contentDescription = getString(
+            if (mode == SessionModeFfi.GAME) R.string.mode_game_description else R.string.mode_desk_description,
+        )
+    }
+
+    private fun showModeMenu() {
+        val popup = android.widget.PopupMenu(this, modeButton)
+        popup.menu.add(0, 1, 0, getString(R.string.mode_desk))
+        popup.menu.add(0, 2, 1, getString(R.string.mode_game))
+        popup.menu.add(0, 3, 2, getString(R.string.mode_auto))
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> setMode(SessionModeFfi.DESK)
+                2 -> setMode(SessionModeFfi.GAME)
+                3 -> setModeAuto()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    /**
+     * Shows "Game mode" for three seconds after an automatic switch, with an
+     * Undo that pins the other mode.
+     *
+     * An automatic switch is never something that happened without a way back.
+     */
+    private fun showModeChip(confirmed: SessionModeFfi) {
+        if (!::modeChip.isInitialized) return
+        modeChipJob?.cancel()
+        modeChip.text = getString(
+            if (confirmed == SessionModeFfi.GAME) R.string.mode_chip_game else R.string.mode_chip_desk,
+        )
+        modeChip.visibility = View.VISIBLE
+        modeChipJob = lifecycleScope.launch {
+            delay(3_000)
+            modeChip.visibility = View.GONE
+        }
+    }
+
+    private fun nowMs(): ULong = android.os.SystemClock.uptimeMillis().toULong()
 
     private fun updatePairingButton() {
         if (!::pairingButton.isInitialized) {

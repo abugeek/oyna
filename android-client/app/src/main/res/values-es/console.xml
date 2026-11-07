@@ -80,4 +80,14 @@
  <string name="settings_about">Acerca de</string>
  <string name="settings_version">Versión</string>
  <string name="console_one_off">Pedir ayuda (la otra persona decide qué puedes hacer)</string>
+ <string name="mode_desk_symbol">🖥</string>
+ <string name="mode_game_symbol">🎮</string>
+ <string name="mode_description">Escritorio, juego o automático</string>
+ <string name="mode_desk_description">Modo escritorio. Elige escritorio, juego o automático.</string>
+ <string name="mode_game_description">Modo juego. Elige escritorio, juego o automático.</string>
+ <string name="mode_desk">Escritorio</string>
+ <string name="mode_game">Juego</string>
+ <string name="mode_auto">Automático</string>
+ <string name="mode_chip_game">Modo juego · Deshacer</string>
+ <string name="mode_chip_desk">Modo escritorio · Deshacer</string>
 </resources>

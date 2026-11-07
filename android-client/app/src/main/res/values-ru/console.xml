@@ -80,4 +80,14 @@
  <string name="settings_about">О приложении</string>
  <string name="settings_version">Версия</string>
  <string name="console_one_off">Попросить помощи (другой человек решает, что вам можно)</string>
+ <string name="mode_desk_symbol">🖥</string>
+ <string name="mode_game_symbol">🎮</string>
+ <string name="mode_description">Рабочий стол, игра или авто</string>
+ <string name="mode_desk_description">Режим рабочего стола. Выберите рабочий стол, игру или авто.</string>
+ <string name="mode_game_description">Игровой режим. Выберите рабочий стол, игру или авто.</string>
+ <string name="mode_desk">Рабочий стол</string>
+ <string name="mode_game">Игра</string>
+ <string name="mode_auto">Авто</string>
+ <string name="mode_chip_game">Игровой режим · Отменить</string>
+ <string name="mode_chip_desk">Режим рабочего стола · Отменить</string>
 </resources>

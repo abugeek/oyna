@@ -7,10 +7,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.oyna_viewer_ffi.ModePolicyHandle
+import uniffi.oyna_viewer_ffi.ModeSourceFfi
 import uniffi.oyna_viewer_ffi.PadKindFfi
 import uniffi.oyna_viewer_ffi.PadMapperHandle
 import uniffi.oyna_viewer_ffi.PadSessionHandle
 import uniffi.oyna_viewer_ffi.RawPadReport
+import uniffi.oyna_viewer_ffi.SessionModeFfi
 
 /**
  * Proves the shared viewer logic is reachable from Kotlin through JNI.
@@ -129,6 +132,40 @@ class ViewerFfiTest {
         val expired = session.expireRumble(1_200u)
         assertEquals(1, expired.size)
         assertEquals(0, expired[0].low.toInt())
+    }
+
+    @Test
+    fun aManualChoicePinsTheModeAndAnAutomaticSourceIsIgnored() {
+        val policy = ModePolicyHandle()
+        assertEquals(SessionModeFfi.GAME, policy.apply(SessionModeFfi.GAME, ModeSourceFfi.MANUAL, 0u))
+        assertTrue(policy.pinned())
+        // A pad attaching while the person has pinned Desk must not move it.
+        assertNull(policy.apply(SessionModeFfi.GAME, ModeSourceFfi.CONTROLLER_CONNECTED, 1_000u))
+        assertEquals(SessionModeFfi.GAME, policy.mode())
+    }
+
+    @Test
+    fun clearingThePinHandsTheModeBackToTheAutomaticSources() {
+        val policy = ModePolicyHandle()
+        policy.apply(SessionModeFfi.DESK, ModeSourceFfi.MANUAL, 0u)
+        assertTrue(policy.pinned())
+        // A pad is attached, so Auto goes straight to game mode.
+        policy.apply(SessionModeFfi.GAME, ModeSourceFfi.CONTROLLER_CONNECTED, 1_000u)
+        assertEquals(SessionModeFfi.GAME, policy.clearPin(2_000u))
+        assertTrue(!policy.pinned())
+        assertEquals(SessionModeFfi.GAME, policy.mode())
+    }
+
+    @Test
+    fun leavingGameModeWaitsForBothSourcesToBeGone() {
+        val policy = ModePolicyHandle()
+        policy.apply(SessionModeFfi.GAME, ModeSourceFfi.CONTROLLER_CONNECTED, 0u)
+        assertEquals(SessionModeFfi.GAME, policy.mode())
+        // The pad goes away, but the ten-second rule has not run yet.
+        policy.apply(SessionModeFfi.DESK, ModeSourceFfi.CONTROLLER_CONNECTED, 1_000u)
+        assertEquals(SessionModeFfi.GAME, policy.mode())
+        assertNull(policy.tick(5_000u))
+        assertEquals(SessionModeFfi.DESK, policy.tick(20_000u))
     }
 
     private companion object {
