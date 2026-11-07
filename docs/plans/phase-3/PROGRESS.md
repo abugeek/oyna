@@ -6,10 +6,10 @@ One row per milestone. Update with each merge: status (not started / in progress
 
 **Decisions (2026-11-07):**
 
-- **Plan 11 is parked.** The virtual display needs an EV code-signing
-  certificate to install its driver, and there is none yet. 11-M0..M5 stay
-  `parked` rather than `not started`, so the table does not read as work that is
-  waiting on a developer rather than on a certificate.
+- **Plan 11 is unblocked for building.** The owner is obtaining an EV
+  code-signing certificate, so the driver is being written now against test
+  signing. 11-M1 is in progress; 11-M0 (G-S7) stays `parked` because it is the
+  certificate-and-install spike and there is still no certificate.
 - **A Mac viewer will be built.** 02-M3 Mac, 07-M3, 09-M2 and the Mac latency
   row in plan 13 are real work, not out of scope. 09-M1 (`OynaRender`) comes
   first, because the Mac window is its first client.
@@ -77,7 +77,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 10-M6 | [hdr10](10-hdr10.md) | Mode changes mid-session, SDR fallback, window moved between HDR/SDR screens | not started | | |
 | 10-M7 | [hdr10](10-hdr10.md) | 3 HDR games checked by eye side-by-side with the local monitor; photos in the verification record | not started | | |
 | 11-M0 | [windows-virtual-display](11-windows-virtual-display.md) | G-S7: signing in hand; sample driver installs; HDR + 240 Hz modes visible | parked | | |
-| 11-M1 | [windows-virtual-display](11-windows-virtual-display.md) | Driver with control IOCTLs | parked | | |
+| 11-M1 | [windows-virtual-display](11-windows-virtual-display.md) | Driver with control IOCTLs | in progress | `PENDING` | [virtual display driver](../../verification/phase-3-virtual-display-driver-2026-11-07.md) — the driver, its INF and its package build and validate on the rig, and the host's mirror of the IOCTL contract is pinned by nine tests; the add/remove 50× with Driver Verifier needs test signing and a reboot |
 | 11-M2 | [windows-virtual-display](11-windows-virtual-display.md) | Host integration: add, select, capture, remove | parked | | |
 | 11-M3 | [windows-virtual-display](11-windows-virtual-display.md) | Topology save/restore, crash recovery | parked | | |
 | 11-M4 | [windows-virtual-display](11-windows-virtual-display.md) | HDR virtual monitor | parked | | |

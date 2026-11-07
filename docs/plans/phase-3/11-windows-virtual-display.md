@@ -3,9 +3,11 @@
 Decision G14 (match the viewer's size, refresh and HDR). Phase 2 D10 kept this
 off the critical path pending signing. Spike G-S7 gates everything here.
 
-**Parked (2026-11-07).** The driver cannot be installed without an EV
-code-signing certificate, and there is none yet. Nothing below is started; the
-plan stays here so the work is not lost.
+**Building (2026-11-07).** The owner is obtaining an EV code-signing
+certificate, so the driver is being written now and tested against test signing.
+M1 is in progress: the driver, its INF and its package build and validate on the
+rig. M0 (G-S7) stays parked until the certificate is in hand, because it is the
+install-and-observe spike.
 
 ## Goal
 

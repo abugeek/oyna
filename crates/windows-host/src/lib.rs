@@ -29,6 +29,7 @@ pub use oyna_host_engine::opus;
 #[cfg(target_os = "windows")]
 pub mod pause;
 pub mod protocol;
+pub mod virtual_display;
 pub mod wake;
 pub mod wifi;
 #[cfg(target_os = "windows")]
