@@ -217,7 +217,69 @@ public struct PadAssignCommand: Sendable, Equatable {
     public var isAssigned: Bool { slot != Self.slotRefused }
 }
 
+/// One `SET_MODE` command (control 28, Phase 3 plan 02).
+///
+/// Either side may send it. The mode and the source ride the ordinary control
+/// payload packed into its value, so no new control shape was needed.
+public struct ModeCommand: Sendable, Equatable {
+    /// The mode being asked for.
+    public let mode: SessionModeFfi
+    /// Why.
+    public let source: ModeSourceFfi
+
+    public init(mode: SessionModeFfi, source: ModeSourceFfi) {
+        self.mode = mode
+        self.source = source
+    }
+
+    /// The control value the wire carries: mode in the low byte, source above.
+    public var controlValue: UInt32 {
+        let mode: UInt32 = switch self.mode {
+        case .desk: 0
+        case .game: 1
+        }
+        let source: UInt32 = switch self.source {
+        case .manual: 0
+        case .controllerConnected: 1
+        case .hostFullscreen: 2
+        case .auto: 3
+        }
+        return mode | (source << 8)
+    }
+
+    /// The packet that carries this command.
+    public var packet: OYN1Packet {
+        .control(28, value: controlValue)
+    }
+}
+
 extension OYN1Packet {
+    /// The Desk/Game command this packet carries, if it is one.
+    public var setMode: ModeCommand? {
+        guard kind == 6, payload.count >= 5 else { return nil }
+        let bytes = [UInt8](payload)
+        guard bytes[0] == 28 else { return nil }
+        let value = UInt32(bytes[1]) << 24 | UInt32(bytes[2]) << 16
+            | UInt32(bytes[3]) << 8 | UInt32(bytes[4])
+        // An unknown mode or source is ignored rather than guessed at: a
+        // viewer that invented one would disagree with the host's table.
+        let mode: SessionModeFfi
+        switch value & 0xff {
+        case 0: mode = .desk
+        case 1: mode = .game
+        default: return nil
+        }
+        let source: ModeSourceFfi
+        switch (value >> 8) & 0xff {
+        case 0: source = .manual
+        case 1: source = .controllerConnected
+        case 2: source = .hostFullscreen
+        case 3: source = .auto
+        default: return nil
+        }
+        return ModeCommand(mode: mode, source: source)
+    }
+
     /// The rumble command this packet carries, if it is one.
     public var rumble: RumbleCommand? {
         guard kind == 41, payload.count >= 7 else { return nil }

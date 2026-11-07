@@ -12,4 +12,6 @@ struct StreamCallbacks: Sendable {
     let onRumble: @MainActor @Sendable (RumbleCommand) -> Void
     /// The host said which player slot a pad got.
     let onPadAssign: @MainActor @Sendable (PadAssignCommand) -> Void
+    /// The host confirmed a Desk/Game mode (Phase 3 plan 02).
+    let onMode: @MainActor @Sendable (ModeCommand) -> Void
 }

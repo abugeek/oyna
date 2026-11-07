@@ -45,6 +45,20 @@ final class ClientSession {
     @ObservationIgnored private var inputCoalescer = InputCoalescer()
     /// The physical pads connected to this device (Phase 3 plan 05 M2).
     @ObservationIgnored private var controllers: ControllerInput?
+    /// The session-wide Desk/Game mode, as the host confirmed it (Phase 3 plan
+    /// 02). The viewer applies its settings on the confirmation, not on its own
+    /// request, so both ends switch on the same frame boundary.
+    private(set) var mode: SessionModeFfi = .desk
+    /// Whether a person pinned the mode, so the automatic sources are ignored.
+    private(set) var modePinned = false
+    /// The chip that says "Game mode" for three seconds after an automatic
+    /// switch, with an Undo that pins Desk.
+    private(set) var modeChip: SessionModeFfi?
+    /// The shared rule table. Both ends keep one and feed it the same events,
+    /// so they cannot disagree about what the mode should be.
+    @ObservationIgnored private let modePolicy = ModePolicyHandle()
+    @ObservationIgnored private var modeTimer: Timer?
+    @ObservationIgnored private var modeChipTask: Task<Void, Never>?
     @ObservationIgnored private var inputTransport: HostTransport?
     @ObservationIgnored private var inputEngine: StreamEngine?
     @ObservationIgnored private var inputAttempt = UUID()
@@ -281,6 +295,9 @@ final class ClientSession {
         }, onPadAssign: { [weak self] assign in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.controllers?.apply(assign)
+        }, onMode: { [weak self] command in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.receiveMode(command)
         })
     }
 
@@ -317,6 +334,101 @@ final class ClientSession {
         inputAttempt = attempt
         inputDraining = false
         startControllers()
+        startModeClock()
+    }
+
+    /// Whether this host offers game mode at all.
+    ///
+    /// Without the capability the switch is hidden and no `SET_MODE` is sent: a
+    /// command nothing would answer is worse than no command.
+    var offersGameMode: Bool { features.game != nil }
+
+    /// A person chose Desk or Game. This pins the mode for the session.
+    func setMode(_ mode: SessionModeFfi) {
+        guard offersGameMode else { return }
+        applyMode(mode, source: .manual)
+    }
+
+    /// Hands the mode back to the automatic sources.
+    func setModeAuto() {
+        guard offersGameMode else { return }
+        let now = Self.monotonicMilliseconds
+        if let confirmed = modePolicy.clearPin(nowMs: now) {
+            sendMode(confirmed, source: .auto)
+        }
+        modePinned = modePolicy.pinned()
+    }
+
+    /// Feeds one mode event to the shared table and sends what it decided.
+    ///
+    /// The table is the rule: a manual choice pins, an automatic source is
+    /// ignored while pinned, and leaving game mode waits for both sources to be
+    /// gone for ten seconds. Sending only what it returns is what keeps the two
+    /// ends from flapping.
+    private func applyMode(_ mode: SessionModeFfi, source: ModeSourceFfi) {
+        let now = Self.monotonicMilliseconds
+        if let confirmed = modePolicy.apply(mode: mode, source: source, nowMs: now) {
+            sendMode(confirmed, source: source)
+        }
+        modePinned = modePolicy.pinned()
+        self.mode = modePolicy.mode()
+    }
+
+    /// Applies a `SET_MODE` the host sent, which is its confirmation.
+    private func receiveMode(_ command: ModeCommand) {
+        _ = modePolicy.apply(mode: command.mode, source: command.source, nowMs: Self.monotonicMilliseconds)
+        let confirmed = modePolicy.mode()
+        let changed = confirmed != mode
+        mode = confirmed
+        modePinned = modePolicy.pinned()
+        if changed, command.source != .manual {
+            showModeChip(confirmed)
+        }
+    }
+
+    private func sendMode(_ mode: SessionModeFfi, source: ModeSourceFfi) {
+        enqueue([ModeCommand(mode: mode, source: source).packet])
+        logger.info("session mode \(mode == .game ? "game" : "desk") from \(String(describing: source))")
+    }
+
+    /// Shows the "Game mode" chip for three seconds.
+    private func showModeChip(_ mode: SessionModeFfi) {
+        modeChipTask?.cancel()
+        modeChip = mode
+        modeChipTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.modeChip = nil
+        }
+    }
+
+    /// Runs the ten-second rule once a second.
+    ///
+    /// Leaving game mode is the only thing that needs a clock; entering it is
+    /// immediate, so a person who picks up a controller sees the switch at once.
+    private func startModeClock() {
+        modeTimer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = Self.monotonicMilliseconds
+                if let confirmed = self.modePolicy.tick(nowMs: now) {
+                    self.sendMode(confirmed, source: .auto)
+                    self.mode = confirmed
+                    self.showModeChip(confirmed)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        modeTimer = timer
+    }
+
+    private func stopModeClock() {
+        modeTimer?.invalidate()
+        modeTimer = nil
+        modeChipTask?.cancel()
+        modeChipTask = nil
+        modeChip = nil
     }
 
     /// Attaches the pads already connected, and watches for more.
@@ -330,7 +442,9 @@ final class ClientSession {
         let pads = ControllerInput(
             send: { [weak self] frame in self?.sendFrame(frame) },
             onFirstPad: { [weak self] in
-                self?.enqueue([.control(28, value: 1 | (1 << 8))])
+                // The first pad is the `ControllerConnected` source: a person
+                // who picks up a controller is about to play.
+                self?.applyMode(.game, source: .controllerConnected)
             }
         )
         controllers = pads
@@ -353,6 +467,7 @@ final class ClientSession {
     private func endAttempt() {
         releaseInput()
         stopControllers()
+        stopModeClock()
         inputTransport = nil
         inputEngine = nil
         inputCoalescer.removeAll()
@@ -461,6 +576,7 @@ final class ClientSession {
         resumeRequested = false
         releaseInput()
         stopControllers()
+        stopModeClock()
         let oldEngine = engine
         inputTransport = nil
         inputEngine = nil

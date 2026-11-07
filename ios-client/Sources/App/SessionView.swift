@@ -1,3 +1,4 @@
+import OynaStreamCore
 import SwiftUI
 import UIKit
 
@@ -46,9 +47,14 @@ struct SessionView: View {
                 }
 
                 if controlsVisible {
-                    capsule
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                    VStack(spacing: 6) {
+                        capsule
+                        if let chip = session.modeChip {
+                            modeChip(chip)
+                        }
+                    }
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 } else {
                     handle
                 }
@@ -89,6 +95,9 @@ struct SessionView: View {
                     session.releaseInput()
                     touchModeChosen = true
                     session.trackpadMode.toggle()
+                }
+                if session.offersGameMode {
+                    modeButton
                 }
                 Menu {
                     ViewerControls(session: session)
@@ -141,6 +150,61 @@ struct SessionView: View {
         }
         .padding(.horizontal)
         .simultaneousGesture(TapGesture().onEnded { scheduleHide() })
+    }
+
+    /// The Desk/Game/Auto switch, as one compact icon on a phone.
+    ///
+    /// The plan asks for a segmented control on a desktop and a compact icon on
+    /// a phone; the capsule has five controls already, so the icon opens the
+    /// three choices. "Auto" is the absence of a pin, which is why it is a
+    /// separate action rather than a third segment.
+    private var modeButton: some View {
+        Menu {
+            Button {
+                session.setMode(.desk)
+            } label: {
+                Label("Desk", systemImage: session.mode == .desk && session.modePinned
+                    ? "checkmark" : "desktopcomputer")
+            }
+            Button {
+                session.setMode(.game)
+            } label: {
+                Label("Game", systemImage: session.mode == .game && session.modePinned
+                    ? "checkmark" : "gamecontroller")
+            }
+            Button {
+                session.setModeAuto()
+            } label: {
+                Label("Auto", systemImage: session.modePinned ? "wand.and.stars" : "checkmark")
+            }
+        } label: {
+            Image(systemName: session.mode == .game ? "gamecontroller.fill" : "desktopcomputer")
+                .frame(width: 40, height: 40)
+        }
+        .accessibilityLabel(session.mode == .game ? "Game mode" : "Desk mode")
+        .accessibilityHint("Choose Desk, Game or Auto")
+        .accessibilityIdentifier("modeButton")
+    }
+
+    /// "Game mode" for three seconds after an automatic switch, with an Undo
+    /// that pins Desk — the plan's chip, so an automatic switch is never
+    /// something that happened without a way back.
+    private func modeChip(_ mode: SessionModeFfi) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: mode == .game ? "gamecontroller.fill" : "desktopcomputer")
+            Text(mode == .game ? "Game mode" : "Desk mode")
+                .font(.subheadline.weight(.semibold))
+            Button("Undo") {
+                session.setMode(mode == .game ? .desk : .game)
+            }
+            .font(.subheadline.weight(.semibold))
+            .accessibilityIdentifier("modeChipUndo")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("modeChip")
     }
 
     /// A small grabber that brings the control back with one tap.

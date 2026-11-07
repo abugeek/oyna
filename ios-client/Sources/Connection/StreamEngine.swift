@@ -285,6 +285,10 @@ actor StreamEngine {
             } catch {
                 await callbacks.onNotice("Could not approve one-off access.")
             }
+        case 6:
+            // A control command. `SET_MODE` is the only one the viewer acts on
+            // here; the rest are the host's answers to things it asked for.
+            if let command = packet.setMode { await callbacks.onMode(command) }
         case 40:
             // Which player slot a pad got. A refused pad keeps no number, so a
             // person can see that the fifth controller did not get in.
