@@ -57,11 +57,21 @@ classroom quality targets, still need a run on real devices. Design:
 
 ## Phase 3 — game mode
 
-Status: **design proposed 2026-11-07, awaiting approval.** Design:
+Status: **in progress since 2026-11-07.** Design:
 [design/phase-3-game-mode.md](design/phase-3-game-mode.md); plans:
-[plans/phase-3/00-overview.md](plans/phase-3/00-overview.md). Host is the
-Windows PC; viewers are Windows, Mac, iPad/iPhone and Android. Starts by
-closing the Phase 2 gaps (Milestone 0).
+[plans/phase-3/00-overview.md](plans/phase-3/00-overview.md); per-milestone
+state and the verification record that proves each one:
+[plans/phase-3/PROGRESS.md](plans/phase-3/PROGRESS.md). Host is the Windows PC;
+viewers are Windows, Mac, iPad/iPhone and Android. Starts by closing the Phase 2
+gaps (Milestone 0).
+
+Landed so far: the Desk/Game mode state machine and its policy, the game input
+wire (relative motion, pads, rumble), controller-only guests, the shared
+controller mapping, the Windows game-input FFI, WinUI controller input, the
+WinUI Desk/Game/Auto switch, WinUI raw-mouse pointer lock, host full-screen
+detection, the display capability and the host's `maxFps`, and the pad latency
+probe hook. Blocked on hardware: the virtual-pad backend (ViGEmBus is a kernel
+driver and a reboot) and the virtual display (attestation signing).
 
 - 120 fps, controllers with rumble, relative mouse, on-screen gamepad.
 - Native renderers on Mac, iPad and Android; HDR.
