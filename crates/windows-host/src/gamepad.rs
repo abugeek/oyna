@@ -14,10 +14,11 @@
 //! Targets are plugged lazily: a game never sees a pad nobody holds, and a
 //! viewer that vanishes leaves no phantom controller behind.
 
+use std::os::windows::ffi::OsStrExt;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use oyna_host_engine::{GamepadSink, GamepadSource, RumbleCallback};
+use oyna_host_engine::{ControllerDriver, DriverProbe, GamepadSink, GamepadSource, RumbleCallback};
 use oyna_protocol::gamepad::{GamepadState, MAX_PADS, PAD_GUIDE, PadKind};
 use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
@@ -39,6 +40,10 @@ impl GamepadSource for WindowsGamepads {
         }
     }
 
+    fn driver(&self) -> ControllerDriver {
+        probe_driver().classify()
+    }
+
     fn open(&self, rumble: RumbleCallback) -> Box<dyn GamepadSink> {
         match ViGEmSink::new(rumble) {
             Ok(sink) => Box::new(sink),
@@ -50,6 +55,95 @@ impl GamepadSource for WindowsGamepads {
                 Box::new(oyna_host_engine::NoGamepadSink)
             }
         }
+    }
+}
+
+/// Asks the driver whether it is there, and what version it is.
+///
+/// Presence is the answer that matters: the ViGEmBus device interface opens or
+/// it does not. The version is read from the driver's own file so the shell can
+/// say "ViGEmBus 1.22.0" rather than just "ready", and a version that cannot be
+/// read is left empty rather than turning a working driver into a broken one.
+fn probe_driver() -> DriverProbe {
+    match Client::connect() {
+        Ok(_) => DriverProbe {
+            device_present: true,
+            version: driver_file_version(),
+            error: None,
+        },
+        Err(error) => {
+            // `Client::connect` fails the same way for "no such device" and for
+            // "the device is there but would not open", so the error text is
+            // kept: the shell shows it instead of offering an install that
+            // cannot help.
+            let missing = matches!(error, vigem_client::Error::BusNotFound);
+            DriverProbe {
+                device_present: false,
+                version: None,
+                error: (!missing).then(|| error.to_string()),
+            }
+        }
+    }
+}
+
+/// The ViGEmBus driver's file version, as `major.minor.build.revision`.
+///
+/// Read from the driver's own `.sys` rather than from the device, because the
+/// device interface does not expose a version. `None` when the file is not
+/// where the installer puts it or its version resource cannot be read.
+fn driver_file_version() -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+
+    let system_root = std::env::var_os("SystemRoot")?;
+    let path = std::path::Path::new(&system_root)
+        .join("System32")
+        .join("drivers")
+        .join("ViGEmBus.sys");
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // SAFETY: `wide` is NUL-terminated and outlives every call below; the
+    // buffer is sized by the API itself and only read after it reports a
+    // successful fill.
+    unsafe {
+        let mut handle = 0u32;
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), &raw mut handle);
+        if size == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, buffer.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let mut info: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut length = 0u32;
+        // The root block is the fixed file info: no language or code page to
+        // guess at, which is what makes this work on any Windows locale.
+        let root: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
+        if VerQueryValueW(
+            buffer.as_ptr().cast(),
+            root.as_ptr(),
+            &raw mut info,
+            &raw mut length,
+        ) == 0
+            || info.is_null()
+            || (length as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let fixed = &*info.cast::<VS_FIXEDFILEINFO>();
+        Some(format!(
+            "{}.{}.{}.{}",
+            fixed.dwFileVersionMS >> 16,
+            fixed.dwFileVersionMS & 0xffff,
+            fixed.dwFileVersionLS >> 16,
+            fixed.dwFileVersionLS & 0xffff
+        ))
     }
 }
 

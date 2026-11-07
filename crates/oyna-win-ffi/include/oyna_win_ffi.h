@@ -24,7 +24,12 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 9u
+#define OYNA_WIN_FFI_ABI_VERSION 10u
+
+/* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
+#define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
+#define OYNA_DRIVER_READY 1   /* installed and usable */
+#define OYNA_DRIVER_FAILED 2  /* the probe failed: say why, do not offer */
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -447,12 +452,18 @@ typedef struct OynaHostStatus {
     uint32_t files_received;  /* files saved since the host started */
     uint32_t files_pending;   /* last transfer's count, until acked */
     uint32_t controlling;     /* ABI 6: viewers that may also control */
+    int32_t controller_driver; /* ABI 10: OYNA_DRIVER_* */
+    uint32_t pads_refused;    /* ABI 10: pads a viewer attached and we refused */
 } OynaHostStatus;
 
 void *oyna_host_start(const OynaHostConfig *config, int32_t *out_error);
 void oyna_host_stop(void *host);
 void oyna_host_free(void *host);
 int32_t oyna_host_status(const void *host, OynaHostStatus *out_status);
+/* The controller driver's version when ready, or why it failed; empty when it
+ * is missing. NUL-terminated, at most capacity-1 bytes plus the terminator. */
+int32_t oyna_host_controller_driver_detail(const void *host, char *buffer,
+                                           uintptr_t capacity);
 int32_t oyna_host_allow_pairing(const void *host);
 int32_t oyna_host_close_pairing(const void *host);
 int32_t oyna_host_trusted(const void *host, uint32_t *out_count);

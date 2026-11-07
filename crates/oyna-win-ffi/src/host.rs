@@ -82,6 +82,17 @@ pub struct OynaHostStatus {
     pub files_pending: u32,
     /// Viewers connected now that may also control this PC. ABI 6.
     pub controlling: u32,
+    /// The controller driver: 0 missing, 1 ready, 2 failed. ABI 10.
+    ///
+    /// `oyna_host_controller_driver_detail` carries the version when ready and
+    /// the reason when failed.
+    pub controller_driver: i32,
+    /// Pads a viewer attached that this host refused, since it started. ABI 10.
+    ///
+    /// A non-zero count with `controller_driver == 0` is the case the shell
+    /// offers to fix: someone tried to use a controller and nothing injected
+    /// it.
+    pub pads_refused: u32,
 }
 
 /// The opaque host handle.
@@ -280,6 +291,39 @@ pub unsafe extern "C" fn oyna_host_error(
     OYNA_OK
 }
 
+/// The controller driver's version when it is ready, or the reason it failed.
+///
+/// Empty when the driver is missing, which is the case the shell answers with
+/// an install offer rather than a message.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `buffer` must be null or point to a
+/// writable region of `capacity` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_controller_driver_detail(
+    host: *const OynaHost,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> i32 {
+    if host.is_null() || buffer.is_null() || capacity == 0 {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, buffer and capacity are required",
+        );
+    }
+    // SAFETY: the handle is live by contract; the probe is read-only.
+    let detail = unsafe { (*host).inner.controller_driver_detail() };
+    let bytes = detail.as_bytes();
+    let length = bytes.len().min(capacity.saturating_sub(1));
+    // SAFETY: `length + 1 <= capacity`, so the write stays inside the buffer.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), buffer, length);
+        *buffer.add(length) = 0;
+    }
+    OYNA_OK
+}
+
 /// Check whether this host is currently paused.
 ///
 /// # Safety
@@ -360,6 +404,8 @@ mod engine {
         port: u16,
         files_received: AtomicU32,
         files_pending: AtomicU32,
+        /// Pads a viewer attached that this host refused (plan 04 M4).
+        pads_refused: AtomicU32,
     }
 
     impl Shared {
@@ -381,6 +427,11 @@ mod engine {
     struct Observer(Arc<Shared>);
 
     impl HostObserver for Observer {
+        fn pad_refused(&self, peer: std::net::SocketAddr, reason: oyna_protocol::PadAssignReason) {
+            let refused = self.0.pads_refused.fetch_add(1, Ordering::SeqCst) + 1;
+            tracing::info!(%peer, ?reason, refused, "winui host: pad refused");
+        }
+
         fn session_started(&self, peer: std::net::SocketAddr, can_control: bool) {
             let viewers = self.0.viewers.fetch_add(1, Ordering::SeqCst) + 1;
             if let Ok(mut sessions) = self.0.sessions.lock() {
@@ -479,6 +530,7 @@ mod engine {
             port,
             files_received: AtomicU32::new(0),
             files_pending: AtomicU32::new(0),
+            pads_refused: AtomicU32::new(0),
         });
 
         if config.allow_pairing != 0 {
@@ -598,6 +650,14 @@ mod engine {
         }
 
         #[allow(clippy::unused_self)]
+        /// The controller driver's version or failure reason, probed fresh.
+        pub(super) fn controller_driver_detail(&self) -> String {
+            oyna_windows_host::gamepad::WindowsGamepads
+                .driver()
+                .detail()
+                .to_owned()
+        }
+
         pub(super) fn status(&self, out: &mut OynaHostStatus) {
             let state = self.shared.state.load(Ordering::SeqCst);
             out.state = state;
@@ -612,6 +672,13 @@ mod engine {
                 let count = sessions.iter().filter(|(_, control)| *control).count();
                 u32::try_from(count).unwrap_or(u32::MAX)
             });
+            // Probed fresh rather than cached: the driver can be installed
+            // mid-session, and the next status must see it without an app
+            // restart (plan 04 M4).
+            out.controller_driver = oyna_windows_host::gamepad::WindowsGamepads
+                .driver()
+                .wire_id();
+            out.pads_refused = self.shared.pads_refused.load(Ordering::SeqCst);
         }
 
         #[allow(clippy::unused_self)]
@@ -828,6 +895,11 @@ mod engine {
         pub(super) fn stop(&self) {}
 
         #[allow(clippy::unused_self)]
+        pub(super) fn controller_driver_detail(&self) -> String {
+            String::new()
+        }
+
+        #[allow(clippy::unused_self)]
         pub(super) fn status(&self, out: &mut OynaHostStatus) {
             out.state = super::OYNA_HOST_STOPPED;
             out.port = 0;
@@ -838,6 +910,8 @@ mod engine {
             out.files_received = 0;
             out.files_pending = 0;
             out.controlling = 0;
+            out.controller_driver = 0;
+            out.pads_refused = 0;
         }
 
         #[allow(clippy::unused_self)]

@@ -4,6 +4,15 @@ Copyright (c) 2026 Oyna Contributors
 Oyna is licensed under the MIT License (see LICENSE). The MIT License
 does not grant any patent license.
 
+Controller driver (Windows host)
+
+Oyna shows controllers to games through ViGEmBus, a separate open-source
+Windows kernel driver by the ViGEm project, licensed under BSD-3-Clause
+(https://github.com/ViGEm/ViGEmBus). Oyna does not include or redistribute the
+driver: the Windows app offers to run the driver's own signed installer, which
+a person accepts, and the driver is then installed and licensed under its own
+terms. The `vigem-client` Rust crate (MIT) is used to talk to it.
+
 Video codecs
 
 Oyna does not implement, include, or redistribute an HEVC (H.265) or

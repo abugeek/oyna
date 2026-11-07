@@ -197,6 +197,35 @@ $MainExe = Join-Path $PackDir $Config.packaging.mainExe
 if (-not (Test-Path -LiteralPath $MainExe)) {
     throw "publish output has no $($Config.packaging.mainExe): $PackDir"
 }
+
+# --- the controller driver installer (Phase 3 plan 04 M4) ------------------
+# A third-party signed binary, so it is not in the source tree: the release
+# takes it from the path in packaging/velopack.json, checks it against the
+# pinned SHA-256, and ships it beside the app with the hash in a sidecar. The
+# app refuses to run an installer whose hash does not match, and falls back to
+# the download page when either file is missing.
+$DriverInstaller = $Config.controllerDriver.installerPath
+if ($DriverInstaller) {
+    $DriverInstaller = Join-Path $RepoRoot $DriverInstaller
+    if (-not (Test-Path -LiteralPath $DriverInstaller)) {
+        throw "missing controller installer: $DriverInstaller (see packaging/velopack.json)"
+    }
+    $expected = $Config.controllerDriver.sha256
+    if (-not $expected -or $expected.Length -ne 64) {
+        throw "packaging/velopack.json must pin the controller installer's SHA-256"
+    }
+    $actual = (Get-FileHash -LiteralPath $DriverInstaller -Algorithm SHA256).Hash
+    if ($actual -ne $expected.ToUpperInvariant()) {
+        throw "controller installer hash mismatch: expected $expected, got $actual"
+    }
+    $installerName = $Config.controllerDriver.installerName
+    Copy-Item -LiteralPath $DriverInstaller -Destination (Join-Path $PackDir $installerName) -Force
+    Set-Content -LiteralPath (Join-Path $PackDir "$installerName.sha256") -Value $actual -NoNewline
+    Write-Step "controller installer: $installerName ($($actual.Substring(0, 12))…)"
+}
+else {
+    Write-Host "  no controller installer configured; the app will offer the download page"
+}
 if (-not (Test-Path -LiteralPath (Join-Path $PackDir 'oyna_win_ffi.dll'))) {
     throw "publish output has no oyna_win_ffi.dll: build it or rerun without -SkipBuild"
 }

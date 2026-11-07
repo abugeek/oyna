@@ -59,9 +59,9 @@ pub use discovery::{
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
     OynaHostConfig, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
-    oyna_host_cast_to, oyna_host_close_pairing, oyna_host_error, oyna_host_free,
-    oyna_host_is_paused, oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop,
-    oyna_host_trusted,
+    oyna_host_cast_to, oyna_host_close_pairing, oyna_host_controller_driver_detail,
+    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_set_paused, oyna_host_start,
+    oyna_host_status, oyna_host_stop, oyna_host_trusted,
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
@@ -121,7 +121,7 @@ pub use session::{
 /// Version 9 added the game input surface (Phase 3 plans 02, 03 and 07): pad
 /// attach/update/detach, relative motion, pointer sensitivity, the Desk/Game
 /// mode, and the `on_rumble` and `on_mode` callbacks.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 9;
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 10;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

@@ -26,6 +26,14 @@ pub trait HostObserver: Send + Sync {
     /// The host cannot do something the person should know about, such as
     /// screen-recording or accessibility permission being missing.
     fn permission_problem(&self, _message: &str) {}
+
+    /// A viewer attached a pad and the host could not give it a slot.
+    ///
+    /// `reason` says why: no free slot, a kind this host does not emulate, or
+    /// no permission. The shell uses it to offer the controller driver when
+    /// that is the missing piece (plan 04 M4), which is why it is reported
+    /// rather than only logged.
+    fn pad_refused(&self, _peer: SocketAddr, _reason: oyna_protocol::PadAssignReason) {}
 }
 
 /// An observer that ignores everything.

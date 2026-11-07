@@ -1332,6 +1332,9 @@ where
                         reason = ?assign.reason,
                         "pad attached"
                     );
+                    if assign.slot == oyna_protocol::gamepad::PAD_SLOT_REFUSED {
+                        backends.observer.pad_refused(peer, assign.reason);
+                    }
                     if let Err(error) = packet_tx.send(assign.packet()).await {
                         tracing::debug!(?error, "packet_tx.send failed");
                     }

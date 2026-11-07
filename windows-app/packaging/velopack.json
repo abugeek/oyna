@@ -21,6 +21,19 @@
     "delta": "BestSpeed",
     "timestampUrl": "http://timestamp.digicert.com"
   },
+  "controllerDriver": {
+    "$comment": [
+      "The ViGEmBus installer shipped beside the app (Phase 3 plan 04 M4).",
+      "It is a third-party signed binary, so it is not in the source tree: put",
+      "it at installerPath and pin its SHA-256 here. release-windows.ps1 checks",
+      "the hash, copies the file beside Oyna.WinUI.exe, and writes the hash to",
+      "a .sha256 sidecar the app verifies before running it. With installerPath",
+      "empty the app offers the official download page instead."
+    ],
+    "installerPath": "",
+    "installerName": "ViGEmBus_Setup.exe",
+    "sha256": ""
+  },
   "channels": {
     "default": "beta",
     "list": ["stable", "beta"],

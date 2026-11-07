@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 9;
+    internal const uint AbiVersionExpected = 10;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -102,6 +102,10 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_status(IntPtr host, out HostStatus status);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_controller_driver_detail(
+        IntPtr host, byte[] buffer, UIntPtr capacity);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_allow_pairing(IntPtr host);
@@ -468,6 +472,10 @@ internal struct HostStatus
     public uint FilesReceived;
     public uint FilesPending;
     public uint Controlling;
+    /// <summary>0 missing, 1 ready, 2 failed (ABI 10).</summary>
+    public int ControllerDriver;
+    /// <summary>Pads a viewer attached and this host refused (ABI 10).</summary>
+    public uint PadsRefused;
 }
 
 [StructLayout(LayoutKind.Sequential)]

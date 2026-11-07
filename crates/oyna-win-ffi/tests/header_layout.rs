@@ -28,7 +28,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 9);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 10);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -287,7 +287,7 @@ fn host_config_matches_the_header() {
 
 #[test]
 fn host_status_matches_the_header() {
-    assert_eq!(size_of::<OynaHostStatus>(), 28);
+    assert_eq!(size_of::<OynaHostStatus>(), 36);
     assert_eq!(align_of::<OynaHostStatus>(), 4);
     assert_eq!(offset_of!(OynaHostStatus, state), 0);
     assert_eq!(offset_of!(OynaHostStatus, port), 4);
@@ -298,6 +298,8 @@ fn host_status_matches_the_header() {
     assert_eq!(offset_of!(OynaHostStatus, files_received), 16);
     assert_eq!(offset_of!(OynaHostStatus, files_pending), 20);
     assert_eq!(offset_of!(OynaHostStatus, controlling), 24);
+    assert_eq!(offset_of!(OynaHostStatus, controller_driver), 28);
+    assert_eq!(offset_of!(OynaHostStatus, pads_refused), 32);
 }
 
 #[test]

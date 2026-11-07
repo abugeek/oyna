@@ -325,6 +325,107 @@ pub trait GamepadSource: Send + Sync {
 
     /// Opens the sink. `rumble` is called whenever the game changes a motor.
     fn open(&self, rumble: RumbleCallback) -> Box<dyn GamepadSink>;
+
+    /// What the platform's controller driver looks like right now.
+    ///
+    /// The default is [`ControllerDriver::Missing`], which is right for a
+    /// platform with no driver to install; a platform that has one overrides
+    /// this with a fresh probe.
+    fn driver(&self) -> ControllerDriver {
+        ControllerDriver::Missing
+    }
+}
+
+/// What the host's controller driver looks like right now (plan 04 M4).
+///
+/// The shell shows this so a person can tell "controllers do not work here"
+/// from "controllers need a small driver". It is asked fresh each time rather
+/// than cached at start-up: the driver can be installed mid-session, and the
+/// next cast must see it without an app restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControllerDriver {
+    /// The driver is not installed. A viewer's pad is refused, and the shell
+    /// offers to install it.
+    Missing,
+    /// The driver is installed and usable. `version` is what the driver
+    /// reports, or empty when it could not be read — a driver that opens is
+    /// usable whether or not its version string is legible.
+    Ready {
+        /// The driver's own version, for the shell's status line.
+        version: String,
+    },
+    /// The probe itself failed, which is not the same as "not installed": the
+    /// shell says so rather than offering an install that would not help.
+    Failed {
+        /// What went wrong, for the log and the status line.
+        reason: String,
+    },
+}
+
+impl ControllerDriver {
+    /// Whether a pad can be injected right now.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    /// The wire value the shell reads: 0 missing, 1 ready, 2 failed.
+    #[must_use]
+    pub const fn wire_id(&self) -> i32 {
+        match self {
+            Self::Missing => 0,
+            Self::Ready { .. } => 1,
+            Self::Failed { .. } => 2,
+        }
+    }
+
+    /// The version when ready, the reason when failed, and empty when missing.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Missing => "",
+            Self::Ready { version } => version,
+            Self::Failed { reason } => reason,
+        }
+    }
+}
+
+/// What a platform's driver probe found, before it is interpreted.
+///
+/// The split exists so the decision is testable without a driver: a platform
+/// fills this from whatever its API gives it, and [`DriverProbe::classify`]
+/// turns it into the status the shell shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DriverProbe {
+    /// Whether the driver's device interface is present and openable.
+    pub device_present: bool,
+    /// The driver's file version, when it could be read.
+    pub version: Option<String>,
+    /// Why the probe failed, when it did. A probe that failed says nothing
+    /// about whether the driver is installed.
+    pub error: Option<String>,
+}
+
+impl DriverProbe {
+    /// Interprets the probe.
+    ///
+    /// A probe error wins over everything: "we could not look" must not be
+    /// reported as "it is not there", because the shell would then offer an
+    /// install that cannot help.
+    #[must_use]
+    pub fn classify(&self) -> ControllerDriver {
+        if let Some(reason) = &self.error {
+            return ControllerDriver::Failed {
+                reason: reason.clone(),
+            };
+        }
+        if !self.device_present {
+            return ControllerDriver::Missing;
+        }
+        ControllerDriver::Ready {
+            version: self.version.clone().unwrap_or_default(),
+        }
+    }
 }
 
 /// The sink for a platform with no virtual gamepad (the Mac host, G1).
@@ -631,5 +732,102 @@ impl fmt::Debug for Backends {
             .field("permissions", &self.permissions.is_some())
             .field("fullscreen", &self.fullscreen.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::{ControllerDriver, DriverProbe};
+
+    #[test]
+    fn a_present_driver_with_a_version_is_ready() {
+        let probe = DriverProbe {
+            device_present: true,
+            version: Some(String::from("1.22.0")),
+            error: None,
+        };
+        let driver = probe.classify();
+        assert_eq!(
+            driver,
+            ControllerDriver::Ready {
+                version: String::from("1.22.0")
+            }
+        );
+        assert!(driver.is_ready());
+        assert_eq!(driver.wire_id(), 1);
+        assert_eq!(driver.detail(), "1.22.0");
+    }
+
+    #[test]
+    fn a_present_driver_without_a_version_is_still_ready() {
+        // The version is for the status line. A driver that opens is usable
+        // whether or not its file version is legible, so an unreadable version
+        // must not turn a working driver into a broken one.
+        let probe = DriverProbe {
+            device_present: true,
+            version: None,
+            error: None,
+        };
+        let driver = probe.classify();
+        assert!(driver.is_ready());
+        assert_eq!(driver.detail(), "");
+    }
+
+    #[test]
+    fn an_absent_driver_is_missing() {
+        let driver = DriverProbe::default().classify();
+        assert_eq!(driver, ControllerDriver::Missing);
+        assert!(!driver.is_ready());
+        assert_eq!(driver.wire_id(), 0);
+        assert_eq!(driver.detail(), "");
+    }
+
+    #[test]
+    fn a_failed_probe_is_not_reported_as_missing() {
+        // "We could not look" and "it is not there" lead to different things:
+        // the second offers an install, and offering one for a probe failure
+        // would send a person through a UAC prompt that cannot help.
+        let probe = DriverProbe {
+            device_present: false,
+            version: None,
+            error: Some(String::from("the device list could not be read")),
+        };
+        let driver = probe.classify();
+        assert_eq!(
+            driver,
+            ControllerDriver::Failed {
+                reason: String::from("the device list could not be read")
+            }
+        );
+        assert!(!driver.is_ready());
+        assert_eq!(driver.wire_id(), 2);
+        assert_eq!(driver.detail(), "the device list could not be read");
+    }
+
+    #[test]
+    fn a_probe_error_wins_over_a_present_device() {
+        // A device that is there but could not be opened is a failure, not a
+        // working driver: the pad would be refused either way, and the shell
+        // should say why.
+        let probe = DriverProbe {
+            device_present: true,
+            version: Some(String::from("1.22.0")),
+            error: Some(String::from("access denied")),
+        };
+        assert_eq!(
+            probe.classify(),
+            ControllerDriver::Failed {
+                reason: String::from("access denied")
+            }
+        );
+    }
+
+    #[test]
+    fn a_platform_with_no_driver_reports_missing() {
+        // The Mac host has no driver to install, so the default is the honest
+        // answer and the shell shows no install prompt.
+        use super::{GamepadSource, NoGamepads};
+        assert_eq!(NoGamepads.driver(), ControllerDriver::Missing);
     }
 }

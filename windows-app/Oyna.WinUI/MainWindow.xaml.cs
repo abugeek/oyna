@@ -38,6 +38,11 @@ public sealed partial class MainWindow : Window
     private bool _shareBusy;
     private uint _lastFilesPending;
     private int _lastHostState = -1;
+    /// Pads refused as of the last status read, so the driver prompt fires once
+    /// per refusal rather than on every tick (Phase 3 plan 04 M4).
+    private uint _lastPadsRefused;
+    /// Whether the driver prompt has been shown this run. One ask, not a nag.
+    private bool _driverPromptShown;
     private readonly RoomSettings _roomSettings = RoomSettings.Load();
 
     public MainWindow()
@@ -819,6 +824,86 @@ public sealed partial class MainWindow : Window
         return Native.oyna_host_start(&config, out error);
     }
 
+    /// Offers the controller driver the first time a viewer's pad is refused
+    /// because it is missing (Phase 3 plan 04 M4).
+    ///
+    /// The trigger is the refusal, not the driver state: a person who never
+    /// uses a controller is never asked, and a person who does is asked at the
+    /// moment it matters. A probe that failed is not offered an install — the
+    /// driver may well be there — so that case only logs.
+    private void MaybeOfferControllerDriver(HostStatus status)
+    {
+        var refused = status.PadsRefused;
+        var increased = refused > _lastPadsRefused;
+        _lastPadsRefused = refused;
+        if (!increased || _driverPromptShown)
+        {
+            return;
+        }
+        switch (status.ControllerDriver)
+        {
+            case ControllerDriver.Missing:
+                _driverPromptShown = true;
+                _ = OfferControllerDriverAsync();
+                break;
+            case ControllerDriver.Failed:
+                Log.Write("host", $"controller driver probe failed: {ReadControllerDriverDetail()}");
+                break;
+            default:
+                break;
+        }
+    }
+
+    private async Task OfferControllerDriverAsync()
+    {
+        var root = await EnsureShownAsync(toFront: true);
+        if (root is null)
+        {
+            return;
+        }
+        var dialog = new ContentDialog
+        {
+            Title = "Controllers need a small driver",
+            Content = new TextBlock
+            {
+                Text = "Oyna shows your controllers to games through ViGEmBus, a free "
+                    + "open-source driver. Install it now? Windows will ask for permission "
+                    + "once, and controllers work from then on.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Install",
+            CloseButtonText = "Not now",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = root,
+        };
+        var answer = await _dialogs.ShowAsync(dialog);
+        if (answer != ContentDialogResult.Primary)
+        {
+            Log.Write("host", "controller driver install declined");
+            return;
+        }
+        if (!await ControllerDriver.InstallAsync())
+        {
+            Log.Write("host", "controller driver install could not start");
+        }
+    }
+
+    /// The driver's version when ready, or why the probe failed.
+    private string ReadControllerDriverDetail()
+    {
+        if (_host == IntPtr.Zero)
+        {
+            return string.Empty;
+        }
+        var buffer = new byte[256];
+        if (Native.oyna_host_controller_driver_detail(_host, buffer, (UIntPtr)buffer.Length) != 0)
+        {
+            return string.Empty;
+        }
+        var end = Array.IndexOf(buffer, (byte)0);
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, end < 0 ? buffer.Length : end);
+    }
+
     private void RefreshShareStatus()
     {
         if (_host == IntPtr.Zero)
@@ -838,6 +923,7 @@ public sealed partial class MainWindow : Window
             FilesInfo.IsOpen = true;
             Log.Write("host", $"received {status.FilesPending} files");
         }
+        MaybeOfferControllerDriver(status);
         var stateChanged = status.State != _lastHostState;
         _lastHostState = status.State;
         switch (status.State)
