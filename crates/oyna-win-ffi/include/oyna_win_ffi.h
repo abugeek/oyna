@@ -400,6 +400,30 @@ int32_t oyna_presenter_reset(void *presenter);
 int32_t oyna_presenter_push(void *presenter, const uint8_t *data, uintptr_t len,
                             uint64_t pts_us, int32_t keyframe);
 int32_t oyna_presenter_set_relative(void *presenter, int32_t enabled);
+
+/**
+ * Asks for tearing presents, which is what lets a VRR panel follow our frames
+ * instead of the other way round (plan 08 M3). The swap chain is rebuilt on the
+ * render thread, so this is safe to call from the UI thread at any time.
+ *
+ * Whether the machine can actually tear is oyna_presenter_tearing_active, not
+ * this: an adapter or an OS that refuses the flag leaves it at 0.
+ */
+int32_t oyna_presenter_set_tearing(void *presenter, int32_t enabled);
+
+/**
+ * Whether tearing is allowed, and why not when it is not (plan 08 M3).
+ *
+ * Returns 0 when the presenter should tear, or a refusal code the shell can
+ * turn into a sentence: 1 the person turned it off, 2 the window is not full
+ * screen, 3 the session is in desk mode. The rule is Rust so the Tauri and
+ * WinUI shells cannot disagree about it.
+ */
+int32_t oyna_presenter_tearing_decision(int32_t game, int32_t fullscreen,
+                                        int32_t person_enabled);
+
+/** Whether the live swap chain actually carries the tearing flag. */
+int32_t oyna_presenter_tearing_active(const void *presenter);
 /* Route this presenter's pointer/key events to session; null unbinds. */
 void oyna_presenter_bind_session(void *presenter, void *session);
 void oyna_presenter_set_log_callback(void (*callback)(const char *message));

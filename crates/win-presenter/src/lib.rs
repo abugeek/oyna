@@ -74,6 +74,8 @@ pub struct MediaPathStats {
     pub presentation_gaps: u64,
 }
 
+pub mod tearing;
+
 #[cfg(windows)]
 mod presenter;
 
@@ -82,6 +84,7 @@ pub use presenter::{
     Presenter, keysym_for_vk, set_input_callbacks, set_log_callback, set_present_callback,
     set_relative,
 };
+pub use tearing::{TearingRefusal, tearing_allowed, tearing_decision};
 
 /// Codec ids the presenter understands, matching the host's wire ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -345,6 +345,27 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_presenter_set_relative(IntPtr presenter, int enabled);
 
+    /// <summary>
+    /// Asks for tearing presents, which is what lets a VRR panel follow our
+    /// frames instead of the other way round (Phase 3 plan 08 M3). The swap
+    /// chain is rebuilt on the render thread, so this is safe from the UI
+    /// thread at any time.
+    /// </summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_set_tearing(IntPtr presenter, int enabled);
+
+    /// <summary>Whether the live swap chain actually carries the tearing flag.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_tearing_active(IntPtr presenter);
+
+    /// <summary>
+    /// Whether tearing is allowed, and why not when it is not: 0 allowed,
+    /// 1 the person turned it off, 2 the window is not full screen, 3 the
+    /// session is in desk mode. The rule is Rust so both shells agree.
+    /// </summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_tearing_decision(int game, int fullscreen, int personEnabled);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_presenter_bind_session(IntPtr presenter, IntPtr session);
 

@@ -46,6 +46,12 @@ public sealed partial class SessionWindow : Window
     private int _stopped;
     private ulong _lastPresented;
     private bool _composition;
+    /// Full screen, which is what lets a VRR panel follow our frames
+    /// (Phase 3 plan 08 M3).
+    private bool _fullscreen;
+    /// The person's switch. On by default: a game-mode full-screen session is
+    /// exactly the case tearing exists for, and the plan lets them turn it off.
+    private bool _tearingEnabled = true;
     private ISwapChainPanelNative? _panelNative;
     private readonly Stopwatch _inputClock = Stopwatch.StartNew();
     private readonly DispatcherTimer _moveTimer;
@@ -477,7 +483,11 @@ public sealed partial class SessionWindow : Window
                 return;
             }
 
-            if (TryCreateCompositionPresenter())
+            // A SwapChainPanel is composed by DWM, so a swap chain handed to it
+            // can never be scanned out directly and tearing does nothing there.
+            // Full screen therefore uses the popup overlay, which is the only
+            // surface that can tear (Phase 3 plan 08 M3).
+            if (!_fullscreen && TryCreateCompositionPresenter())
             {
                 HintText.Visibility = Visibility.Collapsed;
                 return;
@@ -1267,6 +1277,7 @@ public sealed partial class SessionWindow : Window
     private void ShowModeChange(int mode, int source)
     {
         UpdateModeUi();
+        ApplyTearing();
         // A person's own choice needs no chip: they just pressed the button.
         if (source == Native.ModeSourceManual)
         {
@@ -1276,6 +1287,128 @@ public sealed partial class SessionWindow : Window
         ModeChip.Visibility = Visibility.Visible;
         _modeChipTimer.Stop();
         _modeChipTimer.Start();
+    }
+
+    private void FullScreen_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_fullscreen);
+
+    private void FullScreenAccelerator_Invoked(KeyboardAccelerator sender,
+                                               KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        SetFullscreen(!_fullscreen);
+    }
+
+    private void ExitFullScreenAccelerator_Invoked(KeyboardAccelerator sender,
+                                                   KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!_fullscreen)
+        {
+            return;
+        }
+        args.Handled = true;
+        SetFullscreen(false);
+    }
+
+    /// <summary>
+    /// Enters or leaves full screen, and rebuilds the surface for it.
+    ///
+    /// The surface changes because the two are not interchangeable: a
+    /// SwapChainPanel is composed by DWM, so a swap chain handed to it can never
+    /// be scanned out directly and tearing does nothing. The popup overlay is a
+    /// child window whose flip-model chain can be, which is what lets G-Sync and
+    /// FreeSync follow our presents (Phase 3 plan 08 M3).
+    /// </summary>
+    private void SetFullscreen(bool on)
+    {
+        if (_fullscreen == on)
+        {
+            return;
+        }
+        _fullscreen = on;
+        try
+        {
+            AppWindow.SetPresenter(on
+                ? AppWindowPresenterKind.FullScreen
+                : AppWindowPresenterKind.Default);
+        }
+        catch (Exception error)
+        {
+            Log.Write("session", $"full screen failed: {error.Message}");
+            _fullscreen = false;
+        }
+        FullScreenButton.Content = _fullscreen ? "Windowed" : "Full screen";
+        RebuildPresenterForSurface();
+        ApplyTearing();
+    }
+
+    /// <summary>
+    /// Destroys the presenter and lets <see cref="EnsurePresenter"/> build the
+    /// one this window state needs. Safe against the video callback: the push
+    /// path holds the same gate and re-reads the handle every frame.
+    /// </summary>
+    private void RebuildPresenterForSurface()
+    {
+        if (!_hasInfo || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        lock (_presenterGate)
+        {
+            if (_presenter == IntPtr.Zero)
+            {
+                return;
+            }
+            if (_composition && _panelNative is not null)
+            {
+                _ = _panelNative.SetSwapChain(IntPtr.Zero);
+                _panelNative = null;
+            }
+            Native.oyna_presenter_destroy(_presenter);
+            _presenter = IntPtr.Zero;
+            _composition = false;
+        }
+        EnsurePresenter();
+    }
+
+    /// <summary>
+    /// Asks the shared rule whether this session may tear, and tells the
+    /// presenter. The rule is Rust, so the Tauri and WinUI shells cannot
+    /// disagree about when tearing is allowed.
+    /// </summary>
+    private void ApplyTearing()
+    {
+        if (_presenter == IntPtr.Zero)
+        {
+            return;
+        }
+        var game = 0;
+        if (_session != IntPtr.Zero &&
+            Native.oyna_session_mode(_session, out var mode, out _) == Native.Ok)
+        {
+            game = mode == Native.ModeGame ? 1 : 0;
+        }
+        var decision = Native.oyna_presenter_tearing_decision(
+            game, _fullscreen ? 1 : 0, _tearingEnabled ? 1 : 0);
+        _ = Native.oyna_presenter_set_tearing(_presenter, decision == 0 ? 1 : 0);
+        var active = Native.oyna_presenter_tearing_active(_presenter) != 0;
+        Log.Write("presenter",
+            $"tearing: decision {decision}, active {active}, full screen {_fullscreen}, game {game}");
+        // The note is only worth the pixels when the person is in full screen:
+        // that is the only place the answer can surprise them.
+        if (!_fullscreen)
+        {
+            TearingNote.Visibility = Visibility.Collapsed;
+            return;
+        }
+        TearingNote.Text = decision switch
+        {
+            0 when active => "Tearing on",
+            0 => "This display cannot tear",
+            1 => "Tearing off",
+            2 => "Tearing needs full screen",
+            _ => "Tearing is a game-mode setting",
+        };
+        TearingNote.Visibility = Visibility.Visible;
     }
 
     private void DeskMode_Checked(object sender, RoutedEventArgs e) => ChooseMode(Native.ModeDesk);

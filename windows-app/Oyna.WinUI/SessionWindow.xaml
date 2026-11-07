@@ -15,13 +15,17 @@
         Drop="Root_Drop">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="T" Modifiers="Control,Shift" Invoked="FallbackTcpAccelerator_Invoked" />
+            <!-- Phase 3 plan 08 M3: F11 in, Escape out. Full screen is what
+                 lets the panel follow our frames instead of the compositor's. -->
+            <KeyboardAccelerator Key="F11" Invoked="FullScreenAccelerator_Invoked" />
+            <KeyboardAccelerator Key="Escape" Invoked="ExitFullScreenAccelerator_Invoked" />
         </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" MinHeight="36" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#141414" Padding="12,0" MinHeight="36">
+        <Border x:Name="TopBar" Grid.Row="0" Background="#141414" Padding="12,0" MinHeight="36">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -115,6 +119,25 @@
                         Padding="10,4"
                         FontSize="12"
                         AutomationProperties.Name="Fallback to TCP video connection" />
+                    <!-- Phase 3 plan 08 M3: full screen is what lets a VRR
+                         panel follow our frames. The note says why tearing is
+                         not running when it is not. -->
+                    <TextBlock
+                        x:Name="TearingNote"
+                        VerticalAlignment="Center"
+                        Foreground="#A0A0A0"
+                        FontSize="11"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="Tearing status"
+                        AutomationProperties.LiveSetting="Polite"
+                        IsTextScaleFactorEnabled="True" />
+                    <Button
+                        x:Name="FullScreenButton"
+                        Content="Full screen"
+                        Click="FullScreen_Click"
+                        Padding="10,4"
+                        FontSize="12"
+                        AutomationProperties.Name="Full screen: lets a variable refresh display follow the stream" />
                     <Button
                         x:Name="PauseButton"
                         Content="Pause"

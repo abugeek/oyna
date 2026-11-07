@@ -159,6 +159,15 @@ struct Handle {
     std::atomic<uint64_t> last_stall_request{0};
     std::atomic<bool> stop{false};
     std::atomic<bool> reset_requested{false};
+    /// The shell asked for tearing presents (plan 08 M3). The swap chain flag
+    /// is fixed at creation, so a change sets `swapchain_dirty` and the render
+    /// thread rebuilds it — one thread owns the swap chain, always.
+    std::atomic<bool> tearing{false};
+    /// Whether the live swap chain actually carries the tearing flag. False
+    /// when the adapter or the OS refuses it, so the shell can say so instead
+    /// of claiming a feature that is not running.
+    std::atomic<bool> tearing_active{false};
+    std::atomic<bool> swapchain_dirty{false};
 
     std::mutex mutex;
     std::condition_variable condition;
@@ -595,9 +604,12 @@ bool CreateSwapchain(Handle *handle) {
             return true;
         }
         handle->context->OMSetRenderTargets(0, nullptr, nullptr);
-        const UINT flags = handle->mode == SurfaceMode::Composition
-                               ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
-                               : 0;
+        UINT flags = handle->mode == SurfaceMode::Composition
+                         ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+                         : 0;
+        if (handle->tearing_active.load()) {
+            flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
         HRESULT hr = handle->swapchain->ResizeBuffers(0, static_cast<UINT>(width),
                                                       static_cast<UINT>(height),
                                                       DXGI_FORMAT_UNKNOWN, flags);
@@ -635,6 +647,27 @@ bool CreateSwapchain(Handle *handle) {
     if (handle->mode == SurfaceMode::Composition) {
         description.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     }
+    // Plan 08 M3: tearing presents are what let G-Sync/FreeSync follow our
+    // frames instead of the other way round. The flag is fixed at creation, so
+    // it is decided here and the render thread rebuilds the chain when the
+    // shell changes its mind. A composition swap chain is composed by DWM, so
+    // tearing there would do nothing; only the popup path asks for it.
+    bool want_tearing = false;
+    if (handle->mode == SurfaceMode::Popup && handle->tearing.load()) {
+        BOOL supported = FALSE;
+        const HRESULT probe = factory->CheckFeatureSupport(
+            DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported));
+        if (SUCCEEDED(probe) && supported) {
+            want_tearing = true;
+            description.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        } else {
+            // Logged once per rebuild, not per frame: an adapter that cannot
+            // tear is a fact about the machine, not an error to repeat.
+            Log("tearing presents unavailable (0x%08lx, supported %d)",
+                static_cast<unsigned long>(probe), static_cast<int>(supported));
+        }
+    }
+    handle->tearing_active.store(want_tearing);
     HRESULT hr = E_FAIL;
     if (handle->mode == SurfaceMode::Composition) {
         hr = factory->CreateSwapChainForComposition(handle->device.Get(), &description,
@@ -663,6 +696,23 @@ bool CreateSwapchain(Handle *handle) {
     Log("swapchain ready %dx%d (%s)", width, height,
         handle->mode == SurfaceMode::Composition ? "composition" : "popup");
     return true;
+}
+
+/// Presents the current back buffer, tearing when the chain allows it.
+///
+/// Tearing needs `SyncInterval = 0` and the flag on the swap chain; asking for
+/// it without the flag is `DXGI_ERROR_INVALID_CALL`, so the flag is read from
+/// the chain rather than from the request. `DO_NOT_WAIT` stays on both paths:
+/// the decode thread must never block on the panel.
+HRESULT PresentBackBuffer(Handle *handle) {
+    if (handle->mode == SurfaceMode::Composition) {
+        return handle->swapchain->Present(0, 0);
+    }
+    if (handle->tearing_active.load()) {
+        return handle->swapchain->Present(0,
+                                          DXGI_PRESENT_ALLOW_TEARING | DXGI_PRESENT_DO_NOT_WAIT);
+    }
+    return handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
 }
 
 bool CreateVideoProcessor(Handle *handle) {
@@ -1156,9 +1206,7 @@ void Reproject(Handle *handle, int units) {
             return;
         }
     }
-    const HRESULT hr = handle->mode == SurfaceMode::Composition
-                           ? handle->swapchain->Present(0, 0)
-                           : handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    const HRESULT hr = PresentBackBuffer(handle);
     if (SUCCEEDED(hr)) {
         handle->reprojected.fetch_add(1);
         handle->last_present_tick.store(GetTickCount64());
@@ -1167,6 +1215,15 @@ void Reproject(Handle *handle, int units) {
 
 bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource,
                    uint64_t pts_us) {
+    // The tearing flag is fixed when the swap chain is created, so a change
+    // from the shell rebuilds it here — on the one thread that owns it.
+    if (handle->swapchain_dirty.exchange(false) && handle->mode == SurfaceMode::Popup) {
+        handle->context->OMSetRenderTargets(0, nullptr, nullptr);
+        handle->swapchain.Reset();
+        handle->swap_width = 0;
+        handle->swap_height = 0;
+        handle->tearing_active.store(false);
+    }
     if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle)) {
         return false;
     }
@@ -1253,9 +1310,7 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource,
     if (handle->reproject_enabled) {
         SaveLastFrame(handle, backbuffer.Get());
     }
-    hr = handle->mode == SurfaceMode::Composition
-             ? handle->swapchain->Present(0, 0)
-             : handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    hr = PresentBackBuffer(handle);
     if (hr == DXGI_STATUS_OCCLUDED || hr == DXGI_ERROR_WAS_STILL_DRAWING) {
         // No room in the present queue (or the window is occluded). Drop this
         // presentation but keep the decoder moving. The stall watchdog follows
@@ -1817,6 +1872,33 @@ void oyna_native_video_win_configure(void *pointer,
     handle->fps = fps > 0 ? fps : handle->fps;
     handle->reset_requested.store(true);
     handle->condition.notify_all();
+}
+
+/// Asks for tearing presents (plan 08 M3). The swap chain is rebuilt on the
+/// render thread, so this is safe to call from the UI thread at any time.
+void oyna_native_video_win_set_tearing(void *pointer, int enabled) {
+    auto *handle = static_cast<Handle *>(pointer);
+    if (handle == nullptr) {
+        return;
+    }
+    const bool wanted = enabled != 0;
+    if (handle->tearing.exchange(wanted) == wanted) {
+        return;
+    }
+    handle->swapchain_dirty.store(true);
+    handle->condition.notify_all();
+}
+
+/// Whether the live swap chain actually carries the tearing flag.
+///
+/// False when the adapter or the OS refused it, so the shell can say "this
+/// machine cannot tear" instead of claiming a feature that is not running.
+int oyna_native_video_win_tearing_active(void *pointer) {
+    auto *handle = static_cast<Handle *>(pointer);
+    if (handle == nullptr) {
+        return 0;
+    }
+    return handle->tearing_active.load() ? 1 : 0;
 }
 
 void oyna_native_video_win_reset(void *pointer) {

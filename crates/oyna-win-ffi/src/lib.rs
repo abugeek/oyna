@@ -74,8 +74,9 @@ pub use presenter::{
     oyna_presenter_create, oyna_presenter_create_composition, oyna_presenter_destroy,
     oyna_presenter_keysym, oyna_presenter_push, oyna_presenter_reproject, oyna_presenter_reset,
     oyna_presenter_resize, oyna_presenter_set_frame, oyna_presenter_set_log_callback,
-    oyna_presenter_set_relative, oyna_presenter_set_visible, oyna_presenter_stats,
-    oyna_presenter_supported, oyna_presenter_swap_chain,
+    oyna_presenter_set_relative, oyna_presenter_set_tearing, oyna_presenter_set_visible,
+    oyna_presenter_stats, oyna_presenter_supported, oyna_presenter_swap_chain,
+    oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
     OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO,
