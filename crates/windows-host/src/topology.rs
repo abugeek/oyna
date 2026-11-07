@@ -235,7 +235,7 @@ mod windows_config {
 
     /// The slice back out of the store.
     fn from_bytes<T: Copy>(bytes: &[u8]) -> Result<Vec<T>, String> {
-        if bytes.len() % size_of::<T>() != 0 {
+        if !bytes.len().is_multiple_of(size_of::<T>()) {
             return Err(format!(
                 "{} bytes is not a whole number of {}",
                 bytes.len(),
@@ -339,6 +339,8 @@ mod windows_config {
             // SDC_ALLOW_CHANGES rather than an exact match: a display that was
             // unplugged while the session ran must not stop the rest from
             // coming back.
+            // SAFETY: the arrays outlive the call and the counts are their
+            // lengths.
             let result = unsafe {
                 SetDisplayConfig(
                     Some(&paths),
@@ -346,7 +348,7 @@ mod windows_config {
                     SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_ALLOW_CHANGES,
                 )
             };
-            WIN32_ERROR(result as u32)
+            WIN32_ERROR(result.cast_unsigned())
                 .ok()
                 .map_err(|error| format!("restore the display configuration: {error}"))
         }
