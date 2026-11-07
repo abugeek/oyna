@@ -152,19 +152,15 @@ fn start_matched_session<'a>(
         crate::topology::WindowsDisplayConfig,
     >,
 > {
-    use crate::match_screen::{MatchChoiceStore, MatchDecision, ScreenMode, decide};
-    use crate::topology::DisplayConfig;
+    use crate::match_screen::{MatchChoiceStore, MatchDecision, decide};
 
     let viewer = args.match_screen?;
 
-    let host = match current_mode(display_config) {
-        Some(host) => host,
-        None => {
-            tracing::warn!(
-                "the display configuration could not be read, so the viewer's screen cannot be matched"
-            );
-            return None;
-        }
+    let Some(host) = current_mode(display_config) else {
+        tracing::warn!(
+            "the display configuration could not be read, so the viewer's screen cannot be matched"
+        );
+        return None;
     };
 
     let driver = match crate::virtual_display::DriverHandle::open() {
