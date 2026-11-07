@@ -209,9 +209,14 @@ NTSTATUS OynaBuildEdid(_In_ UINT32 Width,
     Out[90 + 7] = (UCHAR)(h_rate_khz > 30 ? h_rate_khz - 30 : 30);
     Out[90 + 8] = (UCHAR)(h_rate_khz + 30 > 255 ? 255 : h_rate_khz + 30);
     const UINT32 max_clock_10mhz = (UINT32)(pixel_clock_hz / 10000000);
-    Out[90 + 9] = (UCHAR)(max_clock_10mhz > OYNA_EDID_MAX_PIXEL_CLOCK_10MHZ
-                              ? OYNA_EDID_MAX_PIXEL_CLOCK_10MHZ
-                              : max_clock_10mhz);
+    /*  A zero here reads as "no maximum" to some parsers and as invalid to
+        others, and a small mode rounds down to zero. One 10 MHz step is the
+        smallest honest answer.  */
+    Out[90 + 9] = (UCHAR)(max_clock_10mhz < 1
+                              ? 1
+                              : (max_clock_10mhz > OYNA_EDID_MAX_PIXEL_CLOCK_10MHZ
+                                     ? OYNA_EDID_MAX_PIXEL_CLOCK_10MHZ
+                                     : max_clock_10mhz));
     Out[90 + 10] = 0x01;
     Out[90 + 11] = 0x0A;
     for (UINT32 index = 12; index < 18; index++) {

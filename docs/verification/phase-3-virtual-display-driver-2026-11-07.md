@@ -20,6 +20,7 @@ a reboot, so it is owed rather than done.
 | `oyna-idd.inf` | Root-enumerated UMDF device, `IndirectKmd` upper filter, `IddCx0102` extension, the device ACL |
 | `oyna-idd.vcxproj` | The Visual Studio driver project |
 | `build.ps1` | Builds the package without the Visual Studio driver toolset |
+| `test.ps1`, `tests/edid_test.cpp` | 139 checks on the generated EDID |
 
 The driver creates one monitor shaped like the viewer and never reads a pixel:
 Desktop Duplication and Windows.Graphics.Capture see the virtual output like any
@@ -64,6 +65,7 @@ in the source:
 | `inf2cat /os:10_X64,10_NI_X64` | rig `abupc` | signability test complete, no errors, no warnings; `oyna-idd.cat` 1,128 bytes |
 | `dumpbin /exports` | rig `abupc` | one export, `FxDriverEntryUm` — what WUDFHost looks for |
 | `dumpbin /imports` | rig `abupc` | `KERNEL32`, `dxgi`, `d3d11`, `ntdll`, `AVRT`; IddCx resolves through the WDF function table, as it should |
+| `test.ps1` | rig `abupc` | 139 checks, 0 failures |
 
 **Not verified: the plan's rig check.** "add/remove 50× without leaks (Driver
 Verifier on)" needs the driver installed, which needs test signing
@@ -71,6 +73,25 @@ Verifier on)" needs the driver installed, which needs test signing
 restarts the machine, so it is the owner's call, not something to do unattended.
 The HLK basic display tests in the same row need a signed package and an HLK
 studio setup.
+
+## What the EDID checks found
+
+`test.ps1` builds `tests/edid_test.cpp` against `driver/Edid.cpp` and runs it
+over the real viewer modes (2732×2048 at 120 Hz, 2560×1440 at 240 Hz), the
+fallback, 4K at 240 Hz where the pixel clock does not fit, 59.94 Hz, and both
+ends of the accepted range. It found two bugs that would have been silent on the
+rig — an EDID Windows rejects means the adapter arrives and the monitor does
+not, with nothing said about why:
+
+- **A small mode rounded its maximum pixel clock down to zero.** The
+  range-limits descriptor's pixel clock field is in 10 MHz units, so 320×200 at
+  24 Hz (2.8 MHz) became 0, which some parsers read as "no maximum" and others
+  as invalid. It now floors at one step.
+- **A mode above 255 Hz cannot be described by the range-limits descriptor**,
+  whose rate fields are single bytes. The check now says so instead of failing:
+  Windows takes the mode list from the driver rather than from these limits —
+  Microsoft's own sample advertises 144 Hz under a 155 Hz ceiling — so the mode
+  still works and the descriptor is only a hint.
 
 ## What the Rust tests pin
 
