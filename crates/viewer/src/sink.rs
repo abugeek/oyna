@@ -206,6 +206,25 @@ pub struct HostFeatures {
     /// The host accepts input over OYN2 UDP (plan 10); `None` means input stays
     /// on OYN1 types 4 and 5.
     pub udp_input: Option<HostUdpInput>,
+    /// The host offers Desk/Game session mode (Phase 3 plan 02); `None` means
+    /// the viewer hides the switch and never sends `SET_MODE`.
+    pub game: Option<HostGame>,
+}
+
+/// The host's `game` object (Phase 3 plan 02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostGame {
+    /// Protocol version; currently 1.
+    pub version: u8,
+}
+
+impl HostGame {
+    /// Whether this build speaks the advertised version.
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        self.version == 1
+    }
 }
 
 /// The host's `udpInput` object (plan 10).

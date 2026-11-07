@@ -333,6 +333,8 @@ pub struct CapabilityExtras<'a> {
     pub cursor: Option<crate::input_udp::CursorCapability>,
     /// Phase 3 plan 03: this host injects virtual gamepads.
     pub gamepad: Option<crate::gamepad::GamepadCapability>,
+    /// Phase 3 plan 02: this host offers Desk/Game session mode.
+    pub game: Option<crate::mode::GameCapability>,
     /// Plan 14 advertising key; trusted device sessions only.
     pub adv_key: bool,
     /// Phase 2 D5: multi-touch and pen support.
@@ -433,6 +435,9 @@ pub fn capabilities_packet_with_extras(
         if let Some(gamepad) = extras.gamepad {
             map.insert(alloc::string::String::from("gamepad"), gamepad.json());
         }
+        if let Some(game) = extras.game {
+            map.insert(alloc::string::String::from("game"), game.json());
+        }
         if let Some(interfaces) = extras.wake.filter(|interfaces| !interfaces.is_empty()) {
             let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
                 .iter()
@@ -489,6 +494,7 @@ pub fn capabilities_packet_with_options(
             udp_input,
             cursor,
             gamepad: None,
+            game: None,
             adv_key,
             touch: false,
             pause: false,

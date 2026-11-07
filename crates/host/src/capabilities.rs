@@ -6,7 +6,7 @@
 //! value the viewers parse.
 
 use oyna_protocol::{
-    CapabilityExtras, FilesCapability, GamepadCapability, MultiDisplayCapability,
+    CapabilityExtras, FilesCapability, GameCapability, GamepadCapability, MultiDisplayCapability,
     UdpInputCapability, WakeInterface, capabilities_packet_with_extras,
 };
 
@@ -43,6 +43,9 @@ pub struct Capabilities {
     /// The `gamepad` object (Phase 3 plan 03). `None` means this host injects
     /// no virtual pads, so a viewer must not attach one.
     pub gamepad: Option<GamepadCapability>,
+    /// The `game` object (Phase 3 plan 02). `None` means this host offers no
+    /// game mode, so a viewer hides the Desk/Game switch.
+    pub game: Option<GameCapability>,
     /// Plan 14 PR2: this session will receive the host's advertising key.
     /// Only a mutually authenticated device session sets it.
     pub adv_key: bool,
@@ -69,6 +72,7 @@ impl Capabilities {
             wake: None,
             udp_input: None,
             gamepad: None,
+            game: None,
             adv_key: false,
         }
     }
@@ -124,6 +128,16 @@ impl Capabilities {
         self
     }
 
+    /// Adds (or removes) the `game` object.
+    ///
+    /// The engine sets this only on a host that can offer game mode (the
+    /// Windows host, G1).
+    #[must_use]
+    pub const fn with_game(mut self, game: Option<GameCapability>) -> Self {
+        self.game = game;
+        self
+    }
+
     /// Says this session will receive the advertising key (type 29).
     ///
     /// The engine sets this only for a trusted device session; a one-off,
@@ -149,6 +163,7 @@ impl Capabilities {
                 wake: self.wake.as_deref(),
                 udp_input: self.udp_input,
                 gamepad: self.gamepad,
+                game: self.game,
                 adv_key: self.adv_key,
                 ..CapabilityExtras::default()
             },

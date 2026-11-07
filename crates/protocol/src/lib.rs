@@ -31,6 +31,7 @@ pub mod header;
 pub mod hello;
 pub mod input;
 pub mod input_udp;
+pub mod mode;
 pub mod resume;
 pub mod streams;
 pub mod timing;
@@ -76,8 +77,9 @@ pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_pack
 pub use control::{
     AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
     CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
-    CONTROL_SET_BITRATE, CONTROL_SET_FPS, CONTROL_SPEAKER_MUTE, ControlCommand, ControlEvent,
-    FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
+    CONTROL_SET_BITRATE, CONTROL_SET_FPS, CONTROL_SET_MODE, CONTROL_SPEAKER_MUTE, ControlCommand,
+    ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet,
+    nack_payload,
 };
 pub use files::{
     CancelReason, DEFAULT_CHUNK_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES,
@@ -105,6 +107,8 @@ pub use input::{
     PenAction, PenEvent, TouchAction, TouchEvent, gamepad_packet, key_packet, key_payload,
     mouse_packet, mouse_payload, pen_packet, pen_payload, ping_packet, touch_packet, touch_payload,
 };
+pub use mode::{AUTO_OFF_AFTER_MS, GameCapability, ModePolicy, ModeSource, SessionMode, SetMode};
+
 pub use resume::{
     RESUME_TOKEN_LEN, ResumeRequest, decode_resume_token, resume_packet, resume_token_packet,
 };

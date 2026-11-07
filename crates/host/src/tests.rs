@@ -783,6 +783,27 @@ fn capabilities_offer_gamepads_only_when_a_sink_exists() {
     assert_eq!(without, baseline);
 }
 
+/// Phase 3 plan 02: `game` is additive and only appears where game mode exists.
+#[test]
+fn capabilities_offer_game_mode_only_when_it_exists() {
+    use oyna_protocol::GameCapability;
+
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let with_game = plain.with_game(Some(GameCapability::current()));
+    let json: serde_json::Value = serde_json::from_slice(&with_game.payload()).expect("JSON");
+    assert_eq!(json["game"], serde_json::json!({"version": 1}));
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("game");
+    assert_eq!(without, baseline);
+}
+
 /// A host with no virtual pad never advertises one, so a viewer never attaches
 /// a pad that nothing would inject.
 #[test]

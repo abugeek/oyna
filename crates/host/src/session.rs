@@ -803,6 +803,10 @@ where
         (pads.available() && access.allows(HostAction::GamepadInput, Instant::now()))
             .then(oyna_protocol::GamepadCapability::current)
     };
+    // Phase 3 plan 02: game mode is offered only where a virtual pad can exist
+    // (G1: the Windows host). A viewer that sees no `game` object hides the
+    // Desk/Game switch and never sends `SET_MODE`.
+    let game_offered = gamepad_offered.map(|_| oyna_protocol::GameCapability::current());
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
@@ -815,6 +819,7 @@ where
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
     .with_udp_input(udp_offered)
     .with_gamepad(gamepad_offered)
+    .with_game(game_offered)
     .with_adv_key(trust.is_some());
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
@@ -883,6 +888,11 @@ where
     // Phase 3 plan 03: this session's identity in the host-wide pad slot map.
     let viewer_id = crate::gamepad::next_viewer_id();
     let pads = Arc::clone(&backends.gamepads);
+    // Phase 3 plan 02: the host's half of the Desk/Game rule table. The viewer
+    // keeps the same table, so both ends reach the same answer from the same
+    // events.
+    let mode_policy = Arc::new(Mutex::new(oyna_protocol::ModePolicy::new()));
+    let session_started = Instant::now();
     if access.view_only() {
         tracing::info!(%peer, "viewer is watch-only; input and clipboard are ignored");
     } else if access.control_after() > Instant::now() {
@@ -952,6 +962,7 @@ where
     // datagram cost one repeat rather than a silent motor.
     let pads_task = {
         let pads = Arc::clone(&pads);
+        let mode_policy = Arc::clone(&mode_policy);
         let packet_tx = packet_tx.clone();
         let sender = sender.clone();
         tokio::spawn(async move {
@@ -969,6 +980,21 @@ where
                 };
                 for (_, pad, slot) in expired {
                     tracing::info!(%peer, pad, slot, "pad expired without a keep-alive");
+                }
+                // Phase 3 plan 02: the ten-second rule. Leaving game mode is
+                // the only thing that needs a clock; entering it is immediate.
+                let now_ms =
+                    u64::try_from(session_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let left_game = lock_mode(&mode_policy).tick(now_ms);
+                if let Some(mode) = left_game {
+                    tracing::info!(%peer, ?mode, "session mode after both sources left");
+                    let confirm = oyna_protocol::SetMode {
+                        mode,
+                        source: oyna_protocol::ModeSource::Manual,
+                    };
+                    if packet_tx.send(confirm.packet()).await.is_err() {
+                        return;
+                    }
                 }
                 for command in rumble {
                     // UDP first: rumble is realtime and a lost datagram is
@@ -1358,6 +1384,39 @@ where
                             force_keyframe.store(true, Ordering::Relaxed);
                             if let Some(c) = capture.as_deref_mut() {
                                 c.request_keyframe();
+                            }
+                        }
+                        oyna_protocol::CONTROL_SET_MODE => {
+                            // Phase 3 plan 02: either side may send this. The
+                            // host applies the same rule table as the viewer
+                            // and confirms with the same command, so both
+                            // switch on the same frame boundary.
+                            if let Some(command) = oyna_protocol::SetMode::from_control(&event) {
+                                let now_ms = u64::try_from(session_started.elapsed().as_millis())
+                                    .unwrap_or(u64::MAX);
+                                let (changed, pinned) = {
+                                    let mut policy = lock_mode(&mode_policy);
+                                    (
+                                        policy.apply(command.mode, command.source, now_ms),
+                                        policy.pinned(),
+                                    )
+                                };
+                                tracing::info!(
+                                    %peer,
+                                    mode = ?command.mode,
+                                    source = ?command.source,
+                                    pinned,
+                                    "session mode"
+                                );
+                                if let Some(mode) = changed {
+                                    let confirm = oyna_protocol::SetMode {
+                                        mode,
+                                        source: command.source,
+                                    };
+                                    if let Err(error) = packet_tx.send(confirm.packet()).await {
+                                        tracing::debug!(?error, "packet_tx.send failed");
+                                    }
+                                }
                             }
                         }
                         oyna_protocol::CONTROL_SPEAKER_MUTE => {
@@ -1959,6 +2018,15 @@ fn lock_input(
     input: &SharedInput,
 ) -> std::sync::MutexGuard<'_, (Box<dyn crate::InputSink>, InputPipeline)> {
     input
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Locks this session's Desk/Game rule table.
+fn lock_mode(
+    policy: &Arc<Mutex<oyna_protocol::ModePolicy>>,
+) -> std::sync::MutexGuard<'_, oyna_protocol::ModePolicy> {
+    policy
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

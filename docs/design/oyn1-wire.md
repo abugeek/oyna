@@ -269,6 +269,17 @@ Modifier keys are sent as their own key events (Shift `0xFFE1`, Control
 | 21 | `0`/`1`/`2` | audio off / PCM / Opus |
 | 22 | display id | switch display and send a fresh `helloAck` |
 | 23 | absent | read the host clipboard into a type 14 packet |
+| 28 | `mode \| source << 8` | set the session mode (Phase 3 plan 02) |
+
+Command 28 `SET_MODE` packs two bytes into the value: the low byte is the mode
+(`0` desk, `1` game) and the next byte is the source (`0` manual, `1` controller
+connected, `2` host full screen). Either side may send it; the host confirms
+with the same command and the same source, so both ends switch on the same frame
+boundary. A manual source pins the mode for the session; automatic sources then
+move nothing until the viewer clears the pin. Entering game mode is immediate;
+leaving it happens only when both automatic sources have been gone for ten
+seconds. An unknown mode or source byte is ignored, never guessed at. A viewer
+must not send it before the host advertised the `game` capability.
 
 An unknown command is ignored (no state change, connection stays open). A
 command whose value is missing is treated as value `0`; commands 1, 20, and 23
@@ -363,6 +374,16 @@ contains `version:1`, `audio:Bool`, `clipboard:Bool`,
 `audioCodecs:[String]` (`"pcm"`, `"opus"`; absent means PCM only). Clients bound
 the display list to 32 entries. A receiver that sees more than 32 KiB drops the
 packet and keeps the connection.
+
+Optional objects added by later plans are all additive: a host that knows none
+of them sends exactly the version 1 document above.
+
+| Object | Shape | Meaning |
+| --- | --- | --- |
+| `udpInput` | `{"version": 2}` | input over OYN2 UDP; version 2 adds the relative and gamepad kinds |
+| `cursor` | `{"version": 1, "maxSide": 256}` | host cursor shapes |
+| `gamepad` | `{"version": 1, "maxPads": 4, "kinds": ["xbox360"]}` | virtual pads (Phase 3 plan 03) |
+| `game` | `{"version": 1}` | Desk/Game session mode (Phase 3 plan 02) |
 
 An optional `files` object enables the file transfer of section 3.16:
 
