@@ -56,6 +56,18 @@ final class ClientSession {
     private(set) var modeChip: SessionModeFfi?
     /// The shared rule table. Both ends keep one and feed it the same events,
     /// so they cannot disagree about what the mode should be.
+    /// What this device's decoders were measured at (Phase 3 plan 08 M6).
+    ///
+    /// A decoder's advertised frame rate is a capability range, not a
+    /// measurement, so the first second of a session is measured and cached per
+    /// codec and size.
+    @ObservationIgnored private var decodeBudget = DecodeBudgetStore.load()
+    /// The measured ceiling for the current stream's codec and size, or `nil`
+    /// when it has not been measured.
+    ///
+    /// Observable so the frame-rate picker drops the rates this decoder cannot
+    /// keep up with as soon as the warm-up reports.
+    private(set) var decodeCeiling: Int?
     @ObservationIgnored private let modePolicy = ModePolicyHandle()
     @ObservationIgnored private var modeTimer: Timer?
     @ObservationIgnored private var modeChipTask: Task<Void, Never>?
@@ -217,6 +229,41 @@ final class ClientSession {
         }
     }
 
+    /// Records what the decoder sustained in its first second (plan 08 M6).
+    ///
+    /// A decoder's advertised frame rate is a capability range, not a
+    /// measurement: a phone that says it does 120 fps at 1080p may do 90 with a
+    /// game's bitrate and its own thermal budget. The measurement is cached per
+    /// device, so it survives the session and the app.
+    private func recordDecodeWarmUp(codec: VideoCodec, width: Int, height: Int, fps: Int) {
+        let shared = DecodeBudgetStore.codec(of: codec)
+        decodeBudget.record(codec: shared, width: UInt32(width), height: UInt32(height),
+                            fpsMax: UInt32(fps))
+        DecodeBudgetStore.save(decodeBudget)
+        refreshDecodeCeiling()
+        logger.info("""
+            decode budget: \(codec.name, privacy: .public) \(width)x\(height) \
+            measured \(fps) fps, ceiling \(self.decodeCeiling ?? 0)
+            """)
+    }
+
+    /// Re-reads the measured ceiling for the current stream's codec and size.
+    ///
+    /// Unmeasured is not a limit: a device we have not measured must not be
+    /// blocked from streaming at all, and the first session is how it gets
+    /// measured.
+    private func refreshDecodeCeiling() {
+        guard let stream else {
+            decodeCeiling = nil
+            return
+        }
+        decodeCeiling = decodeBudget.ceiling(
+            codec: DecodeBudgetStore.codec(of: stream.codec),
+            width: UInt32(stream.width),
+            height: UInt32(stream.height)
+        ).map(Int.init)
+    }
+
     private func callbacks(engine: StreamEngine, generation id: UUID, attempt: UUID) -> StreamCallbacks {
         StreamCallbacks(onStream: { [weak self] stream in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
@@ -226,6 +273,7 @@ final class ClientSession {
             self.hasShownPicture = true
             self.decodedFrames = 0
             self.notice = ""
+            self.refreshDecodeCeiling()
             self.presenter.reset()
             self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
             self.cursor = CGPoint(x: Double(stream.inputWidth) / 2, y: Double(stream.inputHeight) / 2)
@@ -298,6 +346,11 @@ final class ClientSession {
         }, onMode: { [weak self] command in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.receiveMode(command)
+        }, onWarmUp: { [weak self] codec, width, height, fps in
+            Task { @MainActor in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.recordDecodeWarmUp(codec: codec, width: width, height: height, fps: fps)
+            }
         })
     }
 

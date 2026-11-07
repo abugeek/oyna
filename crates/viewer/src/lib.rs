@@ -66,6 +66,7 @@
 
 mod audio;
 mod connect;
+pub mod decode_budget;
 mod error;
 mod files;
 mod gamepad;
@@ -85,6 +86,7 @@ pub mod wake;
 pub mod wifi_windows;
 
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
+pub use decode_budget::{DecodeBudget, DecodeCodec, DecodeMeasurement};
 pub use error::{Rejection, ViewerError};
 pub use files::{
     FilePacing, FileProgress, FileRefusal, FileSendOptions, FileSent, FileTransfer,

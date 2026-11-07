@@ -58,6 +58,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
 import uniffi.oyna_viewer_ffi.ModePolicyHandle
 import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
@@ -102,6 +103,9 @@ class MainActivity : ComponentActivity() {
 
     /** The layout the overlay draws, so the editor's changes can be stored. */
     private var touchLayout: TouchLayoutHandle? = null
+
+    /** What this device's decoders were measured at (plan 08 M6). */
+    private var decodeBudget: DecodeBudgetHandle? = null
 
     /** Whether the on-screen gamepad is being arranged (plan 06 M4). */
     private var editingPad = false
@@ -760,11 +764,13 @@ class MainActivity : ComponentActivity() {
         )
         playbackClock = clock
         currentHostFps = quality.fps
+        decodeBudget = DecodeBudgetStore.load(this)
         val videoDecoder = VideoDecoder(
             clock = clock,
             telemetry = stats,
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
+            onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
         stats.setExtra {
             "jb=${clock.currentDelayMs} aq=${audioPlayer?.queueMs ?: -1} " +
@@ -1687,7 +1693,44 @@ class MainActivity : ComponentActivity() {
         val native = runCatching {
             display?.supportedModes?.map { it.refreshRate.roundToInt() }.orEmpty()
         }.getOrDefault(emptyList())
-        return DisplayRefresh.rates(currentDisplayHz(), native, quality.fps)
+        val rates = DisplayRefresh.rates(currentDisplayHz(), native, quality.fps)
+        // The policy never asks for frames the decoder cannot keep up with.
+        return DecodeRate.offered(rates, decoderCeiling())
+    }
+
+    /**
+     * The highest rate this device's decoder has been measured at, or `null`
+     * when it has not been measured.
+     *
+     * Unmeasured is not a limit: a device we have not measured must not be
+     * blocked from streaming at all, and the first session is how it gets
+     * measured.
+     */
+    private fun decoderCeiling(): Int? {
+        val budget = decodeBudget ?: return null
+        val size = lastVideoSize ?: return null
+        return budget.ceiling(
+            DecodeBudgetStore.codecOf(size.codec),
+            size.width.toUInt(),
+            size.height.toUInt(),
+        )?.toInt()
+    }
+
+    /**
+     * Records what the decoder sustained in its first second (plan 08 M6).
+     *
+     * A decoder's advertised frame rate is a capability range, not a
+     * measurement: a phone that says it does 120 fps at 1080p may do 90 with a
+     * game's bitrate and its own thermal budget. The measurement is cached per
+     * device, so the next session's policy asks for a rate the decoder has
+     * shown it can keep up with.
+     */
+    private fun recordDecodeWarmUp(codec: VideoCodec, width: Int, height: Int, fps: Int) {
+        val budget = decodeBudget ?: return
+        budget.record(DecodeBudgetStore.codecOf(codec), width.toUInt(), height.toUInt(), fps.toUInt())
+        DecodeBudgetStore.save(this, budget)
+        val ceiling = budget.ceiling(DecodeBudgetStore.codecOf(codec), width.toUInt(), height.toUInt())
+        Log.i("Oyna", "decode budget: ${codec.label} ${width}x$height measured $fps fps, ceiling $ceiling")
     }
 
     /**

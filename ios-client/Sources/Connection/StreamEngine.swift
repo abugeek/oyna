@@ -221,7 +221,9 @@ actor StreamEngine {
             }
             streamDescription = stream
             metrics.displayID = stream.displayID
-            decoder = VideoDecoder(stream: stream)
+            let decoder = VideoDecoder(stream: stream)
+            decoder.onWarmUp = callbacks.onWarmUp
+            self.decoder = decoder
             metrics.transport = if settings.paired && stream.transport == 1 {
                 "TLS 1.3 + AES-GCM UDP"
             } else if settings.paired {

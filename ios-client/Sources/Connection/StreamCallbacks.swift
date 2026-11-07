@@ -14,4 +14,9 @@ struct StreamCallbacks: Sendable {
     let onPadAssign: @MainActor @Sendable (PadAssignCommand) -> Void
     /// The host confirmed a Desk/Game mode (Phase 3 plan 02).
     let onMode: @MainActor @Sendable (ModeCommand) -> Void
+    /// What the decoder sustained in its first second (Phase 3 plan 08 M6).
+    ///
+    /// Not main-actor: it fires from the decode loop, and the receiver hops to
+    /// the main actor itself.
+    let onWarmUp: @Sendable (VideoCodec, Int, Int, Int) -> Void
 }

@@ -34,8 +34,8 @@ use oyna_viewer::touch_pad::{
     TouchPlacement,
 };
 use oyna_viewer::{
-    GyroConfig, GyroOutput, GyroSample, PadMapper, PadScheduler, RawPad, RumbleIn,
-    truncate_pad_name,
+    DecodeBudget, DecodeCodec, GyroConfig, GyroOutput, GyroSample, PadMapper, PadScheduler, RawPad,
+    RumbleIn, truncate_pad_name,
 };
 
 uniffi::setup_scaffolding!();
@@ -53,6 +53,13 @@ pub enum ViewerFfiError {
     /// default for its orientation rather than showing the person an error.
     #[error("the layout is not a layout: {message}")]
     BadLayout {
+        /// The parser's own message.
+        message: String,
+    },
+    /// A stored decode budget could not be parsed. The caller falls back to an
+    /// empty budget, which allows everything until the next warm-up.
+    #[error("the decode budget is not a budget: {message}")]
+    BadBudget {
         /// The parser's own message.
         message: String,
     },
@@ -613,6 +620,113 @@ impl TouchLayoutHandle {
     }
 }
 
+// ---- Decoder warm-up (plan 08 M6) -----------------------------------------
+
+/// A codec, as the platform names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DecodeCodecFfi {
+    /// H.264.
+    H264,
+    /// HEVC.
+    Hevc,
+    /// AV1.
+    Av1,
+}
+
+impl From<DecodeCodecFfi> for DecodeCodec {
+    fn from(codec: DecodeCodecFfi) -> Self {
+        match codec {
+            DecodeCodecFfi::H264 => Self::H264,
+            DecodeCodecFfi::Hevc => Self::Hevc,
+            DecodeCodecFfi::Av1 => Self::Av1,
+        }
+    }
+}
+
+/// What this device's decoders were measured at.
+///
+/// A decoder's advertised frame rate is a capability range, not a measurement.
+/// The viewer measures it once at session start and remembers the result per
+/// codec and size, so the policy never asks for frames the decoder cannot keep
+/// up with.
+#[derive(uniffi::Object)]
+pub struct DecodeBudgetHandle {
+    inner: Mutex<DecodeBudget>,
+}
+
+impl std::fmt::Debug for DecodeBudgetHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodeBudgetHandle")
+            .field("budget", &*lock(&self.inner))
+            .finish()
+    }
+}
+
+#[uniffi::export]
+impl DecodeBudgetHandle {
+    /// An empty budget: nothing measured yet, so everything is allowed.
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(DecodeBudget::new()),
+        })
+    }
+
+    /// Reads a budget from app storage.
+    ///
+    /// A budget this build cannot parse is not an error the person should see:
+    /// the caller falls back to [`Self::new`], which allows everything until the
+    /// next warm-up.
+    #[uniffi::constructor]
+    pub fn from_json(text: String) -> Result<Arc<Self>, ViewerFfiError> {
+        let budget = DecodeBudget::from_json(&text).map_err(|error| ViewerFfiError::BadBudget {
+            message: error.to_string(),
+        })?;
+        Ok(Arc::new(Self {
+            inner: Mutex::new(budget),
+        }))
+    }
+
+    /// The budget as JSON, for app storage.
+    pub fn to_json(&self) -> String {
+        lock(&self.inner).to_json().unwrap_or_default()
+    }
+
+    /// Records a measurement, replacing any earlier one for the same codec and
+    /// size.
+    pub fn record(&self, codec: DecodeCodecFfi, width: u32, height: u32, fps_max: u32) {
+        lock(&self.inner).record(codec.into(), width, height, fps_max);
+    }
+
+    /// What this decoder was measured at, or `None` when it has not been.
+    pub fn fps_max(&self, codec: DecodeCodecFfi, width: u32, height: u32) -> Option<u32> {
+        lock(&self.inner).fps_max(codec.into(), width, height)
+    }
+
+    /// The highest rate this decoder can be asked for, or `None` when it has
+    /// not been measured.
+    pub fn ceiling(&self, codec: DecodeCodecFfi, width: u32, height: u32) -> Option<u32> {
+        lock(&self.inner).ceiling(codec.into(), width, height)
+    }
+
+    /// Whether this decoder can be asked for `fps` at this size.
+    ///
+    /// An unmeasured decoder is allowed: a device we have not measured must not
+    /// be blocked from streaming at all.
+    pub fn allows(&self, codec: DecodeCodecFfi, width: u32, height: u32, fps: u32) -> bool {
+        lock(&self.inner).allows(codec.into(), width, height, fps)
+    }
+}
+
+/// The rate a warm-up measured, or `None` when it did not measure one.
+///
+/// A warm-up that saw too few frames measured the setup cost, and one that took
+/// no time measured nothing at all.
+#[uniffi::export]
+pub fn decode_warm_up_fps(frames: u32, elapsed_ms: u64) -> Option<u32> {
+    DecodeBudget::warm_up_fps(frames, elapsed_ms)
+}
+
 // ---- Desk/Game rule table (plan 02 M1) ------------------------------------
 
 /// The session-wide mode.
@@ -1100,6 +1214,35 @@ mod tests {
         layout.reset();
         let defaults = TouchLayoutHandle::default_for(OrientationFfi::Landscape);
         assert_eq!(layout.entries(), defaults.entries());
+    }
+
+    #[test]
+    fn the_decode_budget_records_and_answers_through_the_ffi() {
+        let budget = DecodeBudgetHandle::new();
+        // Unmeasured: everything is allowed, so a new device can stream.
+        assert!(budget.allows(DecodeCodecFfi::Hevc, 1920, 1080, 240));
+        assert_eq!(budget.fps_max(DecodeCodecFfi::Hevc, 1920, 1080), None);
+        budget.record(DecodeCodecFfi::Hevc, 1920, 1080, 120);
+        assert_eq!(budget.fps_max(DecodeCodecFfi::Hevc, 1920, 1080), Some(120));
+        assert_eq!(budget.ceiling(DecodeCodecFfi::Hevc, 1920, 1080), Some(108));
+        assert!(!budget.allows(DecodeCodecFfi::Hevc, 1920, 1080, 120));
+        assert!(budget.allows(DecodeCodecFfi::Hevc, 1920, 1080, 60));
+        // And it survives storage.
+        let stored = budget.to_json();
+        let read = DecodeBudgetHandle::from_json(stored).expect("parse");
+        assert_eq!(read.fps_max(DecodeCodecFfi::Hevc, 1920, 1080), Some(120));
+    }
+
+    #[test]
+    fn a_budget_that_is_not_a_budget_is_an_error_through_the_ffi() {
+        assert!(DecodeBudgetHandle::from_json("not json".to_owned()).is_err());
+    }
+
+    #[test]
+    fn a_warm_up_is_measured_through_the_ffi() {
+        assert_eq!(decode_warm_up_fps(120, 1_000), Some(120));
+        assert_eq!(decode_warm_up_fps(3, 1_000), None);
+        assert_eq!(decode_warm_up_fps(120, 0), None);
     }
 
     #[test]

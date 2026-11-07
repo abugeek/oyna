@@ -61,7 +61,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 08-M3 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | WinUI: tearing/VRR in full screen | not started | | |
 | 08-M4 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Apple 120 Hz via `CAMetalDisplayLink` (after 09) | not started | | |
 | 08-M5 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Android 120 Hz | in progress | `62225860` | [Android high refresh](../../verification/phase-3-android-high-refresh-2026-11-07.md) — the rate choices, the cadence vote and `preferredDisplayModeId` are done and tested; a 120 Hz device pass is owed |
-| 08-M6 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Decoder warm-up and `decodeFpsMax` | not started | | |
+| 08-M6 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Decoder warm-up and `decodeFpsMax` | done | `PENDING` | [decoder warm-up](../../verification/phase-3-decoder-warm-up-2026-11-07.md) — measured per codec and size on both viewers; a high-refresh device pass is owed |
 | 09-M1 | [native-renderers](09-native-renderers.md) | `OynaRender` Swift module: decode + present option A, counters | not started | | |
 | 09-M2 | [native-renderers](09-native-renderers.md) | Mac session window on `OynaRender` | not started | | |
 | 09-M3 | [native-renderers](09-native-renderers.md) | iOS on `OynaRender` | not started | | |

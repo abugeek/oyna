@@ -17,6 +17,21 @@ final class VideoDecoder {
     /// Delta frames skipped while waiting for an IDR.
     var skippedFrames: Int { gate.skipped }
 
+    /// Called once, about a second into a session, with the rate this decoder
+    /// actually sustained (plan 08 M6).
+    ///
+    /// A decoder's advertised frame rate is a capability range, not a
+    /// measurement. The caller records this so the policy never asks for frames
+    /// the decoder cannot keep up with.
+    var onWarmUp: ((VideoCodec, Int, Int, Int) -> Void)?
+
+    /// The warm-up's first frame, or `nil` before it starts.
+    private var warmUpStart: ContinuousClock.Instant?
+    /// Frames decoded since the warm-up started.
+    private var warmUpFrames = 0
+    /// Whether the warm-up has already been reported for this session.
+    private var warmUpDone = false
+
     init(stream: StreamDescription) { self.stream = stream }
 
     deinit { if let session { VTDecompressionSessionInvalidate(session) } }
@@ -100,8 +115,40 @@ final class VideoDecoder {
         let result = output.withLock { $0 }
         try check(result.0, "Decode output")
         gate.decoded()
+        measureWarmUp()
         return result.1
     }
+
+    /// Counts frames for the first second of a session, then reports the rate.
+    ///
+    /// The first frame starts the clock rather than the session: a decoder that
+    /// waited two seconds for a keyframe did not spend them decoding, and
+    /// counting them would report a rate a third of the truth.
+    private func measureWarmUp() {
+        guard !warmUpDone else { return }
+        let now = ContinuousClock.now
+        guard let start = warmUpStart else {
+            warmUpStart = now
+            return
+        }
+        warmUpFrames += 1
+        let elapsed = now - start
+        let milliseconds = UInt64(elapsed.components.seconds) * 1_000
+            + UInt64(elapsed.components.attoseconds / 1_000_000_000_000_000)
+        guard milliseconds >= Self.warmUpMilliseconds else { return }
+        warmUpDone = true
+        guard let fps = decodeWarmUpFps(frames: UInt32(warmUpFrames), elapsedMs: milliseconds) else {
+            return
+        }
+        onWarmUp?(stream.codec, Int(stream.width), Int(stream.height), Int(fps))
+    }
+
+    /// How long the warm-up counts frames for.
+    ///
+    /// A second is long enough to average out a keyframe and short enough that a
+    /// person does not notice the measurement happening.
+    private static let warmUpMilliseconds: UInt64 = 1_000
+
 
     private func configureAv1(_ keyframe: Data, sequenceHeader: Data?) throws {
         guard let sequenceHeader,
