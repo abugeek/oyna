@@ -27,8 +27,8 @@ internal sealed class RawMouse
     private int _carryX;
     private int _carryY;
 
-    /// True while any motion is waiting to be sent.
-    public bool HasPending => _pendingX != 0 || _pendingY != 0;
+    /// True while any motion is waiting to be sent, carried or not.
+    public bool HasPending => _pendingX != 0 || _pendingY != 0 || _carryX != 0 || _carryY != 0;
 
     /// Adds one raw report. Windows reports motion in device units, which are
     /// already the unaccelerated counts a game wants.
