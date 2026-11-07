@@ -189,28 +189,48 @@ impl TouchPlacement {
         self.opacity_percent = self
             .opacity_percent
             .clamp(MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT);
-        let half_width = self.width / 2.0;
-        let half_height = self.height / 2.0;
-        self.x = if self.x.is_finite() {
+        // The clamp uses the drawn size, which is the size times the scale: a
+        // control at 200 % that was pulled to the edge at 100 % would otherwise
+        // hang half off the screen.
+        let (drawn_width, drawn_height) = self.drawn_size();
+        let half_width = drawn_width / 2.0;
+        let half_height = drawn_height / 2.0;
+        // A control drawn larger than the safe area — the look area at 150 % is
+        // one — cannot be pulled inside it, so it is centred instead of
+        // panicking on an inverted clamp.
+        self.x = if self.x.is_finite() && half_width < 0.5 {
             self.x.clamp(half_width, 1.0 - half_width)
         } else {
             0.5
         };
-        self.y = if self.y.is_finite() {
+        self.y = if self.y.is_finite() && half_height < 0.5 {
             self.y.clamp(half_height, 1.0 - half_height)
         } else {
             0.5
         };
     }
 
-    /// The rectangle as `(left, top, right, bottom)`, all fractions.
+    /// The size the control is drawn at, as fractions, with the scale applied.
+    ///
+    /// `width` and `height` are the size at 100 %; `scale_percent` is what the
+    /// editor's pinch and the larger-controls preset change, so a control can be
+    /// made easier to hit without moving it.
+    #[must_use]
+    pub fn drawn_size(&self) -> (f32, f32) {
+        let scale = f32::from(self.scale_percent) / 100.0;
+        (self.width * scale, self.height * scale)
+    }
+
+    /// The rectangle as `(left, top, right, bottom)`, all fractions, with the
+    /// scale applied.
     #[must_use]
     pub fn rect(&self) -> (f32, f32, f32, f32) {
+        let (width, height) = self.drawn_size();
         (
-            self.x - self.width / 2.0,
-            self.y - self.height / 2.0,
-            self.x + self.width / 2.0,
-            self.y + self.height / 2.0,
+            self.x - width / 2.0,
+            self.y - height / 2.0,
+            self.x + width / 2.0,
+            self.y + height / 2.0,
         )
     }
 }
@@ -316,6 +336,19 @@ impl TouchLayout {
             right_side: RightSideMode::RightStick,
             entries,
         }
+    }
+
+    /// Sets every control's scale, which is the larger-controls preset.
+    ///
+    /// One number rather than a second layout: a person who needs bigger targets
+    /// should not lose the layout they arranged. The layout is normalised
+    /// afterwards, so a control pulled to the edge at 100 % is pulled back in
+    /// rather than hanging half off the screen.
+    pub fn set_scale(&mut self, percent: u16) {
+        for entry in &mut self.entries {
+            entry.placement.scale_percent = percent;
+        }
+        self.normalise();
     }
 
     /// The placement of one control.
@@ -452,6 +485,47 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_scale_is_applied_to_the_drawn_size() {
+        let mut placement = TouchPlacement::new(0.5, 0.5, 0.2, 0.2);
+        assert_eq!(placement.drawn_size(), (0.2, 0.2));
+        placement.scale_percent = 150;
+        assert!((placement.drawn_size().0 - 0.3).abs() < 1e-6);
+        let (left, _, right, _) = placement.rect();
+        assert!((right - left - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_larger_controls_preset_scales_every_control_and_pulls_it_back_in() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        // A control dragged to the very edge at 100 %.
+        let mut edge = *layout.placement(TouchControl::A).unwrap();
+        edge.x = 1.0;
+        edge.y = 1.0;
+        *layout.placement_mut(TouchControl::A).unwrap() = edge;
+
+        layout.set_scale(150);
+        for entry in &layout.entries {
+            assert_eq!(entry.placement.scale_percent, 150);
+        }
+        // The bigger control is pulled back inside the safe area rather than
+        // hanging half off the screen. The look area is a region, not a control:
+        // it is the whole right half, so it is allowed to be bigger than the
+        // screen and is centred instead.
+        for entry in layout
+            .entries
+            .iter()
+            .filter(|entry| entry.control != TouchControl::LookArea)
+        {
+            let (left, top, right, bottom) = entry.placement.rect();
+            assert!(
+                left >= -0.001 && top >= -0.001 && right <= 1.001 && bottom <= 1.001,
+                "{:?} is outside the safe area at 150 %: {entry:?}",
+                entry.control
+            );
         }
     }
 

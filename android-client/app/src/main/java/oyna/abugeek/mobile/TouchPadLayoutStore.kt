@@ -18,6 +18,7 @@ object TouchPadLayoutStore {
     private const val TAG = "OynaPads"
     private const val PREFS = "oyna_settings"
     private const val KEY_RIGHT_SIDE = "touch_right_side"
+    private const val KEY_SCALE = "touch_scale"
 
     private fun key(orientation: OrientationFfi): String = when (orientation) {
         OrientationFfi.LANDSCAPE -> "touch_layout_landscape"
@@ -58,6 +59,23 @@ object TouchPadLayoutStore {
             "mouse" -> RightSideModeFfi.RELATIVE_MOUSE
             else -> RightSideModeFfi.RIGHT_STICK
         }
+    }
+
+    /**
+     * The scale every control is drawn at, which is the larger-controls preset.
+     *
+     * One number rather than a second layout: a person who needs bigger targets
+     * should not lose the layout they arranged.
+     */
+    fun scale(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_SCALE, 100)
+
+    /** Stores the scale every control is drawn at. */
+    fun setScale(context: Context, percent: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_SCALE, percent.coerceIn(50, 200))
+            .apply()
     }
 
     /** Stores what the right half of the screen does. */

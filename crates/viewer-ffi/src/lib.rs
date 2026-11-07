@@ -556,6 +556,14 @@ impl TouchLayoutHandle {
         }
     }
 
+    /// Sets every control's scale, which is the larger-controls preset.
+    ///
+    /// One number rather than a second layout: a person who needs bigger targets
+    /// should not lose the layout they arranged.
+    pub fn set_scale(&self, percent: u16) {
+        lock(&self.inner).set_scale(percent);
+    }
+
     /// Sets how the left stick behaves.
     pub fn set_left_stick(&self, mode: LeftStickModeFfi) {
         lock(&self.inner).left_stick = match mode {

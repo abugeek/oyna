@@ -108,6 +108,28 @@ class SettingsSheet(
         )
         column.addView(
             row(
+                activity.getString(R.string.settings_touch_larger),
+                activity.getString(
+                    if (TouchPadLayoutStore.scale(activity) > 100) {
+                        R.string.settings_touch_larger_on
+                    } else {
+                        R.string.settings_touch_larger_off
+                    },
+                ),
+            ) {
+                TouchPadLayoutStore.setScale(
+                    activity,
+                    if (TouchPadLayoutStore.scale(activity) > 100) 100 else 150,
+                )
+                render()
+            }.apply {
+                if (TouchPadLayoutStore.scale(activity) > 100) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
+        column.addView(
+            row(
                 activity.getString(R.string.settings_controller_mouse),
                 activity.getString(R.string.settings_controller_mouse_detail),
             ) {

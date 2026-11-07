@@ -1470,6 +1470,9 @@ class MainActivity : ComponentActivity() {
         if (stored.rightSide() != rightSide) {
             stored.setRightSide(rightSide)
         }
+        // The larger-controls preset is one number on the layout, so a person
+        // who needs bigger targets keeps the arrangement they made.
+        stored.setScale(TouchPadLayoutStore.scale(this).toUShort())
         touchPad.setLayout(stored)
     }
 

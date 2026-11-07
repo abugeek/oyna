@@ -38,3 +38,20 @@
 "Clipboard" = "Portapapeles";
 "Send device" = "Enviar dispositivo";
 "Fetch host" = "Obtener anfitrión";
+
+/* The on-screen gamepad's controls, for VoiceOver (plan 06 M6). */
+"Left stick" = "Stick izquierdo";
+"Right stick" = "Stick derecho";
+"Look area" = "Zona de vista";
+"Directional pad" = "Cruceta";
+"A button" = "Botón A";
+"B button" = "Botón B";
+"X button" = "Botón X";
+"Y button" = "Botón Y";
+"Left bumper" = "Botón superior izquierdo";
+"Right bumper" = "Botón superior derecho";
+"Left trigger" = "Gatillo izquierdo";
+"Right trigger" = "Gatillo derecho";
+"View button" = "Botón Ver";
+"Menu button" = "Botón Menú";
+"Guide button" = "Botón Guía";

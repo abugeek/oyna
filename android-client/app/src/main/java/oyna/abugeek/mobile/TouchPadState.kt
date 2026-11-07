@@ -6,6 +6,14 @@ import uniffi.oyna_viewer_ffi.TouchControlFfi
 import uniffi.oyna_viewer_ffi.TouchEntryFfi
 
 /**
+ * The pointer a screen reader's press uses.
+ *
+ * Negative, because a real `MotionEvent` pointer id is never negative, so a
+ * press from the accessibility tree cannot collide with a finger.
+ */
+private const val ACCESSIBILITY_POINTER = -1
+
+/**
  * The on-screen gamepad's pointer bookkeeping, with no Android in it.
  *
  * The overlay view draws and forwards touches; this decides which control owns
@@ -24,18 +32,6 @@ class TouchPadState(
 ) {
     /** One point in view pixels. */
     data class Point(val x: Float, val y: Float)
-
-    /** A control's rectangle in view pixels. */
-    private data class Rect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
-        val width: Float get() = right - left
-        val height: Float get() = bottom - top
-        val area: Float get() = width * height
-        val centreX: Float get() = (left + right) / 2f
-        val centreY: Float get() = (top + bottom) / 2f
-
-        fun contains(x: Float, y: Float): Boolean =
-            x >= left && x <= right && y >= top && y <= bottom
-    }
 
     private val entries = entries.filter { it.placement.visible }
     private val byControl = entries.associateBy { it.control }
@@ -143,6 +139,30 @@ class TouchPadState(
         return true
     }
 
+    /**
+     * Presses a control as a screen reader would, and leaves it held.
+     *
+     * A press and a release in one step would send no reading at all: the host
+     * needs to see the button go down and then up, which is what a game reads.
+     * The caller reads [reading] between the two.
+     *
+     * Returns whether the control took the press. A control that is not on
+     * screen, or whose centre is covered by a smaller one, does not.
+     */
+    fun press(control: TouchControlFfi): Boolean {
+        val entry = byControl[control] ?: return false
+        val rect = rectOf(entry) ?: return false
+        if (!down(ACCESSIBILITY_POINTER, rect.centreX, rect.centreY)) return false
+        if (ownerOf(ACCESSIBILITY_POINTER) != control) {
+            up(ACCESSIBILITY_POINTER)
+            return false
+        }
+        return true
+    }
+
+    /** Releases a press made by [press]. Returns whether anything was held. */
+    fun releasePress(): Boolean = up(ACCESSIBILITY_POINTER)
+
     /** Releases every pointer, for a session ending or the overlay hiding. */
     fun releaseAll() {
         owners.clear()
@@ -221,25 +241,9 @@ class TouchPadState(
 
     // MARK: Geometry
 
-    /**
-     * A control's rectangle in view pixels.
-     *
-     * The centre is a fraction of each axis, but the size is a fraction of the
-     * *shorter* side, so a control with equal width and height is a circle on
-     * any screen. Sizing each axis separately would draw the sticks as ellipses
-     * on a 20:9 phone; the rule is stated on `TouchPlacement` in
-     * `crates/viewer/src/touch_pad.rs`, which is where the schema lives.
-     */
-    private fun rectOf(entry: TouchEntryFfi): Rect? {
-        val placement = entry.placement
-        val unit = minOf(width, height)
-        val w = placement.width * unit
-        val h = placement.height * unit
-        if (w <= 0f || h <= 0f) return null
-        val cx = placement.x * width
-        val cy = placement.y * height
-        return Rect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
-    }
+    /** A control's rectangle in view pixels; the rule is [touchRect]. */
+    private fun rectOf(entry: TouchEntryFfi): TouchRect? =
+        touchRect(entry, width.toInt(), height.toInt())
 
     /**
      * A stick's `-1...1` reading from the pointer holding it.
@@ -300,4 +304,42 @@ class TouchPadState(
         /** How far from the D-pad's centre a direction starts. */
         const val DPAD_DEADZONE = 0.35f
     }
+}
+
+/**
+ * A control's rectangle in view pixels.
+ *
+ * The centre is a fraction of each axis, but the size is a fraction of the
+ * *shorter* side, so a control with equal width and height is a circle on any
+ * screen. Sizing each axis separately would draw the sticks as ellipses on a
+ * 20:9 phone; the rule is stated on `TouchPlacement` in
+ * `crates/viewer/src/touch_pad.rs`, which is where the schema lives.
+ *
+ * Shared with the accessibility tree, so a screen reader's idea of where a
+ * control is cannot drift from the one the finger hits.
+ */
+data class TouchRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+    val area: Float get() = width * height
+    val centreX: Float get() = (left + right) / 2f
+    val centreY: Float get() = (top + bottom) / 2f
+
+    fun contains(x: Float, y: Float): Boolean =
+        x >= left && x <= right && y >= top && y <= bottom
+}
+
+/** A control's rectangle in a view of `width` by `height` pixels. */
+fun touchRect(entry: TouchEntryFfi, width: Int, height: Int): TouchRect? {
+    val placement = entry.placement
+    val unit = minOf(width, height)
+    // The scale is what the larger-controls preset and the editor's pinch
+    // change, so a control can be made easier to hit without moving it.
+    val scale = placement.scalePercent.toFloat() / 100f
+    val w = placement.width * scale * unit
+    val h = placement.height * scale * unit
+    if (w <= 0f || h <= 0f) return null
+    val cx = placement.x * width
+    val cy = placement.y * height
+    return TouchRect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
 }

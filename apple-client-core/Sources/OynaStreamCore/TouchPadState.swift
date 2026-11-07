@@ -21,24 +21,6 @@ public struct TouchPadState: Sendable {
         }
     }
 
-    /// A control's rectangle in view points.
-    private struct Rect {
-        var left: Float
-        var top: Float
-        var right: Float
-        var bottom: Float
-
-        var width: Float { right - left }
-        var height: Float { bottom - top }
-        var area: Float { width * height }
-        var centreX: Float { (left + right) / 2 }
-        var centreY: Float { (top + bottom) / 2 }
-
-        func contains(_ x: Float, _ y: Float) -> Bool {
-            x >= left && x <= right && y >= top && y <= bottom
-        }
-    }
-
     private let entries: [TouchEntryFfi]
     private let byControl: [TouchControlFfi: TouchEntryFfi]
     private let leftStickMode: LeftStickModeFfi
@@ -140,6 +122,35 @@ public struct TouchPadState: Sendable {
         return true
     }
 
+    /// Presses a control as a screen reader would, and leaves it held.
+    ///
+    /// A press and a release in one step would send no reading at all: the host
+    /// needs to see the button go down and then up, which is what a game reads.
+    /// The caller reads `reading()` between the two.
+    ///
+    /// Returns whether the control took the press. A control that is not on
+    /// screen, or whose centre is covered by a smaller one, does not.
+    public mutating func press(_ control: TouchControlFfi) -> Bool {
+        guard let entry = byControl[control], let box = rect(of: entry) else { return false }
+        guard down(Self.accessibilityPointer, x: box.centreX, y: box.centreY) else { return false }
+        guard owner(of: Self.accessibilityPointer) == control else {
+            _ = up(Self.accessibilityPointer)
+            return false
+        }
+        return true
+    }
+
+    /// Releases a press made by `press`. Returns whether anything was held.
+    public mutating func releasePress() -> Bool {
+        up(Self.accessibilityPointer)
+    }
+
+    /// The pointer a screen reader's press uses.
+    ///
+    /// Negative, because a real `UITouch` hash is never negative, so a press
+    /// from the accessibility tree cannot collide with a finger.
+    static let accessibilityPointer = -1
+
     /// Releases every pointer, for a session ending or the overlay hiding.
     public mutating func releaseAll() {
         owners.removeAll()
@@ -228,22 +239,9 @@ public struct TouchPadState: Sendable {
 
     // MARK: Geometry
 
-    /// A control's rectangle in view points.
-    ///
-    /// The centre is a fraction of each axis, but the size is a fraction of the
-    /// *shorter* side, so a control with equal width and height is a circle on
-    /// any screen. Sizing each axis separately would draw the sticks as ellipses
-    /// on a 20:9 phone; the rule is stated on `TouchPlacement` in
-    /// `crates/viewer/src/touch_pad.rs`, which is where the schema lives.
-    private func rect(of entry: TouchEntryFfi) -> Rect? {
-        let placement = entry.placement
-        let unit = min(width, height)
-        let w = placement.width * unit
-        let h = placement.height * unit
-        guard w > 0, h > 0 else { return nil }
-        let cx = placement.x * width
-        let cy = placement.y * height
-        return Rect(left: cx - w / 2, top: cy - h / 2, right: cx + w / 2, bottom: cy + h / 2)
+    /// A control's rectangle in view points; the rule is `touchRect`.
+    private func rect(of entry: TouchEntryFfi) -> TouchRect? {
+        touchRect(entry, width: width, height: height)
     }
 
     /// A stick's `-1...1` reading from the pointer holding it.
@@ -300,4 +298,150 @@ public struct TouchPadState: Sendable {
 
     /// How far from the D-pad's centre a direction starts.
     static let dpadDeadzone: Float = 0.35
+}
+
+/// A control's rectangle in view points.
+///
+/// The centre is a fraction of each axis, but the size is a fraction of the
+/// *shorter* side, so a control with equal width and height is a circle on any
+/// screen. Sizing each axis separately would draw the sticks as ellipses on a
+/// 20:9 phone; the rule is stated on `TouchPlacement` in
+/// `crates/viewer/src/touch_pad.rs`, which is where the schema lives.
+///
+/// Shared with the accessibility tree, so VoiceOver's idea of where a control
+/// is cannot drift from the one the finger hits.
+public struct TouchRect: Sendable, Equatable {
+    public var left: Float
+    public var top: Float
+    public var right: Float
+    public var bottom: Float
+
+    public var width: Float { right - left }
+    public var height: Float { bottom - top }
+    public var area: Float { width * height }
+    public var centreX: Float { (left + right) / 2 }
+    public var centreY: Float { (top + bottom) / 2 }
+
+    public func contains(_ x: Float, _ y: Float) -> Bool {
+        x >= left && x <= right && y >= top && y <= bottom
+    }
+}
+
+/// A control's rectangle in a view of `width` by `height` points.
+public func touchRect(_ entry: TouchEntryFfi, width: Float, height: Float) -> TouchRect? {
+    let placement = entry.placement
+    let unit = min(width, height)
+    // The scale is what the larger-controls preset and the editor's pinch
+    // change, so a control can be made easier to hit without moving it.
+    let scale = Float(placement.scalePercent) / 100
+    let w = placement.width * scale * unit
+    let h = placement.height * scale * unit
+    guard w > 0, h > 0 else { return nil }
+    let cx = placement.x * width
+    let cy = placement.y * height
+    return TouchRect(left: cx - w / 2, top: cy - h / 2, right: cx + w / 2, bottom: cy + h / 2)
+}
+
+/// One control as a screen reader sees it (plan 06 M6).
+public struct TouchPadNode: Sendable, Equatable {
+    /// Stable within one layout: the control's ordinal.
+    public var id: Int
+    public var control: TouchControlFfi
+    public var rect: TouchRect
+    /// The control's name, already translated.
+    public var label: String
+}
+
+/// The accessibility tree of an on-screen gamepad.
+///
+/// The overlay is a single `UIView` that draws everything and reads raw
+/// `UITouch`es, which is invisible to VoiceOver: there is nothing to focus and
+/// nothing to announce. This turns the layout into a list of nodes with a name
+/// and a rectangle, so a person using a screen reader can find the A button and
+/// press it.
+///
+/// Hidden controls are left out: a control the person hid is not on the screen,
+/// and announcing it would be a lie. The look area is included but sorted last,
+/// because it is a region rather than a button and it covers the right half.
+public enum TouchPadAccessibility {
+    /// The nodes of a layout, in reading order.
+    public static func nodes(
+        _ entries: [TouchEntryFfi],
+        width: Float,
+        height: Float
+    ) -> [TouchPadNode] {
+        guard width > 0, height > 0 else { return [] }
+        return entries
+            .filter { $0.placement.visible }
+            .compactMap { entry in
+                guard let rect = touchRect(entry, width: width, height: height) else { return nil }
+                return TouchPadNode(
+                    id: order.firstIndex(of: entry.control) ?? 0,
+                    control: entry.control,
+                    rect: rect,
+                    label: label(of: entry.control)
+                )
+            }
+            // The look area is the fallback, not a wall: it comes last so a
+            // swipe reaches the buttons before the region that contains them.
+            .sorted { lhs, rhs in
+                if (lhs.control == .lookArea) != (rhs.control == .lookArea) {
+                    return rhs.control == .lookArea
+                }
+                return lhs.id < rhs.id
+            }
+    }
+
+    /// The node under a point, or `nil`.
+    ///
+    /// The smallest control wins, which is the same rule the finger follows: a
+    /// button drawn on top of a stick is reachable, and the stick is not
+    /// unreachable because of it.
+    public static func node(at x: Float, _ y: Float, in nodes: [TouchPadNode]) -> TouchPadNode? {
+        nodes.filter { $0.rect.contains(x, y) }.min { $0.rect.area < $1.rect.area }
+    }
+
+    /// The control's name, for a screen reader.
+    public static func label(of control: TouchControlFfi) -> String {
+        switch control {
+        case .leftStick: String(localized: "Left stick")
+        case .rightStick: String(localized: "Right stick")
+        case .lookArea: String(localized: "Look area")
+        case .dpad: String(localized: "Directional pad")
+        case .a: String(localized: "A button")
+        case .b: String(localized: "B button")
+        case .x: String(localized: "X button")
+        case .y: String(localized: "Y button")
+        case .leftBumper: String(localized: "Left bumper")
+        case .rightBumper: String(localized: "Right bumper")
+        case .leftTrigger: String(localized: "Left trigger")
+        case .rightTrigger: String(localized: "Right trigger")
+        case .view: String(localized: "View button")
+        case .menu: String(localized: "Menu button")
+        case .guide: String(localized: "Guide button")
+        }
+    }
+
+    /// Every control, in the order the layout declares them.
+    ///
+    /// The index is the node's id, so a screen reader's focus survives a
+    /// rebuild. The order is `TouchControl::ALL` in
+    /// `crates/viewer/src/touch_pad.rs`.
+    public static let order: [TouchControlFfi] = [
+        .leftStick, .rightStick, .lookArea, .dpad,
+        .a, .b, .x, .y,
+        .leftBumper, .rightBumper, .leftTrigger, .rightTrigger,
+        .view, .menu, .guide,
+    ]
+
+    /// The controls a click can press: the digital ones.
+    ///
+    /// A stick, the D-pad and the look area are analog: a click on one would be
+    /// a deflection the person did not make, so they are announced but not
+    /// pressable.
+    public static let pressable: Set<TouchControlFfi> = [
+        .a, .b, .x, .y,
+        .leftBumper, .rightBumper, .leftTrigger, .rightTrigger,
+        .view, .menu, .guide,
+    ]
 }

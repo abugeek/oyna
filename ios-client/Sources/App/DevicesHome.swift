@@ -362,6 +362,7 @@ struct SettingsSheet: View {
     @State private var versionTaps = 0
     @State private var touchPadOn = TouchPadSetting.isOn
     @State private var rightSide = TouchPadLayoutStore.rightSide
+    @State private var largerControls = TouchPadLayoutStore.scale > 100
 
     var body: some View {
         NavigationStack {
@@ -377,7 +378,8 @@ struct SettingsSheet: View {
                         Text("Right stick").tag(RightSideModeFfi.rightStick)
                         Text("Mouse look").tag(RightSideModeFfi.relativeMouse)
                     }
-                    Text("The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse.")
+                    Toggle("Larger controls", isOn: $largerControls)
+                    Text("The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -411,6 +413,10 @@ struct SettingsSheet: View {
             }
             .onChange(of: touchPadOn) { TouchPadSetting.isOn = touchPadOn }
             .onChange(of: rightSide) { TouchPadLayoutStore.rightSide = rightSide }
+            .onChange(of: largerControls) {
+                TouchPadLayoutStore.scale = largerControls ? 150 : 100
+                session.applyTouchScale()
+            }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

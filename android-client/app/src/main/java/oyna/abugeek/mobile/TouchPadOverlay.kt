@@ -5,9 +5,17 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.customview.widget.ExploreByTouchHelper
 import uniffi.oyna_viewer_ffi.LeftStickModeFfi
 import uniffi.oyna_viewer_ffi.RightSideModeFfi
 import uniffi.oyna_viewer_ffi.TouchControlFfi
@@ -38,6 +46,77 @@ class TouchPadOverlay(
     private var state: TouchPadState? = null
     private var entries: List<TouchEntryFfi> = emptyList()
 
+    /** The controls as a screen reader sees them, rebuilt with the layout. */
+    private var nodes: List<TouchPadNode> = emptyList()
+
+    /**
+     * The accessibility tree (plan 06 M6).
+     *
+     * The overlay draws everything itself, so without this TalkBack finds one
+     * anonymous view and nothing to press. Each control becomes a virtual node
+     * with its name and its rectangle, and a click on a button is a real press
+     * and release, so a game sees the button go down.
+     */
+    private val explore = object : ExploreByTouchHelper(this) {
+        override fun getVirtualViewAt(x: Float, y: Float): Int =
+            TouchPadAccessibility.nodeAt(nodes, x, y)?.id ?: HOST_ID
+
+        override fun getVisibleVirtualViews(virtualViewIds: MutableList<Int>) {
+            for (node in nodes) virtualViewIds.add(node.id)
+        }
+
+        // Parent bounds are what ExploreByTouchHelper reads to place a virtual
+        // view; the framework deprecated the setter for real nodes, not for
+        // this contract.
+        @Suppress("DEPRECATION")
+        override fun onPopulateNodeForVirtualView(
+            virtualViewId: Int,
+            node: AccessibilityNodeInfoCompat,
+        ) {
+            val target = nodes.firstOrNull { it.id == virtualViewId }
+            if (target == null) {
+                // ExploreByTouchHelper refuses a node with no text and no
+                // bounds, so a stale id gets an empty, off-screen one.
+                node.contentDescription = ""
+                node.setBoundsInParent(Rect())
+                return
+            }
+            node.contentDescription = context.getString(target.labelRes)
+            node.className = if (target.control in pressable) {
+                "android.widget.Button"
+            } else {
+                "android.view.View"
+            }
+            node.setBoundsInParent(
+                Rect(
+                    target.rect.left.toInt(),
+                    target.rect.top.toInt(),
+                    target.rect.right.toInt(),
+                    target.rect.bottom.toInt(),
+                ),
+            )
+            node.isFocusable = true
+            node.isEnabled = true
+            // A stick, the D-pad and the look area are analog: a click on one
+            // would be a deflection the person did not make, so they are
+            // announced but not pressable.
+            if (target.control in pressable) {
+                node.isClickable = true
+                node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+            }
+        }
+
+        override fun onPerformActionForVirtualView(
+            virtualViewId: Int,
+            action: Int,
+            arguments: Bundle?,
+        ): Boolean {
+            if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
+            val target = nodes.firstOrNull { it.id == virtualViewId } ?: return false
+            return press(target.control)
+        }
+    }
+
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = Color.WHITE
@@ -57,11 +136,12 @@ class TouchPadOverlay(
 
     init {
         isClickable = true
-        isFocusable = false
+        isFocusable = true
         // The overlay is above the surface, so it must not steal the touches
         // that are meant for the picture: only a pointer that lands on a
         // control is consumed.
         setWillNotDraw(false)
+        ViewCompat.setAccessibilityDelegate(this, explore)
     }
 
     /** Draws a layout, replacing whatever was there. */
@@ -75,7 +155,38 @@ class TouchPadOverlay(
             leftStickMode = next.leftStick(),
             rightSideMode = next.rightSide(),
         ).also { it.setViewport(width, height) }
+        rebuildNodes()
         invalidate()
+    }
+
+    /** Rebuilds the accessibility tree for the current layout and size. */
+    private fun rebuildNodes() {
+        nodes = TouchPadAccessibility.nodes(entries, width, height)
+        explore.invalidateRoot()
+    }
+
+    /**
+     * Presses a control from the accessibility tree, then releases it.
+     *
+     * The release is posted rather than immediate so the host sees a button
+     * that is down for a frame: a down and an up in the same millisecond is a
+     * press no game reads.
+     */
+    private fun press(control: TouchControlFfi): Boolean {
+        val current = state ?: return false
+        if (!current.press(control)) return false
+        onReading(current.reading())
+        invalidate()
+        // The main looper rather than the view's own handler: a view that is
+        // not attached yet queues its posts until it is, and a button held
+        // down by a screen reader must not wait for that.
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (current.releasePress()) {
+                onReading(current.reading())
+                invalidate()
+            }
+        }, PRESS_MILLIS)
+        return true
     }
 
     /** Whether a layout is loaded and the overlay has something to draw. */
@@ -84,6 +195,18 @@ class TouchPadOverlay(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         state?.setViewport(w, h)
+        rebuildNodes()
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+        explore.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        explore.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        explore.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -210,6 +333,26 @@ class TouchPadOverlay(
     fun releaseAll() {
         state?.releaseAll()
         invalidate()
+    }
+
+    private companion object {
+        /** How long a screen reader's press holds a button down. */
+        const val PRESS_MILLIS = 60L
+
+        /** The controls a click can press: the digital ones. */
+        val pressable = setOf(
+            TouchControlFfi.A,
+            TouchControlFfi.B,
+            TouchControlFfi.X,
+            TouchControlFfi.Y,
+            TouchControlFfi.LEFT_BUMPER,
+            TouchControlFfi.RIGHT_BUMPER,
+            TouchControlFfi.LEFT_TRIGGER,
+            TouchControlFfi.RIGHT_TRIGGER,
+            TouchControlFfi.VIEW,
+            TouchControlFfi.MENU,
+            TouchControlFfi.GUIDE,
+        )
     }
 
     /** The layout's stick and right-side modes, for the settings sheet. */

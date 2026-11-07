@@ -344,7 +344,7 @@ final class ClientSession {
     /// The schema, the defaults and the validation are Rust; this only picks
     /// which one to hand over. A stored layout that this build cannot read falls
     /// back to the default rather than leaving the person with no gamepad.
-    @ObservationIgnored private(set) var touchPadLayout: TouchLayoutHandle = .defaultFor(
+    private(set) var touchPadLayout: TouchLayoutHandle = .defaultFor(
         orientation: .landscape
     )
 
@@ -362,7 +362,19 @@ final class ClientSession {
 
     /// Loads the layout for an orientation, from storage when there is one.
     func loadTouchLayout(portrait: Bool) {
-        touchPadLayout = TouchPadLayoutStore.load(portrait: portrait)
+        let layout = TouchPadLayoutStore.load(portrait: portrait)
+        // The larger-controls preset is one number on the layout, so a person
+        // who needs bigger targets keeps the arrangement they made.
+        layout.setScale(percent: UInt16(TouchPadLayoutStore.scale))
+        touchPadLayout = layout
+    }
+
+    /// Applies the larger-controls preset to the layout on screen.
+    ///
+    /// The scale is one number on the layout rather than a second layout, so a
+    /// person who needs bigger targets keeps the arrangement they made.
+    func applyTouchScale() {
+        touchPadLayout.setScale(percent: UInt16(TouchPadLayoutStore.scale))
     }
 
     /// Attaches the on-screen gamepad, if it is not already.

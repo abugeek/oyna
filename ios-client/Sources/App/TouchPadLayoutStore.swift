@@ -11,6 +11,7 @@ enum TouchPadLayoutStore {
     private static let landscapeKey = "touchLayoutLandscape"
     private static let portraitKey = "touchLayoutPortrait"
     private static let rightSideKey = "touchRightSide"
+    private static let scaleKey = "touchScale"
 
     /// The stored layout for an orientation, or the default when there is none.
     static func load(portrait: Bool) -> TouchLayoutHandle {
@@ -27,6 +28,18 @@ enum TouchPadLayoutStore {
     static func save(_ layout: TouchLayoutHandle) {
         let key = layout.orientation() == .portrait ? portraitKey : landscapeKey
         UserDefaults.standard.set(layout.toJson(), forKey: key)
+    }
+
+    /// The scale every control is drawn at, which is the larger-controls preset.
+    ///
+    /// One number rather than a second layout: a person who needs bigger targets
+    /// should not lose the layout they arranged.
+    static var scale: Int {
+        get {
+            let stored = UserDefaults.standard.integer(forKey: scaleKey)
+            return stored == 0 ? 100 : stored
+        }
+        set { UserDefaults.standard.set(newValue, forKey: scaleKey) }
     }
 
     /// What the right half of the screen does.

@@ -44,15 +44,25 @@ final class TouchPadUIView: UIView {
     var onLook: ((Float, Float) -> Void)?
 
     private var layout: TouchLayoutHandle?
+    /// The layout as it was last drawn, so a redraw that changes nothing does
+    /// not throw away the pointers that are down.
+    private var layoutJson: String?
     private var state: TouchPadState?
     private var entries: [TouchEntryFfi] = []
     private var opacity: CGFloat = 0.45
+
+    /// The controls as VoiceOver sees them, rebuilt with the layout.
+    private var nodes: [TouchPadNode] = []
+    /// The elements handed to VoiceOver, one per node.
+    private var elements: [TouchPadAccessibilityElement] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         isOpaque = false
         backgroundColor = .clear
+        // The view itself is not the thing to announce: its controls are.
+        isAccessibilityElement = false
         // The overlay is above the video, so it must not steal the touches that
         // are meant for the picture: only a pointer that lands on a control is
         // consumed.
@@ -65,7 +75,14 @@ final class TouchPadUIView: UIView {
     }
 
     /// Draws a layout, replacing whatever was there.
+    ///
+    /// A layout that is the same as the one on screen is left alone: SwiftUI
+    /// re-renders this view whenever anything in the session changes, and
+    /// rebuilding the state each time would drop the fingers that are down.
     func setLayout(_ next: TouchLayoutHandle) {
+        let json = next.toJson()
+        if json == layoutJson { return }
+        layoutJson = json
         layout = next
         entries = next.entries()
         opacity = CGFloat(min(80, max(20, Int(entries.first?.placement.opacityPercent ?? 45)))) / 100
@@ -76,8 +93,76 @@ final class TouchPadUIView: UIView {
         )
         fresh.setViewport(width: Int(bounds.width), height: Int(bounds.height))
         state = fresh
+        rebuildAccessibility()
         setNeedsDisplay()
     }
+
+    // MARK: Accessibility (plan 06 M6)
+
+    /// The controls, as VoiceOver's children.
+    ///
+    /// The overlay draws everything itself, so without this VoiceOver finds one
+    /// anonymous view and nothing to press. Each control becomes an element
+    /// with its name and its rectangle, and activating a button is a real press
+    /// and release, so a game sees the button go down.
+    override var accessibilityElements: [Any]? {
+        get { elements }
+        set { _ = newValue }
+    }
+
+    /// Rebuilds the accessibility tree for the current layout and size.
+    private func rebuildAccessibility() {
+        nodes = TouchPadAccessibility.nodes(
+            entries,
+            width: Float(bounds.width),
+            height: Float(bounds.height)
+        )
+        elements = nodes.map { node in
+            let element = TouchPadAccessibilityElement(
+                accessibilityContainer: self
+            )
+            element.accessibilityLabel = node.label
+            element.accessibilityFrameInContainerSpace = CGRect(
+                x: CGFloat(node.rect.left),
+                y: CGFloat(node.rect.top),
+                width: CGFloat(node.rect.width),
+                height: CGFloat(node.rect.height)
+            )
+            // A stick, the D-pad and the look area are analog: a click on one
+            // would be a deflection the person did not make, so they are
+            // announced but not pressable.
+            element.accessibilityTraits = TouchPadAccessibility.pressable.contains(node.control)
+                ? .button
+                : .none
+            element.onActivate = { [weak self] in
+                self?.press(node.control) ?? false
+            }
+            return element
+        }
+    }
+
+    /// Presses a control from the accessibility tree, then releases it.
+    ///
+    /// The release is delayed rather than immediate so the host sees a button
+    /// that is down for a frame: a down and an up in the same millisecond is a
+    /// press no game reads.
+    private func press(_ control: TouchControlFfi) -> Bool {
+        guard var current = state, current.press(control) else { return false }
+        state = current
+        onReading?(current.reading())
+        setNeedsDisplay()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pressSeconds) { [weak self] in
+            guard let self, var after = self.state, after.releasePress() else { return }
+            self.state = after
+            self.onReading?(after.reading())
+            self.setNeedsDisplay()
+        }
+        return true
+    }
+
+    /// How long a screen reader's press holds a button down.
+    private static let pressSeconds = 0.06
+
 
     /// Whether a layout is loaded and the overlay has something to draw.
     var hasLayout: Bool { layout != nil }
@@ -91,6 +176,7 @@ final class TouchPadUIView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         state?.setViewport(width: Int(bounds.width), height: Int(bounds.height))
+        rebuildAccessibility()
     }
 
     // MARK: Drawing
@@ -277,5 +363,18 @@ final class TouchPadUIView: UIView {
         guard var current = state, let delta = current.takeLookDelta() else { return }
         state = current
         onLook?(delta.x, delta.y)
+    }
+}
+
+/// One control, as VoiceOver sees it.
+///
+/// `UIAccessibilityElement` carries a label and a frame; the activation is the
+/// only thing that needs code, and it is a press on the control the element
+/// stands for.
+private final class TouchPadAccessibilityElement: UIAccessibilityElement {
+    var onActivate: (() -> Bool)?
+
+    override func accessibilityActivate() -> Bool {
+        onActivate?() ?? false
     }
 }
