@@ -20,6 +20,12 @@ viewer half of 05-M2 and the WinUI half of 05-M4 were already done.
 | `./gradlew connectedDebugAndroidTest` | TFY-LX1, Android 13 | **7 tests, 0 failures** |
 | `./gradlew lintDebug` | Mac mini | 9 errors, all pre-existing (6 UniFFI `Cleaner` `NewApi`, 3 `MissingTranslation`); none in the new code |
 | `adb install` + launch `ConnectActivity` | TFY-LX1 | installs, starts, no crash |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 968 tests, 0 failures |
+| `dotnet build` | rig `abupc`, `windows-app` | 0 warnings, 0 errors |
+
+The rig's `master` stayed at `c4d5038a`; the run used a detached worktree at
+`5387ad2f`.
 
 **Not verified: the plan's hardware pass.** 05-M3 asks for an Xbox pad and a
 PlayStation pad on the phone, with rumble and the old mouse mode behind the
