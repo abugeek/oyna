@@ -17,6 +17,11 @@ intent, the presentation mode, the audio frame size, the NACK window and the
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 1062 tests, 0 failures (3 of them new) |
 | `cargo test -p oyna-host-engine --lib still` | Mac mini | 18 tests, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 971 tests, 0 failures |
+
+The rig's `master` stayed at `c4d5038a`; the run used a detached worktree at
+`9c40f632`.
 
 **Not verified: the rig check.** The plan's check for 02-M2 is "switch 20× in a
 session: no reconnect, no keyframe, switch ≤ 1 s", which needs a live session
