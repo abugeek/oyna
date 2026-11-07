@@ -77,7 +77,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 10-M6 | [hdr10](10-hdr10.md) | Mode changes mid-session, SDR fallback, window moved between HDR/SDR screens | not started | | |
 | 10-M7 | [hdr10](10-hdr10.md) | 3 HDR games checked by eye side-by-side with the local monitor; photos in the verification record | not started | | |
 | 11-M0 | [windows-virtual-display](11-windows-virtual-display.md) | G-S7: signing in hand; sample driver installs; HDR + 240 Hz modes visible | parked | | |
-| 11-M1 | [windows-virtual-display](11-windows-virtual-display.md) | Driver with control IOCTLs | in progress | `PENDING` | [virtual display driver](../../verification/phase-3-virtual-display-driver-2026-11-07.md) — the driver, its INF and its package build and validate on the rig, and the host's mirror of the IOCTL contract is pinned by nine tests; the add/remove 50× with Driver Verifier needs test signing and a reboot |
+| 11-M1 | [windows-virtual-display](11-windows-virtual-display.md) | Driver with control IOCTLs | in progress | `4b2ccf4d` | [virtual display driver](../../verification/phase-3-virtual-display-driver-2026-11-07.md) — the driver, its INF and its package build and validate on the rig, and the host's mirror of the IOCTL contract is pinned by nine tests; the add/remove 50× with Driver Verifier needs test signing and a reboot |
 | 11-M2 | [windows-virtual-display](11-windows-virtual-display.md) | Host integration: add, select, capture, remove | parked | | |
 | 11-M3 | [windows-virtual-display](11-windows-virtual-display.md) | Topology save/restore, crash recovery | parked | | |
 | 11-M4 | [windows-virtual-display](11-windows-virtual-display.md) | HDR virtual monitor | parked | | |
