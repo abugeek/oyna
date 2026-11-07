@@ -71,6 +71,32 @@ actor StreamEngine {
         }
     }
 
+    /// Tells the policy which mode the session is in (Phase 3 plan 02 M2).
+    ///
+    /// Game mode asks for `Latency`: frame rate over resolution, and the
+    /// smallest bitrate that keeps the picture. Desk mode goes back to the
+    /// person's own choice. The decision is applied the same way a measurement
+    /// is, so the switch costs no reconnect.
+    func setMode(_ mode: SessionModeFfi) async throws {
+        guard let policy else { return }
+        let intent: StreamIntent = mode == .game ? .latency : settings.intent
+        guard let decision = policy.setIntent(intent) else { return }
+        metrics.policyMode = decision.mode.summary
+        metrics.policyReason = decision.reason
+        policyLogger.info(
+            "policy intent \(String(describing: intent), privacy: .public) for \(mode == .game ? "game" : "desk", privacy: .public) mode")
+        guard policyActive else { return }
+        if decision.mode.fps != policyTargetFPS {
+            policyTargetFPS = decision.mode.fps
+            await applyFrameRateConstraint()
+        }
+        let kbps = decision.mode.bitrateCapBPS / 1_000
+        if kbps < policyTargetBitrateKbps {
+            policyTargetBitrateKbps = kbps
+            try await transport.send([.control(2, value: UInt32(kbps))])
+        }
+    }
+
     func run(callbacks: StreamCallbacks) async throws {
         DebugLog.write("engine run start")
         do {

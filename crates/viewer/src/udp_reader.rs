@@ -363,7 +363,10 @@ pub(crate) async fn run(
     let mut unwrapper = PtsUnwrapper::default();
     let mut audio = UdpAudio::new();
     let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
-    let policy = NackPolicy::default();
+    // At 120 fps and above the whole NACK window has to fit inside one frame,
+    // because a repair that arrives after the frame's slot is useless
+    // (Phase 3 plan 02 M2). Below that the tuned policy is unchanged.
+    let policy = NackPolicy::default().within_frame(udp.frame_interval);
     let mut tick = tokio::time::interval(NACK_TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut feedback = tokio::time::interval(FEEDBACK_TICK);

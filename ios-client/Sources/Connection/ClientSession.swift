@@ -52,6 +52,14 @@ final class ClientSession {
         didSet {
             // The audio playout target follows the mode (plan 12 M2).
             clock.mode = mode
+            // And so does the policy intent (plan 02 M2): game mode asks for
+            // latency, desk mode goes back to the person's own choice.
+            guard mode != oldValue, let engine else { return }
+            let next = mode
+            Task { [weak self] in
+                do { try await engine.setMode(next) }
+                catch { self?.logger.debug("policy intent: \(error.localizedDescription)") }
+            }
         }
     }
     /// Whether a person pinned the mode, so the automatic sources are ignored.

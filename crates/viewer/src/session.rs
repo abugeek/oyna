@@ -110,6 +110,9 @@ pub(crate) struct UdpSession {
     /// (plan 10, Phase 3 plan 03).
     pub(crate) control_opener: Option<crate::input_udp::ControlOpener>,
     pub(crate) _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
+    /// One frame's duration, from the hello ACK. The NACK window is capped to
+    /// it at 120 fps and above (Phase 3 plan 02 M2).
+    pub(crate) frame_interval: Option<Duration>,
 }
 
 /// A negotiated session that has not started its tasks yet.

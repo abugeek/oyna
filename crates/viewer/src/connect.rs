@@ -768,6 +768,10 @@ impl ViewerRuntime {
                     uplink_target,
                     control_opener,
                     _qos_guard: qos_guard,
+                    // At 120 fps and above the whole NACK window has to fit
+                    // inside one frame (Phase 3 plan 02 M2).
+                    frame_interval: (ack.fps > 0)
+                        .then(|| Duration::from_micros(1_000_000 / u64::from(ack.fps))),
                 })
             }
             _ => None,

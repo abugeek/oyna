@@ -749,6 +749,9 @@ where
     sink.arm();
     // Control 21 picks off / PCM / Opus; audio starts off.
     let audio_mode = Arc::new(AtomicU8::new(AudioMode::Off as u8));
+    // Game mode halves the audio frame to 10 ms (Phase 3 plan 12 M1). The
+    // capture thread reads this flag, so the switch costs no restart.
+    let audio_game = Arc::new(AtomicBool::new(false));
     let audio_stop = Arc::new(AtomicBool::new(false));
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
@@ -762,6 +765,7 @@ where
                 sender: sender.clone(),
             },
             mode: Arc::clone(&audio_mode),
+            game: Arc::clone(&audio_game),
             stop: Arc::clone(&audio_stop),
             epoch_us: Arc::clone(&epoch_us),
             bitrate_bps: audio_bitrate_bps,
@@ -980,6 +984,7 @@ where
     let pads_task = {
         let pads = Arc::clone(&pads);
         let mode_policy = Arc::clone(&mode_policy);
+        let audio_game = Arc::clone(&audio_game);
         let packet_tx = packet_tx.clone();
         let sender = sender.clone();
         tokio::spawn(async move {
@@ -1004,6 +1009,7 @@ where
                     u64::try_from(session_started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 let left_game = lock_mode(&mode_policy).tick(now_ms);
                 if let Some(mode) = left_game {
+                    audio_game.store(mode == oyna_protocol::SessionMode::Game, Ordering::Relaxed);
                     tracing::info!(%peer, ?mode, "session mode after both sources left");
                     // `Auto`, not `Manual`: the ten-second rule names no
                     // source, and a `Manual` echo would pin the mode on the
@@ -1040,6 +1046,7 @@ where
     let game_detect_task = backends.fullscreen.as_ref().map(|source| {
         let source = Arc::clone(source);
         let mode_policy = Arc::clone(&mode_policy);
+        let audio_game = Arc::clone(&audio_game);
         let packet_tx = packet_tx.clone();
         tokio::spawn(async move {
             let mut detector = crate::game_detect::FullscreenDetector::new();
@@ -1064,6 +1071,7 @@ where
                 );
                 tracing::info!(fullscreen, ?mode, "host full-screen state changed");
                 if let Some(mode) = changed {
+                    audio_game.store(mode == oyna_protocol::SessionMode::Game, Ordering::Relaxed);
                     let confirm = oyna_protocol::SetMode {
                         mode,
                         source: oyna_protocol::ModeSource::HostFullscreen,
@@ -1491,6 +1499,10 @@ where
                                     "session mode"
                                 );
                                 if let Some(mode) = changed {
+                                    audio_game.store(
+                                        mode == oyna_protocol::SessionMode::Game,
+                                        Ordering::Relaxed,
+                                    );
                                     let confirm = oyna_protocol::SetMode {
                                         mode,
                                         source: command.source,

@@ -1275,6 +1275,33 @@ class MainActivity : ComponentActivity() {
      */
     private fun updateClockMode() {
         playbackClock?.mode = mode
+        applyPolicyIntent()
+    }
+
+    /**
+     * Tells the policy which mode the session is in (plan 02 M2).
+     *
+     * Game mode asks for `Latency`: frame rate over resolution, and the
+     * smallest bitrate that keeps the picture. Desk mode goes back to the
+     * person's own choice. Only frame rate and bitrate are applied here — a
+     * geometry change would cost a reconnect, and the switch is supposed to be
+     * free.
+     */
+    private fun applyPolicyIntent() {
+        val current = policy ?: return
+        val intent = if (mode == SessionModeFfi.GAME) StreamIntent.LATENCY else quality.intent
+        val decision = current.setIntent(intent) ?: return
+        policyHud = "\npolicy ${decision.mode.summary} · ${decision.reason}"
+        Log.i("Oyna", "policy intent $intent for $mode")
+        if (decision.mode.fps != currentHostFps &&
+            client?.setHostFrameRate(decision.mode.fps) == true
+        ) {
+            applyLiveFps(decision.mode.fps)
+        }
+        val kbps = decision.mode.bitrateCapBps / 1_000
+        if (kbps < policyTargetBitrateKbps && client?.setHostBitrate(kbps) == true) {
+            policyTargetBitrateKbps = kbps
+        }
     }
 
     /**

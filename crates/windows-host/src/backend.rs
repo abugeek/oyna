@@ -250,6 +250,7 @@ impl AudioSource for WindowsAudio {
         let capture = AudioCapture::start(
             config.output,
             config.mode,
+            config.game,
             config.stop,
             config.epoch_us,
             config.bitrate_bps,

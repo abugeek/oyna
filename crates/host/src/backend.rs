@@ -517,6 +517,9 @@ pub struct AudioConfig {
     pub output: AudioOutput,
     /// Negotiated audio mode, as [`oyna_protocol::AudioMode`] `as u8`.
     pub mode: Arc<std::sync::atomic::AtomicU8>,
+    /// Whether the session is in game mode, which halves the audio frame to
+    /// 10 ms (Phase 3 plan 12 M1).
+    pub game: Arc<AtomicBool>,
     /// Set to stop the audio thread.
     pub stop: Arc<AtomicBool>,
     /// Shared session epoch.
