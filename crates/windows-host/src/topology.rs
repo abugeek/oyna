@@ -209,7 +209,7 @@ mod windows_config {
 
     use windows::Win32::Devices::Display::{
         DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, GetDisplayConfigBufferSizes,
-        QDC_ALL_PATHS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
+        QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
         SDC_USE_SUPPLIED_DISPLAY_CONFIG, SetDisplayConfig,
     };
     use windows::Win32::Foundation::WIN32_ERROR;
