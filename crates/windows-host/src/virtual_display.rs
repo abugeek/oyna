@@ -355,13 +355,15 @@ mod driver {
     const GENERIC_WRITE: u32 = 0x4000_0000;
 
     /// A handle on the driver's control interface.
+    #[derive(Debug)]
     pub struct DriverHandle {
         device: HANDLE,
     }
 
-    // The handle is only used through `DeviceIoControl`, which is
+    // SAFETY: the handle is only used through `DeviceIoControl`, which is
     // thread-safe, and the driver serialises its own state.
     unsafe impl Send for DriverHandle {}
+    // SAFETY: as above.
     unsafe impl Sync for DriverHandle {}
 
     impl DriverHandle {
@@ -375,31 +377,34 @@ mod driver {
             // matches it, and the info set is destroyed before returning.
             unsafe {
                 let info = SetupDiGetClassDevsW(
-                    Some(&guid),
+                    Some(&raw const guid),
                     PCWSTR::null(),
                     None,
                     DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
                 )
-                .map_err(|error| VirtualDisplayError::NotInstalled)?;
+                .map_err(|_| VirtualDisplayError::NotInstalled)?;
                 let info = InfoSet(info);
 
                 let mut interface = SP_DEVICE_INTERFACE_DATA {
                     cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                     ..Default::default()
                 };
-                SetupDiEnumDeviceInterfaces(info.0, None, &guid, 0, &mut interface)
+                SetupDiEnumDeviceInterfaces(info.0, None, &raw const guid, 0, &raw mut interface)
                     .map_err(|_| VirtualDisplayError::NotInstalled)?;
 
+                // The sizing call is expected to fail with
+                // ERROR_INSUFFICIENT_BUFFER: that is how SetupAPI reports how
+                // much room the path needs.
                 let mut required = 0u32;
-                let _ = SetupDiGetDeviceInterfaceDetailW(
+                let sizing = SetupDiGetDeviceInterfaceDetailW(
                     info.0,
-                    &interface,
+                    &raw const interface,
                     None,
                     0,
-                    Some(&mut required),
+                    Some(&raw mut required),
                     None,
                 );
-                if required == 0 {
+                if sizing.is_ok() || required == 0 {
                     return Err(VirtualDisplayError::Unavailable(
                         "the interface has no path".to_string(),
                     ));
@@ -414,7 +419,7 @@ mod driver {
                 (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
                 SetupDiGetDeviceInterfaceDetailW(
                     info.0,
-                    &interface,
+                    &raw const interface,
                     Some(detail),
                     required,
                     None,
@@ -473,8 +478,8 @@ mod driver {
     impl Drop for DriverHandle {
         fn drop(&mut self) {
             // SAFETY: the handle came from CreateFileW and is closed once.
-            unsafe {
-                let _ = CloseHandle(self.device);
+            if let Err(error) = unsafe { CloseHandle(self.device) } {
+                tracing::debug!(%error, "closing the virtual display handle failed");
             }
         }
     }
@@ -486,8 +491,8 @@ mod driver {
         fn drop(&mut self) {
             // SAFETY: the set came from SetupDiGetClassDevsW and is destroyed
             // once.
-            unsafe {
-                let _ = SetupDiDestroyDeviceInfoList(self.0);
+            if let Err(error) = unsafe { SetupDiDestroyDeviceInfoList(self.0) } {
+                tracing::debug!(%error, "destroying the device info set failed");
             }
         }
     }
@@ -532,7 +537,7 @@ mod driver {
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     buffer.as_ptr(),
-                    std::ptr::from_mut(&mut status).cast::<u8>(),
+                    std::ptr::from_mut(&raw mut status).cast::<u8>(),
                     buffer.len(),
                 );
             }
