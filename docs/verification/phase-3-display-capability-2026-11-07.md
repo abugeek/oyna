@@ -93,10 +93,10 @@ byte for byte) and that `None` and `Some(0)` both advertise nothing.
 
 ## Still open
 
-- The viewer does not send `SET_DISPLAY` yet, and the host does not act on it:
-  both belong with 02-M2 ("the Windows host applies the game settings"), which
-  is where the game-mode fps is actually chosen. The protocol and the policy are
-  ready for it.
+- ~~The viewer does not send `SET_DISPLAY` yet, and the host does not act on
+  it.~~ Done in [`a32d3aba`](phase-3-set-display-2026-11-07.md): the host
+  handles the command and `SessionHandle::report_display` sends it. No platform
+  layer calls it yet.
 - 08-M2 (240 Hz capture timing, NVENC settings per fps, NACK window per fps),
   which is what makes the ceiling reachable rather than theoretical.
 - 08-M3 (WinUI tearing/VRR in full screen), 08-M4 (Apple 120 Hz, after plan 09),
