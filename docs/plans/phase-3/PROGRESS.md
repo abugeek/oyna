@@ -19,7 +19,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 01-M1 | [phase-2-close-out](01-phase-2-close-out.md) | Test clip + loss run script; run 6b at 3 % and 10 % | not started | | |
 | 01-M2 | [phase-2-close-out](01-phase-2-close-out.md) | `androidTest` two-pointer injection; manual panel pass | not started | | |
 | 01-M3 | [phase-2-close-out](01-phase-2-close-out.md) | WinUI AutomationIds + FlaUI smoke tests (open session, Use TCP, Pause, recast) | not started | | |
-| 01-M4 | [phase-2-close-out](01-phase-2-close-out.md) | QR render in the WinUI and Mac pairing sheets | not started | | |
+| 01-M4 | [phase-2-close-out](01-phase-2-close-out.md) | QR render in the WinUI and Mac pairing sheets | in progress | `d72a5b8a` | [pairing QR](../../verification/phase-3-pairing-qr-2026-11-07.md) — the round trip through a real decoder, `ScanPayload::qr`, the held offer and the Mac sheet are done; the WinUI sheet needs a scan flow and an ABI bump, and the phone-camera check is owed |
 | 01-M5 | [phase-2-close-out](01-phase-2-close-out.md) | Android warm path | not started | | |
 | 01-M6 | [phase-2-close-out](01-phase-2-close-out.md) | Wi-Fi drop split measurement | not started | | |
 | 01-M7 | [phase-2-close-out](01-phase-2-close-out.md) | Update the Phase 2 record and roadmap status line | not started | | |
