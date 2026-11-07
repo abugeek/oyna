@@ -47,8 +47,10 @@ moment with nothing to draw on.
 | --- | --- |
 | `cargo fmt --all -- --check` | clean, Mac and rig |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, Mac and rig |
-| `cargo test --workspace --exclude oyna-tauri` | **1177** on Mac, **1089** on rig, 0 failures |
-| `oyna-windows-host` on the rig | 97 passed, 4 ignored |
+| `cargo test --workspace --exclude oyna-tauri` | **1179** on Mac, **1091** on rig, 0 failures |
+| `oyna-windows-host` on the rig | 99 passed, 4 ignored |
+| `dotnet build` (WinUI) | 0 warnings, 0 errors |
+| `npm run check:ipc` | 49 commands checked, table matches |
 | `isolating_the_only_display_changes_nothing` (real API, session 1) | pass |
 
 The real-API test is the one that matters here. A machine with a single screen
@@ -96,18 +98,52 @@ why the picture is not what they asked for.
 beside the device identity and the saved topology. A damaged file is the
 default, not a host that will not start.
 
+## The wiring
+
+`run_with_shutdown_observer` decides before the engine starts, because the
+display has to exist before there is anything to capture. When the decision is
+`Match` it starts a `MatchedSession`, points `config.monitor` at the virtual
+display, and keeps the session alive for as long as the host runs. The session is
+dropped before the function returns rather than at the end of the scope, so the
+displays are back by the time the caller sees the result.
+
+The display configuration and the topology store are locals in that function
+because the guard that puts the displays back borrows them. That is the whole
+reason the wiring is shaped this way.
+
+`HostArgs` gains `match_screen` (the mode to match) and `match_confirmed`
+(whether the person has already been told the screen goes dark). The CLI gets
+`--match-screen 2732x2048@120` and `--match-confirmed`.
+
+**A host that cannot ask does not blank the screen.** When the decision is `Ask`
+and nobody has confirmed, it logs why and uses this PC's display. The WinUI sheet
+sets `match_confirmed` after it has asked.
+
+`parse_mode` lives in the library rather than the binary so it is tested on every
+platform, and reads the rate as digits rather than as a float: `59.94` is exactly
+59940 millihertz, not whatever the nearest double happens to be. More than three
+decimal places is refused rather than truncated, because a rate that precise is a
+typo.
+
 ## What is owed
 
 - **The UI.** The persistent setting in WinUI settings and the per-session
-  override next to Desk/Game/Auto. The rules and the store are here; nothing
-  draws them yet.
+  override next to Desk/Game/Auto, plus the confirmation sheet that sets
+  `match_confirmed`. The rules, the store and the wiring are here; nothing draws
+  them yet.
 - **The capability gate** (plan 08): the size half of matching. Today the rule
   is the refresh, because that is the gain that matters and the one plan 08 is
   about; matching the viewer's *size* needs the display's mode list, which is
   plan 08's negotiation.
-- **Handing the monitor index to the capture pipeline.** `MatchedSession::monitor`
-  returns it; the engine does not take it yet, so nothing calls `MatchedSession`
-  from `host.rs`.
+- **The viewer's live mode.** `match_screen` is a configured mode today, because
+  the display has to exist before the engine starts. Plan 08's
+  `CONTROL_SET_DISPLAY` is decoded in `oyna-protocol` but not handled by the
+  engine, so a viewer that moves to another screen mid-session cannot ask for a
+  different one yet.
+- **The whole thing on a real driver.** Everything above is tested against a fake
+  driver and a fake display configuration, because the driver cannot be installed
+  while Secure Boot is on. The owner has chosen to wait for the EV certificate
+  rather than turn Secure Boot off.
 - **The whole thing on a real driver.** All of the above is tested against a
   fake driver and a fake display configuration, because the driver cannot be
   installed while Secure Boot is on. See the
