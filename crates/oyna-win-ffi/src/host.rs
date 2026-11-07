@@ -565,6 +565,8 @@ mod engine {
             view_only: config.view_only != 0,
             headless: false,
             approvals: None,
+            match_screen: None,
+            match_confirmed: false,
         };
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -785,6 +787,8 @@ mod engine {
                 view_only: false,
                 headless: false,
                 approvals: None,
+                match_screen: None,
+                match_confirmed: false,
             };
             let observer = Arc::new(Observer(Arc::clone(&self.shared)));
             std::thread::Builder::new()
