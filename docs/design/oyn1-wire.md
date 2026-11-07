@@ -273,13 +273,20 @@ Modifier keys are sent as their own key events (Shift `0xFFE1`, Control
 
 Command 28 `SET_MODE` packs two bytes into the value: the low byte is the mode
 (`0` desk, `1` game) and the next byte is the source (`0` manual, `1` controller
-connected, `2` host full screen). Either side may send it; the host confirms
-with the same command and the same source, so both ends switch on the same frame
-boundary. A manual source pins the mode for the session; automatic sources then
-move nothing until the viewer clears the pin. Entering game mode is immediate;
-leaving it happens only when both automatic sources have been gone for ten
-seconds. An unknown mode or source byte is ignored, never guessed at. A viewer
-must not send it before the host advertised the `game` capability.
+connected, `2` host full screen, `3` auto). Either side may send it; the host
+confirms with the same command and the same source, so both ends switch on the
+same frame boundary. A manual source pins the mode for the session; automatic
+sources then move nothing until the pin is cleared. Entering game mode is
+immediate; leaving it happens only when both automatic sources have been gone
+for ten seconds.
+
+Source `3` `auto` is the ten-second rule's own decision, and the viewer's "Auto"
+button: it names no source, so it sets none, and it clears a pin on both ends.
+Without it, leaving game mode automatically would have to be sent as `manual`,
+which would pin the mode and stop the next pad from entering game mode again.
+
+An unknown mode or source byte is ignored, never guessed at. A viewer must not
+send it before the host advertised the `game` capability.
 
 An unknown command is ignored (no state change, connection stays open). A
 command whose value is missing is treated as value `0`; commands 1, 20, and 23

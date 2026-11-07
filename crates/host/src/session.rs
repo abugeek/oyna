@@ -994,9 +994,12 @@ where
                 let left_game = lock_mode(&mode_policy).tick(now_ms);
                 if let Some(mode) = left_game {
                     tracing::info!(%peer, ?mode, "session mode after both sources left");
+                    // `Auto`, not `Manual`: the ten-second rule names no
+                    // source, and a `Manual` echo would pin the mode on the
+                    // viewer so the next pad could not enter game mode.
                     let confirm = oyna_protocol::SetMode {
                         mode,
-                        source: oyna_protocol::ModeSource::Manual,
+                        source: oyna_protocol::ModeSource::Auto,
                     };
                     if packet_tx.send(confirm.packet()).await.is_err() {
                         return;

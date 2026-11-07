@@ -34,7 +34,8 @@ use oyna_protocol::{
 };
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
-    AccessUnit, AudioPacket, CloseReason, HostFeatures, ResumeProgress, SessionSink, StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostFeatures, ModeSource, ResumeProgress, SessionMode,
+    SessionSink, StreamInfo,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
@@ -744,6 +745,8 @@ pub(crate) struct Collected {
     pub(crate) resume: Vec<ResumeProgress>,
     /// Rumble the host asked for, as `(pad, low, high)`.
     pub(crate) rumble: Vec<(u8, u16, u16)>,
+    /// Session mode changes the host confirmed, as `(mode, source)`.
+    pub(crate) modes: Vec<(SessionMode, ModeSource)>,
     pub(crate) closed: Option<CloseReason>,
 }
 
@@ -798,6 +801,12 @@ impl RecordingSink {
 }
 
 impl SessionSink for RecordingSink {
+    fn on_mode(&self, mode: SessionMode, source: ModeSource) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.modes.push((mode, source));
+        }
+    }
+
     fn on_rumble(&self, pad: u8, low: u16, high: u16) {
         if let Ok(mut seen) = self.seen.lock() {
             seen.rumble.push((pad, low, high));

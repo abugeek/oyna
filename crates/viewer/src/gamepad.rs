@@ -413,6 +413,15 @@ impl PadScheduler {
         self.pads.remove(&pad).is_some()
     }
 
+    /// How many pads are attached.
+    ///
+    /// The first one entering and the last one leaving are what drive the
+    /// `ControllerConnected` mode source (Phase 3 plan 02 M4).
+    #[must_use]
+    pub(crate) fn count(&self) -> usize {
+        self.pads.len()
+    }
+
     /// Records one complete snapshot.
     ///
     /// Returns `false` when the pad is not attached, which is a shell bug: the

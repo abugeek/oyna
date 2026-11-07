@@ -70,6 +70,12 @@ pub enum ModeSource {
     ControllerConnected = 1,
     /// A full-screen game is in front on the host (P5).
     HostFullscreen = 2,
+    /// The ten-second rule decided, with no source present.
+    ///
+    /// Leaving game mode automatically has no source to name, so it needs its
+    /// own value: sending it as [`ModeSource::Manual`] would pin the mode on the
+    /// other end and stop the next pad from entering game mode again.
+    Auto = 3,
 }
 
 impl ModeSource {
@@ -86,6 +92,7 @@ impl ModeSource {
             0 => Some(Self::Manual),
             1 => Some(Self::ControllerConnected),
             2 => Some(Self::HostFullscreen),
+            3 => Some(Self::Auto),
             _ => None,
         }
     }
@@ -279,6 +286,15 @@ impl ModePolicy {
                 self.fullscreen = mode == SessionMode::Game;
                 self.auto(now_ms)
             }
+            ModeSource::Auto => {
+                // "Auto": the automatic sources decide again. It names no
+                // source, so it sets none, and it clears a pin — that is what
+                // the viewer's Auto button sends, and what the ten-second rule
+                // echoes when it leaves game mode on its own.
+                self.pinned = false;
+                self.auto_off_since = None;
+                self.set(mode)
+            }
         }
     }
 
@@ -348,6 +364,7 @@ mod tests {
     const MANUAL: ModeSource = ModeSource::Manual;
     const PAD: ModeSource = ModeSource::ControllerConnected;
     const FULL: ModeSource = ModeSource::HostFullscreen;
+    const AUTO: ModeSource = ModeSource::Auto;
 
     #[test]
     fn set_mode_round_trips_and_pins_its_bytes() {
@@ -509,6 +526,34 @@ mod tests {
     }
 
     #[test]
+    fn the_ten_second_rule_echoes_itself_without_pinning() {
+        let mut policy = ModePolicy::new();
+        policy.apply(GAME, PAD, 0);
+        policy.apply(DESK, PAD, 1_000);
+        assert_eq!(policy.tick(11_000), Some(DESK));
+        // The other end echoes the same decision. It must not pin, or the next
+        // pad would be ignored for the rest of the session.
+        assert_eq!(policy.apply(DESK, AUTO, 11_050), None, "already desk");
+        assert!(!policy.pinned());
+        assert_eq!(policy.apply(GAME, PAD, 12_000), Some(GAME));
+        assert_eq!(policy.mode(), GAME);
+    }
+
+    #[test]
+    fn an_auto_echo_hands_the_mode_back_to_the_sources() {
+        let mut policy = ModePolicy::new();
+        policy.apply(DESK, MANUAL, 0);
+        assert!(policy.pinned());
+        // "Auto" from the other end: the pin is gone and the mode follows.
+        assert_eq!(policy.apply(GAME, AUTO, 100), Some(GAME));
+        assert!(!policy.pinned());
+        assert_eq!(policy.mode(), GAME);
+        // And an automatic source works again, which a pin would have blocked.
+        assert_eq!(policy.apply(DESK, PAD, 200), None, "the ten-second rule");
+        assert_eq!(policy.tick(10_200), Some(DESK));
+    }
+
+    #[test]
     fn the_capability_object_has_the_documented_shape() {
         assert_eq!(
             GameCapability::current().json().to_string(),
@@ -523,9 +568,13 @@ mod tests {
         assert_eq!(ModeSource::Manual.wire_id(), 0);
         assert_eq!(ModeSource::ControllerConnected.wire_id(), 1);
         assert_eq!(ModeSource::HostFullscreen.wire_id(), 2);
+        assert_eq!(ModeSource::Auto.wire_id(), 3);
         assert!(!ModeSource::Manual.is_automatic());
         assert!(ModeSource::ControllerConnected.is_automatic());
         assert!(ModeSource::HostFullscreen.is_automatic());
+        assert!(ModeSource::Auto.is_automatic());
+        assert_eq!(ModeSource::from_wire(3), Some(ModeSource::Auto));
+        assert_eq!(ModeSource::from_wire(4), None);
         assert_eq!(SessionMode::default(), SessionMode::Desk);
     }
 }

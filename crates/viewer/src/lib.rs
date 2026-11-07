@@ -101,12 +101,12 @@ pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostGamepad,
-    HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport, ResumeProgress,
-    SessionSink, StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostGame,
+    HostGamepad, HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport,
+    ResumeProgress, SessionSink, StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second
 // dependency for two enums.
 pub use oyna_protocol::gamepad::{GamepadState, PadKind};
-pub use oyna_protocol::{AudioEncoding, MouseAction as PointerAction};
+pub use oyna_protocol::{AudioEncoding, ModeSource, MouseAction as PointerAction, SessionMode};

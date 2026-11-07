@@ -6,7 +6,7 @@
 //! return. A callback that panics takes the session down with it and
 //! `on_closed` is then not called.
 
-use oyna_protocol::AudioEncoding;
+use oyna_protocol::{AudioEncoding, ModeSource, SessionMode};
 use oyna_transport::codec::Codec;
 use serde::Deserialize;
 
@@ -462,6 +462,17 @@ pub trait SessionSink: Send + Sync {
     /// refresh, so a lost "stop" never leaves a pad buzzing. Called from the
     /// session's tasks, so it must not block.
     fn on_rumble(&self, _pad: u8, _low: u16, _high: u16) {}
+
+    /// The session mode changed, and the host confirmed it (Phase 3 plan 02).
+    ///
+    /// The shell applies its Desk/Game settings from here, not from its own
+    /// request: the host runs the same rule table and answers with the same
+    /// command, so both ends switch on the same frame boundary. `source` says
+    /// why, which is what the "Game mode" chip and its Undo action need.
+    ///
+    /// Never called on a host without the `game` capability, and never for a
+    /// mode the host did not confirm.
+    fn on_mode(&self, _mode: SessionMode, _source: ModeSource) {}
 
     /// The automatic resume made progress after a network blip.
     ///

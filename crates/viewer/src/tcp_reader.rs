@@ -323,6 +323,23 @@ fn dispatch(
                 shared.save_resume_token(token);
             }
         }
+        PacketType::Control => {
+            // Phase 3 plan 02 M4: the host's confirmation of a mode change, and
+            // its own `HostFullscreen` source. Anything else on this type is a
+            // command the viewer does not act on.
+            let Ok(event) = oyna_protocol::ControlEvent::decode(payload) else {
+                tracing::debug!(len = payload.len(), "dropping a short control payload");
+                return;
+            };
+            let Some(command) = oyna_protocol::SetMode::from_control(&event) else {
+                return;
+            };
+            let now_ms = shared.session_ms();
+            if let Some(mode) = shared.apply_host_mode(command, now_ms) {
+                tracing::info!(?mode, source = ?command.source, "session mode confirmed");
+                sink.on_mode(mode, command.source);
+            }
+        }
         PacketType::Rumble => {
             // Phase 3 plan 03: the TCP fallback for a viewer whose UDP path is
             // blocked. The ttl is the same, so a lost stop still ends.

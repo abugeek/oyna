@@ -33,8 +33,8 @@ use oyna_device::DeviceRuntime;
 use oyna_protocol::gamepad::{GamepadState, PadAttach, PadDetach, PadKind, Rumble};
 use oyna_protocol::{
     CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
-    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, MouseAction, TYPE_CLIPBOARD, packet,
-    ping_packet,
+    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, ModePolicy, ModeSource, MouseAction,
+    SessionMode, SetMode, TYPE_CLIPBOARD, packet, ping_packet,
 };
 use oyna_transport::Receiver;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -50,7 +50,8 @@ use crate::input::{InputRequest, InputStats, PointerEvent, RelativeTotals, key_p
 use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
 use crate::sink::{
-    CloseReason, HostFeatures, HostFiles, HostGamepad, MediaTransport, SessionSink, StreamInfo,
+    CloseReason, HostFeatures, HostFiles, HostGame, HostGamepad, MediaTransport, SessionSink,
+    StreamInfo,
 };
 
 /// How many outgoing packets may wait for the socket before input is dropped.
@@ -83,6 +84,11 @@ const PAD_TICK: Duration = Duration::from_millis(1);
 /// A resume re-attaches every pad from the new link's task, so this only has to
 /// notice a pad the shell attached while the task was asleep.
 const PAD_IDLE: Duration = Duration::from_millis(250);
+/// How often the mode task checks the ten-second rule (Phase 3 plan 02 M4).
+///
+/// The rule is ten seconds long, so a second of granularity is a tenth of the
+/// answer; anything finer would be a wake-up per frame for no benefit.
+const MODE_TICK: Duration = Duration::from_secs(1);
 
 /// The control stream of a session, before it is split into tasks.
 pub(crate) trait LinkStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -380,6 +386,8 @@ pub(crate) struct SessionShared {
     mappers: Mutex<std::collections::BTreeMap<u8, PadMapper>>,
     /// Wakes the pad task when a pad is attached, updated or detached.
     pads_notify: Notify,
+    /// The Desk/Game state (Phase 3 plan 02 M4).
+    mode: Mutex<ModeState>,
 }
 
 impl SessionShared {
@@ -407,6 +415,35 @@ impl SessionShared {
     /// Queue one prepared OYN1 frame on the live link.
     pub(crate) fn enqueue(&self, packet: Vec<u8>) {
         self.link().enqueue(packet);
+    }
+
+    /// The Desk/Game state.
+    pub(crate) fn mode(&self) -> MutexGuard<'_, ModeState> {
+        self.mode.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the host offers game mode at all.
+    ///
+    /// Without the capability the viewer hides the switch and never sends
+    /// `SET_MODE`, so a host that cannot apply the settings is never asked to.
+    pub(crate) fn game_offered(&self) -> bool {
+        self.features()
+            .and_then(|features| features.game)
+            .is_some_and(crate::sink::HostGame::is_usable)
+    }
+
+    /// Applies one `SET_MODE` from the host and tells the shell when it moved.
+    ///
+    /// The host is the authority: it runs the same table and confirms with the
+    /// same command, so the viewer applies the confirmation rather than
+    /// guessing. Returns the confirmed mode when it changed.
+    pub(crate) fn apply_host_mode(&self, command: SetMode, now_ms: u64) -> Option<SessionMode> {
+        self.mode().confirm(command.mode, command.source, now_ms)
+    }
+
+    /// Milliseconds since this session started, the clock the rule table uses.
+    pub(crate) fn session_ms(&self) -> u64 {
+        self.clock.now_us() / 1_000
     }
 
     /// The control queue, for the file sender's offer.
@@ -561,6 +598,98 @@ impl SessionShared {
     }
 }
 
+/// The viewer's Desk/Game state (Phase 3 plan 02 M4).
+///
+/// Two things, deliberately: the shared rule table, which records what this
+/// viewer asked for and why, and the mode the host confirmed. The shell's
+/// settings follow the confirmed mode, so a host that cannot apply a change
+/// never leaves the viewer ahead of it.
+pub(crate) struct ModeState {
+    policy: ModePolicy,
+    confirmed: SessionMode,
+}
+
+impl ModeState {
+    /// Desk mode, nothing asked for, nothing confirmed.
+    pub(crate) fn new() -> Self {
+        Self {
+            policy: ModePolicy::new(),
+            confirmed: SessionMode::Desk,
+        }
+    }
+
+    /// The mode the host confirmed; this is what the shell applies.
+    pub(crate) const fn mode(&self) -> SessionMode {
+        self.confirmed
+    }
+
+    /// Whether a person pinned the mode.
+    pub(crate) const fn pinned(&self) -> bool {
+        self.policy.pinned()
+    }
+
+    /// Records a request and returns the mode to send, if it moved the table.
+    ///
+    /// The confirmed mode does not move here: the host answers with the same
+    /// command and [`ModeState::confirm`] is what the shell hears about.
+    pub(crate) fn request(
+        &mut self,
+        mode: SessionMode,
+        source: ModeSource,
+        now_ms: u64,
+    ) -> Option<SessionMode> {
+        self.policy.apply(mode, source, now_ms)
+    }
+
+    /// Applies the host's confirmation. Returns the confirmed mode when it
+    /// changed, which is when the shell's settings have to move.
+    pub(crate) fn confirm(
+        &mut self,
+        mode: SessionMode,
+        source: ModeSource,
+        now_ms: u64,
+    ) -> Option<SessionMode> {
+        self.policy.apply(mode, source, now_ms);
+        let agreed = self.policy.mode();
+        if agreed == self.confirmed {
+            return None;
+        }
+        self.confirmed = agreed;
+        Some(agreed)
+    }
+
+    /// Advances the ten-second rule. Returns the mode to send when it fired.
+    pub(crate) fn tick(&mut self, now_ms: u64) -> Option<SessionMode> {
+        self.policy.tick(now_ms)
+    }
+
+    /// The command that re-announces this viewer's sources on a new link.
+    ///
+    /// A resume is a new host session with a fresh table, so the viewer repeats
+    /// what it knows: a person's pin, or a pad that is still attached.
+    pub(crate) fn resync(&self) -> Option<SetMode> {
+        if self.policy.pinned() {
+            return Some(SetMode {
+                mode: self.policy.mode(),
+                source: ModeSource::Manual,
+            });
+        }
+        self.policy.controller_connected().then_some(SetMode {
+            mode: SessionMode::Game,
+            source: ModeSource::ControllerConnected,
+        })
+    }
+
+    /// Clears a pin ("Auto"). Returns the mode to send, if there was a pin.
+    pub(crate) fn clear_pin(&mut self, now_ms: u64) -> Option<SessionMode> {
+        if !self.policy.pinned() {
+            return None;
+        }
+        self.policy.clear_pin(now_ms);
+        Some(self.policy.mode())
+    }
+}
+
 /// The shell's control over one running session.
 ///
 /// Cheap to hold and to call: every method either locks a short mutex or tries
@@ -693,6 +822,81 @@ impl SessionHandle {
             .filter(|gamepad| gamepad.is_usable())
     }
 
+    /// The session mode the host confirmed (Phase 3 plan 02 M4).
+    ///
+    /// The shell applies its Desk/Game settings from this, and from
+    /// [`SessionSink::on_mode`] when it changes. It stays [`SessionMode::Desk`]
+    /// on a host without the `game` capability.
+    #[must_use]
+    pub fn mode(&self) -> SessionMode {
+        self.shared.mode().mode()
+    }
+
+    /// Whether a person pinned the mode, so automatic sources are ignored.
+    #[must_use]
+    pub fn mode_pinned(&self) -> bool {
+        self.shared.mode().pinned()
+    }
+
+    /// Whether the host offers game mode at all.
+    ///
+    /// Without it the shell hides the Desk/Game switch: [`SessionHandle::set_mode`]
+    /// and [`SessionHandle::clear_mode_pin`] do nothing.
+    #[must_use]
+    pub fn game_capability(&self) -> Option<HostGame> {
+        self.shared
+            .features()
+            .and_then(|features| features.game)
+            .filter(|game| game.is_usable())
+    }
+
+    /// Asks the host for a mode, as a person's choice.
+    ///
+    /// This pins the mode for the session: automatic sources are recorded but
+    /// ignored until [`SessionHandle::clear_mode_pin`]. The shell's settings
+    /// move when the host confirms, through [`SessionSink::on_mode`].
+    ///
+    /// Returns `false` when the host does not offer game mode, when the session
+    /// is closed, and when the request changed nothing.
+    pub fn set_mode(&self, mode: SessionMode) -> bool {
+        self.request_mode(mode, ModeSource::Manual)
+    }
+
+    /// Hands the mode back to the automatic sources ("Auto").
+    ///
+    /// Returns `false` when nothing was pinned or the host does not offer game
+    /// mode.
+    pub fn clear_mode_pin(&self) -> bool {
+        if self.shared.is_closed() || !self.shared.game_offered() {
+            return false;
+        }
+        let now_ms = self.shared.session_ms();
+        let Some(mode) = self.shared.mode().clear_pin(now_ms) else {
+            return false;
+        };
+        self.shared.enqueue(
+            SetMode {
+                mode,
+                source: ModeSource::Auto,
+            }
+            .packet(),
+        );
+        true
+    }
+
+    /// Records a mode request and sends it, if the table moved.
+    fn request_mode(&self, mode: SessionMode, source: ModeSource) -> bool {
+        if self.shared.is_closed() || !self.shared.game_offered() {
+            return false;
+        }
+        let now_ms = self.shared.session_ms();
+        let Some(mode) = self.shared.mode().request(mode, source, now_ms) else {
+            return false;
+        };
+        self.shared.enqueue(SetMode { mode, source }.packet());
+        true
+    }
+
     /// Attaches a pad the person is holding (Phase 3 plan 03).
     ///
     /// `pad` is this viewer's own index, 0-7; the host maps it to a player slot
@@ -723,6 +927,12 @@ impl SessionHandle {
             }
         }
         self.shared.pads_notify.notify_one();
+        // Phase 3 plan 02 M4: the first pad is the `ControllerConnected`
+        // source. A second pad changes nothing, so the mode does not flap when
+        // a person picks up a second controller.
+        if self.shared.pads().count() == 1 {
+            self.request_mode(SessionMode::Game, ModeSource::ControllerConnected);
+        }
         true
     }
 
@@ -831,6 +1041,12 @@ impl SessionHandle {
             self.shared.sink().on_rumble(pad, low, high);
         }
         self.shared.pads_notify.notify_one();
+        // The last pad going away is the source leaving. The mode does not
+        // change here: the ten-second rule decides, so a controller that
+        // reconnects after a battery change does not flap the session.
+        if self.shared.pads().count() == 0 {
+            self.request_mode(SessionMode::Desk, ModeSource::ControllerConnected);
+        }
         true
     }
 
@@ -1067,6 +1283,7 @@ pub(crate) fn start(
         rumble: Mutex::new(RumbleIn::new()),
         mappers: Mutex::new(std::collections::BTreeMap::new()),
         pads_notify: Notify::new(),
+        mode: Mutex::new(ModeState::new()),
     });
 
     attach(&shared, opened, false);
@@ -1143,6 +1360,11 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
     ));
     tokio::spawn(stall_task(Arc::clone(&link)));
     tokio::spawn(pads_task(
+        Arc::clone(shared),
+        Arc::clone(&link),
+        close_rx.clone(),
+    ));
+    tokio::spawn(mode_task(
         Arc::clone(shared),
         Arc::clone(&link),
         close_rx.clone(),
@@ -1315,6 +1537,51 @@ async fn pads_task(
     }
 }
 
+/// Drives the viewer's half of the Desk/Game rule table (Phase 3 plan 02 M4).
+///
+/// One task per link. It re-announces this viewer's sources first, because a
+/// resume is a new host session with a fresh table, and then checks the
+/// ten-second rule once a second: leaving game mode is the only thing that
+/// needs a clock, and entering it is immediate.
+///
+/// The host runs the same table and confirms with the same command, so this
+/// task only ever sends what the viewer itself decided; the shell's settings
+/// move on the confirmation, not here.
+async fn mode_task(
+    shared: Arc<SessionShared>,
+    link: Arc<SessionLink>,
+    mut close: watch::Receiver<bool>,
+) {
+    if let Some(command) = shared.mode().resync() {
+        link.enqueue(command.packet());
+    }
+    let mut tick = tokio::time::interval(MODE_TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            changed = close.changed() => {
+                if changed.is_err() || *close.borrow() {
+                    return;
+                }
+            }
+            _ = tick.tick() => {}
+        }
+        let now_ms = shared.session_ms();
+        let left = shared.mode().tick(now_ms);
+        if let Some(mode) = left {
+            tracing::info!(?mode, "session mode after both sources left");
+            link.enqueue(
+                SetMode {
+                    mode,
+                    source: ModeSource::Auto,
+                }
+                .packet(),
+            );
+        }
+    }
+}
+
 /// Sends one pad snapshot on the best path this link has.
 ///
 /// A snapshot is a full state, so sending it on both paths would be harmless;
@@ -1417,5 +1684,114 @@ pub(crate) fn emit_audio(sink: &dyn SessionSink, audio: &mut UdpAudio, now: std:
             data: &released.frame.data,
             lost_before: released.lost_before,
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    const GAME: SessionMode = SessionMode::Game;
+    const DESK: SessionMode = SessionMode::Desk;
+
+    #[test]
+    fn a_request_does_not_move_the_confirmed_mode() {
+        let mut state = ModeState::new();
+        assert_eq!(state.mode(), DESK);
+        // The viewer asks for game mode; the shell's settings must not move
+        // until the host agrees.
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 0),
+            Some(GAME)
+        );
+        assert_eq!(state.mode(), DESK, "not confirmed yet");
+        // The host confirms with the same command.
+        assert_eq!(
+            state.confirm(GAME, ModeSource::ControllerConnected, 5),
+            Some(GAME)
+        );
+        assert_eq!(state.mode(), GAME);
+        // A repeat confirmation changes nothing.
+        assert_eq!(
+            state.confirm(GAME, ModeSource::ControllerConnected, 10),
+            None
+        );
+    }
+
+    #[test]
+    fn a_repeated_request_is_not_sent_twice() {
+        let mut state = ModeState::new();
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 0),
+            Some(GAME)
+        );
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 10),
+            None,
+            "the table did not move"
+        );
+    }
+
+    #[test]
+    fn a_pin_survives_an_automatic_source_and_clears_on_auto() {
+        let mut state = ModeState::new();
+        state.request(GAME, ModeSource::ControllerConnected, 0);
+        state.confirm(GAME, ModeSource::ControllerConnected, 0);
+        // A person pins desk mode while the pad is still attached.
+        assert_eq!(state.request(DESK, ModeSource::Manual, 100), Some(DESK));
+        assert!(state.pinned());
+        // The pad is still there, so the automatic source keeps saying game
+        // mode; the pin is what makes it a no-op.
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 200),
+            None
+        );
+        assert_eq!(state.mode(), GAME, "the host has not confirmed the pin yet");
+        // "Auto" hands the mode back: the pad is still there, so game mode.
+        assert_eq!(state.clear_pin(300), Some(GAME));
+        assert!(!state.pinned());
+        // Clearing an already-clear pin sends nothing.
+        assert_eq!(state.clear_pin(400), None);
+    }
+
+    #[test]
+    fn the_ten_second_rule_fires_once_and_asks_for_auto() {
+        let mut state = ModeState::new();
+        state.request(GAME, ModeSource::ControllerConnected, 0);
+        state.confirm(GAME, ModeSource::ControllerConnected, 0);
+        state.request(DESK, ModeSource::ControllerConnected, 1_000);
+        assert_eq!(state.tick(10_999), None, "one millisecond short");
+        assert_eq!(state.tick(11_000), Some(DESK));
+        assert_eq!(state.tick(12_000), None, "already desk");
+        assert_eq!(state.mode(), GAME, "the host has not confirmed yet");
+    }
+
+    #[test]
+    fn a_new_link_re_announces_what_the_viewer_knows() {
+        // Nothing to say on a fresh session.
+        assert_eq!(ModeState::new().resync(), None);
+
+        // A pad is attached: the host's new table has to hear about it.
+        let mut state = ModeState::new();
+        state.request(GAME, ModeSource::ControllerConnected, 0);
+        assert_eq!(
+            state.resync(),
+            Some(SetMode {
+                mode: GAME,
+                source: ModeSource::ControllerConnected
+            })
+        );
+
+        // A pin outranks the source, because the host has to know not to
+        // follow its own automatic sources.
+        state.request(DESK, ModeSource::Manual, 100);
+        assert_eq!(
+            state.resync(),
+            Some(SetMode {
+                mode: DESK,
+                source: ModeSource::Manual
+            })
+        );
     }
 }
