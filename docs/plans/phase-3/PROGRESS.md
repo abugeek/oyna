@@ -2,6 +2,8 @@
 
 One row per milestone. Update with each merge: status (not started / in progress / done / blocked), the commit, and the verification record that proves it.
 
+**Next hardware session:** [what to test, in order](../../verification/phase-3-hardware-pass-2026-11-07.md).
+
 | Milestone | Plan | Change | Status | Commit | Record |
 |---|---|---|---|---|---|
 | 01-M1 | [phase-2-close-out](01-phase-2-close-out.md) | Test clip + loss run script; run 6b at 3 % and 10 % | not started | | |
