@@ -65,13 +65,13 @@ pub use audio::{
     AudioMode, audio_packet, opus_audio_packet, opus_frames,
 };
 pub use capabilities::{
-    AckUplinkFlags, CapabilityExtras, FilesCapability, HELLO_FLAG_DELAY_GRADIENT,
-    HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT, HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER,
-    HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags, MouseButtons, SESSION_KEYS,
-    UPLINK_DELAY_GRADIENT, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags, WakeInterface,
-    capabilities_packet, capabilities_packet_with_display_name, capabilities_packet_with_extras,
-    capabilities_packet_with_files, capabilities_packet_with_files_and_wake,
-    capabilities_packet_with_options,
+    AckUplinkFlags, CapabilityExtras, FilesCapability, HELLO_FLAG_CONTROLLER_ONLY,
+    HELLO_FLAG_DELAY_GRADIENT, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT,
+    HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags,
+    MouseButtons, SESSION_KEYS, UPLINK_DELAY_GRADIENT, UPLINK_NACK, VIDEO_FLAG_KEYFRAME,
+    VideoFlags, WakeInterface, capabilities_packet, capabilities_packet_with_display_name,
+    capabilities_packet_with_extras, capabilities_packet_with_files,
+    capabilities_packet_with_files_and_wake, capabilities_packet_with_options,
 };
 pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
 pub use control::{

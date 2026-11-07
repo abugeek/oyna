@@ -9,9 +9,9 @@ use alloc::vec::Vec;
 
 use crate::ProtocolError;
 use crate::capabilities::{
-    HELLO_FLAG_DELAY_GRADIENT, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT,
-    HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, SESSION_KEYS,
-    UPLINK_DELAY_GRADIENT,
+    HELLO_FLAG_CONTROLLER_ONLY, HELLO_FLAG_DELAY_GRADIENT, HELLO_FLAG_MATCH_REFRESH,
+    HELLO_FLAG_PRECONNECT, HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER, HELLO_FLAG_UDP,
+    HELLO_SESSION_KEYS, SESSION_KEYS, UPLINK_DELAY_GRADIENT,
 };
 use crate::header::{PacketType, packet};
 
@@ -189,6 +189,13 @@ impl Hello {
     #[must_use]
     pub fn wants_preconnect(self) -> bool {
         self.flags & HELLO_FLAG_PRECONNECT != 0
+    }
+
+    /// Whether the viewer asks to join as a controller-only guest (Phase 3
+    /// plan 03, P3): its pads are injected, everything else is refused.
+    #[must_use]
+    pub fn is_controller_only(self) -> bool {
+        self.flags & HELLO_FLAG_CONTROLLER_ONLY != 0
     }
 
     /// The hello carries a usable OYN2 UDP endpoint.

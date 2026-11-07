@@ -28,8 +28,8 @@ use crate::admission::{
 };
 use crate::backend::{
     Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
-    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource, PermissionSource,
-    WakeSource,
+    EncodedFrame, FileSinkSource, FrameSink, GamepadSink, GamepadSource, HostClock, InputSink,
+    InputSource, PermissionSource, RumbleCallback, WakeSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -208,6 +208,38 @@ impl InputSink for FakeInputSink {
     fn release_all(&mut self) {
         self.0.released.store(true, Ordering::Relaxed);
     }
+}
+
+/// A virtual-pad sink that records the snapshots it was given.
+#[derive(Debug, Default)]
+struct RecordingPads {
+    updates: Arc<Mutex<Vec<(u8, u32)>>>,
+}
+
+impl GamepadSource for RecordingPads {
+    fn open(&self, _rumble: RumbleCallback) -> Box<dyn GamepadSink> {
+        Box::new(RecordingPadSink {
+            updates: Arc::clone(&self.updates),
+        })
+    }
+}
+
+struct RecordingPadSink {
+    updates: Arc<Mutex<Vec<(u8, u32)>>>,
+}
+
+impl GamepadSink for RecordingPadSink {
+    fn attach(&mut self, _slot: u8, _kind: oyna_protocol::PadKind, _name: &str) -> bool {
+        true
+    }
+
+    fn update(&mut self, slot: u8, state: &oyna_protocol::GamepadState) {
+        if let Ok(mut updates) = self.updates.lock() {
+            updates.push((slot, state.buttons));
+        }
+    }
+
+    fn detach(&mut self, _slot: u8) {}
 }
 
 struct FakeClipboard(Arc<FakeState>);
@@ -3082,6 +3114,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             Some(&c_tokens),
             Some(info),
             Some(&c_active),
+            None,
         )
         .await
     });
@@ -3134,6 +3167,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             Some(&c_tokens),
             Some(info),
             Some(&c_active),
+            None,
         )
         .await
     });
@@ -3177,6 +3211,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             Some(&c_tokens),
             Some(info),
             Some(&c_active),
+            None,
         )
         .await
     });
@@ -3487,4 +3522,140 @@ async fn session_preconnect_times_out_if_not_activated() {
     // The host should have timed out and terminated the pre-connect session
     let res = server.await.expect("server join");
     assert!(res.is_ok(), "server completed pre-connect timeout cleanly");
+}
+
+/// Phase 3 plan 03 (P3): a controller-only guest may send the batches its pad
+/// snapshots travel in, and nothing else inside them is applied.
+#[test]
+fn a_controller_only_guest_injects_its_pad_and_not_its_click() {
+    use oyna_protocol::gamepad::{GamepadState, PAD_A};
+    use oyna_protocol::input_udp::InputEvent;
+
+    let state = Arc::new(FakeState::default());
+    let input: crate::input_udp::SharedInput = Mutex::new((
+        Box::new(FakeInputSink(Arc::clone(&state))) as Box<dyn InputSink>,
+        crate::input_udp::InputPipeline::new(),
+    ));
+    let source = RecordingPads::default();
+    let updates = Arc::clone(&source.updates);
+    let pads = Arc::new(Mutex::new(crate::gamepad::PadSlots::open(&source)));
+    let now = Instant::now();
+    pads.lock()
+        .expect("pads")
+        .attach(7, 0, oyna_protocol::PadKind::Xbox, "pad", now);
+
+    let mut access = ViewerAccess::new(false, now);
+    access.mark_controller_only();
+    let snapshot = GamepadState {
+        buttons: PAD_A,
+        ..GamepadState::neutral(0)
+    };
+    let events = vec![
+        (
+            0,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 10,
+                y: 10,
+                buttons: 1,
+            },
+        ),
+        (1, InputEvent::Gamepad { state: snapshot }),
+        (
+            2,
+            InputEvent::Key {
+                keysym: 0x61,
+                hid_usage: 0,
+                down: true,
+            },
+        ),
+        (
+            3,
+            InputEvent::Relative {
+                stream_id: 0,
+                total_dx: 40,
+                total_dy: 0,
+                buttons: 0,
+            },
+        ),
+    ];
+    crate::session::feed_input_batch(&input, &pads, 7, access, &events, now);
+
+    assert!(
+        state.pointers.lock().expect("pointers").is_empty(),
+        "a guest's click never reaches the desktop"
+    );
+    assert!(
+        state.keys.lock().expect("keys").is_empty(),
+        "a guest's key never reaches the desktop"
+    );
+    assert!(
+        state.relative.lock().expect("relative").is_empty(),
+        "a guest cannot move the pointer"
+    );
+    assert_eq!(
+        *updates.lock().expect("updates"),
+        vec![(0, PAD_A)],
+        "the pad snapshot is applied on the player slot"
+    );
+}
+
+/// The same batch from a viewer with control applies everything, so the filter
+/// is the guest's profile and not a change to the input path.
+#[test]
+fn a_viewer_with_control_still_applies_every_event_in_a_batch() {
+    use oyna_protocol::gamepad::{GamepadState, PAD_B};
+    use oyna_protocol::input_udp::InputEvent;
+
+    let state = Arc::new(FakeState::default());
+    let input: crate::input_udp::SharedInput = Mutex::new((
+        Box::new(FakeInputSink(Arc::clone(&state))) as Box<dyn InputSink>,
+        crate::input_udp::InputPipeline::new(),
+    ));
+    let source = RecordingPads::default();
+    let updates = Arc::clone(&source.updates);
+    let pads = Arc::new(Mutex::new(crate::gamepad::PadSlots::open(&source)));
+    let now = Instant::now();
+    pads.lock()
+        .expect("pads")
+        .attach(7, 0, oyna_protocol::PadKind::Xbox, "pad", now);
+
+    let access = ViewerAccess::new(false, now);
+    let snapshot = GamepadState {
+        buttons: PAD_B,
+        ..GamepadState::neutral(0)
+    };
+    let events = vec![
+        (
+            0,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 10,
+                y: 10,
+                buttons: 1,
+            },
+        ),
+        (1, InputEvent::Gamepad { state: snapshot }),
+        (
+            2,
+            InputEvent::Key {
+                keysym: 0x61,
+                hid_usage: 0,
+                down: true,
+            },
+        ),
+    ];
+    crate::session::feed_input_batch(&input, &pads, 7, access, &events, now);
+
+    assert_eq!(
+        *state.pointers.lock().expect("pointers"),
+        vec![(1, 10, 10)],
+        "a viewer with control still clicks"
+    );
+    assert_eq!(
+        *state.keys.lock().expect("keys"),
+        vec![(true, 0x61)],
+        "and still types"
+    );
+    assert_eq!(*updates.lock().expect("updates"), vec![(0, PAD_B)]);
 }

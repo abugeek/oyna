@@ -7,7 +7,7 @@
 //! row here and an entry in the test's expectation table; the test module
 //! fails to compile without the expectation.
 //!
-//! The six profiles:
+//! The seven profiles:
 //!
 //! | profile | how a session gets it |
 //! |---|---|
@@ -17,27 +17,28 @@
 //! | device, no control | a trusted device without `control` (arrives view-only) |
 //! | device, control | a trusted device with `control` |
 //! | device, files | a trusted device with `control` **and** `files` |
+//! | controller only | a viewer whose hello asked to join as a controller (Phase 3 plan 03) |
 //!
-//! | action | view-only | one-off waiting | one-off controlled | device no control | device control | device files |
-//! |---|:--:|:--:|:--:|:--:|:--:|:--:|
-//! | pointer / button input | | | ✓ | | ✓ | ✓ |
-//! | relative pointer input | | | ✓ | | ✓ | ✓ |
-//! | scroll input | | | ✓ | | ✓ | ✓ |
-//! | key input | | | ✓ | | ✓ | ✓ |
-//! | gamepad input | | | ✓ | | ✓ | ✓ |
-//! | input batch (TCP mirror) | | | ✓ | | ✓ | ✓ |
-//! | input batch (sealed UDP) | | | ✓ | | ✓ | ✓ |
-//! | clipboard read | | | ✓ | | ✓ | ✓ |
-//! | clipboard write | | | ✓ | | ✓ | ✓ |
-//! | file transfer | | | ✓* | | | ✓ |
-//! | audio control | | | ✓ | | ✓ | ✓ |
-//! | select display | | | ✓ | | ✓ | ✓ |
-//! | set bitrate | | | ✓ | | ✓ | ✓ |
-//! | set frame rate | | | ✓ | | ✓ | ✓ |
-//! | request keyframe | | | ✓ | | ✓ | ✓ |
-//! | read capabilities | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-//! | open display stream | | | ✓ | | ✓ | ✓ |
-//! | close display stream | | | ✓ | | ✓ | ✓ |
+//! | action | view-only | one-off waiting | one-off controlled | device no control | device control | device files | controller only |
+//! |---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+//! | pointer / button input | | | ✓ | | ✓ | ✓ | |
+//! | relative pointer input | | | ✓ | | ✓ | ✓ | |
+//! | scroll input | | | ✓ | | ✓ | ✓ | |
+//! | key input | | | ✓ | | ✓ | ✓ | |
+//! | gamepad input | | | ✓ | | ✓ | ✓ | ✓ |
+//! | input batch (TCP mirror) | | | ✓ | | ✓ | ✓ | ✓ |
+//! | input batch (sealed UDP) | | | ✓ | | ✓ | ✓ | ✓ |
+//! | clipboard read | | | ✓ | | ✓ | ✓ | |
+//! | clipboard write | | | ✓ | | ✓ | ✓ | |
+//! | file transfer | | | ✓* | | | ✓ | |
+//! | audio control | | | ✓ | | ✓ | ✓ | |
+//! | select display | | | ✓ | | ✓ | ✓ | |
+//! | set bitrate | | | ✓ | | ✓ | ✓ | |
+//! | set frame rate | | | ✓ | | ✓ | ✓ | |
+//! | request keyframe | | | ✓ | | ✓ | ✓ | |
+//! | read capabilities | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+//! | open display stream | | | ✓ | | ✓ | ✓ | |
+//! | close display stream | | | ✓ | | ✓ | ✓ | |
 //!
 //! Rules this encodes (plan 13 rule 3): input and every control-driven action
 //! require `control`; clipboard read and write require `control`; files need
@@ -49,6 +50,13 @@
 //! starts, but the session asks the person at the host before accepting each
 //! transfer ([`crate::prompter::HostPrompter::confirm_files`]). The table says
 //! "may ask"; the prompt is the second, human gate.
+//!
+//! The seventh profile is a **controller-only guest** (Phase 3 plan 03, P3): a
+//! viewer that joined to play, not to drive the desktop. It may inject pads and
+//! send the sequenced batches those snapshots travel in, and nothing else. The
+//! batch row is why the session filters a batch event by event: allowing the
+//! batch is what lets a pad snapshot through, and the filter is what keeps a
+//! pointer or key event inside the same batch from being applied.
 
 use std::time::Instant;
 
@@ -147,6 +155,8 @@ pub struct PermissionRow {
     pub device_control: bool,
     /// A trusted device with `control` and `files`.
     pub device_files: bool,
+    /// A controller-only guest (Phase 3 plan 03, P3).
+    pub controller_only: bool,
 }
 
 /// Rows that need control: everything except reading capabilities.
@@ -157,6 +167,7 @@ const WITH_CONTROL: PermissionRow = PermissionRow {
     device_no_control: false,
     device_control: true,
     device_files: true,
+    controller_only: false,
 };
 
 /// Files need the `files` grant and control; a one-off visitor may ask once
@@ -168,6 +179,7 @@ const WITH_FILES: PermissionRow = PermissionRow {
     device_no_control: false,
     device_control: false,
     device_files: true,
+    controller_only: false,
 };
 
 /// Any admitted viewer, including watch-only.
@@ -178,6 +190,19 @@ const ANY_ADMITTED: PermissionRow = PermissionRow {
     device_no_control: true,
     device_control: true,
     device_files: true,
+    controller_only: true,
+};
+
+/// Control, and also a controller-only guest: pads and the batches they travel
+/// in are the one thing a guest may do, and a normal viewer keeps them too.
+const WITH_CONTROL_OR_CONTROLLER: PermissionRow = PermissionRow {
+    view_only: false,
+    one_off_waiting: false,
+    one_off_controlled: true,
+    device_no_control: false,
+    device_control: true,
+    device_files: true,
+    controller_only: true,
 };
 
 /// The one permission table. Indexed by [`HostAction`].
@@ -194,24 +219,24 @@ impl PermissionTable {
 
 /// The table every session consults.
 pub static PERMISSIONS: PermissionTable = PermissionTable([
-    WITH_CONTROL, // PointerInput
-    WITH_CONTROL, // RelativePointerInput
-    WITH_CONTROL, // ScrollInput
-    WITH_CONTROL, // KeyInput
-    WITH_CONTROL, // GamepadInput
-    WITH_CONTROL, // InputBatch
-    WITH_CONTROL, // UdpInput
-    WITH_CONTROL, // ClipboardRead
-    WITH_CONTROL, // ClipboardWrite
-    WITH_FILES,   // FileTransfer
-    WITH_CONTROL, // AudioControl
-    WITH_CONTROL, // SelectDisplay
-    WITH_CONTROL, // SetBitrate
-    WITH_CONTROL, // SetFps
-    WITH_CONTROL, // RequestKeyframe
-    ANY_ADMITTED, // ReadCapabilities
-    WITH_CONTROL, // OpenDisplayStream
-    WITH_CONTROL, // CloseDisplayStream
+    WITH_CONTROL,               // PointerInput
+    WITH_CONTROL,               // RelativePointerInput
+    WITH_CONTROL,               // ScrollInput
+    WITH_CONTROL,               // KeyInput
+    WITH_CONTROL_OR_CONTROLLER, // GamepadInput
+    WITH_CONTROL_OR_CONTROLLER, // InputBatch
+    WITH_CONTROL_OR_CONTROLLER, // UdpInput
+    WITH_CONTROL,               // ClipboardRead
+    WITH_CONTROL,               // ClipboardWrite
+    WITH_FILES,                 // FileTransfer
+    WITH_CONTROL,               // AudioControl
+    WITH_CONTROL,               // SelectDisplay
+    WITH_CONTROL,               // SetBitrate
+    WITH_CONTROL,               // SetFps
+    WITH_CONTROL,               // RequestKeyframe
+    ANY_ADMITTED,               // ReadCapabilities
+    WITH_CONTROL,               // OpenDisplayStream
+    WITH_CONTROL,               // CloseDisplayStream
 ]);
 
 impl ViewerAccess {
@@ -223,7 +248,9 @@ impl ViewerAccess {
     #[must_use]
     pub fn allows(self, action: HostAction, now: Instant) -> bool {
         let row = PERMISSIONS.row(action);
-        if self.view_only() {
+        if self.controller_only() {
+            row.controller_only
+        } else if self.view_only() {
             row.view_only
         } else if self.one_off() {
             if now < self.control_after() {
@@ -247,7 +274,9 @@ impl ViewerAccess {
     #[must_use]
     pub fn may_eventually_allow(self, action: HostAction) -> bool {
         let row = PERMISSIONS.row(action);
-        if self.view_only() {
+        if self.controller_only() {
+            row.controller_only
+        } else if self.view_only() {
             row.view_only
         } else if self.one_off() {
             row.one_off_controlled
@@ -267,84 +296,87 @@ mod tests {
     use super::*;
     use crate::admission::ONE_OFF_CONTROL_DELAY;
 
-    /// Six profiles, in table-column order, and the instant to evaluate at.
-    const PROFILE_COUNT: usize = 6;
+    /// Seven profiles, in table-column order, and the instant to evaluate at.
+    const PROFILE_COUNT: usize = 7;
 
     /// The expected matrix, written out independently of [`PERMISSIONS`] so a
     /// changed row or a new action cannot pass unnoticed.
     const EXPECTED: [(HostAction, [bool; PROFILE_COUNT]); HostAction::COUNT] = [
         (
             HostAction::PointerInput,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::RelativePointerInput,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::ScrollInput,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::KeyInput,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::GamepadInput,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, true],
         ),
         (
             HostAction::InputBatch,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, true],
         ),
         (
             HostAction::UdpInput,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, true],
         ),
         (
             HostAction::ClipboardRead,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::ClipboardWrite,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::FileTransfer,
-            [false, false, true, false, false, true],
+            [false, false, true, false, false, true, false],
         ),
         (
             HostAction::AudioControl,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::SelectDisplay,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::SetBitrate,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
-        (HostAction::SetFps, [false, false, true, false, true, true]),
+        (
+            HostAction::SetFps,
+            [false, false, true, false, true, true, false],
+        ),
         (
             HostAction::RequestKeyframe,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::ReadCapabilities,
-            [true, true, true, true, true, true],
+            [true, true, true, true, true, true, true],
         ),
         (
             HostAction::OpenDisplayStream,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
         (
             HostAction::CloseDisplayStream,
-            [false, false, true, false, true, true],
+            [false, false, true, false, true, true, false],
         ),
     ];
 
-    /// The six access profiles, evaluated at `start` except the controlled
+    /// The seven access profiles, evaluated at `start` except the controlled
     /// one-off, which is evaluated exactly at the end of its delay.
     fn profiles(start: Instant) -> [(ViewerAccess, Instant); PROFILE_COUNT] {
         let mut waiting = ViewerAccess::new(false, start);
@@ -352,6 +384,8 @@ mod tests {
         waiting.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
         let mut files = ViewerAccess::new(false, start);
         files.grant_files();
+        let mut controller = ViewerAccess::new(false, start);
+        controller.mark_controller_only();
         [
             (ViewerAccess::new(true, start), start),
             (waiting, start),
@@ -359,6 +393,7 @@ mod tests {
             (ViewerAccess::new(true, start), start),
             (ViewerAccess::new(false, start), start),
             (files, start),
+            (controller, start),
         ]
     }
 
@@ -424,6 +459,7 @@ mod tests {
                     row.device_no_control,
                     row.device_control,
                     row.device_files,
+                    row.controller_only,
                 ],
                 EXPECTED[index].1,
                 "{action:?} row"

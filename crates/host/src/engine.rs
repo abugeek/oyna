@@ -422,6 +422,7 @@ async fn handle_connection(
                     Some(&resume_tokens),
                     Some(session_info),
                     Some(&active_viewers),
+                    None,
                 )
                 .await
             }
@@ -477,6 +478,7 @@ async fn handle_connection(
                     Some(&resume_tokens),
                     session_info,
                     Some(&active_viewers),
+                    None,
                 )
                 .await
             }
@@ -496,6 +498,20 @@ async fn handle_connection(
                 // extra streams can be sealed the same way. It still needs
                 // control to open one, and that is checked per request.
                 let one_stream_secrets = per_stream_secrets(|stream_id| one.stream_keys(stream_id));
+                // Phase 3 plan 03 (P3): read the hello before asking, so the
+                // prompt can say what the visitor wants to do. The session then
+                // takes this hello instead of reading a second one.
+                let mut one = one;
+                let hello = match crate::session::read_packet(&mut one.stream).await {
+                    Ok((kind, payload)) if kind == oyna_protocol::TYPE_HELLO => {
+                        oyna_protocol::Hello::parse(&payload)
+                    }
+                    Ok((kind, _)) => {
+                        return Err(format!("expected hello, got packet type {kind}"));
+                    }
+                    Err(error) => return Err(format!("read hello: {error}")),
+                };
+                let controller_only = hello.as_ref().is_some_and(|h| h.is_controller_only());
                 let mut allow_control = false;
                 let allowed = if config.headless {
                     let Some(hub) = config.approvals.clone() else {
@@ -503,15 +519,24 @@ async fn handle_connection(
                             "a headless host needs a device store to request approval".to_string()
                         );
                     };
-                    let request =
-                        hub.request(one.peer_key, "An unpaired device", Platform::Unknown)?;
+                    let description = if controller_only {
+                        "An unpaired device that wants to join with a controller"
+                    } else {
+                        "An unpaired device"
+                    };
+                    let request = hub.request(one.peer_key, description, Platform::Unknown)?;
                     tracing::info!(
                         %peer,
                         "waiting up to two minutes for a trusted device to approve"
                     );
                     hub.wait(&request).await
                 } else {
-                    match backends.prompter.ask_one_off(peer).await {
+                    let decision = if controller_only {
+                        backends.prompter.ask_controller_guest(peer).await
+                    } else {
+                        backends.prompter.ask_one_off(peer).await
+                    };
+                    match decision {
                         OneOffDecision::Deny => false,
                         OneOffDecision::ViewOnly => true,
                         OneOffDecision::Control => {
@@ -578,6 +603,7 @@ async fn handle_connection(
                         Some(&resume_tokens),
                         None,
                         Some(&active_viewers),
+                        hello,
                     ),
                 )
                 .await
@@ -625,6 +651,7 @@ async fn handle_connection(
             Some(&resume_tokens),
             None,
             Some(&active_viewers),
+            None,
         )
         .await
     } else {
@@ -644,6 +671,7 @@ async fn handle_connection(
             Some(&resume_tokens),
             None,
             Some(&active_viewers),
+            None,
         )
         .await
     }

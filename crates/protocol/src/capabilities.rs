@@ -22,6 +22,10 @@ impl HelloFlags {
     pub const DELAY_GRADIENT: Self = Self(0x20);
     /// Bit 6: Pre-connect on hover & warm encoder (Phase 2 D8).
     pub const PRECONNECT: Self = Self(0x40);
+    /// Bit 7: the viewer asks to join as a controller-only guest (Phase 3
+    /// plan 03, P3). Its pads are injected; its mouse, keyboard, clipboard and
+    /// files are not.
+    pub const CONTROLLER_ONLY: Self = Self(0x80);
 
     /// Wrap a raw wire byte.
     #[must_use]
@@ -175,6 +179,8 @@ pub const HELLO_FLAG_TAKEOVER: u8 = HelloFlags::TAKEOVER.bits();
 pub const HELLO_FLAG_DELAY_GRADIENT: u8 = HelloFlags::DELAY_GRADIENT.bits();
 /// Hello flag byte for pre-connect on hover & warm encoder (Phase 2 D8).
 pub const HELLO_FLAG_PRECONNECT: u8 = HelloFlags::PRECONNECT.bits();
+/// Hello flag: the viewer asks to join as a controller-only guest.
+pub const HELLO_FLAG_CONTROLLER_ONLY: u8 = HelloFlags::CONTROLLER_ONLY.bits();
 /// Hello-ack uplink flag byte for sealed NACK datagrams.
 pub const UPLINK_NACK: u8 = AckUplinkFlags::NACK.bits();
 /// Hello-ack uplink flag byte for per-session media keys.
@@ -528,6 +534,7 @@ mod tests {
     fn hello_flag_constants_match_the_wire_values() {
         assert_eq!(HELLO_FLAG_MATCH_REFRESH, 0x01);
         assert_eq!(HELLO_FLAG_UDP, 0x02);
+        assert_eq!(HELLO_FLAG_CONTROLLER_ONLY, 0x80);
         assert_eq!(HELLO_SESSION_KEYS, 0x04);
         assert_eq!(UPLINK_NACK, 0x01);
         assert_eq!(SESSION_KEYS, 0x02);

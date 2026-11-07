@@ -282,3 +282,50 @@ async fn a_click_inside_pointer_lock_is_injected_even_without_motion() {
     })
     .await;
 }
+
+/// Phase 3 plan 03 (P3): a guest that joins as a controller plays and cannot
+/// drive the desktop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_controller_only_guest_plays_and_cannot_touch_the_desktop() {
+    let host = pinned_host().await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let mut request = request(host.host.port, host.key.clone());
+    request.controller_only = true;
+    let handle = ViewerRuntime::new()
+        .connect(&request, Arc::clone(&sink) as Arc<dyn SessionSink>)
+        .await
+        .expect("session");
+    sink.wait_for("capabilities", |seen| seen.features.is_some())
+        .await;
+
+    // The pad works: the host injects it on a player slot.
+    assert!(handle.attach_pad(0, PadKind::Xbox, "guest pad"));
+    eventually("the host to attach the guest's pad", || {
+        host.host
+            .pad_events()
+            .iter()
+            .any(|event| event == "attach 0 0 guest pad")
+    })
+    .await;
+    assert!(handle.update_pad(pressed(0, oyna_protocol::gamepad::PAD_A)));
+    eventually("the host to apply the guest's snapshot", || {
+        host.host
+            .pad_events()
+            .iter()
+            .any(|event| event.starts_with("update 0 0x1000 "))
+    })
+    .await;
+
+    // The desktop does not: a click, a key and a relative move are all refused.
+    handle.send_pointer(PointerEvent::moved(100, 100));
+    handle.send_pointer(PointerEvent::button(100, 100, 1, true));
+    handle.send_pointer(PointerEvent::relative(30, 0, 0));
+    handle.send_key(true, 0x61);
+    // Give the host time to have applied them if it were going to.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let injected = host.host.input_events();
+    assert!(
+        injected.is_empty(),
+        "a controller-only guest injected {injected:?}"
+    );
+}

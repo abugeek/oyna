@@ -114,6 +114,10 @@ pub struct ConnectRequest {
     pub preconnect: bool,
     /// Reverse dial-out path where the host dials out to this viewer/panel (Phase 2 D1).
     pub role_reverse: bool,
+    /// Join as a controller-only guest (Phase 3 plan 03, P3): the host injects
+    /// this viewer's pads and refuses its pointer, keyboard, clipboard and
+    /// files, so a second person can play without driving the desktop.
+    pub controller_only: bool,
 }
 
 impl ConnectRequest {
@@ -137,6 +141,7 @@ impl ConnectRequest {
             resume_token: None,
             preconnect: false,
             role_reverse: false,
+            controller_only: false,
         }
     }
 
@@ -159,6 +164,7 @@ impl ConnectRequest {
             resume_token: None,
             preconnect: false,
             role_reverse: true,
+            controller_only: false,
         }
     }
 }
@@ -566,6 +572,10 @@ impl ViewerRuntime {
             0
         }) | (if request.role_reverse {
             HELLO_FLAG_ROLE_REVERSE
+        } else {
+            0
+        }) | (if request.controller_only {
+            oyna_protocol::HELLO_FLAG_CONTROLLER_ONLY
         } else {
             0
         });

@@ -52,6 +52,7 @@ impl Drop for ViewerSlot {
 }
 
 /// What the viewer may do once served.
+#[allow(clippy::struct_excessive_bools)] // a profile is a set of flags
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ViewerAccess {
     view_only: bool,
@@ -63,6 +64,10 @@ pub struct ViewerAccess {
     /// An unpaired visitor, even after the control delay. Their file transfer
     /// is allowed by the table but the session still asks per transfer.
     one_off: bool,
+    /// The viewer joined as a controller-only guest (Phase 3 plan 03, P3): its
+    /// pads are injected and everything else is refused, whatever the rest of
+    /// the access says.
+    controller_only: bool,
 }
 
 impl ViewerAccess {
@@ -74,6 +79,7 @@ impl ViewerAccess {
             control_after: now,
             files: false,
             one_off: false,
+            controller_only: false,
         }
     }
 
@@ -101,6 +107,21 @@ impl ViewerAccess {
     /// Marks an unpaired visitor. Admission calls this on the one-off path.
     pub const fn mark_one_off(&mut self) {
         self.one_off = true;
+    }
+
+    /// Marks a controller-only guest (Phase 3 plan 03, P3).
+    ///
+    /// The session calls this when the viewer's hello asks for it. The
+    /// permission table then allows the pad lifecycle and game input and
+    /// nothing else, so a guest's taps never reach the desktop.
+    pub const fn mark_controller_only(&mut self) {
+        self.controller_only = true;
+    }
+
+    /// Whether this viewer joined as a controller-only guest.
+    #[must_use]
+    pub const fn controller_only(self) -> bool {
+        self.controller_only
     }
 
     /// Whether this is an unpaired visitor.
@@ -258,6 +279,7 @@ where
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -281,11 +303,14 @@ pub(crate) async fn admit_and_serve_with_continuity<S>(
     resume_tokens: Option<&Arc<ResumeTokenStore>>,
     session_info: Option<ActiveSessionInfo>,
     active_viewers: Option<&Arc<AtomicUsize>>,
+    hello: Option<Hello>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let mut initial_hello = None;
+    // A caller that already read the hello (the one-off path, so its prompt can
+    // name the role) hands it over instead of making the session read it again.
+    let mut initial_hello = hello;
     let mut _acquired_slot: Option<ViewerSlot> = None;
     if !has_slot {
         if let (Some(coord), Some(info)) = (coordinator, session_info.as_ref()) {

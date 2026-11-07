@@ -304,7 +304,7 @@ pub(crate) async fn serve_client_with_continuity<S>(
     peer: SocketAddr,
     config: &EngineConfig,
     backends: &Backends,
-    access: ViewerAccess,
+    mut access: ViewerAccess,
     keys: MediaKeys<'_>,
     trust: Option<&TrustSync>,
     coordinator: Option<&Arc<SessionCoordinator>>,
@@ -429,6 +429,12 @@ where
         is_resumed,
         "client session initialized"
     );
+    // Phase 3 plan 03 (P3): a viewer that asked to join as a controller-only
+    // guest gets pads and nothing else, whatever the rest of its access says.
+    if hello.is_controller_only() {
+        access.mark_controller_only();
+        tracing::info!(%peer, "controller-only guest: pads only, no desktop input");
+    }
     if hello.version != 1 {
         send_ack(
             &packet_tx,
@@ -935,7 +941,7 @@ where
                             continue;
                         };
                         if let Some(ack) =
-                            feed_input_batch(&input, &pads, viewer_id, &batch.events, now)
+                            feed_input_batch(&input, &pads, viewer_id, access, &batch.events, now)
                             && sender.input_ack(ack).is_err()
                         {
                             return;
@@ -1198,8 +1204,14 @@ where
                 // copy arrived first and acknowledges the contiguous run.
                 if access.allows(HostAction::InputBatch, Instant::now())
                     && let Ok(batch) = InputBatch::decode(&payload)
-                    && let Some(ack) =
-                        feed_input_batch(&input, &pads, viewer_id, &batch.events, Instant::now())
+                    && let Some(ack) = feed_input_batch(
+                        &input,
+                        &pads,
+                        viewer_id,
+                        access,
+                        &batch.events,
+                        Instant::now(),
+                    )
                     && let Some(sender) = sender.as_ref()
                 {
                     let _ = sender.input_ack(ack);
@@ -2040,6 +2052,21 @@ fn lock_pads(pads: &SharedPads) -> std::sync::MutexGuard<'_, PadSlots> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The permission one sequenced event needs.
+///
+/// A batch is one message but many actions, so the table is consulted per
+/// event: that is what lets a controller-only guest send pad snapshots in a
+/// batch without also being able to send a click.
+const fn event_action(event: InputEvent) -> HostAction {
+    match event {
+        InputEvent::Pointer { .. } | InputEvent::Button { .. } => HostAction::PointerInput,
+        InputEvent::Relative { .. } => HostAction::RelativePointerInput,
+        InputEvent::Scroll { .. } => HostAction::ScrollInput,
+        InputEvent::Key { .. } => HostAction::KeyInput,
+        InputEvent::Gamepad { .. } => HostAction::GamepadInput,
+    }
+}
+
 /// Applies one pad snapshot, logging the first time a pad is unknown.
 ///
 /// An unknown pad means the viewer sent a snapshot before its `PAD_ATTACH`
@@ -2059,10 +2086,17 @@ fn apply_pad_state(
 /// Feeds one decoded batch through the sequencer, applying what is ready.
 ///
 /// Returns the sequence to acknowledge when the 5 ms window allows it.
-fn feed_input_batch(
+///
+/// Every event is checked against the permission table as it is applied, not
+/// when the batch arrives: a controller-only guest may send batches (its pad
+/// snapshots travel in them) but a pointer or key event inside one is dropped.
+/// The sequencer still advances through the dropped event, so the sequence
+/// stays contiguous and the guest's pads keep working.
+pub(crate) fn feed_input_batch(
     input: &SharedInput,
     pads: &SharedPads,
     viewer_id: u64,
+    access: ViewerAccess,
     events: &[(u32, InputEvent)],
     now: Instant,
 ) -> Option<u32> {
@@ -2077,6 +2111,9 @@ fn feed_input_batch(
     // per-session lock.
     let mut snapshots = Vec::new();
     for event in applied.events {
+        if !access.allows(event_action(event), now) {
+            continue;
+        }
         if let Some(state) = pipeline.apply(&mut **sink, event) {
             snapshots.push(state);
         }

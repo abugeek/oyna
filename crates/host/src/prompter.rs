@@ -67,6 +67,17 @@ pub trait HostPrompter: Send + Sync {
     /// Asks whether an unknown device may have one-off access.
     fn ask_one_off(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision>;
 
+    /// Asks whether an unknown device may join as a controller-only guest
+    /// (Phase 3 plan 03, P3).
+    ///
+    /// The sheet should say "<device> wants to join with a controller". The
+    /// default asks the ordinary one-off question, so a platform that has not
+    /// learned the role yet still works; the answer means the same thing
+    /// either way, because the role itself comes from the viewer's hello.
+    fn ask_controller_guest(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision> {
+        self.ask_one_off(peer)
+    }
+
     /// After a one-off visitor was allowed: may this device be remembered?
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool>;
 
