@@ -329,3 +329,70 @@ async fn a_controller_only_guest_plays_and_cannot_touch_the_desktop() {
         "a controller-only guest injected {injected:?}"
     );
 }
+
+/// Phase 3 plan 05 M1: a platform adapter hands over raw values and the shared
+/// mapping produces the snapshot the host applies.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_report_reaches_the_host_through_the_shared_mapping() {
+    let host = pinned_host().await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let handle = connect(&host, Arc::clone(&sink)).await;
+    assert!(handle.attach_pad(0, PadKind::Xbox, "pad"));
+    eventually("the host to attach the pad", || {
+        host.host
+            .pad_events()
+            .iter()
+            .any(|event| event == "attach 0 0 pad")
+    })
+    .await;
+
+    // A pressed, left trigger half, left stick pushed right past the deadzone.
+    let raw = oyna_viewer::RawPad {
+        pad: 0,
+        kind: PadKind::Xbox,
+        buttons: oyna_protocol::gamepad::PAD_A,
+        left_trigger: 0.5,
+        right_trigger: 0.0,
+        left_stick: (0.54, 0.0),
+        right_stick: (0.0, 0.0),
+    };
+    assert!(handle.update_pad_raw(&raw));
+    eventually("the host to apply the mapped snapshot", || {
+        host.host.pad_events().iter().any(|event| {
+            let fields: Vec<&str> = event.split(' ').collect();
+            fields.first() == Some(&"update")
+                && fields.get(1) == Some(&"0")
+                && fields.get(2) == Some(&"0x1000")
+        })
+    })
+    .await;
+    let snapshot = host
+        .host
+        .pad_events()
+        .into_iter()
+        .find(|event| event.starts_with("update 0 0x1000 "))
+        .expect("the mapped snapshot");
+    let numbers: Vec<i32> = snapshot
+        .split(' ')
+        .skip(3)
+        .map(|field| field.parse().expect("a number"))
+        .collect();
+    assert_eq!(numbers.len(), 6, "trigger, trigger, four stick axes");
+    assert!(
+        (numbers[0] - 32_100).abs() <= 1,
+        "half a trigger is half the range, got {}",
+        numbers[0]
+    );
+    assert_eq!(numbers[1], 0, "the right trigger is released");
+    assert!(
+        (numbers[2] - 16_384).abs() <= 2,
+        "the stick past the deadzone is rescaled, got {}",
+        numbers[2]
+    );
+    assert_eq!(numbers[3], 0);
+
+    // A raw report for a pad that is not attached is refused, not sent.
+    let mut other = raw;
+    other.pad = 5;
+    assert!(!handle.update_pad_raw(&other));
+}

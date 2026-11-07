@@ -90,7 +90,10 @@ pub use files::{
     FileTransferError, FileTransferListener, FileTransferSnapshot, HostCancelReason,
     LocalPathError, TransferOutcome, TransferState,
 };
-pub use gamepad::{MAX_VIEWER_PADS, PAD_COALESCE, PAD_KEEPALIVE};
+pub use gamepad::{
+    GYRO_FULL_SCALE_DPS, GyroConfig, GyroOutput, GyroSample, MAX_VIEWER_PADS, PAD_COALESCE,
+    PAD_KEEPALIVE, PadMapper, RawPad, STICK_DEADZONE, TRIGGER_THRESHOLD,
+};
 pub use input::{InputMode, InputStats, PointerEvent};
 pub use metrics::{MediaPathStats, StreamMetricsSnapshot};
 pub use power::{is_mains_powered, is_on_battery, set_test_battery_override};

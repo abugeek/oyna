@@ -12,13 +12,17 @@
 //! - [`RumbleIn`] holds the motors the host asked for and the ttl that ends
 //!   them, so a lost "stop" never leaves a pad buzzing.
 //!
-//! The mapping from a platform's controller to [`GamepadState`] is plan 05 M1;
-//! this module only carries what a shell already mapped.
+//! - [`PadMapper`] is the one mapping from a platform's raw controller report
+//!   to the wire snapshot (plan 05 M1): deadzone, trigger threshold, the
+//!   Nintendo A/B swap and the gyro contribution. Swift, Kotlin and C# read
+//!   their platform's values and call it, so the three of them cannot drift
+//!   apart; `crates/viewer/tests/gamepad_vectors.json` is the contract they are
+//!   all tested against.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use oyna_protocol::gamepad::{GamepadState, PadKind, Rumble};
+use oyna_protocol::gamepad::{GamepadState, PAD_A, PAD_B, PAD_X, PAD_Y, PadKind, Rumble};
 
 /// How often an unchanged pad state is repeated.
 ///
@@ -35,6 +39,323 @@ pub const PAD_COALESCE: Duration = Duration::from_millis(1);
 
 /// Most pads one viewer may attach (the wire's viewer-local index is 0-7).
 pub const MAX_VIEWER_PADS: u8 = 8;
+
+/// Radial deadzone, as a fraction of full deflection.
+///
+/// A stick inside it reads as centred; outside it the value is rescaled so the
+/// output starts at zero at the edge, which is what keeps a worn stick from
+/// drifting the camera.
+pub const STICK_DEADZONE: f32 = 0.08;
+
+/// A trigger below this reads as released.
+///
+/// Controllers rest a few counts above zero; without the threshold a game sees
+/// a trigger held forever.
+pub const TRIGGER_THRESHOLD: f32 = 0.02;
+
+/// Degrees per second of rotation that deflect the gyro stick fully.
+pub const GYRO_FULL_SCALE_DPS: f32 = 180.0;
+
+/// One raw controller report, as a platform API delivers it.
+///
+/// The platform adapter only normalises: sticks to `-1..=1` with Y up, triggers
+/// to `0..=1`, and its buttons into the protocol's [`oyna_protocol::gamepad`]
+/// bit layout. Everything else is [`PadMapper`]'s job.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawPad {
+    /// Viewer-local pad index, 0-7.
+    pub pad: u8,
+    /// What the person is holding.
+    pub kind: PadKind,
+    /// [`oyna_protocol::gamepad::PAD_A`] and friends, in the pad's own layout.
+    pub buttons: u32,
+    /// Left trigger, `0..=1`.
+    pub left_trigger: f32,
+    /// Right trigger, `0..=1`.
+    pub right_trigger: f32,
+    /// Left stick, `-1..=1`, Y up.
+    pub left_stick: (f32, f32),
+    /// Right stick, `-1..=1`, Y up.
+    pub right_stick: (f32, f32),
+}
+
+impl RawPad {
+    /// A pad with nothing pressed and both sticks centred.
+    #[must_use]
+    pub const fn neutral(pad: u8, kind: PadKind) -> Self {
+        Self {
+            pad,
+            kind,
+            buttons: 0,
+            left_trigger: 0.0,
+            right_trigger: 0.0,
+            left_stick: (0.0, 0.0),
+            right_stick: (0.0, 0.0),
+        }
+    }
+}
+
+/// One gyro sample: angular rate in degrees per second around the device's
+/// axes, as the platform reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GyroSample {
+    /// Pitch rate (nose up positive).
+    pub pitch: f32,
+    /// Yaw rate (turning right positive).
+    pub yaw: f32,
+    /// Roll rate, unused by the mapper but kept for calibration.
+    pub roll: f32,
+}
+
+/// Where the gyro's output goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GyroOutput {
+    /// The right stick: works in every game.
+    #[default]
+    RightStick,
+    /// Relative mouse motion, for a mouse-and-pad game. The shell reads it from
+    /// [`PadMapper::gyro_mouse`] and sends it as pointer-locked motion.
+    RelativeMouse,
+}
+
+/// How the gyro is mapped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GyroConfig {
+    /// Whether gyro aiming is on at all.
+    pub enabled: bool,
+    /// Degrees per second that deflect the stick fully.
+    pub full_scale_dps: f32,
+    /// Flip the pitch axis.
+    pub invert_y: bool,
+    /// Only aim while the modifier (LT or L1) is held, so the pad can be put
+    /// down without the camera drifting.
+    pub ratchet: bool,
+    /// Where the output goes.
+    pub output: GyroOutput,
+}
+
+impl Default for GyroConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            full_scale_dps: GYRO_FULL_SCALE_DPS,
+            invert_y: false,
+            ratchet: true,
+            output: GyroOutput::RightStick,
+        }
+    }
+}
+
+/// The one mapping from a raw controller report to the wire snapshot.
+///
+/// One instance per attached pad. It holds the gyro's calibration and its
+/// contribution to the right stick, so a platform adapter only has to call
+/// [`PadMapper::gyro`] at the sensor rate and [`PadMapper::map`] at the pad
+/// rate.
+#[derive(Debug, Clone)]
+pub struct PadMapper {
+    kind: PadKind,
+    deadzone: f32,
+    trigger_threshold: f32,
+    gyro: GyroConfig,
+    /// The rate the pad reads while it is held still, subtracted from every
+    /// sample. `None` until [`PadMapper::calibrate`] has run.
+    bias: Option<GyroSample>,
+    /// The gyro's contribution to the right stick, in wire units.
+    gyro_stick: (i16, i16),
+    /// The gyro's contribution as relative mouse motion, in pixels.
+    gyro_mouse: (i16, i16),
+}
+
+impl PadMapper {
+    /// A mapper for one pad kind with the default rules.
+    #[must_use]
+    pub fn new(kind: PadKind) -> Self {
+        Self {
+            kind,
+            deadzone: STICK_DEADZONE,
+            trigger_threshold: TRIGGER_THRESHOLD,
+            gyro: GyroConfig::default(),
+            bias: None,
+            gyro_stick: (0, 0),
+            gyro_mouse: (0, 0),
+        }
+    }
+
+    /// Replaces the gyro settings.
+    pub fn set_gyro(&mut self, config: GyroConfig) {
+        self.gyro = config;
+        if !config.enabled {
+            self.gyro_stick = (0, 0);
+            self.gyro_mouse = (0, 0);
+        }
+    }
+
+    /// The gyro settings in force.
+    #[must_use]
+    pub const fn gyro_config(&self) -> GyroConfig {
+        self.gyro
+    }
+
+    /// Records the rate the pad reads while it is held still.
+    ///
+    /// The shell calls this after a second of stillness on attach, and again
+    /// when the person asks to re-centre.
+    pub fn calibrate(&mut self, sample: GyroSample) {
+        self.bias = Some(sample);
+    }
+
+    /// Whether the gyro has been calibrated.
+    #[must_use]
+    pub const fn is_calibrated(&self) -> bool {
+        self.bias.is_some()
+    }
+
+    /// Feeds one gyro sample.
+    ///
+    /// `modifier_held` is the ratchet's gate (LT or L1). The contribution is
+    /// merged into the next [`PadMapper::map`] call.
+    pub fn gyro(&mut self, sample: GyroSample, modifier_held: bool) {
+        if !self.gyro.enabled || (self.gyro.ratchet && !modifier_held) {
+            self.gyro_stick = (0, 0);
+            self.gyro_mouse = (0, 0);
+            return;
+        }
+        let bias = self.bias.unwrap_or_default();
+        let yaw = sample.yaw - bias.yaw;
+        let pitch = sample.pitch - bias.pitch;
+        let full_scale = if self.gyro.full_scale_dps > 0.0 {
+            self.gyro.full_scale_dps
+        } else {
+            GYRO_FULL_SCALE_DPS
+        };
+        // Yaw turns the view right, which is +X on the right stick; pitch up
+        // looks up, which is +Y (the wire's Y is up).
+        let x = (yaw / full_scale).clamp(-1.0, 1.0);
+        let mut y = (pitch / full_scale).clamp(-1.0, 1.0);
+        if self.gyro.invert_y {
+            y = -y;
+        }
+        match self.gyro.output {
+            GyroOutput::RightStick => {
+                self.gyro_stick = (to_wire(x), to_wire(y));
+                self.gyro_mouse = (0, 0);
+            }
+            GyroOutput::RelativeMouse => {
+                // A pixel per degree per second, so a slow turn is a slow pan.
+                self.gyro_mouse = (
+                    to_i16(yaw.round()),
+                    to_i16(if self.gyro.invert_y {
+                        pitch.round()
+                    } else {
+                        -pitch.round()
+                    }),
+                );
+                self.gyro_stick = (0, 0);
+            }
+        }
+    }
+
+    /// The gyro's relative-mouse contribution since the last call, in pixels.
+    ///
+    /// Only meaningful with [`GyroOutput::RelativeMouse`]; the shell sends it as
+    /// pointer-locked motion and the mapper forgets it.
+    pub fn take_gyro_mouse(&mut self) -> (i16, i16) {
+        std::mem::take(&mut self.gyro_mouse)
+    }
+
+    /// Maps one raw report to the wire snapshot.
+    ///
+    /// The gyro's contribution is added to the right stick and clamped, so a
+    /// person can aim with the stick and the gyro at once.
+    #[must_use]
+    pub fn map(&self, raw: &RawPad) -> GamepadState {
+        let buttons = self.buttons(raw);
+        let (left_x, left_y) = deadzone(raw.left_stick, self.deadzone);
+        let (right_x, right_y) = deadzone(raw.right_stick, self.deadzone);
+        let (gyro_x, gyro_y) = self.gyro_stick;
+        GamepadState {
+            pad: raw.pad,
+            buttons,
+            left_trigger: trigger(raw.left_trigger, self.trigger_threshold),
+            right_trigger: trigger(raw.right_trigger, self.trigger_threshold),
+            left_stick_x: to_wire(left_x),
+            left_stick_y: to_wire(left_y),
+            right_stick_x: clamp_wire(i32::from(to_wire(right_x)) + i32::from(gyro_x)),
+            right_stick_y: clamp_wire(i32::from(to_wire(right_y)) + i32::from(gyro_y)),
+        }
+    }
+
+    /// The button mask, with the Nintendo layout swapped to Xbox positions.
+    ///
+    /// A Switch pad's bottom button is B and its right button is A; a game
+    /// written for an Xbox pad expects the bottom button to be A, so the two
+    /// pairs swap. Guide, Share and the paddles are the same everywhere.
+    fn buttons(&self, raw: &RawPad) -> u32 {
+        if self.kind != PadKind::Switch {
+            return raw.buttons;
+        }
+        let mut buttons = raw.buttons & !(PAD_A | PAD_B | PAD_X | PAD_Y);
+        if raw.buttons & PAD_A != 0 {
+            buttons |= PAD_B;
+        }
+        if raw.buttons & PAD_B != 0 {
+            buttons |= PAD_A;
+        }
+        if raw.buttons & PAD_X != 0 {
+            buttons |= PAD_Y;
+        }
+        if raw.buttons & PAD_Y != 0 {
+            buttons |= PAD_X;
+        }
+        buttons
+    }
+}
+
+/// Applies the radial deadzone and rescales what is left.
+///
+/// The magnitude is clamped to the unit circle first, so a stick pushed into a
+/// square gate's corner does not read faster on the diagonal than on an axis.
+fn deadzone(stick: (f32, f32), deadzone: f32) -> (f32, f32) {
+    let (x, y) = (stick.0.clamp(-1.0, 1.0), stick.1.clamp(-1.0, 1.0));
+    let magnitude = x.hypot(y);
+    if magnitude <= deadzone || magnitude == 0.0 {
+        return (0.0, 0.0);
+    }
+    let clamped = magnitude.min(1.0);
+    let scale = (clamped - deadzone) / (1.0 - deadzone) / magnitude;
+    ((x * scale).clamp(-1.0, 1.0), (y * scale).clamp(-1.0, 1.0))
+}
+
+/// Scales a trigger to the wire's `0..=65535`, with the resting threshold.
+fn trigger(value: f32, threshold: f32) -> u16 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= threshold {
+        return 0;
+    }
+    // Rescale so the threshold is the bottom of the range, not a step.
+    let scaled = (value - threshold) / (1.0 - threshold);
+    u16::try_from((scaled * 65_535.0).round() as i32).unwrap_or(u16::MAX)
+}
+
+/// `-1..=1` to the wire's `i16` range.
+fn to_wire(value: f32) -> i16 {
+    to_i16((value.clamp(-1.0, 1.0) * 32_767.0).round())
+}
+
+fn to_i16(value: f32) -> i16 {
+    if value >= f32::from(i16::MAX) {
+        i16::MAX
+    } else if value <= f32::from(i16::MIN) {
+        i16::MIN
+    } else {
+        value as i16
+    }
+}
+
+fn clamp_wire(value: i32) -> i16 {
+    i16::try_from(value.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).unwrap_or(i16::MAX)
+}
 
 /// One attached pad and what the host has been told about it.
 #[derive(Debug, Clone)]
@@ -436,6 +757,153 @@ mod tests {
             "a second stop has nothing to stop"
         );
         assert_eq!(rumble.level(1), None);
+    }
+
+    #[test]
+    fn the_gyro_drives_the_right_stick_only_while_the_modifier_is_held() {
+        let mut mapper = PadMapper::new(PadKind::Xbox);
+        mapper.set_gyro(GyroConfig {
+            enabled: true,
+            ..GyroConfig::default()
+        });
+        let raw = RawPad::neutral(0, PadKind::Xbox);
+        // Ratcheted: a sample with the modifier up contributes nothing.
+        mapper.gyro(
+            GyroSample {
+                yaw: 90.0,
+                ..GyroSample::default()
+            },
+            false,
+        );
+        assert_eq!(mapper.map(&raw).right_stick_x, 0);
+        // Held: half of full scale is half the stick.
+        mapper.gyro(
+            GyroSample {
+                yaw: 90.0,
+                ..GyroSample::default()
+            },
+            true,
+        );
+        let state = mapper.map(&raw);
+        assert!(
+            (i32::from(state.right_stick_x) - 16_384).abs() <= 2,
+            "yaw 90 of 180 is half the stick, got {}",
+            state.right_stick_x
+        );
+        assert_eq!(state.right_stick_y, 0);
+        // The left stick is untouched by the gyro.
+        assert_eq!(state.left_stick_x, 0);
+    }
+
+    #[test]
+    fn the_gyro_subtracts_its_calibration_and_can_invert_pitch() {
+        let mut mapper = PadMapper::new(PadKind::Xbox);
+        mapper.set_gyro(GyroConfig {
+            enabled: true,
+            invert_y: true,
+            ratchet: false,
+            ..GyroConfig::default()
+        });
+        mapper.calibrate(GyroSample {
+            pitch: 5.0,
+            yaw: -3.0,
+            roll: 0.0,
+        });
+        assert!(mapper.is_calibrated());
+        // A sample equal to the bias is stillness, not motion.
+        mapper.gyro(
+            GyroSample {
+                pitch: 5.0,
+                yaw: -3.0,
+                roll: 0.0,
+            },
+            false,
+        );
+        assert_eq!(
+            mapper.map(&RawPad::neutral(0, PadKind::Xbox)).right_stick_x,
+            0
+        );
+        // Pitch up with invert_y looks down.
+        mapper.gyro(
+            GyroSample {
+                pitch: 95.0,
+                yaw: -3.0,
+                roll: 0.0,
+            },
+            false,
+        );
+        let state = mapper.map(&RawPad::neutral(0, PadKind::Xbox));
+        assert!(
+            state.right_stick_y < -16_000,
+            "inverted pitch is negative, got {}",
+            state.right_stick_y
+        );
+    }
+
+    #[test]
+    fn the_gyro_adds_to_the_stick_and_clamps() {
+        let mut mapper = PadMapper::new(PadKind::Xbox);
+        mapper.set_gyro(GyroConfig {
+            enabled: true,
+            ratchet: false,
+            ..GyroConfig::default()
+        });
+        mapper.gyro(
+            GyroSample {
+                yaw: 180.0,
+                ..GyroSample::default()
+            },
+            false,
+        );
+        let mut raw = RawPad::neutral(0, PadKind::Xbox);
+        raw.right_stick = (1.0, 0.0);
+        assert_eq!(
+            mapper.map(&raw).right_stick_x,
+            i16::MAX,
+            "stick plus gyro clamps instead of wrapping"
+        );
+    }
+
+    #[test]
+    fn relative_mouse_output_is_taken_once() {
+        let mut mapper = PadMapper::new(PadKind::Xbox);
+        mapper.set_gyro(GyroConfig {
+            enabled: true,
+            ratchet: false,
+            output: GyroOutput::RelativeMouse,
+            ..GyroConfig::default()
+        });
+        mapper.gyro(
+            GyroSample {
+                yaw: 12.0,
+                pitch: 4.0,
+                roll: 0.0,
+            },
+            false,
+        );
+        assert_eq!(mapper.take_gyro_mouse(), (12, -4));
+        assert_eq!(mapper.take_gyro_mouse(), (0, 0), "taken once");
+        // The stick is not driven in this mode.
+        assert_eq!(
+            mapper.map(&RawPad::neutral(0, PadKind::Xbox)).right_stick_x,
+            0
+        );
+    }
+
+    #[test]
+    fn a_disabled_gyro_contributes_nothing() {
+        let mut mapper = PadMapper::new(PadKind::Xbox);
+        mapper.gyro(
+            GyroSample {
+                yaw: 180.0,
+                ..GyroSample::default()
+            },
+            true,
+        );
+        assert_eq!(
+            mapper.map(&RawPad::neutral(0, PadKind::Xbox)).right_stick_x,
+            0
+        );
     }
 
     #[test]

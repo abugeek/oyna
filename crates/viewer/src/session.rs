@@ -45,7 +45,7 @@ use tokio::time::MissedTickBehavior;
 use crate::audio::{AudioNegotiation, UdpAudio};
 use crate::error::ViewerError;
 use crate::files::{FileLink, FileSendOptions, FileTransfer, FileTransferListener, Outgoing};
-use crate::gamepad::{PadScheduler, RumbleIn};
+use crate::gamepad::{GyroConfig, GyroSample, PadMapper, PadScheduler, RawPad, RumbleIn};
 use crate::input::{InputRequest, InputStats, PointerEvent, RelativeTotals, key_packet};
 use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
@@ -375,6 +375,9 @@ pub(crate) struct SessionShared {
     pads: Mutex<PadScheduler>,
     /// The rumble the host asked for, with the ttl that ends it.
     rumble: Mutex<RumbleIn>,
+    /// One mapper per attached pad (Phase 3 plan 05 M1): the platform adapter
+    /// hands over raw values and this produces the wire snapshot.
+    mappers: Mutex<std::collections::BTreeMap<u8, PadMapper>>,
     /// Wakes the pad task when a pad is attached, updated or detached.
     pads_notify: Notify,
 }
@@ -551,6 +554,11 @@ impl SessionShared {
     pub(crate) fn stop_rumble(&self, pad: u8) -> Option<(u8, u16, u16)> {
         self.rumble().stop(pad)
     }
+
+    /// The mappers of the attached pads.
+    pub(crate) fn mappers(&self) -> MutexGuard<'_, std::collections::BTreeMap<u8, PadMapper>> {
+        self.mappers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The shell's control over one running session.
@@ -703,6 +711,7 @@ impl SessionHandle {
         if !self.shared.pads().attach(pad, kind, &name) {
             return false;
         }
+        self.shared.mappers().insert(pad, PadMapper::new(kind));
         match (PadAttach { pad, kind, name }).packet() {
             Ok(packet) => self.shared.link().enqueue(packet),
             Err(error) => {
@@ -732,6 +741,80 @@ impl SessionHandle {
         true
     }
 
+    /// Applies one raw controller report (Phase 3 plan 05 M1).
+    ///
+    /// The platform adapter normalises its own API to [`RawPad`] — sticks to
+    /// `-1..=1` with Y up, triggers to `0..=1`, buttons into the protocol's bit
+    /// layout — and this applies the shared rules: the radial deadzone, the
+    /// trigger threshold, the Nintendo A/B swap and the gyro contribution. The
+    /// snapshot then goes out like any other.
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn update_pad_raw(&self, raw: &RawPad) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        let state = {
+            let mappers = self.shared.mappers();
+            let Some(mapper) = mappers.get(&raw.pad) else {
+                return false;
+            };
+            mapper.map(raw)
+        };
+        self.update_pad(state)
+    }
+
+    /// Sets one pad's gyro aiming (Phase 3 plan 05 M5).
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn set_pad_gyro(&self, pad: u8, config: GyroConfig) -> bool {
+        let mut mappers = self.shared.mappers();
+        let Some(mapper) = mappers.get_mut(&pad) else {
+            return false;
+        };
+        mapper.set_gyro(config);
+        true
+    }
+
+    /// Records the rate a pad reads while it is held still, so the gyro does
+    /// not drift. The shell calls this after a second of stillness on attach.
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn calibrate_pad_gyro(&self, pad: u8, sample: GyroSample) -> bool {
+        let mut mappers = self.shared.mappers();
+        let Some(mapper) = mappers.get_mut(&pad) else {
+            return false;
+        };
+        mapper.calibrate(sample);
+        true
+    }
+
+    /// Feeds one gyro sample for a pad.
+    ///
+    /// `modifier_held` is the ratchet's gate (LT or L1). The contribution is
+    /// merged into the next [`SessionHandle::update_pad_raw`].
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn pad_gyro(&self, pad: u8, sample: GyroSample, modifier_held: bool) -> bool {
+        let mut mappers = self.shared.mappers();
+        let Some(mapper) = mappers.get_mut(&pad) else {
+            return false;
+        };
+        mapper.gyro(sample, modifier_held);
+        true
+    }
+
+    /// Takes a pad's gyro contribution as relative mouse motion, in pixels.
+    ///
+    /// Only meaningful with [`crate::GyroOutput::RelativeMouse`]; the shell
+    /// sends it as pointer-locked motion.
+    pub fn take_pad_gyro_mouse(&self, pad: u8) -> (i16, i16) {
+        let mut mappers = self.shared.mappers();
+        mappers
+            .get_mut(&pad)
+            .map_or((0, 0), PadMapper::take_gyro_mouse)
+    }
+
     /// Detaches a pad, and stops its motors.
     ///
     /// Returns `false` when the pad was not attached.
@@ -742,6 +825,7 @@ impl SessionHandle {
         if !self.shared.pads().detach(pad) {
             return false;
         }
+        self.shared.mappers().remove(&pad);
         self.shared.link().enqueue(PadDetach { pad }.packet());
         if let Some((pad, low, high)) = self.shared.stop_rumble(pad) {
             self.shared.sink().on_rumble(pad, low, high);
@@ -981,6 +1065,7 @@ pub(crate) fn start(
         paused: AtomicBool::new(false),
         pads: Mutex::new(PadScheduler::new()),
         rumble: Mutex::new(RumbleIn::new()),
+        mappers: Mutex::new(std::collections::BTreeMap::new()),
         pads_notify: Notify::new(),
     });
 
