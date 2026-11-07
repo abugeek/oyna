@@ -212,7 +212,7 @@ fn report_for(state: &GamepadState) -> XGamepad {
 mod tests {
     use super::*;
     use oyna_protocol::gamepad::{
-        PAD_A, PAD_BACK, PAD_DPAD_UP, PAD_LEFT_SHOULDER, PAD_LEFT_THUMB, PAD_PADDLE_1,
+        PAD_A, PAD_B, PAD_BACK, PAD_DPAD_UP, PAD_LEFT_SHOULDER, PAD_LEFT_THUMB, PAD_PADDLE_1,
         PAD_RIGHT_SHOULDER, PAD_SHARE, PAD_START, PAD_X, PAD_Y,
     };
 
