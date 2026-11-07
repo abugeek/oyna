@@ -58,6 +58,15 @@ pub fn next_viewer_id() -> u64 {
     NEXT_VIEWER.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A [`SharedPads`] backed by `source`.
+///
+/// The host builds this once per process: player slots are a host resource, so
+/// two viewers on one PC get slots 0 and 1 rather than both getting 0.
+#[must_use]
+pub fn gamepads_from(source: &dyn crate::backend::GamepadSource) -> SharedPads {
+    Arc::new(Mutex::new(PadSlots::open(source)))
+}
+
 /// A [`SharedPads`] for a platform with no virtual gamepad.
 ///
 /// The Mac host uses this (G1: game mode is Windows-only), so it never

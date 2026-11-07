@@ -148,9 +148,10 @@ fn windows_backends(observer: Arc<dyn HostObserver>) -> Backends {
     Backends {
         display: Arc::new(WindowsDisplay),
         input: Arc::new(WindowsInput),
-        // Phase 3 plan 04 M2 replaces this with the ViGEmBus sink; until then
-        // the host advertises no `gamepad` capability.
-        gamepads: oyna_host_engine::no_gamepads(),
+        // Phase 3 plan 04 M2: the ViGEmBus sink. When the driver is missing
+        // the sink refuses every attach, so the host advertises no `gamepad`
+        // capability and a viewer never attaches a pad nothing would inject.
+        gamepads: oyna_host_engine::gamepads_from(&crate::gamepad::WindowsGamepads),
         audio: Some(Arc::new(WindowsAudio)),
         audio_mute: Some(Arc::new(crate::audio_output::WindowsAudioOutputMute::new())),
         clipboard: Arc::new(WindowsClipboard),

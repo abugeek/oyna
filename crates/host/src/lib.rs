@@ -69,8 +69,8 @@ pub use engine::{
 };
 pub use files::SessionFiles;
 pub use gamepad::{
-    PAD_KEEPALIVE_TIMEOUT, PadSlots, RUMBLE_REPEAT, SharedPads, SlotRumble, next_viewer_id,
-    no_gamepads,
+    PAD_KEEPALIVE_TIMEOUT, PadSlots, RUMBLE_REPEAT, SharedPads, SlotRumble, gamepads_from,
+    next_viewer_id, no_gamepads,
 };
 pub use observer::{HostObserver, NoopObserver};
 pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};

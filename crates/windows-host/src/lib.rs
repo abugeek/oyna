@@ -21,6 +21,8 @@ pub mod files;
 #[cfg(target_os = "windows")]
 pub mod fullscreen;
 #[cfg(target_os = "windows")]
+pub mod gamepad;
+#[cfg(target_os = "windows")]
 pub mod host;
 #[cfg(target_os = "windows")]
 pub use oyna_host_engine::opus;
