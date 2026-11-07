@@ -36,7 +36,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 oyna-protocol = { path = "../protocol" }
 oyna-host-engine = { path = "../host" }
 oyna-transport = { path = "../oyna-transport" }
@@ -47,9 +47,6 @@ oyna-core = { path = "../core" }
 oyna-device = { path = "../device" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Pure-Rust libopus port: no cmake or C toolchain, so `cargo test --workspace`
-# keeps building on a plain MSVC Rust install.
-opus-rs = "0.1.39"
 windows-capture = "2.0.1"
 nvenc = "0.1.0"
 windows-sys = { version = "0.59", features = [

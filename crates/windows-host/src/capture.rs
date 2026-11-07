@@ -838,7 +838,11 @@ struct WgcState {
     encoder: Encoder,
     registered: RegisteredResource,
     bitstream: BitStream,
-    texture: ID3D11Texture2D,
+    /// Scales the captured monitor frame into the size the viewer negotiated.
+    /// The encoder is registered against `converter.encoder_texture`, never
+    /// against the raw capture texture: a viewer that asked for 1080p must not
+    /// receive the monitor's native size.
+    converter: Converter,
     frame_count: u64,
     gop: u64,
 }
@@ -879,9 +883,11 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             return Ok(());
         };
         unsafe {
-            frame
-                .device_context()
-                .CopyResource(&state.texture, frame.as_raw_texture());
+            convert_wgc_frame(
+                &state.converter,
+                frame.device_context(),
+                frame.as_raw_texture(),
+            );
         }
         let forced = self.flags.force_keyframe.swap(false, Ordering::Relaxed);
         let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
@@ -927,8 +933,29 @@ impl GraphicsCaptureApiHandler for WgcCapture {
 }
 
 fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, WgcError> {
-    let width = frame.width();
-    let height = frame.height();
+    // Encode the size the viewer negotiated, not the monitor's native size.
+    // The session clamps the hello to the source, so this only ever scales
+    // down; a viewer that asked for 1080p on a 1440p monitor must get 1080p,
+    // or a 1080p-only hardware decoder rejects the stream outright.
+    //
+    // Ordering that must hold (the Honor TFY-LX1 regression, 2026-11-06):
+    // the NVENC session here is created from `desired_width/height` — the
+    // negotiated size the session stored before the WGC worker started — and
+    // frames are encoded from the converter's output texture at that same
+    // size. The capture frame's own width()/height() (the monitor's native
+    // size) must never reach the encoder or the SPS/PPS.
+    let source_width = frame.width();
+    let source_height = frame.height();
+    let width = flags
+        .desired_width
+        .load(Ordering::Relaxed)
+        .clamp(2, source_width.max(2))
+        & !1;
+    let height = flags
+        .desired_height
+        .load(Ordering::Relaxed)
+        .clamp(2, source_height.max(2))
+        & !1;
     let codec_guid = nvenc_codec_guid(flags.codec);
     let session: Session<nvenc::session::NeedsConfig> =
         Session::open_dx(frame.device()).map_err(wgc_nvenc_error)?;
@@ -960,30 +987,48 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     };
     let encoder = session.init_encoder(init).map_err(wgc_nvenc_error)?;
     let desc = *frame.desc();
-    let mut texture = None;
+    let converter = create_converter(frame.device(), &desc, width, height, None)
+        .map_err(|error| -> WgcError { format!("create WGC converter: {error}").into() })?;
     unsafe {
-        frame
-            .device()
-            .CreateTexture2D(&raw const desc, None, Some(&raw mut texture))
-            .map_err(|error| -> WgcError { format!("create WGC texture: {error}").into() })?;
-        let texture = texture.ok_or_else(|| -> WgcError {
-            "D3D11 did not create the WGC texture".to_string().into()
-        })?;
-        frame
-            .device_context()
-            .CopyResource(&texture, frame.as_raw_texture());
+        convert_wgc_frame(&converter, frame.device_context(), frame.as_raw_texture());
         let registered = encoder
-            .register_resource_dx11(&texture, NVencBufferFormat::ABGR, 0)
+            .register_resource_dx11(&converter.encoder_texture, NVencBufferFormat::ABGR, 0)
             .map_err(wgc_nvenc_error)?;
         let bitstream = encoder.create_bitstream_buffer().map_err(wgc_nvenc_error)?;
         Ok(WgcState {
             encoder,
             registered,
             bitstream,
-            texture,
+            converter,
             frame_count: 0,
             gop: u64::from(fps.saturating_mul(2)),
         })
+    }
+}
+
+/// Copies one captured monitor frame into the encoder's input texture.
+///
+/// When the negotiated size equals the monitor size the converter is a plain
+/// 1:1 copy; otherwise it scales through the same shader the Desktop
+/// Duplication path uses, so both capture backends put the same size on the
+/// wire.
+///
+/// # Safety
+/// `context` must belong to the device that created `converter`, and
+/// `texture` must be a shader-resource texture of the converter's source size.
+unsafe fn convert_wgc_frame(
+    converter: &Converter,
+    context: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+) {
+    unsafe {
+        if converter.direct_copy {
+            context.CopyResource(&converter.encoder_texture, texture);
+        } else {
+            context.CopyResource(&converter.source, texture);
+            render_converter(converter, context);
+        }
+        sync_encoder_texture(converter, context);
     }
 }
 

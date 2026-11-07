@@ -1,0 +1,206 @@
+--------- beginning of main
+11-06 21:25:49.376 I/Oyna    ( 6680): 2.4 GHz Wi-Fi association; using UDP media
+11-06 21:25:49.643 I/Oyna    ( 6680): low-latency Wi-Fi lock acquired
+11-06 21:25:49.835 I/Oyna    ( 6680): device core opened as TFY-LX1
+11-06 21:25:49.934 I/Oyna    ( 6680): start 192.168.1.5:5901
+11-06 21:25:50.001 I/Oyna    ( 6680): OYN2 UDP listening on 45450 session=685210209
+11-06 21:25:50.006 I/Oyna    ( 6680): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
+11-06 21:25:50.021 I/Oyna    ( 6680): ack kind=2 size=41
+11-06 21:25:50.022 I/Oyna    ( 6680): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
+11-06 21:25:50.027 I/Oyna    ( 6680): OYN2 UDP punch sent to 192.168.1.5:16296 from 45450
+11-06 21:25:50.028 I/Oyna    ( 6680): no trust records to send
+11-06 21:25:50.085 I/Oyna    ( 6680): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:25:50.096 I/Oyna    ( 6680): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
+11-06 21:25:50.330 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:50.364 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:50.390 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:50.390 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:50.390 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:50.390 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:50.390 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:50.390 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:50.390 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:50.601 W/Oyna    ( 6680): decoder failure
+11-06 21:25:50.601 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:50.601 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:50.601 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:50.601 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:50.601 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:50.601 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:50.602 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:50.602 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:50.602 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:50.602 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:50.602 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:50.602 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:50.602 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:50.666 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:50.683 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:50.708 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:50.708 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:50.708 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:50.708 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:50.708 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:50.708 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:50.708 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:51.128 W/Oyna    ( 6680): decoder failure
+11-06 21:25:51.128 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:51.128 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:51.128 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:51.128 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:51.128 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:51.128 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:51.129 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:51.129 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:51.129 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:51.129 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:51.129 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:51.129 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:51.129 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:51.701 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:51.719 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:51.736 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:51.736 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:51.736 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:51.736 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:51.736 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:51.736 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:51.736 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:52.177 W/Oyna    ( 6680): decoder failure
+11-06 21:25:52.177 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:52.177 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:52.177 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:52.177 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:52.177 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:52.177 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:52.178 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:52.178 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:52.178 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:52.178 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:52.178 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:52.178 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:52.178 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:52.739 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:52.783 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:52.818 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:52.818 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:52.818 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:52.818 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:52.818 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:52.818 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:52.818 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:53.254 W/Oyna    ( 6680): decoder failure
+11-06 21:25:53.254 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:53.254 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:53.254 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:53.254 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:53.254 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:53.254 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:53.257 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:53.257 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:53.257 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:53.257 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:53.257 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:53.257 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:53.257 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:53.907 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:53.940 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:53.975 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:53.975 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:53.975 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:53.975 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:53.975 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:53.975 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:53.975 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:54.352 W/Oyna    ( 6680): decoder failure
+11-06 21:25:54.352 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:54.352 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:54.352 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:54.352 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:54.352 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:54.352 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:54.355 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:54.355 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:54.355 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:54.355 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:54.355 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:54.355 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:54.355 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:54.958 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:54.995 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:55.035 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:55.035 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:55.035 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:55.035 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:55.035 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:55.035 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:55.035 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:55.076 W/Oyna    ( 6680): decoder failure
+11-06 21:25:55.076 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:55.076 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:55.076 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:55.076 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:55.076 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:55.076 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:55.078 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:55.078 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:55.078 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:55.078 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:55.078 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:55.078 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:55.078 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:55.582 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:55.615 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:55.647 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:55.647 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:55.647 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:55.647 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:55.647 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:55.647 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:55.647 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:55.983 W/Oyna    ( 6680): decoder failure
+11-06 21:25:55.983 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:55.983 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:55.983 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:55.983 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:55.983 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:55.983 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:55.985 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:55.985 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:55.985 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:55.985 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:55.985 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:55.985 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:55.985 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:56.607 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:56.643 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:56.684 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:56.684 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:56.684 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:56.684 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:56.684 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:56.684 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:56.684 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)
+11-06 21:25:56.866 W/Oyna    ( 6680): decoder failure
+11-06 21:25:56.866 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:56.866 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueInputBuffer(Native Method)
+11-06 21:25:56.866 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueInputBuffer(MediaCodec.java:2982)
+11-06 21:25:56.866 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.feed(VideoDecoder.kt:260)
+11-06 21:25:56.866 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$feed(VideoDecoder.kt:32)
+11-06 21:25:56.866 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:112)
+11-06 21:25:56.869 W/Oyna    ( 6680): decoder stop failed
+11-06 21:25:56.869 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:56.869 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_stop(Native Method)
+11-06 21:25:56.869 W/Oyna    ( 6680): 	at android.media.MediaCodec.stop(MediaCodec.java:2342)
+11-06 21:25:56.869 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.releaseCodec(VideoDecoder.kt:337)
+11-06 21:25:56.869 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.access$releaseCodec(VideoDecoder.kt:32)
+11-06 21:25:56.869 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$start$1.invokeSuspend(VideoDecoder.kt:118)
+11-06 21:25:57.133 I/Oyna    ( 6680): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
+11-06 21:25:57.166 I/Oyna    ( 6680): decoder configured HEVC 1920x1080@60
+11-06 21:25:57.200 W/Oyna    ( 6680): decoder output failed
+11-06 21:25:57.200 W/Oyna    ( 6680): java.lang.IllegalStateException
+11-06 21:25:57.200 W/Oyna    ( 6680): 	at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+11-06 21:25:57.200 W/Oyna    ( 6680): 	at android.media.MediaCodec.dequeueOutputBuffer(MediaCodec.java:3579)
+11-06 21:25:57.200 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.drainLoop(VideoDecoder.kt:293)
+11-06 21:25:57.200 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder.startOutput$lambda$0(VideoDecoder.kt:281)
+11-06 21:25:57.200 W/Oyna    ( 6680): 	at oyna.abugeek.mobile.VideoDecoder$$ExternalSyntheticLambda5.run(D8$$SyntheticClass:0)

@@ -1,0 +1,12 @@
+2026-11-06T15:59:48.819103Z  INFO oyna_host_engine::session: input diagnostics enabled for this session peer=192.168.1.10:39130
+2026-11-06T16:00:04.318069Z  INFO oyna_host_engine::session: input diagnostics enabled for this session peer=192.168.1.10:39134
+2026-11-06T16:00:13.414493Z  INFO oyna_host_engine::session: input diagnostics enabled for this session peer=192.168.1.10:39136
+2026-11-06T16:00:25.668324Z  INFO oyna_host_engine::session: input diagnostics enabled for this session peer=192.168.1.10:39138
+2026-11-06T16:00:30.519308Z  INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39138 x=1932 y=1302 buttons=1 action=1 scroll_x=0 scroll_y=0
+2026-11-06T16:00:30.529253Z  INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39138 x=1932 y=1302 buttons=1 action=0 scroll_x=0 scroll_y=0
+2026-11-06T16:00:30.535485Z  INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39138 x=1932 y=1302 buttons=1 action=0 scroll_x=0 scroll_y=0
+2026-11-06T16:00:30.561981Z  INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39138 x=1932 y=1302 buttons=1 action=0 scroll_x=0 scroll_y=0
+2026-11-06T16:00:30.575365Z  INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39138 x=1932 y=1302 buttons=1 action=0 scroll_x=0 scroll_y=0
+2026-11-06T16:00:30.577541Z  INFO oyna_host_engine::session: input: mouse peer=192.168.1.10:39138 x=1932 y=1302 buttons=0 action=2 scroll_x=0 scroll_y=0
+2026-11-06T16:00:47.716018Z  INFO oyna_host_engine::session: input diagnostics enabled for this session peer=192.168.1.10:39140
+2026-11-06T16:01:17.911173Z  INFO oyna_host_engine::session: input diagnostics enabled for this session peer=192.168.1.10:39142

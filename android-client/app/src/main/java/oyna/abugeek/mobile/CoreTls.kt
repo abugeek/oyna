@@ -97,8 +97,11 @@ internal object CoreTls {
         }
     }
 
-    fun accept(core: Core, socket: Socket): TlsSession {
-        val input = socket.getInputStream()
+    fun accept(
+        core: Core,
+        socket: Socket,
+        input: InputStream = socket.getInputStream(),
+    ): TlsSession {
         val hello = ByteArray(BUFFER)
         var length = 0
         while (true) {
@@ -116,7 +119,7 @@ internal object CoreTls {
                 continue
             }
             try {
-                pump(socket, session)
+                pump(socket, session, input)
             } catch (error: Exception) {
                 throw IOException("TLS handshake: ${error.message}", error)
             }
@@ -124,8 +127,11 @@ internal object CoreTls {
         }
     }
 
-    fun pump(socket: Socket, session: TlsSession) {
-        val input = socket.getInputStream()
+    fun pump(
+        socket: Socket,
+        session: TlsSession,
+        input: InputStream = socket.getInputStream(),
+    ) {
         val output = socket.getOutputStream()
         var pending = session.takeOutgoing()
         while (true) {
@@ -311,8 +317,8 @@ internal object CoreTls {
 internal class TlsInput(
     private val socket: Socket,
     private val session: TlsSession,
+    private val encrypted: InputStream = socket.getInputStream(),
 ) : InputStream() {
-    private val encrypted = socket.getInputStream()
     private val encryptedOut = socket.getOutputStream()
 
     override fun read(): Int {

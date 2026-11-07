@@ -1,0 +1,5 @@
+Apple M4
+ProductName:		macOS
+ProductVersion:		27.2
+BuildVersion:		26B123
+branch: fix/phase2-windows-android @ 959df247d0ab7472a0af924cf8eacd6aa4d4fa0b

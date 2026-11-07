@@ -1523,6 +1523,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_symlink_pointing_outside_is_refused_before_the_offer() {
         let root = tempfile::tempdir().expect("root");
         let outside = root.path().join("secret.txt");

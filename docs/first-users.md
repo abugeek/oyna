@@ -28,6 +28,8 @@ time. That is expected; the steps below say how to get past the warning.
 2. SmartScreen says *Windows protected your PC*: **More info** → **Run anyway**.
 3. The installer adds Start Menu and Desktop shortcuts. Start **Oyna**.
    It does not add itself to Windows startup yet, so start it after signing in.
+   The installer carries the .NET 8 and Windows App SDK runtimes inside it;
+   there is no separate runtime to install first.
 4. The app keeps `oyna-win-host.exe` beside itself. That helper is the screen
    capture worker; do not delete or move it.
 

@@ -1,0 +1,11 @@
+﻿2026-11-06T15:58:35.421861Z  INFO oyna_device::host: pairing offer opened
+2026-11-06T15:58:35.424751Z  INFO oyna_host_engine::engine: host arguments fps=60 bitrate_kbps=20000 monitor=1 log_input=true pairing=false max_viewers=4 require_consent=false view_only=false
+2026-11-06T15:58:43.851346Z DEBUG oyna_device::runtime: pairing comparison ready; waiting for the person
+2026-11-06T15:59:25.396168Z DEBUG oyna_device::runtime: pairing comparison answered answered="accept"
+2026-11-06T15:59:25.396306Z DEBUG oyna_device::runtime: pairing confirmation sent
+2026-11-06T15:59:31.048629Z DEBUG oyna_device::runtime: pairing confirmation reply received
+2026-11-06T15:59:31.054295Z  INFO oyna_device::keystore_windows: asking for the Windows Hello device unlock reason="Add a device"
+2026-11-06T15:59:37.555730Z  INFO oyna_device::keystore_windows: Windows Hello answered the device unlock result=UserConsentVerificationResult(0)
+2026-11-06T15:59:37.558777Z  INFO oyna_host_engine::engine: device paired peer=192.168.1.10:39126 device=dev#f4ac8d
+2026-11-06T15:59:40.630020Z  INFO oyna_device::keystore_windows: asking for the Windows Hello device unlock reason="Introduce your devices"
+2026-11-06T15:59:48.425519Z  INFO oyna_device::keystore_windows: Windows Hello answered the device unlock result=UserConsentVerificationResult(0)

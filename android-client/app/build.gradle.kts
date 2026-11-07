@@ -1,8 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
+import java.util.zip.ZipFile
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
 }
 
 
@@ -36,7 +35,50 @@ kotlin {
     }
 }
 
+// AGP 9.4.1 ships built-in Kotlin support, so the `org.jetbrains.kotlin.android`
+// plugin must NOT be applied to this module (the root build only pins its
+// version with `apply false`); the `kotlin {}` block below is provided by AGP.
+// Commit 81ff1b9d removed the `android.builtInKotlin=false` and
+// `android.newDsl=false` opt-outs to move to those AGP defaults.
+//
+// Why ExtractResTransform exists: under those same AGP 9.4.1 defaults the
+// resource-processing stage no longer collects resources out of plain AAR
+// dependencies, so `com.google.android.material`'s `res/` entries are lost and
+// the app fails to build. Mapping each AAR through this transform re-extracts
+// its `res/` files so AGP sees the `android-res` artifact type again. Try
+// deleting both blocks whenever AGP is upgraded: once AGP resolves AAR
+// resources natively again this whole workaround can go.
+abstract class ExtractResTransform : org.gradle.api.artifacts.transform.TransformAction<org.gradle.api.artifacts.transform.TransformParameters.None> {
+    @get:org.gradle.api.artifacts.transform.InputArtifact
+    abstract val inputArtifact: Provider<FileSystemLocation>
+
+    override fun transform(outputs: org.gradle.api.artifacts.transform.TransformOutputs) {
+        val aarFile = inputArtifact.get().asFile
+        val outputDir = outputs.dir("res")
+        ZipFile(aarFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.name.startsWith("res/") && !entry.isDirectory) {
+                    val relativePath = entry.name.removePrefix("res/")
+                    val dest = File(outputDir, relativePath)
+                    dest.parentFile.mkdirs()
+                    zip.getInputStream(entry).use { input ->
+                        dest.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 dependencies {
+    registerTransform(ExtractResTransform::class.java) {
+        from.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "aar")
+        to.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-res")
+    }
     implementation("com.google.android.material:material:1.14.0")
     // UniFFI's Kotlin bindings call the Rust core through JNA.
     implementation("net.java.dev.jna:jna:5.17.0@aar")

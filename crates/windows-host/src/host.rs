@@ -32,7 +32,7 @@ pub struct HostArgs {
     pub device: Option<Arc<HostAcceptor>>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
-    /// Target audio bitrate in kbps (default 192).
+    /// Target audio bitrate in kbps (default 128).
     pub audio_bitrate_kbps: u32,
     /// Number of previous audio frames copied into each datagram (0-3, default 0).
     pub audio_redundancy: u8,
@@ -64,7 +64,7 @@ impl Default for HostArgs {
             pairing_key_file: None,
             device: None,
             opus: true,
-            audio_bitrate_kbps: 192,
+            audio_bitrate_kbps: oyna_host_engine::opus::DEFAULT_BITRATE_KBPS,
             audio_redundancy: 0,
             encode_quality: false,
             max_viewers: 4,

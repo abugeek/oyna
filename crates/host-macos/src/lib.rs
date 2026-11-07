@@ -79,7 +79,7 @@ pub mod mdns;
 #[cfg(target_os = "macos")]
 pub mod mock;
 #[cfg(target_os = "macos")]
-pub mod opus;
+pub use oyna_host_engine::opus;
 #[cfg(target_os = "macos")]
 pub mod permissions;
 #[cfg(target_os = "macos")]

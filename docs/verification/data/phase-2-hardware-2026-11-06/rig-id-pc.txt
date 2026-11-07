@@ -1,0 +1,5 @@
+abupc
+AMD Ryzen 7 9800X3D 8-Core Processor           
+NVIDIA GeForce RTX 5070
+Microsoft Windows 11 Pro build 26300
+NVIDIA GeForce RTX 5070, 621.01

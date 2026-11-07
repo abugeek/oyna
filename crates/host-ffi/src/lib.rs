@@ -519,7 +519,7 @@ impl HostEngine {
             view_only: false,
             headless: false,
             opus: true,
-            audio_bitrate_kbps: 192,
+            audio_bitrate_kbps: oyna_host_engine::opus::DEFAULT_BITRATE_KBPS,
             audio_redundancy: 0,
             encode_quality: true,
             log_input: false,

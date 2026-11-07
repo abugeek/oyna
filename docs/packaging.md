@@ -178,7 +178,22 @@ The script:
 2. **refuses to continue** without `WINDOWS_CERT_THUMBPRINT` unless `-Unsigned`
    is passed, and marks an unsigned output with `UNSIGNED-BUILD.txt`;
 3. `dotnet publish windows-app/Oyna.WinUI/Oyna.WinUI.csproj -c Release -r win-x64
-   --self-contained true -p:Version=<version> -o windows-app/artifacts/publish`;
+   --self-contained true -p:WindowSDKSelfContained=true` — the exact command the
+   script runs is:
+
+   ```powershell
+   dotnet publish windows-app/Oyna.WinUI/Oyna.WinUI.csproj `
+       -c Release -r win-x64 --self-contained true `
+       -p:PublishSingleFile=false -p:WindowsAppSDKSelfContained=true `
+       -p:Version=<version> -p:InformationalVersion=<version> `
+       -p:ContinuousIntegrationBuild=true -o windows-app/artifacts/publish
+   ```
+
+   `--self-contained true` and `-p:WindowsAppSDKSelfContained=true` are what put
+   the .NET 8 runtime **and** the Windows App SDK inside the package, so a user
+   PC does not need the .NET Desktop Runtime or the Windows App Runtime
+   installed; leave both flags on, or `Setup.exe` depends on runtimes the user
+   may not have.
 4. `signtool sign /sha1 <thumbprint> /fd sha256 /td sha256 /tr <timestampUrl>`
    on `Oyna.WinUI.exe` and checks the signature is `Valid`;
 5. `vpk pack --packId Oyna --packVersion <version> --packDir … --outputDir

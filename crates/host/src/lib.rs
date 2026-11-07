@@ -28,6 +28,7 @@
 //! It owns no codec, no window handle and no OS call: those are backends.
 
 pub mod admission;
+pub mod audio_redundancy;
 pub mod av1;
 pub mod backend;
 pub mod capabilities;
@@ -36,6 +37,7 @@ pub mod engine;
 pub mod files;
 pub mod input_udp;
 pub mod observer;
+pub mod opus;
 mod parameter_sets;
 pub mod permissions;
 pub mod power;

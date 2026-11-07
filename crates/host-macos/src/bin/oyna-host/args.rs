@@ -147,7 +147,7 @@ pub struct Args {
     #[arg(long = "no-opus", default_value_t = false)]
     pub no_opus: bool,
     /// Opus bitrate in kbps for viewers that negotiate Opus.
-    #[arg(long = "audio-bitrate", default_value_t = 192)]
+    #[arg(long = "audio-bitrate", default_value_t = oyna_host_engine::opus::DEFAULT_BITRATE_KBPS)]
     pub audio_bitrate: u32,
     /// Repeat the previous N Opus frames in each UDP audio datagram (0-3).
     #[arg(long = "audio-redundancy", default_value_t = 0)]
@@ -380,7 +380,10 @@ mod tests {
         assert!(!args.require_consent);
         assert!(!args.view_only);
         assert!(!args.no_audio);
-        assert_eq!(args.audio_bitrate, 192);
+        assert_eq!(
+            args.audio_bitrate,
+            oyna_host_engine::opus::DEFAULT_BITRATE_KBPS
+        );
         assert_eq!(args.audio_redundancy, 0);
     }
 

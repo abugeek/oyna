@@ -326,6 +326,34 @@ struct SinkBridge {
     audio_packets: std::sync::atomic::AtomicU64,
 }
 
+/// Longest run of lost frames the decoder conceals. Past 60 ms the repeated
+/// waveform sounds worse than a gap, so the rest stays silent.
+const MAX_CONCEALED_FRAMES: u32 = 3;
+const OPUS_FRAME_US: u64 = 20_000;
+
+impl SinkBridge {
+    /// Fills frames the jitter buffer declared lost with the decoder's packet
+    /// loss concealment, timed just before the packet that follows them.
+    fn conceal_lost_frames(&self, packet: &AudioPacket<'_>) {
+        let count = packet.lost_before.min(MAX_CONCEALED_FRAMES);
+        for index in 0..count {
+            let Some(pcm) = decode_opus(&self.audio, &[], packet.sample_rate, packet.channels)
+            else {
+                return;
+            };
+            let behind = u64::from(count - index) * OPUS_FRAME_US;
+            self.events.on_audio(
+                pcm,
+                packet.pts_us.saturating_sub(behind),
+                packet.sample_rate,
+                packet.channels,
+                1,
+                packet.samples_per_frame,
+            );
+        }
+    }
+}
+
 impl SessionSink for SinkBridge {
     fn on_info(&self, info: &StreamInfo) {
         self.events.on_info(ViewerStreamInfo::from_info(info));
@@ -347,6 +375,9 @@ impl SessionSink for SinkBridge {
                 channels = packet.channels,
                 "viewer audio packet"
             );
+        }
+        if packet.encoding.wire_id() == 2 {
+            self.conceal_lost_frames(&packet);
         }
         let (data, encoding) = if packet.encoding.wire_id() == 2 {
             match decode_opus(
@@ -1077,5 +1108,28 @@ mod tests {
         let pcm = decode_opus(&decoder, &packet, 48_000, 2).expect("decode");
         assert_eq!(pcm.len(), 960 * 2 * 2);
         assert!(pcm.as_chunks::<2>().0.iter().any(|pair| pair != &[0, 0]));
+    }
+
+    #[test]
+    fn an_empty_packet_after_audio_conceals_one_frame() {
+        let mut encoder = oyna_host_macos::opus::OpusFrameEncoder::new(128_000).expect("encoder");
+        let decoder = Mutex::new(None);
+        for frame in 0..5 {
+            let samples: Vec<i16> = (0..960)
+                .map(|i| (((f64::from(frame * 960 + i)) * 0.05).sin() * 8_000.0) as i16)
+                .flat_map(|value| [value, value])
+                .collect();
+            let packet = encoder.encode(&samples).expect("encode");
+            decode_opus(&decoder, &packet, 48_000, 2).expect("decode");
+        }
+        let concealed = decode_opus(&decoder, &[], 48_000, 2).expect("conceal");
+        assert_eq!(concealed.len(), 960 * 2 * 2, "one 20 ms frame");
+        assert!(
+            concealed
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|pair| pair != &[0, 0])
+        );
     }
 }

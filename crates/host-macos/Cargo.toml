@@ -36,10 +36,6 @@ tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The Windows host's Opus encoder, so both platforms share one encoder path:
-# 48 kHz stereo CELT via `opus-rs`, a pure-Rust libopus port that needs no cmake
-# or C toolchain.
-opus-rs = "0.1.39"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "alloc", "NSError", "NSArray", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "NSPasteboard"] }

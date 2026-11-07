@@ -97,11 +97,11 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Item | Note |
 |---|---|---|
-| [x] | Android debug APK builds | `scripts/build-android-native.sh` + `./gradlew assembleDebug`; JNI symbols now match the renamed Kotlin classes, so the app launches instead of dying on the first surface |
-| [x] | Android pairing (comparison) | the Honor TFY-LX1 paired with the Rust host (`oyna-host --device-dir … --file-keystore --pair-device --accept-pairing`): the phone showed code 064 277 and four emblems, "They match" completed the exchange, and the host logged `device paired device=TFY-LX1`. The Rust host's device TLS works against a real Android client |
+| [x] | Android debug APK builds | `scripts/build-android-native.sh` + `./gradlew assembleDebug`; JNI symbols match Kotlin classes and Phase 2 `RoomPanelSession` symbols generated. Verified on 2026-11-06: installed on Honor TFY-LX1, AAPT2 `ExtractResTransform` fixed, `values-es`/`values-ru`/`values-uz` translations added, `PairingSheet` wrapped in `NestedScrollView` for landscape display, Room Panel mDNS and UDP discovery verified live. |
+| [x] | Android pairing (comparison) | the Honor TFY-LX1 paired with the Rust host (`oyna-host --device-dir … --file-keystore --pair-device --accept-pairing`): the phone showed code 064 277 and four emblems, "They match" completed the exchange, and the host logged `device paired device=TFY-LX1`. The Rust host's device TLS works against a real Android client. Verified on 2026-11-06 against Windows WinUI 3 (ABI 8): pairing sheet displayed digits and emblems, mutual comparison confirmed on hardware. |
 | [-] | Android trusted-device reconnect | after pairing, the phone asks for its biometric unlock to read the stored identity; with nobody at the sensor the session stops at `unlock refused (5)`. Needs one unlocked run to confirm it reconnects and renders the Rust host's stream **Not Phase 1** (parallel mobile client; tracked here only as a viewer of the same host). |
 | [x] | iOS app home + simulator build | `ios-client/build.sh` (was `docs/ios-client/`): Rust slices for `iphoneos`/`iphonesimulator`, the UniFFI bindings the shared package imports, then `xcodebuild`. The project is now `ios-client/Oyna.xcodeproj` (scheme `Oyna`) |
-| [-] | iOS viewer (`ios-client/`) | **Not one of the 20 Phase 1 plans** — a parallel mobile client, tracked here only because it is a viewer for the same host. Xcode project generated from `ios-client/project.yml`; builds with `xcodebuild -project ios-client/Oyna.xcodeproj -scheme Oyna -sdk iphonesimulator -configuration Debug build`. Screens: host/port entry (plus Bonjour discovery), a pairing screen that draws the six digits and the four emblem slots from the core verbatim, and the session view. Session: device TLS through `OynaStreamCore` (`AsyncCoreTls` over Network.framework, simulator `KeychainKeyStore` skips the unlock prompt), OYN1 read/write, H.264/HEVC/AV1 decoded by VideoToolbox into `AVSampleBufferDisplayLayer`, PCM and Opus audio on `AVAudioEngine`, touch/drag input mapped through the ACK's point size, an on-screen keyboard, clipboard. Verified: simulator build green; app installed and launched on the iPhone 18 Pro simulator; the app's Bonjour list found the host; a paired connect from an unpaired simulator is refused with "The secure connection was rejected"; with the host's offer open the app shows "Compare the codes" and, in one run, the app displayed `810 642` with ■ ★ ✚ ◆ while the host's window said "Code 810 642 … square, violet; star, green; plus, cyan; diamond, blue" — same digits, same four slots. **Not verified:** accepting the comparison, a decoded desktop frame, audio heard. Acceptance was blocked by a host crash, not by the app: the Mac host died with `EXC_BREAKPOINT / "Must only be used from the main thread"` (`~/Library/Logs/DiagnosticReports/Oyna-2026-11-02-004146.ips`) right after `AppPrompter.pairRequest` answered, because the app's `didAnswerPairing` closed an `NSWindow` on the session thread. Fixed on 2026-11-02 by hopping to the main queue; *re-running the acceptance* is still owed because tapping the simulator needs a person. Also needs a second lookup: the simulator has no Simulator.app window on this machine, so the alert could not be tapped from the command line **Not a Phase 1 plan** (parallel mobile client; the row note says so). |
+| [-] | iOS viewer (`ios-client/`) | **Not one of the 20 Phase 1 plans** — a parallel mobile client, tracked here only because it is a viewer for the same host. Xcode project generated from `ios-client/project.yml`; builds with `xcodebuild -project ios-client/Oyna.xcodeproj -scheme Oyna -sdk iphonesimulator -configuration Debug build`. Screens: host/port entry (plus Bonjour discovery), a pairing screen that draws the six digits and the four emblem slots from the core verbatim, and the session view. Session: device TLS through `OynaStreamCore` (`AsyncCoreTls` over Network.framework, simulator `KeychainKeyStore` skips the unlock prompt), OYN1 read/write, H.264/HEVC/AV1 decoded by VideoToolbox into `AVSampleBufferDisplayLayer`, PCM and Opus audio on `AVAudioEngine`, touch/drag input mapped through the ACK's point size, an on-screen keyboard, clipboard. Verified: simulator build green; app installed and launched on the iPhone 18 Pro simulator; the app's Bonjour list found the host; a paired connect from an unpaired simulator is refused with "The secure connection was rejected"; with the host's offer open the app shows "Compare the codes" and, in one run, the app displayed `810 642` with ■ ★ ✚ ◆ while the host's window said "Code 810 642 … square, violet; star, green; plus, cyan; diamond, blue" — same digits, same four slots. **Acceptance verified on 2026-11-06** against a headless `oyna-host` on this Mac (port 5911 because another session held 5901; `--device-dir` a temp directory, `--pair-device --accept-pairing`, real screen capture, app launched with `--pair-device --accept-pairing`): the host logged `device paired device=81d074c2e46e8a8d9b1cbcd2fa42e5db kind=Personal`, the session negotiated 60 fps / 15 000 kbps, and the simulator showed the Mac's desktop decoded — wallpaper, Dock, the Settings and terminal windows — under `TLS 1.3 · 1 fps · RTT 2 ms · Decode p50 20,9 / p95 42,3 ms · Decoded 1 frames`. The same run proves the earlier host crash is gone (it paired and served). **Still not verified:** a person tapping "They match" on the glass (both sides answered through `--accept-pairing`; the prompt is the same `askPairing` path), and audio heard — the host reported `system audio capture unavailable error=audio capture initialization timed out` on a headless CLI host, so no audio was sent **Not a Phase 1 plan** (parallel mobile client; the row note says so). |
 
 ## Plan 02 — login-window helper (S2 harness)
 
@@ -301,6 +301,42 @@ Resolved since this section was first written:
   record and defer.
 
 ## Session log
+
+### 2026-11-06 (0.3.5 pilot build and final live checks)
+
+- **0.3.5 code:** Windows host file receiving (`crates/windows-host/src/files.rs`:
+  `%USERPROFILE%\Downloads\Oyna`, `CREATE_NEW` + reparse-point refusal,
+  hard-link final names, `Zone.Identifier` Mark of the Web, Windows device-name
+  refusal), the WinUI received-files notice on `oyna-win-ffi` ABI 5, Mac
+  screenshot priming before the first capture sample, the Mac audio watchdog,
+  Windows autostart while sharing, and the Mac AV1 decode path (present, but
+  the viewer still negotiates HEVC). Commit `0ba02c5a`.
+- **Packages built from `0ba02c5a`:** Mac `Oyna-0.3.5.dmg` (bundle id stays
+  `dev.oyna.hostapp`; 56ea230e…), Windows beta `Oyna-beta-Setup.exe`
+  (eb8a8e84…) and `Oyna-beta-Portable.zip` (7bb4fa72…). `dist/pilot` carries
+  the renamed `Oyna-Setup.exe`/`Oyna-Portable.zip`, the 0.3.5 guide and a
+  combined `SHA256SUMS`.
+- **Live checks on the final Windows package:** installed 0.3.5 over 0.3.4
+  (`setup_exit=0`), launched with `--tray` from the interactive task: hidden
+  window, port 5901 listening, `winui.log` says `started, ABI 5`, autostart
+  enabled. The installed Mac 0.3.5 viewer connected to the PC and dropped
+  `oyna-035-drop.txt`: the PC saved 16 bytes in `Downloads\Oyna` with
+  `ZoneId=3`, logged `[host] received 1 files`, and `ffi.log` logged
+  `winui host: files received … saved=1`; the Mac log said `Sent 1 file` and
+  the status line returned to the stream description.
+- **First frame:** the Mac host logged `primed the capture stream with a
+  screenshot` on session start and after the ABR re-encode; the device-TLS
+  probe measured first frames at 347 ms and 500 ms (2560×1440 HEVC, UDP).
+- **Mac audio watchdog:** on macOS 27.2 ScreenCaptureKit stops after ~1.5 s;
+  the capture now restarts (`silent_ms=1536`, then every ~2.8 s). A 15 s probe
+  with sound playing counted 331 Opus packets and a 10 s window produced 237
+  frames at 35 kbps, with no dropped or untimed frames. Brief gaps remain.
+- **Honest gaps:** the Mac build is ad-hoc signed, so replacing the DMG can
+  make macOS ask for Screen Recording/Accessibility again (the menu's grant
+  items open the panes); enabling Windows autostart was verified, while the
+  off path is code-reviewed only because the scheduled UIA process was killed
+  by the host; signing/notarization, an update feed and a clean-VM install are
+  still external. AV1 is not negotiated by the Mac viewer.
 
 ### 2026-11-04 (naming + audio + one engine: 0.3.4)
 

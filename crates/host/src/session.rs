@@ -31,6 +31,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::admission::ViewerAccess;
+use crate::audio_redundancy::AudioRedundancyTuner;
 use crate::backend::{
     AudioConfig, AudioOutput, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
     DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink, MuteGuard,
@@ -859,6 +860,7 @@ where
 
     let mut encoder_target =
         EncoderTarget::new(target_width, target_height, target_bitrate_bps, fps);
+    let mut audio_redundancy = AudioRedundancyTuner::new(config.audio_redundancy);
     // One injector and one input sequencer shared by the TCP loop and the UDP
     // poll task: whichever path delivers a sequence first applies it, and the
     // other copy is dropped (plan 10 M2).
@@ -1562,6 +1564,14 @@ where
                         playout_queue: event.playout_queue,
                         delay_gradient_us: event.delay_gradient_us,
                     };
+                    if let Some(frames) =
+                        audio_redundancy.update(event.received_packets, event.lost_packets)
+                    {
+                        tracing::info!(frames, "audio redundancy follows the reported loss");
+                        if let Err(error) = sender.set_audio_redundancy(frames) {
+                            tracing::warn!(?error, "could not change the audio redundancy");
+                        }
+                    }
                     match sender.feedback(report) {
                         Ok(decision) if decision.changed => {
                             // Plan 16: with extra display streams open, stream

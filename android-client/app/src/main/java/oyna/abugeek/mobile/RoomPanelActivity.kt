@@ -42,6 +42,7 @@ import uniffi.oyna_core_ffi.RoomPanelSession
 import uniffi.oyna_core_ffi.RoomPanelState
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.PushbackInputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
@@ -67,6 +68,8 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
+    private val Float.dp: Float
+        get() = this * resources.displayMetrics.density
 
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
@@ -84,8 +87,10 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var panelSession: RoomPanelSession
 
     private var activeSocket: Socket? = null
+    private var activeInput: InputStream? = null
     private var socketOut: OutputStream? = null
     private var pendingSocket: Socket? = null
+    private var pendingInput: InputStream? = null
     private var pendingSocketOut: OutputStream? = null
 
     private var streamReaderJob: Job? = null
@@ -297,7 +302,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#a0ffffff"))
             gravity = Gravity.CENTER
-            background = Color.parseColor("#80000000")
+            setBackgroundColor(Color.parseColor("#80000000"))
             visibility = View.GONE
         }
         root.addView(pauseWatermark, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -435,15 +440,47 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
     private suspend fun handleIncomingConnection(socket: Socket) {
         withContext(Dispatchers.IO) {
             try {
-                val input = socket.getInputStream()
-                val output = socket.getOutputStream()
+                socket.tcpNoDelay = true
+                val rawInput = socket.getInputStream()
+                val firstByte = rawInput.read()
+                if (firstByte < 0) {
+                    socket.close()
+                    return@withContext
+                }
+                val pbi = PushbackInputStream(rawInput, 1)
+                pbi.unread(firstByte)
+
+                val (input: InputStream, output: OutputStream, peerKey: ByteArray) = if (firstByte == 0x16) {
+                    // TLS ClientHello: the caster's dial_and_serve connects and
+                    // writes its TLS ClientHello before anything else, so this
+                    // socket is the server side of that mutual TLS handshake.
+                    val session = CoreTls.accept(core, socket, pbi)
+                    val key = session.peerPublicKey()
+                    if (key == null) {
+                        // Mutual TLS always carries a device certificate; a
+                        // session without one has no identity to admit, so
+                        // refuse rather than substitute a zeroed key.
+                        Log.w(TAG, "cast connection rejected: TLS session has no peer certificate")
+                        socket.close()
+                        return@withContext
+                    }
+                    Triple(TlsInput(socket, session), TlsOutput(socket, session), key)
+                } else {
+                    // A caster that does not open with a TLS ClientHello has no
+                    // device identity: a host never serves plaintext (the CLI
+                    // --allow-plaintext-loopback rig flag is bound to
+                    // 127.0.0.1), so refuse rather than admit an anonymous one.
+                    Log.w(TAG, "cast connection rejected: first byte 0x%02x is not a TLS ClientHello".format(firstByte))
+                    socket.close()
+                    return@withContext
+                }
 
                 // OYN1 reverse role handshake read:
                 // Verify laptop identity and cast permissions.
                 val remoteName = socket.inetAddress.hostName ?: "Laptop"
                 val caster = RoomCasterInfo(
                     name = remoteName,
-                    publicKey = ByteArray(32) { 0 },
+                    publicKey = peerKey,
                     deviceId = ByteArray(8) { 0 },
                     platform = Platform.UNKNOWN,
                 )
@@ -451,11 +488,12 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                 val admitted = panelSession.onCastRequested(caster)
                 withContext(Dispatchers.Main) {
                     if (admitted) {
-                        transitionToCasting(caster, socket, output)
+                        transitionToCasting(caster, socket, input, output)
                     } else {
                         // Supersede any unconfirmed pending connection
                         runCatching { pendingSocket?.close() }
                         pendingSocket = socket
+                        pendingInput = input
                         pendingSocketOut = output
                         // Second caster handshake (D4)
                         showSwitchPrompt(caster)
@@ -468,8 +506,9 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun transitionToCasting(caster: RoomCasterInfo, socket: Socket, out: OutputStream) {
+    private fun transitionToCasting(caster: RoomCasterInfo, socket: Socket, input: InputStream, out: OutputStream) {
         activeSocket = socket
+        activeInput = input
         socketOut = out
         idleCard.visibility = View.GONE
         surfaceView.visibility = View.VISIBLE
@@ -482,7 +521,49 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
         isPaused = false
         pauseWatermark.visibility = View.GONE
         advertiseMdns()
-        startStreamReader(socket)
+
+        // Send OYN1 Hello to the caster so it starts transmitting video frames
+        scope.launch(Dispatchers.IO) {
+            try {
+                out.write(createHelloPacket())
+                out.flush()
+                Log.i(TAG, "Sent OYN1 Hello to caster")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to send Hello: ${e.message}")
+            }
+        }
+
+        startStreamReader(socket, input, out)
+    }
+
+    private fun createHelloPacket(width: Int = 1920, height: Int = 1080, fps: Int = 60): ByteArray {
+        val payload = ByteArray(14)
+        // version = 1 (u16)
+        payload[0] = 0
+        payload[1] = 1
+        // codec = 0 (H264)
+        payload[2] = 0
+        // HELLO_FLAG_ROLE_REVERSE (0x08): the panel sends this hello first on
+        // the caster's dial-out connection (phase-2-reverse-dial-out-casting.md,
+        // crates/protocol/src/capabilities.rs); without it the hello reads as a
+        // normal viewer-initiated one.
+        payload[3] = 0x08
+        // width (u16)
+        payload[4] = (width shr 8).toByte()
+        payload[5] = (width and 0xff).toByte()
+        // height (u16)
+        payload[6] = (height shr 8).toByte()
+        payload[7] = (height and 0xff).toByte()
+        // fps (u16)
+        payload[8] = (fps shr 8).toByte()
+        payload[9] = (fps and 0xff).toByte()
+        // bitrate_kbps = 10000 (u32)
+        val bitrate = 10000
+        payload[10] = (bitrate shr 24).toByte()
+        payload[11] = (bitrate shr 16).toByte()
+        payload[12] = (bitrate shr 8).toByte()
+        payload[13] = (bitrate and 0xff).toByte()
+        return oyn1Packet(1, payload) // kind 1 = TYPE_HELLO
     }
 
     private fun showSwitchPrompt(pending: RoomCasterInfo) {
@@ -498,12 +579,14 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
             // Close previous active caster so its host receives clean notification (D4)
             runCatching { activeSocket?.close() }
             val nextSocket = pendingSocket
+            val nextInput = pendingInput
             val nextOut = pendingSocketOut
             pendingSocket = null
+            pendingInput = null
             pendingSocketOut = null
 
-            if (nextSocket != null && nextOut != null) {
-                transitionToCasting(switched, nextSocket, nextOut)
+            if (nextSocket != null && nextInput != null && nextOut != null) {
+                transitionToCasting(switched, nextSocket, nextInput, nextOut)
             } else {
                 casterCornerBadge.text = getString(R.string.room_panel_casting_from, switched.name)
             }
@@ -511,6 +594,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
             // Decline second caster
             runCatching { pendingSocket?.close() }
             pendingSocket = null
+            pendingInput = null
             pendingSocketOut = null
         }
     }
@@ -521,8 +605,10 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
         runCatching { activeSocket?.close() }
         runCatching { pendingSocket?.close() }
         activeSocket = null
+        activeInput = null
         socketOut = null
         pendingSocket = null
+        pendingInput = null
         pendingSocketOut = null
         panelSession.endCast()
 
@@ -628,15 +714,9 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
     // --- Stream Reader Loop & OYN1 Framing (Phase 2 D5) ---
 
-    private fun startStreamReader(socket: Socket) {
+    private fun startStreamReader(socket: Socket, input: InputStream, out: OutputStream) {
         streamReaderJob?.cancel()
         streamReaderJob = scope.launch(Dispatchers.IO) {
-            val input = try {
-                socket.getInputStream()
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to get stream input: ${e.message}")
-                return@launch
-            }
             val headerBuf = ByteArray(16)
             try {
                 while (isActive && !socket.isClosed) {
@@ -646,7 +726,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                         headerBuf[2] != 'N'.code.toByte() ||
                         headerBuf[3] != '1'.code.toByte()
                     ) {
-                        Log.w(TAG, "Invalid OYN1 magic received from host")
+                        Log.w(TAG, "Invalid OYN1 magic received from host: ${headerBuf[0].toInt() and 0xff}")
                         break
                     }
                     val kind = headerBuf[4].toInt() and 0xff
@@ -664,6 +744,16 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                     }
 
                     when (kind) {
+                        2 -> { // TYPE_ACK
+                            Log.i(TAG, "Received OYN1 HelloAck from host")
+                        }
+                        3 -> { // TYPE_VIDEO
+                            val pts = ((headerBuf[8].toLong() and 0xff) shl 24) or
+                                ((headerBuf[9].toLong() and 0xff) shl 16) or
+                                ((headerBuf[10].toLong() and 0xff) shl 8) or
+                                (headerBuf[11].toLong() and 0xff)
+                            Log.d(TAG, "Received video frame: len=$payloadLen pts=$pts")
+                        }
                         6 -> { // TYPE_CONTROL
                             if (payload.size >= 5) {
                                 val cmd = payload[0].toInt() and 0xff
@@ -677,13 +767,14 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                                     withContext(Dispatchers.Main) {
                                         pauseWatermark.visibility = if (isPaused) View.VISIBLE else View.GONE
                                     }
+                                    Log.i(TAG, "Stream pause state changed: paused=$paused")
                                 }
                             }
                         }
                         7 -> { // TYPE_PING -> respond with TYPE_PONG (8)
                             val pong = oyn1Packet(8, payload)
-                            socketOut?.write(pong)
-                            socketOut?.flush()
+                            out.write(pong)
+                            out.flush()
                         }
                     }
                 }

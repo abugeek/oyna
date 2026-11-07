@@ -1,0 +1,11 @@
+run,start_ts,first_frame_ts,decoder_configured_ts,decoder_failure_ts,outcome
+1,21:16:41.468,,21:16:42.111,21:16:42.140,no_frame_decoder_failed
+2,21:16:52.110,,21:16:52.628,21:16:52.659,no_frame_decoder_failed
+3,21:17:02.603,,21:17:03.135,21:17:03.156,no_frame_decoder_failed
+4,21:17:13.195,,21:17:13.713,21:17:13.734,no_frame_decoder_failed
+5,21:17:23.774,,21:17:24.277,21:17:24.308,no_frame_decoder_failed
+6,21:17:34.424,,21:17:34.972,21:17:34.994,no_frame_decoder_failed
+7,21:17:45.021,,21:17:45.551,21:17:45.574,no_frame_decoder_failed
+8,21:17:55.590,,21:17:56.110,21:17:56.137,no_frame_decoder_failed
+9,21:18:06.194,,21:18:06.712,21:18:06.735,no_frame_decoder_failed
+10,21:18:16.819,,21:18:17.338,21:18:17.366,no_frame_decoder_failed
