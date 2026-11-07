@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 10;
+    internal const uint AbiVersionExpected = 11;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
