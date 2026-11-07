@@ -99,6 +99,7 @@ pub use session::{
     oyna_session_send_touch, oyna_session_set_audio, oyna_session_set_bitrate,
     oyna_session_set_mode, oyna_session_set_paused, oyna_session_set_pointer_sensitivity,
     oyna_session_state, oyna_session_trigger_tcp_fallback, oyna_session_update_pad,
+    oyna_session_update_pad_raw,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose

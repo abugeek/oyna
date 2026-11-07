@@ -229,6 +229,11 @@ internal static unsafe class Native
         short leftStickX, short leftStickY, short rightStickX, short rightStickY);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_update_pad_raw(
+        IntPtr session, byte pad, byte kind, uint buttons, float leftTrigger, float rightTrigger,
+        float leftStickX, float leftStickY, float rightStickX, float rightStickY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_detach_pad(IntPtr session, byte pad);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

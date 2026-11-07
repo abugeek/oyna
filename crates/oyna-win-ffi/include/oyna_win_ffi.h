@@ -322,6 +322,14 @@ int32_t oyna_session_update_pad(void *session, uint8_t pad, uint32_t buttons,
                                 uint16_t left_trigger, uint16_t right_trigger,
                                 int16_t left_stick_x, int16_t left_stick_y,
                                 int16_t right_stick_x, int16_t right_stick_y);
+/* One raw report: sticks -1..=1 with Y up, triggers 0..=1, buttons in the
+ * protocol's bit layout. The DLL applies the shared mapping, so every platform
+ * feels the same. */
+int32_t oyna_session_update_pad_raw(void *session, uint8_t pad, uint8_t kind,
+                                    uint32_t buttons, float left_trigger,
+                                    float right_trigger, float left_stick_x,
+                                    float left_stick_y, float right_stick_x,
+                                    float right_stick_y);
 int32_t oyna_session_detach_pad(void *session, uint8_t pad);
 /* Pointer-locked motion. The DLL owns the running total, so send deltas. */
 int32_t oyna_session_send_relative(void *session, int16_t dx, int16_t dy,

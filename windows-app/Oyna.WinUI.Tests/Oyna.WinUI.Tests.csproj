@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The controller mapping's tests (Phase 3 plan 05 M4).
+       A plain net8.0 project, not a WinUI one: `ControllerMapping` is free of
+       Windows SDK types on purpose, so the rules can be checked on any machine
+       and in CI without a controller or a desktop session. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Oyna.WinUI.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The file under test, compiled directly: the WinUI project is a WinExe
+         and cannot be referenced from a plain library. -->
+    <Compile Include="..\Oyna.WinUI\Input\ControllerMapping.cs" Link="ControllerMapping.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+</Project>

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Oyna.WinUI.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage;
@@ -31,6 +32,8 @@ public sealed partial class SessionWindow : Window
     private readonly DispatcherTimer _fileTimer;
     private GCHandle _self;
     private IntPtr _session;
+    /// The machine's pads, forwarded to this session (Phase 3 plan 05 M4).
+    private ControllerInput? _controllers;
     private IntPtr _presenter;
     private StreamInfo _info;
     private bool _hasInfo;
@@ -148,9 +151,9 @@ public sealed partial class SessionWindow : Window
                 OnAudio = (delegate* unmanaged[Cdecl]<void*, AudioPacket*, void>)&OnAudio,
                 OnClipboard = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnClipboard,
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
-                // Rumble to the physical pad is 05-M4 and the Desk/Game chip is
-                // 02-M3; the ABI carries both so neither needs another bump.
-                OnRumble = null,
+                OnRumble = (delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void>)&OnRumble,
+                // The Desk/Game chip is 02-M3; the ABI carries the callback so
+                // it needs no further bump.
                 OnMode = null,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
             };
@@ -166,6 +169,8 @@ public sealed partial class SessionWindow : Window
                 return;
             }
             _ = _audio.StartAsync();
+            _controllers = new ControllerInput(() => _session, message => Log.Write("controller", message));
+            _controllers.Start();
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -1073,6 +1078,8 @@ public sealed partial class SessionWindow : Window
             _composition = false;
         }
         _audio.Dispose();
+        _controllers?.Dispose();
+        _controllers = null;
         FreeHandle();
     }
 
@@ -1226,6 +1233,15 @@ public sealed partial class SessionWindow : Window
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
         window.DispatcherQueue.TryEnqueue(() => window.ShowClipboard(copy));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnRumble(void* userData, byte pad, ushort low, ushort high)
+    {
+        // The pad's motors are driven from the polling thread, not the UI
+        // thread: `Gamepad.Vibration` is safe to set from any thread and a
+        // rumble that waited for the dispatcher would arrive late.
+        WindowFor(userData)?._controllers?.Rumble(pad, low, high);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

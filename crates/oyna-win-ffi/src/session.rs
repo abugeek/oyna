@@ -1301,6 +1301,71 @@ pub unsafe extern "C" fn oyna_session_update_pad(
     }
 }
 
+/// Applies one raw controller report (Phase 3 plan 05 M1).
+///
+/// The shell normalises its own API to this shape — sticks to `-1..=1` with Y
+/// up, triggers to `0..=1`, buttons into the protocol's bit layout — and the DLL
+/// applies the shared rules: the radial deadzone, the trigger threshold, the
+/// Nintendo A/B swap and the gyro contribution. That is why every platform
+/// feels the same: the mapping lives in one place, not four.
+///
+/// A snapshot for a pad that was never attached is refused rather than sent.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_update_pad_raw(
+    session: *mut OynaSession,
+    pad: u8,
+    kind: u8,
+    buttons: u32,
+    left_trigger: f32,
+    right_trigger: f32,
+    left_stick_x: f32,
+    left_stick_y: f32,
+    right_stick_x: f32,
+    right_stick_y: f32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_update_pad_raw: session is required",
+        );
+    };
+    let Some(kind) = pad_kind_from_u8(kind) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_update_pad_raw: unknown pad kind",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    let raw = oyna_viewer::RawPad {
+        pad,
+        kind,
+        buttons,
+        left_trigger,
+        right_trigger,
+        left_stick: (left_stick_x, left_stick_y),
+        right_stick: (right_stick_x, right_stick_y),
+    };
+    if handle.update_pad_raw(&raw) {
+        OYNA_OK
+    } else {
+        fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_update_pad_raw: the pad is not attached",
+        )
+    }
+}
+
 /// Detaches a pad, and stops its motors (Phase 3 plan 03).
 ///
 /// # Safety
