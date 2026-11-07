@@ -63,6 +63,41 @@
                         AutomationProperties.Name="Cancel the file transfer" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <!-- Phase 3 plan 02 M3: Desk | Game | Auto. Hidden until the
+                         host advertises the `game` capability, because a host
+                         that cannot apply the settings must not be asked to. -->
+                    <StackPanel
+                        x:Name="ModeSwitch"
+                        Orientation="Horizontal"
+                        Spacing="0"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="Session mode">
+                        <RadioButton
+                            x:Name="DeskModeButton"
+                            Content="Desk"
+                            GroupName="SessionMode"
+                            Padding="10,4"
+                            FontSize="12"
+                            Checked="DeskMode_Checked"
+                            AutomationProperties.Name="Desk mode: ordinary desktop streaming" />
+                        <RadioButton
+                            x:Name="GameModeButton"
+                            Content="Game"
+                            GroupName="SessionMode"
+                            Padding="10,4"
+                            FontSize="12"
+                            Checked="GameMode_Checked"
+                            AutomationProperties.Name="Game mode: latency first, controller input" />
+                        <RadioButton
+                            x:Name="AutoModeButton"
+                            Content="Auto"
+                            GroupName="SessionMode"
+                            Padding="10,4"
+                            FontSize="12"
+                            Checked="AutoMode_Checked"
+                            AutomationProperties.Name="Automatic mode: follow the controller and the host's full-screen game" />
+                    </StackPanel>
                     <Button
                         x:Name="FallbackTcpButton"
                         Content="Use TCP"
@@ -123,6 +158,38 @@
                 AutomationProperties.Name="Session status"
                 AutomationProperties.LiveSetting="Assertive"
                 IsTextScaleFactorEnabled="True" />
+            <!-- Phase 3 plan 02 M3: the chip an automatic switch shows for three
+                 seconds, with an Undo that pins Desk mode. -->
+            <Border
+                x:Name="ModeChip"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,16,0,0"
+                Padding="12,6"
+                CornerRadius="16"
+                Background="#E6141414"
+                BorderBrush="#4CC2C2C2"
+                BorderThickness="1"
+                Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock
+                        x:Name="ModeChipText"
+                        VerticalAlignment="Center"
+                        Foreground="#F0F0F0"
+                        FontSize="12"
+                        Text="Game mode"
+                        AutomationProperties.Name="Session mode changed"
+                        AutomationProperties.LiveSetting="Polite"
+                        IsTextScaleFactorEnabled="True" />
+                    <Button
+                        x:Name="ModeChipUndo"
+                        Content="Undo"
+                        Click="ModeChipUndo_Click"
+                        Padding="8,2"
+                        FontSize="12"
+                        AutomationProperties.Name="Undo the automatic mode change and stay in desk mode" />
+                </StackPanel>
+            </Border>
             <Border
                 x:Name="DropOverlay"
                 Background="#CC0A0A0A"

@@ -34,6 +34,10 @@ public sealed partial class SessionWindow : Window
     private IntPtr _session;
     /// The machine's pads, forwarded to this session (Phase 3 plan 05 M4).
     private ControllerInput? _controllers;
+    /// The Desk/Game/Auto switch (Phase 3 plan 02 M3). `_modeUpdating` keeps a
+    /// programmatic `IsChecked` from looking like a person's click.
+    private readonly DispatcherTimer _modeChipTimer;
+    private bool _modeUpdating;
     private IntPtr _presenter;
     private StreamInfo _info;
     private bool _hasInfo;
@@ -88,6 +92,16 @@ public sealed partial class SessionWindow : Window
 
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _metricsTimer.Tick += (_, _) => UpdateMetrics();
+
+        // The "Game mode" chip is shown for three seconds on an automatic
+        // switch, which is long enough to notice and short enough not to sit
+        // over the picture (Phase 3 plan 02 M3).
+        _modeChipTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _modeChipTimer.Tick += (_, _) =>
+        {
+            _modeChipTimer.Stop();
+            ModeChip.Visibility = Visibility.Collapsed;
+        };
 
         // File drops poll for progress instead of crossing the ABI with a
         // callback: the transfer is short, and the top bar can update four
@@ -152,9 +166,7 @@ public sealed partial class SessionWindow : Window
                 OnClipboard = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnClipboard,
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
                 OnRumble = (delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void>)&OnRumble,
-                // The Desk/Game chip is 02-M3; the ABI carries the callback so
-                // it needs no further bump.
-                OnMode = null,
+                OnMode = (delegate* unmanaged[Cdecl]<void*, int, int, void>)&OnMode,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
             };
             _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out var error);
@@ -345,6 +357,9 @@ public sealed partial class SessionWindow : Window
                 // Ask for Opus; the C# player decodes it to the same 48 kHz
                 // stereo 16-bit frames and still accepts PCM from an older host.
                 _ = Native.oyna_session_set_audio(_session, 1, 1);
+                // The host's capabilities arrive before the first frame, so by
+                // now the switch knows whether to show itself (02 M3).
+                UpdateModeUi();
                 break;
             case Native.StateResuming:
                 // Plan 18 A: keep the last frame and say what is happening.
@@ -383,6 +398,7 @@ public sealed partial class SessionWindow : Window
             $"transport={info.Transport} encrypted={info.Encrypted} input_space={info.InputSpace}");
         ResizeToStream(info);
         EnsurePresenter();
+        UpdateModeUi();
     }
 
     private void ResizeToStream(StreamInfo info)
@@ -1056,6 +1072,7 @@ public sealed partial class SessionWindow : Window
         _metricsTimer.Stop();
         _fileTimer.Stop();
         _decodeWatchTimer.Stop();
+        _modeChipTimer.Stop();
         _moveTimer.Stop();
         _moveScheduled = false;
         if (_session != IntPtr.Zero)
@@ -1097,6 +1114,7 @@ public sealed partial class SessionWindow : Window
         _metricsTimer.Stop();
         _fileTimer.Stop();
         _decodeWatchTimer.Stop();
+        _modeChipTimer.Stop();
         _moveTimer.Stop();
         _moveScheduled = false;
         if (_session != IntPtr.Zero)
@@ -1157,6 +1175,112 @@ public sealed partial class SessionWindow : Window
         {
             Log.Write("clipboard", error.Message);
         }
+    }
+
+    /// Reads the session's mode and shows it (Phase 3 plan 02 M3).
+    ///
+    /// The switch is hidden until the host advertises the `game` capability: a
+    /// host that cannot apply the settings must not be asked to.
+    private void UpdateModeUi()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            ModeSwitch.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (Native.oyna_session_game_capability(_session) == 0)
+        {
+            ModeSwitch.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (Native.oyna_session_mode(_session, out var mode, out var pinned) != Native.Ok)
+        {
+            ModeSwitch.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ModeSwitch.Visibility = Visibility.Visible;
+        _modeUpdating = true;
+        try
+        {
+            // "Auto" is not a mode: it is the absence of a pin. The three
+            // buttons are therefore (pinned desk, pinned game, unpinned).
+            DeskModeButton.IsChecked = pinned != 0 && mode == Native.ModeDesk;
+            GameModeButton.IsChecked = pinned != 0 && mode == Native.ModeGame;
+            AutoModeButton.IsChecked = pinned == 0;
+        }
+        finally
+        {
+            _modeUpdating = false;
+        }
+    }
+
+    /// Shows the chip for an automatic switch, and updates the switch itself.
+    private void ShowModeChange(int mode, int source)
+    {
+        UpdateModeUi();
+        // A person's own choice needs no chip: they just pressed the button.
+        if (source == Native.ModeSourceManual)
+        {
+            return;
+        }
+        ModeChipText.Text = mode == Native.ModeGame ? "Game mode" : "Desk mode";
+        ModeChip.Visibility = Visibility.Visible;
+        _modeChipTimer.Stop();
+        _modeChipTimer.Start();
+    }
+
+    private void DeskMode_Checked(object sender, RoutedEventArgs e) => ChooseMode(Native.ModeDesk);
+
+    private void GameMode_Checked(object sender, RoutedEventArgs e) => ChooseMode(Native.ModeGame);
+
+    private void AutoMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_modeUpdating || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_session_clear_mode_pin(_session) != Native.Ok)
+        {
+            // Nothing was pinned, or the host stopped offering game mode: put
+            // the switch back where the session actually is.
+            UpdateModeUi();
+            return;
+        }
+        Log.Write("session", "mode handed back to the automatic sources");
+    }
+
+    private void ChooseMode(int mode)
+    {
+        if (_modeUpdating || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_session_set_mode(_session, mode) != Native.Ok)
+        {
+            // The host refused, or the request changed nothing: show the truth
+            // rather than the button the person pressed.
+            UpdateModeUi();
+            return;
+        }
+        Log.Write("session", mode == Native.ModeGame ? "game mode pinned" : "desk mode pinned");
+    }
+
+    private void ModeChipUndo_Click(object sender, RoutedEventArgs e)
+    {
+        _modeChipTimer.Stop();
+        ModeChip.Visibility = Visibility.Collapsed;
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        // Undo pins desk mode, which is what stops the same automatic source
+        // from switching again a second later.
+        if (Native.oyna_session_set_mode(_session, Native.ModeDesk) != Native.Ok)
+        {
+            UpdateModeUi();
+            return;
+        }
+        Log.Write("session", "automatic mode change undone");
     }
 
     private void ShowNotice(string text)
@@ -1233,6 +1357,17 @@ public sealed partial class SessionWindow : Window
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
         window.DispatcherQueue.TryEnqueue(() => window.ShowClipboard(copy));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnMode(void* userData, int mode, int source)
+    {
+        var window = WindowFor(userData);
+        if (window is null)
+        {
+            return;
+        }
+        window.DispatcherQueue.TryEnqueue(() => window.ShowModeChange(mode, source));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

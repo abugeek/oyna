@@ -67,6 +67,15 @@ internal static unsafe class Native
     internal const int PromptNo = 0;
     internal const int PromptYes = 1;
 
+    // ABI 9: the session's Desk/Game mode (Phase 3 plan 02 M3). "Auto" is not a
+    // mode but the absence of a pin, so it has no constant of its own.
+    internal const int ModeDesk = 0;
+    internal const int ModeGame = 1;
+    internal const int ModeSourceManual = 0;
+    internal const int ModeSourceController = 1;
+    internal const int ModeSourceFullscreen = 2;
+    internal const int ModeSourceAuto = 3;
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_win_ffi_abi_version();
 
