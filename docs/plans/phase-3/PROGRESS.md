@@ -58,7 +58,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 07-M6 | [pointer-lock](07-pointer-lock.md) | Auto-relative from host cursor state | not started | | |
 | 08-M1 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | `display` / `maxFps` capabilities; policy picks game fps | done | `42b76707` | [display capability](../../verification/phase-3-display-capability-2026-11-07.md) |
 | 08-M2 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Host: 240 Hz capture timing, NVENC settings per fps, NACK window per fps | not started | | |
-| 08-M3 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | WinUI: tearing/VRR in full screen | not started | | |
+| 08-M3 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | WinUI: tearing/VRR in full screen | done | `80448c90` | [tearing and VRR](../../verification/phase-3-winui-tearing-vrr-2026-11-07.md) — the rule, the DXGI flag and full screen are done and the WinUI app builds; the PresentMon/OSD observation needs a VRR monitor |
 | 08-M4 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Apple 120 Hz via `CAMetalDisplayLink` (after 09) | not started | | |
 | 08-M5 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Android 120 Hz | in progress | `62225860` | [Android high refresh](../../verification/phase-3-android-high-refresh-2026-11-07.md) — the rate choices, the cadence vote and `preferredDisplayModeId` are done and tested; a 120 Hz device pass is owed |
 | 08-M6 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Decoder warm-up and `decodeFpsMax` | done | `4bca5a98` | [decoder warm-up](../../verification/phase-3-decoder-warm-up-2026-11-07.md) — measured per codec and size on both viewers; a high-refresh device pass is owed |
