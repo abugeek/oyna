@@ -69,9 +69,9 @@ Landed so far: the Desk/Game mode state machine and its policy, the game input
 wire (relative motion, pads, rumble), controller-only guests, the shared
 controller mapping, the Windows game-input FFI, WinUI controller input, the
 WinUI Desk/Game/Auto switch, WinUI raw-mouse pointer lock, host full-screen
-detection, the display capability and the host's `maxFps`, and the pad latency
-probe hook. Blocked on hardware: the virtual-pad backend (ViGEmBus is a kernel
-driver and a reboot) and the virtual display (attestation signing).
+detection, the display capability and the host's `maxFps`, the pad latency
+probe hook, and the ViGEmBus virtual pads with rumble back to the viewer.
+Blocked on hardware: the virtual display (attestation signing).
 
 - 120 fps, controllers with rumble, relative mouse, on-screen gamepad.
 - Native renderers on Mac, iPad and Android; HDR.
