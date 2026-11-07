@@ -29,7 +29,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 05-M1 | [viewer-controllers](05-viewer-controllers.md) | `crates/viewer/src/gamepad.rs` mapping + gyro mapper + FFI; golden vectors | done | `404ad4cd` | [shared controller mapping](../../verification/phase-3-shared-controller-mapping-2026-11-07.md) |
 | 05-M2 | [viewer-controllers](05-viewer-controllers.md) | Mac + iPad/iPhone in `apple-client-core` (one Swift module) | not started | | |
 | 05-M3 | [viewer-controllers](05-viewer-controllers.md) | Android | not started | | |
-| 05-M4 | [viewer-controllers](05-viewer-controllers.md) | WinUI | not started | | |
+| 05-M4 | [viewer-controllers](05-viewer-controllers.md) | WinUI | done | `b21839c0` | [WinUI controller input](../../verification/phase-3-winui-controller-input-2026-11-07.md) |
 | 05-M5 | [viewer-controllers](05-viewer-controllers.md) | Gyro aiming on all four (settings UI per platform) | not started | | |
 | 05-M6 | [viewer-controllers](05-viewer-controllers.md) | Controller latency recorded per viewer (13-M0 harness) | not started | | |
 | 06-M1 | [on-screen-gamepad](06-on-screen-gamepad.md) | Layout schema, defaults, validation in Rust + FFI | in progress | `3e1b9b6e` | [touch pad layout](../../verification/phase-3-touch-pad-layout-2026-11-07.md) — Rust half done, FFI binding waits on 03-M5 |
