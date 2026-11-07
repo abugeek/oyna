@@ -15,7 +15,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 02-M2 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Windows host applies the game settings; NVENC reconfigure without IDR | not started | | |
 | 02-M3 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Viewer switch UI on WinUI, Mac, iOS, Android | not started | | |
 | 02-M4 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Viewer `ControllerConnected` source (after 05-M1) | done | `54ecd49f` | [viewer game mode source](../../verification/phase-3-viewer-game-mode-source-2026-11-07.md) |
-| 02-M5 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Host `HostFullscreen` detection | not started | | |
+| 02-M5 | [game-mode-state-and-policy](02-game-mode-state-and-policy.md) | Host `HostFullscreen` detection | done | `9e3f0501` | [host full-screen detection](../../verification/phase-3-host-fullscreen-detection-2026-11-07.md) |
 | 03-M1 | [game-input-wire](03-game-input-wire.md) | Kinds 4/5 in `input_udp.rs`, OYN1 38–41 in `header.rs`, OYN2 16 in `packet.rs`, capability structs | done | `67b69217` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 03-M2 | [game-input-wire](03-game-input-wire.md) | `crates/host`: running-total relative apply, gamepad snapshots → `GamepadSink`, slot map, keep-alive timeout, rumble out | done | `b7691848` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 03-M3 | [game-input-wire](03-game-input-wire.md) | `crates/viewer`: totals counter, pad state, send scheduler (change + 50 ms keep-alive + 1 ms coalesce), TCP mirror, rumble in with ttl | done | `3f8c0e66` | [viewer game input](../../verification/phase-3-viewer-game-input-2026-11-07.md) |
@@ -32,7 +32,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 05-M4 | [viewer-controllers](05-viewer-controllers.md) | WinUI | not started | | |
 | 05-M5 | [viewer-controllers](05-viewer-controllers.md) | Gyro aiming on all four (settings UI per platform) | not started | | |
 | 05-M6 | [viewer-controllers](05-viewer-controllers.md) | Controller latency recorded per viewer (13-M0 harness) | not started | | |
-| 06-M1 | [on-screen-gamepad](06-on-screen-gamepad.md) | Layout schema, defaults, validation in Rust + FFI | not started | | |
+| 06-M1 | [on-screen-gamepad](06-on-screen-gamepad.md) | Layout schema, defaults, validation in Rust + FFI | in progress | `3e1b9b6e` | [touch pad layout](../../verification/phase-3-touch-pad-layout-2026-11-07.md) — Rust half done, FFI binding waits on 03-M5 |
 | 06-M2 | [on-screen-gamepad](06-on-screen-gamepad.md) | Android overlay + multi-touch + pad kind `touch` | not started | | |
 | 06-M3 | [on-screen-gamepad](06-on-screen-gamepad.md) | iOS/iPadOS overlay | not started | | |
 | 06-M4 | [on-screen-gamepad](06-on-screen-gamepad.md) | Editor on both | not started | | |
