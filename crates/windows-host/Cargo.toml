@@ -29,6 +29,10 @@ required-features = ["windows-only-example"]
 [features]
 # Never enabled by default: it exists only to mark the Windows-only examples.
 windows-only-example = []
+# Phase 3 plan 04 M2: the tests that plug a real virtual pad. They need
+# ViGEmBus installed and a desktop session, so they are opt-in rather than
+# silently skipped on a machine without the driver.
+vigem-tests = []
 
 [dependencies]
 serde.workspace = true
@@ -65,6 +69,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_UI_Input_XboxController",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
