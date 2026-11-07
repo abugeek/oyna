@@ -28,6 +28,19 @@ use windows_sys::Win32::UI::Input::XboxController::{
 /// How long a virtual pad may take to appear, change or vanish.
 const SETTLE: Duration = Duration::from_secs(3);
 
+/// The XInput pad space is global: four slots for the whole machine. These
+/// tests plug real pads into it, so they must not overlap — `four_pads` alone
+/// fills every slot, and a test running beside it would find none free.
+static PAD_SPACE: Mutex<()> = Mutex::new(());
+
+/// Holds the pad space for one test. A poisoned lock is taken anyway: a panic
+/// in one test must not turn the rest into failures.
+fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+    PAD_SPACE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The buttons XInput reports for one user index, or `None` when no pad is
 /// plugged into it.
 fn xinput_buttons(index: u32) -> Option<u16> {
@@ -76,6 +89,7 @@ fn the_driver_is_available() {
 
 #[test]
 fn a_plugged_pad_appears_in_xinput_and_carries_the_buttons() {
+    let _gate = exclusive();
     let before = plugged();
     let rumbles = Arc::new(Mutex::new(Vec::new()));
     let sink_rumble = Arc::clone(&rumbles);
@@ -120,6 +134,7 @@ fn a_plugged_pad_appears_in_xinput_and_carries_the_buttons() {
 
 #[test]
 fn four_pads_get_four_slots() {
+    let _gate = exclusive();
     let before = plugged();
     let mut sink = WindowsGamepads.open(Arc::new(|_, _, _| {}));
     for slot in 0..4u8 {
@@ -145,6 +160,7 @@ fn four_pads_get_four_slots() {
 /// test of the scaling.
 #[test]
 fn rumble_a_game_asks_for_reaches_the_viewer() {
+    let _gate = exclusive();
     let before = plugged();
     let rumbles: Arc<Mutex<Vec<(u8, u16, u16)>>> = Arc::new(Mutex::new(Vec::new()));
     let sink_rumble = Arc::clone(&rumbles);
@@ -205,6 +221,7 @@ fn rumble_a_game_asks_for_reaches_the_viewer() {
 
 #[test]
 fn detaching_twice_is_harmless() {
+    let _gate = exclusive();
     let mut sink = WindowsGamepads.open(Arc::new(|_, _, _| {}));
     assert!(sink.attach(0, PadKind::Xbox, "oyna test pad"));
     sink.detach(0);
