@@ -27,10 +27,10 @@ use crate::admission::{
     self, AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot, authorize_viewer,
 };
 use crate::backend::{
-    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplayLease,
-    DisplaySelector, DisplaySource, EncodedFrame, FileSinkSource, FrameSink, GamepadSink,
-    GamepadSource, HostClock, InputSink, InputSource, PermissionSource, RumbleCallback,
-    ViewerScreen, WakeSource,
+    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, CursorSource, CursorState,
+    DisplayInfo, DisplayLease, DisplaySelector, DisplaySource, EncodedFrame, FileSinkSource,
+    FrameSink, GamepadSink, GamepadSource, HostClock, InputSink, InputSource, PermissionSource,
+    RumbleCallback, ViewerScreen, WakeSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -440,6 +440,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         permissions: None,
         fullscreen: None,
         display_selector: None,
+        cursor: None,
     }
 }
 
@@ -466,6 +467,7 @@ fn test_backends_with_files(
         permissions: None,
         fullscreen: None,
         display_selector: None,
+        cursor: None,
     }
 }
 
@@ -2123,7 +2125,7 @@ fn spawn_display_session(
     tokio::task::JoinHandle<Result<(), String>>,
     Arc<PipelineState>,
 ) {
-    spawn_display_session_with(state, access, config, None)
+    spawn_display_session_with(state, access, config, None, None)
 }
 
 /// Like [`spawn_display_session`], with a display selector the test supplies.
@@ -2132,6 +2134,7 @@ fn spawn_display_session_with(
     access: ViewerAccess,
     config: EngineConfig,
     display_selector: Option<Arc<dyn crate::backend::DisplaySelector>>,
+    cursor: Option<Arc<dyn CursorSource>>,
 ) -> (
     tokio::io::DuplexStream,
     tokio::task::JoinHandle<Result<(), String>>,
@@ -2154,6 +2157,7 @@ fn spawn_display_session_with(
         permissions: None,
         fullscreen: None,
         display_selector,
+        cursor,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);
@@ -2215,6 +2219,26 @@ struct FakeLease {
 impl DisplayLease for FakeLease {
     fn monitor(&self) -> usize {
         self.monitor
+    }
+}
+
+/// A cursor source the test can flip, for the auto-relative rule.
+#[derive(Debug, Default)]
+struct FakeCursor {
+    state: Mutex<CursorState>,
+}
+
+impl FakeCursor {
+    fn set(&self, visible: bool, clipped: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            *state = CursorState { visible, clipped };
+        }
+    }
+}
+
+impl CursorSource for FakeCursor {
+    fn cursor(&self) -> Option<CursorState> {
+        self.state.lock().ok().map(|state| *state)
     }
 }
 
@@ -2476,6 +2500,69 @@ async fn stream_refusals_name_the_requested_stream_and_status() {
 }
 
 #[tokio::test]
+async fn a_game_that_takes_the_mouse_is_reported_to_the_viewer() {
+    let state = PipelineState::with_displays(1);
+    let cursor = Arc::new(FakeCursor::default());
+    let (mut client, server, _state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        None,
+        Some(Arc::clone(&cursor) as Arc<dyn CursorSource>),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    // The host advertises the capability, so a viewer knows to wait for it.
+    let capabilities = read_kind(&mut client, TYPE_CAPABILITIES).await;
+    let json: serde_json::Value = serde_json::from_slice(&capabilities).expect("JSON");
+    assert!(
+        json.get("cursor").is_some(),
+        "a host that can read its own cursor says so"
+    );
+
+    // The game takes the mouse: hidden and confined.
+    cursor.set(false, true);
+    let update = oyna_protocol::CursorUpdate::decode(&read_kind(&mut client, 26).await)
+        .expect("cursorUpdate");
+    assert!(
+        update.captured(),
+        "the viewer is told the game has the mouse"
+    );
+
+    // And gives it back.
+    cursor.set(true, false);
+    let update = oyna_protocol::CursorUpdate::decode(&read_kind(&mut client, 26).await)
+        .expect("cursorUpdate");
+    assert!(!update.captured(), "the viewer is told the mouse is back");
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_host_without_a_cursor_source_advertises_nothing() {
+    let state = PipelineState::with_displays(1);
+    let (mut client, server, _state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    let capabilities = read_kind(&mut client, TYPE_CAPABILITIES).await;
+    let json: serde_json::Value = serde_json::from_slice(&capabilities).expect("JSON");
+    assert!(
+        json.get("cursor").is_none(),
+        "a viewer must not wait for a cursorUpdate that will not come"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
 async fn the_viewers_screen_caps_the_frame_rate() {
     let state = PipelineState::with_displays(1);
     let (mut client, server, state) = spawn_display_session(
@@ -2556,6 +2643,7 @@ async fn a_matched_display_is_what_the_session_captures() {
         ViewerAccess::new(false, Instant::now()),
         stream_config(),
         Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+        None,
     );
     client.write_all(&stream_hello()).await.expect("hello");
     assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
@@ -2592,6 +2680,7 @@ async fn a_selector_that_cannot_match_falls_back_to_the_configured_display() {
         ViewerAccess::new(false, Instant::now()),
         stream_config(),
         Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+        None,
     );
     client.write_all(&stream_hello()).await.expect("hello");
     assert_eq!(
@@ -2623,6 +2712,7 @@ async fn a_hello_that_names_no_screen_is_not_matched() {
         ViewerAccess::new(false, Instant::now()),
         stream_config(),
         Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+        None,
     );
     let hello = Hello {
         version: 1,

@@ -61,6 +61,9 @@ const TYPE_PAD_DETACH: u8 = protocol::PacketType::PadDetach as u8;
 const TYPE_TOUCH: u8 = protocol::PacketType::Touch as u8;
 const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
 
+/// How often the host asks what its own cursor is doing (plan 07 M6).
+const CURSOR_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+
 /// How often the host asks whether a full-screen game is in front (plan 02 M5).
 ///
 /// The debounce is three seconds on and ten off, so a second of granularity is
@@ -877,7 +880,14 @@ where
     // viewer combines it with its own screen's refresh, so a 120 Hz tablet on a
     // 60 Hz PC is not asked for frames that never arrive.
     .with_max_fps(host_max_fps)
-    .with_adv_key(trust.is_some());
+    .with_adv_key(trust.is_some())
+    // Plan 07 M6: only a host that can read its own cursor advertises this.
+    .with_cursor(
+        backends
+            .cursor
+            .is_some()
+            .then(oyna_protocol::CursorCapability::current),
+    );
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
     }
@@ -1164,6 +1174,14 @@ where
             }
         })
     };
+    // Plan 07 M6: the viewer locks the pointer when the game takes the mouse,
+    // and gives it back when the game does. The host is the only side that can
+    // see this, so it reports the change; 100 ms is fast enough to feel
+    // immediate and slow enough to cost nothing.
+    let mut cursor_tick = tokio::time::interval(CURSOR_CHECK_INTERVAL);
+    cursor_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut cursor_captured = false;
+
     let result = loop {
         let (kind, payload) = tokio::select! {
             () = async {
@@ -1202,6 +1220,33 @@ where
                     let packet = protocol::packet(protocol::TYPE_NOTICE, 0, msg.as_bytes());
                     if let Err(error) = packet_tx.send(packet).await {
                         tracing::debug!(?error, "failed to send session notice");
+                    }
+                }
+                continue;
+            }
+            _ = cursor_tick.tick() => {
+                if let Some(source) = backends.cursor.as_deref()
+                    && let Some(state) = source.cursor()
+                {
+                    let captured = state.captured();
+                    if captured != cursor_captured {
+                        cursor_captured = captured;
+                        let update = oyna_protocol::CursorUpdate {
+                            stream_id: 0,
+                            shape_id: 0,
+                            x: 0,
+                            y: 0,
+                            visible: state.visible,
+                            clipped: state.clipped,
+                        };
+                        if let Err(error) = packet_tx.send(update.packet()).await {
+                            tracing::debug!(?error, "packet_tx.send failed");
+                        }
+                        if captured {
+                            tracing::info!(%peer, "the game took the mouse");
+                        } else {
+                            tracing::info!(%peer, "the game gave the mouse back");
+                        }
                     }
                 }
                 continue;

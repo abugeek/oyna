@@ -44,6 +44,7 @@ use thiserror::Error;
 pub use input_udp::{
     CURSOR_FLAG_POSITION_ONLY, CURSOR_FLAG_VISIBLE, CursorCapability, CursorShape, CursorUpdate,
     InputAck, InputBatch, InputEvent, MAX_CURSOR_SIDE, MAX_INPUT_BATCH, UdpInputCapability,
+    cursor_captured,
 };
 
 pub use gamepad::{

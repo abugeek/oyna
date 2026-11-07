@@ -478,6 +478,8 @@ fn windows_backends(
         permissions: None,
         fullscreen: Some(Arc::new(crate::fullscreen::WindowsFullscreen)),
         display_selector,
+        // Plan 07 M6: the viewer locks the pointer when a game takes the mouse.
+        cursor: Some(Arc::new(crate::cursor::WindowsCursor)),
     }
 }
 

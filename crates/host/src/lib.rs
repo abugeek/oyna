@@ -60,10 +60,11 @@ pub use admission::{AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, Viewer
 pub use backend::{
     AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioMuteControl, AudioOutput,
     AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard,
-    ControllerDriver, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo, DisplayLease, DisplaySelector,
-    DisplaySource, DriverProbe, EncodedFrame, FileSinkSource, FrameSink, GamepadSink,
-    GamepadSource, HostClock, InputSink, InputSource, MuteGuard, NoGamepadSink, NoGamepads,
-    NoopAudioMute, PermissionSource, RumbleCallback, ViewerScreen, WakeSource,
+    ControllerDriver, CursorSource, CursorState, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo,
+    DisplayLease, DisplaySelector, DisplaySource, DriverProbe, EncodedFrame, FileSinkSource,
+    FrameSink, GamepadSink, GamepadSource, HostClock, InputSink, InputSource, MuteGuard,
+    NoGamepadSink, NoGamepads, NoopAudioMute, PermissionSource, RumbleCallback, ViewerScreen,
+    WakeSource,
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};

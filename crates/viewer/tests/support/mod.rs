@@ -507,6 +507,29 @@ pub(crate) struct HostOptions {
     /// Install a recording virtual-pad sink, so the host advertises `gamepad`
     /// and a viewer can attach pads (Phase 3 plan 03).
     pub(crate) gamepads: bool,
+    /// Install a cursor source the test can flip, so the host advertises
+    /// `cursor` and reports when a game takes the mouse (Phase 3 plan 07 M6).
+    pub(crate) cursor: Option<Arc<FakeCursor>>,
+}
+
+/// A cursor source a test can flip.
+#[derive(Debug, Default)]
+pub(crate) struct FakeCursor {
+    state: std::sync::Mutex<oyna_host_engine::CursorState>,
+}
+
+impl FakeCursor {
+    pub(crate) fn set(&self, visible: bool, clipped: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            *state = oyna_host_engine::CursorState { visible, clipped };
+        }
+    }
+}
+
+impl oyna_host_engine::CursorSource for FakeCursor {
+    fn cursor(&self) -> Option<oyna_host_engine::CursorState> {
+        self.state.lock().ok().map(|state| *state)
+    }
 }
 
 /// A running host on loopback.
@@ -636,6 +659,10 @@ pub(crate) fn backends(
         permissions: None,
         fullscreen: None,
         display_selector: None,
+        cursor: options
+            .cursor
+            .clone()
+            .map(|cursor| cursor as Arc<dyn oyna_host_engine::CursorSource>),
     }
 }
 
@@ -749,6 +776,8 @@ pub(crate) struct Collected {
     pub(crate) rumble: Vec<(u8, u16, u16)>,
     /// Session mode changes the host confirmed, as `(mode, source)`.
     pub(crate) modes: Vec<(SessionMode, ModeSource)>,
+    /// Every `on_cursor_captured` the host caused, in order.
+    pub(crate) cursor_captured: Vec<bool>,
     pub(crate) closed: Option<CloseReason>,
 }
 
@@ -803,6 +832,14 @@ impl RecordingSink {
 }
 
 impl SessionSink for RecordingSink {
+    fn on_cursor_captured(&self, captured: bool) {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cursor_captured
+            .push(captured);
+    }
+
     fn on_mode(&self, mode: SessionMode, source: ModeSource) {
         if let Ok(mut seen) = self.seen.lock() {
             seen.modes.push((mode, source));

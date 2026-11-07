@@ -71,6 +71,9 @@ pub enum PacketType {
     StreamAck = 32,
     /// Either side closes one extra stream (type 33).
     StreamClose = 33,
+    /// Host to viewer: where the cursor is and whether the game has taken it
+    /// (plan 10, type 26).
+    CursorUpdate = 26,
     /// Host cursor image (plan 10, type 27).
     CursorShape = 27,
     /// One input event mirrored on TCP with its UDP sequence (type 28).
@@ -134,6 +137,7 @@ impl PacketType {
             Self::StreamOpen => "streamOpen",
             Self::StreamAck => "streamAck",
             Self::StreamClose => "streamClose",
+            Self::CursorUpdate => "cursorUpdate",
             Self::CursorShape => "cursorShape",
             Self::InputSeq => "inputSeq",
             Self::AdvKey => "advKey",
@@ -180,6 +184,7 @@ impl PacketType {
             31 => Some(Self::StreamOpen),
             32 => Some(Self::StreamAck),
             33 => Some(Self::StreamClose),
+            26 => Some(Self::CursorUpdate),
             27 => Some(Self::CursorShape),
             28 => Some(Self::InputSeq),
             29 => Some(Self::AdvKey),

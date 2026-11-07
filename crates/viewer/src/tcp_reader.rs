@@ -340,6 +340,21 @@ fn dispatch(
                 sink.on_mode(mode, command.source);
             }
         }
+        PacketType::CursorUpdate => {
+            // Phase 3 plan 07 M6: the host's cursor, so the shell can lock the
+            // pointer when a game takes the mouse. Only the captured bit is
+            // reported: the position is plan 10's local cursor, which is a
+            // separate change.
+            match oyna_protocol::CursorUpdate::decode(payload) {
+                Ok(update) => {
+                    let captured = update.captured();
+                    if shared.set_cursor_captured(captured) {
+                        sink.on_cursor_captured(captured);
+                    }
+                }
+                Err(error) => tracing::debug!(?error, "dropping a malformed cursor update"),
+            }
+        }
         PacketType::Rumble => {
             // Phase 3 plan 03: the TCP fallback for a viewer whose UDP path is
             // blocked. The ttl is the same, so a lost stop still ends.

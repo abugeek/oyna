@@ -15,6 +15,8 @@ pub mod clipboard;
 #[cfg(target_os = "windows")]
 pub mod consent;
 #[cfg(target_os = "windows")]
+pub mod cursor;
+#[cfg(target_os = "windows")]
 pub mod device;
 #[cfg(target_os = "windows")]
 pub mod files;

@@ -474,6 +474,19 @@ pub trait SessionSink: Send + Sync {
     /// mode the host did not confirm.
     fn on_mode(&self, _mode: SessionMode, _source: ModeSource) {}
 
+    /// The game on the host took the mouse, or gave it back (Phase 3 plan 07
+    /// M6).
+    ///
+    /// `captured` is true when the host's cursor is hidden *and* confined to a
+    /// region smaller than its display, which is what a first-person game does
+    /// when it takes the mouse for aiming. In game mode the shell locks the
+    /// pointer on the next click into the video and gives it back when this
+    /// turns false. A manual toggle still wins.
+    ///
+    /// Never called on a host without the `cursor` capability, and only when the
+    /// state changes.
+    fn on_cursor_captured(&self, _captured: bool) {}
+
     /// The automatic resume made progress after a network blip.
     ///
     /// Called on the resumer's task, before the session's tasks exist again, so

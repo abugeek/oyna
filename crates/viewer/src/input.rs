@@ -254,6 +254,27 @@ fn pointer(event: PointerEvent) -> InputEvent {
     }
 }
 
+/// Whether the pointer should be locked, given what the host's cursor is doing.
+///
+/// The rule is the same on every shell, so it lives here rather than four times
+/// over (Phase 3 plan 07 M6):
+///
+/// - A manual choice always wins. A person who turned relative mouse on wants it
+///   on, and one who turned it off does not want a game to turn it back on.
+/// - Otherwise the pointer locks only in game mode, and only while the game has
+///   the mouse. Desk mode never locks on its own: the person is pointing at
+///   windows, and a locked pointer there is a bug.
+///
+/// `manual` is the shell's toggle: `Some(true)` on, `Some(false)` off, `None`
+/// when the person has not touched it.
+#[must_use]
+pub const fn auto_relative(captured: bool, mode: crate::SessionMode, manual: Option<bool>) -> bool {
+    match manual {
+        Some(choice) => choice,
+        None => captured && matches!(mode, crate::SessionMode::Game),
+    }
+}
+
 /// Where a session's input travels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum InputMode {
@@ -414,6 +435,36 @@ mod tests {
     use oyna_protocol::MouseEvent;
 
     use super::*;
+
+    #[test]
+    fn a_game_that_takes_the_mouse_locks_the_pointer_in_game_mode() {
+        assert!(auto_relative(true, crate::SessionMode::Game, None));
+    }
+
+    #[test]
+    fn desk_mode_never_locks_on_its_own() {
+        assert!(
+            !auto_relative(true, crate::SessionMode::Desk, None),
+            "the person is pointing at windows, and a locked pointer there is a bug"
+        );
+    }
+
+    #[test]
+    fn a_game_that_gave_the_mouse_back_unlocks() {
+        assert!(!auto_relative(false, crate::SessionMode::Game, None));
+    }
+
+    #[test]
+    fn a_manual_choice_beats_the_game() {
+        assert!(
+            auto_relative(false, crate::SessionMode::Game, Some(true)),
+            "a person who turned relative mouse on wants it on"
+        );
+        assert!(
+            !auto_relative(true, crate::SessionMode::Game, Some(false)),
+            "and one who turned it off does not want a game to turn it back on"
+        );
+    }
 
     #[test]
     fn a_move_roundtrips_through_the_protocol_decoder() {

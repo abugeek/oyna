@@ -90,6 +90,8 @@ pub fn mac_backends_with_audio(
         // Plan 11: matching the viewer's screen needs a virtual display, which
         // is Windows-only for now.
         display_selector: None,
+        // Plan 07 M6: the Mac host cannot read its own cursor yet.
+        cursor: None,
     }
 }
 

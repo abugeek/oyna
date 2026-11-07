@@ -140,6 +140,6 @@ mod tests {
         }
         // None of them collides with a type that already shipped.
         assert_eq!(PacketType::try_from(19), Ok(PacketType::Approval));
-        assert_eq!(PacketType::from_wire(26), None);
+        assert_eq!(PacketType::try_from(26), Ok(PacketType::CursorUpdate));
     }
 }

@@ -54,6 +54,10 @@ pub struct Capabilities {
     /// Plan 14 PR2: this session will receive the host's advertising key.
     /// Only a mutually authenticated device session sets it.
     pub adv_key: bool,
+    /// The `cursor` object (Phase 3 plan 07 M6). Set only when the platform can
+    /// read its own cursor, so a viewer never waits for a `cursorUpdate` that
+    /// will not come.
+    pub cursor: Option<oyna_protocol::CursorCapability>,
 }
 
 impl Capabilities {
@@ -80,6 +84,7 @@ impl Capabilities {
             game: None,
             max_fps: None,
             adv_key: false,
+            cursor: None,
         }
     }
 
@@ -158,6 +163,17 @@ impl Capabilities {
         self
     }
 
+    /// Adds (or removes) the `cursor` object.
+    ///
+    /// The engine sets this only when the platform can read its own cursor:
+    /// advertising it without a source would make a viewer wait for a
+    /// `cursorUpdate` that never comes.
+    #[must_use]
+    pub const fn with_cursor(mut self, cursor: Option<oyna_protocol::CursorCapability>) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
     /// Says this session will receive the advertising key (type 29).
     ///
     /// The engine sets this only for a trusted device session; a one-off,
@@ -186,6 +202,7 @@ impl Capabilities {
                 game: self.game,
                 max_fps: self.max_fps,
                 adv_key: self.adv_key,
+                cursor: self.cursor,
                 ..CapabilityExtras::default()
             },
         )

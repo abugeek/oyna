@@ -386,13 +386,28 @@ pub struct CursorUpdate {
     pub x: u16,
     /// Y in frame pixels.
     pub y: u16,
-    /// Whether the cursor is drawn.
+    /// Whether the host is drawing a cursor the person can move.
     pub visible: bool,
+    /// Whether the cursor is confined to a region smaller than the display,
+    /// which is what a game does when it takes the mouse for aiming.
+    pub clipped: bool,
 }
 
 impl CursorUpdate {
     /// Payload length in bytes.
-    pub const LEN: usize = 1 + 4 + 2 + 2 + 1;
+    pub const LEN: usize = 1 + 4 + 2 + 2 + 1 + 1;
+
+    /// Whether the game has taken the mouse.
+    #[must_use]
+    pub fn captured(&self) -> bool {
+        cursor_captured(self.visible, self.clipped)
+    }
+
+    /// The complete OYN1 packet.
+    #[must_use]
+    pub fn packet(self) -> Vec<u8> {
+        packet(PacketType::CursorUpdate.wire_id(), 0, &self.encode())
+    }
 
     /// Encodes the payload.
     #[must_use]
@@ -403,6 +418,7 @@ impl CursorUpdate {
         out.extend_from_slice(&self.x.to_be_bytes());
         out.extend_from_slice(&self.y.to_be_bytes());
         out.push(u8::from(self.visible));
+        out.push(u8::from(self.clipped));
         out
     }
 
@@ -424,8 +440,24 @@ impl CursorUpdate {
             x: u16::from_be_bytes([payload[5], payload[6]]),
             y: u16::from_be_bytes([payload[7], payload[8]]),
             visible: payload[9] != 0,
+            clipped: payload[10] != 0,
         })
     }
+}
+
+/// Whether the game has taken the mouse.
+///
+/// A first-person game hides the cursor and confines it to a region smaller
+/// than the display when it takes the mouse for aiming. Both together are the
+/// signal: a hidden cursor on its own is a full-screen video, and a confined
+/// cursor on its own is a window edge.
+///
+/// The viewer uses this to lock the pointer without the person having to find a
+/// toggle: in game mode, the next click into the video locks, and the pointer
+/// comes back when the game gives the cursor up.
+#[must_use]
+pub const fn cursor_captured(visible: bool, clipped: bool) -> bool {
+    !visible && clipped
 }
 
 /// One host cursor image, cached on the viewer by `shape_id`.
@@ -726,12 +758,38 @@ mod tests {
             x: 100,
             y: 200,
             visible: true,
+            clipped: false,
         };
         assert_eq!(
             update.encode(),
-            alloc::vec![1, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x64, 0x00, 0xc8, 1]
+            alloc::vec![1, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x64, 0x00, 0xc8, 1, 0]
         );
         assert_eq!(CursorUpdate::decode(&update.encode()).unwrap(), update);
+        assert!(!update.captured(), "a drawn cursor is not captured");
+    }
+
+    #[test]
+    fn a_hidden_confined_cursor_is_captured() {
+        let update = CursorUpdate {
+            stream_id: 0,
+            shape_id: 0,
+            x: 0,
+            y: 0,
+            visible: false,
+            clipped: true,
+        };
+        assert!(update.captured(), "the game has the mouse");
+        assert_eq!(CursorUpdate::decode(&update.encode()).unwrap(), update);
+        assert_eq!(update.packet()[4], 26, "cursorUpdate is type 26");
+    }
+
+    #[test]
+    fn a_hidden_cursor_that_is_not_confined_is_not_captured() {
+        // A full-screen video hides the cursor without taking the mouse.
+        assert!(!cursor_captured(false, false));
+        // A window edge confines it without hiding it.
+        assert!(!cursor_captured(true, true));
+        assert!(cursor_captured(false, true));
     }
 
     #[test]

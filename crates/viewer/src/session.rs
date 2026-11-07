@@ -163,6 +163,11 @@ pub(crate) struct SessionLink {
     relative_totals: Mutex<RelativeTotals>,
     /// Fallback to TCP video (Phase 2 D7).
     tcp_fallback: AtomicBool,
+    /// Whether the game on the host has taken the mouse (Phase 3 plan 07 M6).
+    ///
+    /// Per link, like the relative totals: a resume is a new host session, and
+    /// the host re-reports the state when it changes.
+    cursor_captured: AtomicBool,
     /// Windows WLAN background scan suppression during session (Plan 10 N1 / M4).
     _wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
 }
@@ -186,6 +191,7 @@ impl SessionLink {
             input_counters: Arc::new(InputCounters::default()),
             relative_totals: Mutex::new(RelativeTotals::default()),
             tcp_fallback: AtomicBool::new(false),
+            cursor_captured: AtomicBool::new(false),
             _wifi_guard: None,
         }
     }
@@ -200,6 +206,17 @@ impl SessionLink {
 
     fn close(&self) {
         self.close.send_replace(true);
+    }
+
+    /// Records whether the game on the host has taken the mouse, reporting
+    /// whether it changed (Phase 3 plan 07 M6).
+    pub(crate) fn set_cursor_captured(&self, captured: bool) -> bool {
+        self.cursor_captured.swap(captured, Ordering::AcqRel) != captured
+    }
+
+    /// Whether the game on the host has taken the mouse.
+    pub(crate) fn cursor_captured(&self) -> bool {
+        self.cursor_captured.load(Ordering::Acquire)
     }
 
     /// Queue one prepared OYN1 frame. A full queue drops it: input must never
@@ -414,6 +431,12 @@ impl SessionShared {
     /// The live link.
     pub(crate) fn link(&self) -> Arc<SessionLink> {
         Arc::clone(&self.link.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Records whether the game on the host has taken the mouse, reporting
+    /// whether it changed (Phase 3 plan 07 M6).
+    pub(crate) fn set_cursor_captured(&self, captured: bool) -> bool {
+        self.link().set_cursor_captured(captured)
     }
 
     fn install(&self, link: Arc<SessionLink>) {
@@ -889,6 +912,17 @@ impl SessionHandle {
     #[must_use]
     pub fn mode_pinned(&self) -> bool {
         self.shared.mode().pinned()
+    }
+
+    /// Whether the game on the host has taken the mouse (Phase 3 plan 07 M6).
+    ///
+    /// True when the host's cursor is hidden *and* confined to a region smaller
+    /// than its display. The shell locks the pointer on the next click into the
+    /// video while this is true, and gives it back when it turns false. A
+    /// manual toggle still wins; see [`auto_relative`].
+    #[must_use]
+    pub fn cursor_captured(&self) -> bool {
+        self.shared.link().cursor_captured()
     }
 
     /// Whether the host offers game mode at all.
@@ -1402,6 +1436,7 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         input_counters: Arc::clone(&input_counters),
         relative_totals: Mutex::new(RelativeTotals::default()),
         tcp_fallback: AtomicBool::new(false),
+        cursor_captured: AtomicBool::new(false),
         _wifi_guard: wifi_guard,
     });
     // A new link's totals start at zero, so the session's sensitivity has to be

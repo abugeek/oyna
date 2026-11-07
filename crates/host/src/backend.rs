@@ -733,6 +733,37 @@ pub trait DisplaySelector: Send + Sync {
     fn select(&self, viewer: ViewerScreen) -> Result<Box<dyn DisplayLease>, String>;
 }
 
+/// What this PC's own cursor is doing.
+///
+/// A first-person game hides the cursor and confines it to a region smaller
+/// than the display when it takes the mouse for aiming. Both together are the
+/// signal the viewer needs to lock the pointer without the person having to
+/// find a toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CursorState {
+    /// Whether the cursor is drawn at all.
+    pub visible: bool,
+    /// Whether it is confined to a region smaller than the display.
+    pub clipped: bool,
+}
+
+impl CursorState {
+    /// Whether the game has taken the mouse: hidden and confined.
+    #[must_use]
+    pub fn captured(&self) -> bool {
+        oyna_protocol::cursor_captured(self.visible, self.clipped)
+    }
+}
+
+/// Reads this PC's own cursor, for the viewer's auto-relative rule.
+///
+/// `None` on a platform that cannot tell, which is also what a host without the
+/// `cursor` capability uses: the source is then never consulted.
+pub trait CursorSource: Send + Sync {
+    /// The cursor as it is now, or `None` when it cannot be read.
+    fn cursor(&self) -> Option<CursorState>;
+}
+
 /// Everything the engine needs from the platform.
 ///
 /// One value per host process; the engine never replaces a backend after
@@ -780,6 +811,11 @@ pub struct Backends {
     /// `None` on a platform that cannot, and on a host where the person turned
     /// matching off: the session then captures the configured monitor.
     pub display_selector: Option<Arc<dyn DisplaySelector>>,
+    /// This PC's own cursor, for the viewer's auto-relative rule (plan 07 M6).
+    ///
+    /// `None` on a platform that cannot tell, and on a host that does not
+    /// advertise the `cursor` capability.
+    pub cursor: Option<Arc<dyn CursorSource>>,
 }
 
 impl fmt::Debug for Backends {
@@ -799,6 +835,7 @@ impl fmt::Debug for Backends {
             .field("permissions", &self.permissions.is_some())
             .field("fullscreen", &self.fullscreen.is_some())
             .field("display_selector", &self.display_selector.is_some())
+            .field("cursor", &self.cursor.is_some())
             .finish_non_exhaustive()
     }
 }

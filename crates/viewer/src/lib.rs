@@ -102,7 +102,7 @@ pub use gamepad::{
 };
 pub use input::{
     InputMode, InputStats, MAX_POINTER_SENSITIVITY, MIN_POINTER_SENSITIVITY, PointerEvent,
-    clamp_pointer_sensitivity,
+    auto_relative, clamp_pointer_sensitivity,
 };
 pub use metrics::{MediaPathStats, StreamMetricsSnapshot};
 pub use power::{is_mains_powered, is_on_battery, set_test_battery_override};
