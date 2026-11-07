@@ -24,10 +24,13 @@ still open; nothing here is Android-specific.
 | `swift build` | Mac mini, `apple-client-core` | succeeds |
 | `swift test` | Mac mini, `apple-client-core` | 52 tests, 0 failures (8 of them new) |
 | `npm run check:ipc` | Mac mini | clean |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 67 test binaries, 0 failures |
 
 The plan's rig check for 03-M5 is the Windows ABI bump, which landed earlier in
-`3226c1e8`; this commit adds no Windows surface, so there is nothing new to run
-on the rig.
+`3226c1e8`; this commit adds no Windows surface, so the rig run only confirms
+the new crate does not break the Windows build. The rig's `master` stayed at
+`c4d5038a`; the run used a detached worktree at `1237abb7`.
 
 ## What the tests actually pin
 
