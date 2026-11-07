@@ -465,7 +465,7 @@ mod driver {
                     input.len() as u32,
                     Some(out_pointer),
                     out_length,
-                    Some(&mut returned),
+                    Some(&raw mut returned),
                     None,
                 )
             }
