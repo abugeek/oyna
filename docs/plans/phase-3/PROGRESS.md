@@ -19,14 +19,14 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 03-M1 | [game-input-wire](03-game-input-wire.md) | Kinds 4/5 in `input_udp.rs`, OYN1 38–41 in `header.rs`, OYN2 16 in `packet.rs`, capability structs | done | `67b69217` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 03-M2 | [game-input-wire](03-game-input-wire.md) | `crates/host`: running-total relative apply, gamepad snapshots → `GamepadSink`, slot map, keep-alive timeout, rumble out | done | `b7691848` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 03-M3 | [game-input-wire](03-game-input-wire.md) | `crates/viewer`: totals counter, pad state, send scheduler (change + 50 ms keep-alive + 1 ms coalesce), TCP mirror, rumble in with ttl | done | `3f8c0e66` | [viewer game input](../../verification/phase-3-viewer-game-input-2026-11-07.md) |
-| 03-M4 | [game-input-wire](03-game-input-wire.md) | `ControllerOnly` permission + approval role | not started | | |
+| 03-M4 | [game-input-wire](03-game-input-wire.md) | `ControllerOnly` permission + approval role | done | `117ddac1` | [controller-only guests](../../verification/phase-3-controller-only-guests-2026-11-07.md) |
 | 03-M5 | [game-input-wire](03-game-input-wire.md) | FFI: `oyna-win-ffi` (ABI bump), `host-ffi`/`core-ffi` UniFFI for Swift, JNI for Android: `pad_attach/update/detach`, `relative_total`, rumble callback | not started | | |
 | 04-M1 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | `GamepadSink` trait, `NoGamepads`, engine wiring | done | `b7691848` | [foundations](../../verification/phase-3-foundations-2026-11-07.md) |
 | 04-M2 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | ViGEm backend: attach/update/detach | not started | | |
 | 04-M3 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Rumble listener → OYN2 16 | not started | | |
 | 04-M4 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Driver detection, status, install prompt, packaging of the installer | not started | | |
 | 04-M5 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Latency probe hook: host timestamp of every `update` for 13-M0 | not started | | |
-| 05-M1 | [viewer-controllers](05-viewer-controllers.md) | `crates/viewer/src/gamepad.rs` mapping + gyro mapper + FFI; golden vectors | not started | | |
+| 05-M1 | [viewer-controllers](05-viewer-controllers.md) | `crates/viewer/src/gamepad.rs` mapping + gyro mapper + FFI; golden vectors | done | `404ad4cd` | [shared controller mapping](../../verification/phase-3-shared-controller-mapping-2026-11-07.md) |
 | 05-M2 | [viewer-controllers](05-viewer-controllers.md) | Mac + iPad/iPhone in `apple-client-core` (one Swift module) | not started | | |
 | 05-M3 | [viewer-controllers](05-viewer-controllers.md) | Android | not started | | |
 | 05-M4 | [viewer-controllers](05-viewer-controllers.md) | WinUI | not started | | |
