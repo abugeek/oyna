@@ -1089,12 +1089,20 @@ where
         let force = Arc::clone(&force_keyframe);
         let encoded = Arc::clone(&last_encoded_us);
         let motion = Arc::clone(&motion_frames);
+        let mode_policy = Arc::clone(&mode_policy);
         tokio::spawn(async move {
             let mut refiner = StillRefiner::default();
             let mut ticker = tokio::time::interval(Duration::from_millis(100));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 ticker.tick().await;
+                // Sharp-text refinement is a desk-mode trade: it spends a
+                // keyframe on a still screen so text stays crisp. In game mode a
+                // keyframe is a latency spike and a game is never still, so the
+                // plan turns it off (Phase 3 plan 02 M2).
+                refiner.set_enabled(
+                    lock_mode(&mode_policy).mode() == oyna_protocol::SessionMode::Desk,
+                );
                 match refiner.observe(
                     clock.now_us(),
                     encoded.load(Ordering::Relaxed),
