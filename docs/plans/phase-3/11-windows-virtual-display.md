@@ -3,6 +3,10 @@
 Decision G14 (match the viewer's size, refresh and HDR). Phase 2 D10 kept this
 off the critical path pending signing. Spike G-S7 gates everything here.
 
+**Parked (2026-11-07).** The driver cannot be installed without an EV
+code-signing certificate, and there is none yet. Nothing below is started; the
+plan stays here so the work is not lost.
+
 ## Goal
 
 The PC can create a display that exactly matches the viewer — e.g. 2732×2048 at
