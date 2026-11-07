@@ -21,7 +21,7 @@ pub mod files;
 #[cfg(target_os = "windows")]
 pub mod host;
 #[cfg(target_os = "windows")]
-pub mod opus;
+pub use oyna_host_engine::opus;
 #[cfg(target_os = "windows")]
 pub mod pause;
 pub mod protocol;

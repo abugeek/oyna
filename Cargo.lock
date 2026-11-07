@@ -3342,6 +3342,8 @@ dependencies = [
 name = "oyna-host-engine"
 version = "1.0.0"
 dependencies = [
+ "opus-decoder",
+ "opus-rs",
  "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",
@@ -3397,7 +3399,6 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
  "opus-decoder",
- "opus-rs",
  "oyna-core",
  "oyna-device",
  "oyna-host-engine",
@@ -3591,7 +3592,6 @@ version = "1.0.0"
 dependencies = [
  "nvenc",
  "opus-decoder",
- "opus-rs",
  "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",

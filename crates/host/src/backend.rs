@@ -313,8 +313,9 @@ impl fmt::Debug for AudioOutput {
 }
 
 /// Opus bitrate a session falls back to when `--audio-bitrate` cannot be
-/// represented (the Windows host's historical 192 kbps).
-pub const DEFAULT_AUDIO_BITRATE_BPS: i32 = 192_000;
+/// represented: 128 kbps (hosts used 192 before; 128 leaves room for
+/// redundancy and is still transparent for system audio).
+pub const DEFAULT_AUDIO_BITRATE_BPS: i32 = crate::opus::DEFAULT_BITRATE_BPS;
 
 /// How one session should capture audio.
 ///
