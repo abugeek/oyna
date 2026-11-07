@@ -70,8 +70,10 @@ Decided 2026-11-07, by the owner:
   1. The topology is saved to disk **before** the change and restored on end.
   2. It is restored at next start if the host died mid-session, so a crash
      cannot leave a person with a black screen and no way back.
-  3. The person is told before it happens, in the session view, that their
-     screen will go dark for the session.
+  3. The person is told before it happens. **A confirmation the first time
+     only**: the first session that would blank the screen asks, and the answer
+     is remembered, so it is not a prompt every session. Declining turns the
+     switch off for that session and leaves the screen alone.
 
 Because of (1) and (2), **M3's topology store is a prerequisite for M2's
 switch**, not a follow-on: the switch must not be able to blank a screen until
