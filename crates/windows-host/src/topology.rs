@@ -37,7 +37,17 @@ pub struct DisplayPath {
 /// The whole topology: every path, active or not.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisplayTopology {
+    /// A readable summary, for logs and for telling the person what will come
+    /// back.
     pub paths: Vec<DisplayPath>,
+    /// The OS's own path array, verbatim, so a restore is exact rather than
+    /// reconstructed from the summary. Empty on a platform that does not need
+    /// it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raw_paths: Vec<u8>,
+    /// The OS's own mode array, verbatim. See [`Self::raw_paths`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raw_modes: Vec<u8>,
 }
 
 impl DisplayTopology {
@@ -192,6 +202,160 @@ pub fn recover(config: &impl DisplayConfig, store: &TopologyStore) -> Result<boo
     Ok(true)
 }
 
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)] // QueryDisplayConfig and SetDisplayConfig are unsafe by nature.
+mod windows_config {
+    use std::mem::size_of;
+
+    use windows::Win32::Devices::Display::{
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, GetDisplayConfigBufferSizes,
+        QDC_ALL_PATHS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
+        SDC_USE_SUPPLIED_DISPLAY_CONFIG, SetDisplayConfig,
+    };
+    use windows::Win32::Foundation::WIN32_ERROR;
+
+    use super::{DisplayConfig, DisplayPath, DisplayTopology};
+
+    /// `DISPLAYCONFIG_PATH_ACTIVE` from `wingdi.h`.
+    const PATH_ACTIVE: u32 = 0x0000_0001;
+
+    /// The real display configuration, through the OS's own API.
+    #[derive(Debug, Default, Clone, Copy)]
+    pub struct WindowsDisplayConfig;
+
+    /// The bytes of a `#[repr(C)]` slice, for the store.
+    fn as_bytes<T: Copy>(values: &[T]) -> Vec<u8> {
+        // SAFETY: every type here is `#[repr(C)]` plain data with no padding
+        // the OS does not also have.
+        unsafe {
+            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
+                .to_vec()
+        }
+    }
+
+    /// The slice back out of the store.
+    fn from_bytes<T: Copy>(bytes: &[u8]) -> Result<Vec<T>, String> {
+        if bytes.len() % size_of::<T>() != 0 {
+            return Err(format!(
+                "{} bytes is not a whole number of {}",
+                bytes.len(),
+                std::any::type_name::<T>()
+            ));
+        }
+        let count = bytes.len() / size_of::<T>();
+        let mut values = Vec::<T>::with_capacity(count);
+        // SAFETY: the length is a whole number of T, T is plain data, and the
+        // copy fills every byte before the length is set.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                values.as_mut_ptr().cast::<u8>(),
+                bytes.len(),
+            );
+            values.set_len(count);
+        }
+        Ok(values)
+    }
+
+    /// A readable summary of one path, for logs and for telling the person what
+    /// will come back.
+    fn summarise(path: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_INFO]) -> DisplayPath {
+        // SAFETY: the union is read as the mode index, which is what the OS
+        // fills in for a path.
+        let mode_index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize;
+        let (x, y, width, height) = modes.get(mode_index).map_or((0, 0, 0, 0), |mode| {
+            // SAFETY: a path's source mode index points at a source mode.
+            let source = unsafe { mode.Anonymous.sourceMode };
+            (
+                source.position.x,
+                source.position.y,
+                source.width,
+                source.height,
+            )
+        });
+
+        let refresh = path.targetInfo.refreshRate;
+        DisplayPath {
+            source_id: path.sourceInfo.id,
+            target_id: path.targetInfo.id,
+            active: path.flags & PATH_ACTIVE != 0,
+            x,
+            y,
+            width,
+            height,
+            refresh_millihz: if refresh.Denominator == 0 {
+                0
+            } else {
+                (u64::from(refresh.Numerator) * 1000 / u64::from(refresh.Denominator)) as u32
+            },
+        }
+    }
+
+    impl DisplayConfig for WindowsDisplayConfig {
+        fn capture(&self) -> Result<DisplayTopology, String> {
+            // SAFETY: the buffers are sized by the OS's own answer, and the
+            // counts are updated by the call to what it actually wrote.
+            unsafe {
+                let mut path_count = 0u32;
+                let mut mode_count = 0u32;
+                GetDisplayConfigBufferSizes(
+                    QDC_ALL_PATHS,
+                    &raw mut path_count,
+                    &raw mut mode_count,
+                )
+                .ok()
+                .map_err(|error| format!("size the display configuration: {error}"))?;
+
+                let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+                let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+                QueryDisplayConfig(
+                    QDC_ALL_PATHS,
+                    &raw mut path_count,
+                    paths.as_mut_ptr(),
+                    &raw mut mode_count,
+                    modes.as_mut_ptr(),
+                    None,
+                )
+                .ok()
+                .map_err(|error| format!("read the display configuration: {error}"))?;
+                paths.truncate(path_count as usize);
+                modes.truncate(mode_count as usize);
+
+                Ok(DisplayTopology {
+                    paths: paths.iter().map(|path| summarise(path, &modes)).collect(),
+                    raw_paths: as_bytes(&paths),
+                    raw_modes: as_bytes(&modes),
+                })
+            }
+        }
+
+        fn apply(&self, topology: &DisplayTopology) -> Result<(), String> {
+            if topology.raw_paths.is_empty() {
+                return Err("the saved topology has no paths to restore".to_string());
+            }
+            let paths: Vec<DISPLAYCONFIG_PATH_INFO> = from_bytes(&topology.raw_paths)?;
+            let modes: Vec<DISPLAYCONFIG_MODE_INFO> = from_bytes(&topology.raw_modes)?;
+
+            // SDC_ALLOW_CHANGES rather than an exact match: a display that was
+            // unplugged while the session ran must not stop the rest from
+            // coming back.
+            let result = unsafe {
+                SetDisplayConfig(
+                    Some(&paths),
+                    Some(&modes),
+                    SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_ALLOW_CHANGES,
+                )
+            };
+            WIN32_ERROR(result as u32)
+                .ok()
+                .map_err(|error| format!("restore the display configuration: {error}"))
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use windows_config::WindowsDisplayConfig;
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -214,6 +378,7 @@ mod tests {
     fn topology() -> DisplayTopology {
         DisplayTopology {
             paths: vec![path(1, true), path(2, false)],
+            ..DisplayTopology::default()
         }
     }
 
@@ -289,6 +454,7 @@ mod tests {
             config
                 .apply(&DisplayTopology {
                     paths: vec![path(9, true)],
+                    ..DisplayTopology::default()
                 })
                 .expect("the fake accepts");
         }
@@ -345,6 +511,7 @@ mod tests {
         // The host died with the physical display dark.
         let config = FakeConfig::with(DisplayTopology {
             paths: vec![path(9, true)],
+            ..DisplayTopology::default()
         });
 
         assert!(recover(&config, &store).expect("the restore works"));
@@ -405,6 +572,7 @@ mod tests {
                 },
                 path(2, false),
             ],
+            ..DisplayTopology::default()
         };
 
         store.save(&saved).expect("the file is written");
@@ -416,5 +584,54 @@ mod tests {
         let topology = topology();
         let active: Vec<u32> = topology.active().map(|path| path.source_id).collect();
         assert_eq!(active, [1]);
+    }
+
+    /// Round-trips the real display configuration.
+    ///
+    /// Ignored by default because it touches this machine's displays. Run it
+    /// with `cargo test -p oyna-windows-host -- --ignored real_display`.
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "touches this machine's displays"]
+    fn the_real_display_configuration_round_trips() {
+        let config = WindowsDisplayConfig;
+
+        let captured = config
+            .capture()
+            .expect("the display configuration is readable");
+        assert!(
+            !captured.paths.is_empty(),
+            "a machine with a screen has at least one path"
+        );
+        assert!(!captured.raw_paths.is_empty(), "the raw paths are kept");
+        assert!(!captured.raw_modes.is_empty(), "the raw modes are kept");
+        assert!(
+            captured.active().count() > 0,
+            "at least one display is scanning out"
+        );
+
+        // Applying what is already there must succeed and change nothing.
+        config
+            .apply(&captured)
+            .expect("the same configuration applies");
+
+        let after = config
+            .capture()
+            .expect("the display configuration is still readable");
+        let before_active: Vec<_> = captured.active().collect();
+        let after_active: Vec<_> = after.active().collect();
+        assert_eq!(
+            after_active.len(),
+            before_active.len(),
+            "no display appeared or vanished"
+        );
+        for (before, after) in before_active.iter().zip(after_active.iter()) {
+            assert_eq!(after.width, before.width, "a display changed width");
+            assert_eq!(after.height, before.height, "a display changed height");
+            assert_eq!(
+                after.refresh_millihz, before.refresh_millihz,
+                "a display changed refresh"
+            );
+        }
     }
 }
