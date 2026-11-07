@@ -41,6 +41,13 @@ class TouchPadOverlay(
      * mode only. The caller turns it into a relative pointer move.
      */
     private val onLook: ((dx: Float, dy: Float) -> Unit)? = null,
+    /**
+     * Called when the editor changed the layout, so the caller can store it.
+     *
+     * On the gesture's end rather than on every move: a drag is one save, not
+     * one per frame.
+     */
+    private val onLayoutChanged: (() -> Unit)? = null,
 ) : View(context) {
     private var layout: TouchLayoutHandle? = null
     private var state: TouchPadState? = null
@@ -48,6 +55,22 @@ class TouchPadOverlay(
 
     /** The controls as a screen reader sees them, rebuilt with the layout. */
     private var nodes: List<TouchPadNode> = emptyList()
+
+    /** The editor, while the person is arranging the controls (plan 06 M4). */
+    private var editor: TouchPadEditor? = null
+
+    /** Whether the overlay is in edit mode. */
+    var isEditing: Boolean = false
+        private set
+
+    /** The pointer dragging a control, or `-1`. */
+    private var editPointer = -1
+
+    /** The second pointer of a pinch, or `-1`. */
+    private var pinchPointer = -1
+
+    /** How far apart the pinch's fingers were when it started. */
+    private var pinchStartDistance = 0f
 
     /**
      * The accessibility tree (plan 06 M6).
@@ -130,6 +153,35 @@ class TouchPadOverlay(
         textAlign = Paint.Align.CENTER
     }
     private val rect = RectF()
+    private val outline = RectF()
+
+    /** The dashed outline of a control being arranged. */
+    private val editStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        strokeWidth = 2f
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(12f, 10f), 0f)
+    }
+
+    /** The ring around the selected control. */
+    private val selectedStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        strokeWidth = 4f
+    }
+
+    /** The eye badge's disc. */
+    private val eyeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+
+    /** The eye badge's slash, for a hidden control. */
+    private val eyeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.BLACK
+        strokeWidth = 3f
+    }
 
     /** How opaque the controls are, from the layout. */
     private var opacity = 0.45f
@@ -157,6 +209,45 @@ class TouchPadOverlay(
         ).also { it.setViewport(width, height) }
         rebuildNodes()
         invalidate()
+    }
+
+    /**
+     * Enters or leaves edit mode (plan 06 M4).
+     *
+     * In edit mode the overlay stops being a gamepad and becomes an editor: a
+     * tap selects a control, a drag moves it, a pinch resizes it, and the eye
+     * badge on the selected control hides or shows it. The pad's own pointers
+     * are released first, so a button held when the editor opens is not left
+     * down on the host.
+     */
+    fun setEditing(on: Boolean) {
+        if (on == isEditing) return
+        isEditing = on
+        releaseAll()
+        editPointer = -1
+        pinchPointer = -1
+        editor = if (on) {
+            layout?.let { TouchPadEditor(HandleLayoutEdits(it), width, height) }
+        } else {
+            null
+        }
+        rebuildNodes()
+        invalidate()
+    }
+
+    /** The control the editor has selected, or `null`. */
+    fun selectedControl(): TouchControlFfi? = editor?.selected
+
+    /** Puts every control back where the defaults put it. */
+    fun resetLayout() {
+        val current = editor
+        if (current != null) {
+            current.reset()
+        } else {
+            layout?.reset()
+        }
+        rebuildNodes()
+        changed()
     }
 
     /** Rebuilds the accessibility tree for the current layout and size. */
@@ -195,6 +286,10 @@ class TouchPadOverlay(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         state?.setViewport(w, h)
+        // The editor works in pixels, so a rotation is a new editor.
+        if (isEditing) {
+            editor = layout?.let { TouchPadEditor(HandleLayoutEdits(it), w, h) }
+        }
         rebuildNodes()
     }
 
@@ -211,10 +306,38 @@ class TouchPadOverlay(
 
     override fun onDraw(canvas: Canvas) {
         val current = state ?: return
+        if (isEditing) {
+            drawEditor(canvas, current)
+            return
+        }
         val held = current.heldControls()
         for (entry in entries) {
             if (!entry.placement.visible) continue
             drawControl(canvas, entry, entry.control in held, current)
+        }
+    }
+
+    /**
+     * Draws the editor: every control, including the hidden ones.
+     *
+     * A hidden control is drawn as a ghost, because its ghost is the only way
+     * to show it again: a control that is not on screen cannot be tapped.
+     */
+    private fun drawEditor(canvas: Canvas, current: TouchPadState) {
+        val editor = editor ?: return
+        for (entry in entries) {
+            drawControl(canvas, entry, pressed = false, current = current, ghost = !entry.placement.visible)
+        }
+        val selected = editor.selected ?: return
+        val entry = entries.firstOrNull { it.control == selected } ?: return
+        val body = touchRect(entry, width, height) ?: return
+        outline.set(body.left, body.top, body.right, body.bottom)
+        canvas.drawRoundRect(outline, 8f, 8f, selectedStroke)
+        val eye = editor.eyeRect(selected) ?: return
+        canvas.drawCircle(eye.centreX, eye.centreY, eye.width / 2f, eyeFill)
+        if (!entry.placement.visible) {
+            // A slash through the eye: the control is hidden.
+            canvas.drawLine(eye.left, eye.bottom, eye.right, eye.top, eyeStroke)
         }
     }
 
@@ -223,6 +346,7 @@ class TouchPadOverlay(
         entry: TouchEntryFfi,
         pressed: Boolean,
         current: TouchPadState,
+        ghost: Boolean = false,
     ) {
         val placement = entry.placement
         val w = placement.width * width
@@ -240,7 +364,10 @@ class TouchPadOverlay(
         val centreX = origin?.x ?: cx
         val centreY = origin?.y ?: cy
 
-        fill.alpha = ((if (pressed) opacity + 0.25f else opacity) * 255).toInt().coerceIn(0, 255)
+        // A ghost is a control the person hid: faint, so it reads as "not on
+        // the pad" while still being something to tap.
+        val base = if (ghost) opacity * 0.35f else opacity
+        fill.alpha = ((if (pressed) base + 0.25f else base) * 255).toInt().coerceIn(0, 255)
         stroke.alpha = fill.alpha
         stroke.strokeWidth = 2f * resources.displayMetrics.density
         label.alpha = fill.alpha
@@ -298,6 +425,7 @@ class TouchPadOverlay(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (isEditing) return editTouch(event)
         val current = state ?: return false
         var consumed = false
         when (event.actionMasked) {
@@ -329,9 +457,100 @@ class TouchPadOverlay(
         return consumed
     }
 
-    /** Releases every pointer, for a session ending or the overlay hiding. */
+    /**
+     * A touch in edit mode.
+     *
+     * A tap selects, a drag moves, a pinch resizes, and a tap on the eye hides
+     * or shows. Nothing here reaches the host: the pad is not being played.
+     */
+    private fun editTouch(event: MotionEvent): Boolean {
+        val editor = editor ?: return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                when (val hit = editor.hit(event.x, event.y)) {
+                    is EditHit.Eye -> {
+                        editor.toggleVisible(hit.control)
+                        editPointer = -1
+                        changed()
+                    }
+                    is EditHit.Body -> {
+                        editor.grab(hit.control, event.x, event.y)
+                        editPointer = event.getPointerId(0)
+                        invalidate()
+                    }
+                    null -> return false
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val control = editor.grabbed ?: return false
+                val first = event.findPointerIndex(editPointer)
+                val second = event.actionIndex
+                if (first < 0) return false
+                pinchStartDistance = distance(event, first, second)
+                if (pinchStartDistance <= 0f) return false
+                editor.beginPinch(control)
+                pinchPointer = event.getPointerId(second)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (editor.pinching != null) {
+                    val first = event.findPointerIndex(editPointer)
+                    val second = event.findPointerIndex(pinchPointer)
+                    if (first < 0 || second < 0) return false
+                    editor.pinch(distance(event, first, second) / pinchStartDistance)
+                } else {
+                    val index = event.findPointerIndex(editPointer)
+                    if (index < 0) return false
+                    editor.dragTo(event.getX(index), event.getY(index))
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (event.getPointerId(event.actionIndex) == pinchPointer) {
+                    editor.endPinch()
+                    pinchPointer = -1
+                    changed()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                editor.release()
+                editor.endPinch()
+                editPointer = -1
+                pinchPointer = -1
+                changed()
+                return true
+            }
+        }
+        return false
+    }
+
+    /** How far apart two pointers are. */
+    private fun distance(event: MotionEvent, first: Int, second: Int): Float {
+        val dx = event.getX(second) - event.getX(first)
+        val dy = event.getY(second) - event.getY(first)
+        return kotlin.math.hypot(dx, dy)
+    }
+
+    /** Tells the caller the layout changed, and redraws. */
+    private fun changed() {
+        onLayoutChanged?.invoke()
+        invalidate()
+    }
+
+    /**
+     * Releases every pointer, for a session ending or the overlay hiding.
+     *
+     * The neutral reading is sent, not just applied: a button released in this
+     * view but not on the host stays down there, and a game reads a stuck
+     * button as a held one.
+     */
     fun releaseAll() {
-        state?.releaseAll()
+        val current = state ?: return
+        current.releaseAll()
+        onReading(current.reading())
         invalidate()
     }
 

@@ -113,6 +113,13 @@
  <string name="touch_control_view">View tugmasi</string>
  <string name="touch_control_menu">Menu tugmasi</string>
  <string name="touch_control_guide">Guide tugmasi</string>
+ <string name="touch_edit_symbol">✎</string>
+ <string name="touch_edit">Joylashuvni tahrirlash</string>
+ <string name="touch_edit_done_symbol">✓</string>
+ <string name="touch_edit_done">Tayyor</string>
+ <string name="touch_edit_reset_symbol">↺</string>
+ <string name="touch_edit_reset">Joylashuvni tiklash</string>
+ <string name="touch_edit_hint">Elementni tanlash uchun unga tegib, surib joyini o‘zgartiring, ikki barmoq bilan kattalashtiring, yashirish uchun ko‘z belgisiga teging.</string>
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Nishonga olish uchun sichqonchani ushlash</string>
  <string name="pointer_capture_on_description">Sichqoncha ushlandi. Qo‘yib yuborish uchun Escape’ni bir soniya ushlab turing.</string>

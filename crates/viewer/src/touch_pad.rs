@@ -351,6 +351,60 @@ impl TouchLayout {
         self.normalise();
     }
 
+    /// Moves one control's centre, which is what the editor's drag does.
+    ///
+    /// The centre is a fraction of each axis, so the same drag lands in the same
+    /// place on any screen. The layout is normalised afterwards, so a control
+    /// dragged past the edge stops at the edge instead of leaving the screen.
+    ///
+    /// Returns whether the control is in this layout.
+    pub fn move_control(&mut self, control: TouchControl, x: f32, y: f32) -> bool {
+        let Some(placement) = self.placement_mut(control) else {
+            return false;
+        };
+        placement.x = x;
+        placement.y = y;
+        self.normalise();
+        true
+    }
+
+    /// Resizes one control, which is what the editor's pinch does.
+    ///
+    /// Per control rather than the whole layout: a person may want one big
+    /// button and the rest as they were. [`TouchLayout::set_scale`] is the
+    /// preset that moves every control at once.
+    ///
+    /// Returns whether the control is in this layout.
+    pub fn resize_control(&mut self, control: TouchControl, percent: u16) -> bool {
+        let Some(placement) = self.placement_mut(control) else {
+            return false;
+        };
+        placement.scale_percent = percent;
+        self.normalise();
+        true
+    }
+
+    /// Shows or hides one control, which is what the editor's eye does.
+    ///
+    /// Returns whether the control is in this layout.
+    pub fn set_visible(&mut self, control: TouchControl, visible: bool) -> bool {
+        let Some(placement) = self.placement_mut(control) else {
+            return false;
+        };
+        placement.visible = visible;
+        true
+    }
+
+    /// Puts every control back where the defaults put it.
+    ///
+    /// The orientation and the two mode choices are kept: a person who resets
+    /// the arrangement has not asked to be turned back to a right stick.
+    pub fn reset(&mut self) {
+        let defaults = Self::default_for(self.orientation);
+        self.entries = defaults.entries;
+        self.version = LAYOUT_VERSION;
+    }
+
     /// The placement of one control.
     #[must_use]
     pub fn placement(&self, control: TouchControl) -> Option<&TouchPlacement> {
@@ -622,6 +676,100 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn a_drag_moves_one_control_and_leaves_the_rest() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        let defaults = TouchLayout::default_for(Orientation::Landscape);
+        assert!(layout.move_control(TouchControl::A, 0.5, 0.5));
+        let moved = *layout.placement(TouchControl::A).unwrap();
+        assert!((moved.x - 0.5).abs() < 1e-6);
+        assert!((moved.y - 0.5).abs() < 1e-6);
+        for control in TouchControl::ALL {
+            if control == TouchControl::A {
+                continue;
+            }
+            assert_eq!(
+                layout.placement(control),
+                defaults.placement(control),
+                "{control:?} moved with the A button"
+            );
+        }
+    }
+
+    #[test]
+    fn a_drag_past_the_edge_stops_at_the_edge() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        // A thumb that slides off the screen is still a drag, not a request to
+        // put the button where nobody can reach it.
+        assert!(layout.move_control(TouchControl::A, 4.0, -3.0));
+        let (left, top, right, bottom) = layout.placement(TouchControl::A).unwrap().rect();
+        assert!(left >= -0.001 && top >= -0.001 && right <= 1.001 && bottom <= 1.001);
+    }
+
+    #[test]
+    fn a_pinch_resizes_one_control_and_leaves_the_rest() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        assert!(layout.resize_control(TouchControl::A, 180));
+        assert_eq!(
+            layout.placement(TouchControl::A).unwrap().scale_percent,
+            180
+        );
+        assert_eq!(
+            layout.placement(TouchControl::B).unwrap().scale_percent,
+            100
+        );
+        // The pinch is clamped to the same range as the preset.
+        assert!(layout.resize_control(TouchControl::A, 900));
+        assert_eq!(
+            layout.placement(TouchControl::A).unwrap().scale_percent,
+            MAX_SCALE_PERCENT
+        );
+        assert!(layout.resize_control(TouchControl::A, 1));
+        assert_eq!(
+            layout.placement(TouchControl::A).unwrap().scale_percent,
+            MIN_SCALE_PERCENT
+        );
+    }
+
+    #[test]
+    fn the_eye_hides_and_shows_a_control() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        assert!(layout.set_visible(TouchControl::A, false));
+        assert!(!layout.placement(TouchControl::A).unwrap().visible);
+        assert!(layout.set_visible(TouchControl::A, true));
+        assert!(layout.placement(TouchControl::A).unwrap().visible);
+    }
+
+    #[test]
+    fn reset_puts_the_arrangement_back_and_keeps_the_choices() {
+        let mut layout = TouchLayout::default_for(Orientation::Portrait);
+        layout.move_control(TouchControl::A, 0.5, 0.5);
+        layout.resize_control(TouchControl::A, 180);
+        layout.set_visible(TouchControl::A, false);
+        layout.set_scale(150);
+        layout.left_stick = LeftStickMode::Fixed;
+        layout.right_side = RightSideMode::RelativeMouse;
+        layout.reset();
+        let defaults = TouchLayout::default_for(Orientation::Portrait);
+        assert_eq!(layout.entries, defaults.entries);
+        // A person who resets the arrangement has not asked to be turned back
+        // to a right stick.
+        assert_eq!(layout.left_stick, LeftStickMode::Fixed);
+        assert_eq!(layout.right_side, RightSideMode::RelativeMouse);
+        assert_eq!(layout.orientation, Orientation::Portrait);
+    }
+
+    #[test]
+    fn an_edit_survives_the_json_round_trip() {
+        let mut layout = TouchLayout::default_for(Orientation::Landscape);
+        layout.move_control(TouchControl::A, 0.42, 0.58);
+        layout.resize_control(TouchControl::A, 175);
+        layout.set_visible(TouchControl::B, false);
+        let stored = layout.to_json().unwrap();
+        let read = TouchLayout::from_json(&stored).unwrap();
+        assert_eq!(read, layout);
     }
 
     #[test]

@@ -55,3 +55,8 @@
 "View button" = "View tugmasi";
 "Menu button" = "Menu tugmasi";
 "Guide button" = "Guide tugmasi";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Joylashuvni tahrirlash";
+"Done editing" = "Tayyor";
+"Reset layout" = "Joylashuvni tiklash";

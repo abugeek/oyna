@@ -55,3 +55,8 @@
 "View button" = "View button";
 "Menu button" = "Menu button";
 "Guide button" = "Guide button";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Edit layout";
+"Done editing" = "Done editing";
+"Reset layout" = "Reset layout";

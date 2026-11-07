@@ -113,6 +113,13 @@
  <string name="touch_control_view">View button</string>
  <string name="touch_control_menu">Menu button</string>
  <string name="touch_control_guide">Guide button</string>
+ <string name="touch_edit_symbol">✎</string>
+ <string name="touch_edit">Edit layout</string>
+ <string name="touch_edit_done_symbol">✓</string>
+ <string name="touch_edit_done">Done editing</string>
+ <string name="touch_edit_reset_symbol">↺</string>
+ <string name="touch_edit_reset">Reset layout</string>
+ <string name="touch_edit_hint">Tap a control to select it, drag to move it, pinch to resize it, and tap the eye to hide it.</string>
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Capture the mouse for aiming</string>
  <string name="pointer_capture_on_description">Mouse captured. Hold Escape for a second to let go.</string>

@@ -17,19 +17,27 @@ struct TouchPadOverlay: UIViewRepresentable {
     /// Called with the look area's movement in view points, in relative-mouse
     /// mode only.
     var onLook: ((Float, Float) -> Void)?
+    /// Whether the person is arranging the controls (plan 06 M4).
+    var isEditing = false
+    /// Called when the editor changed the layout, so the caller can store it.
+    var onLayoutChanged: (() -> Void)?
 
     func makeUIView(context: Context) -> TouchPadUIView {
         let view = TouchPadUIView()
         view.onReading = onReading
         view.onLook = onLook
+        view.onLayoutChanged = onLayoutChanged
         view.setLayout(layout)
+        view.setEditing(isEditing)
         return view
     }
 
     func updateUIView(_ view: TouchPadUIView, context: Context) {
         view.onReading = onReading
         view.onLook = onLook
+        view.onLayoutChanged = onLayoutChanged
         view.setLayout(layout)
+        view.setEditing(isEditing)
     }
 }
 
@@ -55,6 +63,20 @@ final class TouchPadUIView: UIView {
     private var nodes: [TouchPadNode] = []
     /// The elements handed to VoiceOver, one per node.
     private var elements: [TouchPadAccessibilityElement] = []
+
+    /// Called when the editor changed the layout, so the caller can store it.
+    var onLayoutChanged: (() -> Void)?
+
+    /// The editor, while the person is arranging the controls (plan 06 M4).
+    private var editor: TouchPadEditor?
+    /// Whether the overlay is in edit mode.
+    private(set) var isEditing = false
+    /// The touch dragging a control.
+    private var editTouch: UITouch?
+    /// The second touch of a pinch.
+    private var pinchTouch: UITouch?
+    /// How far apart the pinch's fingers were when it started.
+    private var pinchStartDistance: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -164,18 +186,73 @@ final class TouchPadUIView: UIView {
     private static let pressSeconds = 0.06
 
 
+    /// Enters or leaves edit mode (plan 06 M4).
+    ///
+    /// In edit mode the overlay stops being a gamepad and becomes an editor: a
+    /// tap selects a control, a drag moves it, a pinch resizes it, and the eye
+    /// badge on the selected control hides or shows it. The pad's own pointers
+    /// are released first, so a button held when the editor opens is not left
+    /// down on the host.
+    func setEditing(_ on: Bool) {
+        guard on != isEditing else { return }
+        isEditing = on
+        releaseAll()
+        editTouch = nil
+        pinchTouch = nil
+        if on, let layout {
+            editor = TouchPadEditor(
+                layout: layout,
+                width: Float(bounds.width),
+                height: Float(bounds.height)
+            )
+        } else {
+            editor = nil
+        }
+        rebuildAccessibility()
+        setNeedsDisplay()
+    }
+
+    /// The control the editor has selected, or `nil`.
+    var selectedControl: TouchControlFfi? { editor?.selected }
+
+    /// Puts every control back where the defaults put it.
+    func resetLayout() {
+        if editor != nil {
+            editor?.reset()
+        } else {
+            layout?.reset()
+        }
+        rebuildAccessibility()
+        changed()
+    }
+
     /// Whether a layout is loaded and the overlay has something to draw.
     var hasLayout: Bool { layout != nil }
 
     /// Releases every pointer, for a session ending or the overlay hiding.
+    ///
+    /// The neutral reading is sent, not just applied: a button released in this
+    /// view but not on the host stays down there, and a game reads a stuck
+    /// button as a held one.
     func releaseAll() {
-        state?.releaseAll()
+        guard var current = state else { return }
+        current.releaseAll()
+        state = current
+        onReading?(current.reading())
         setNeedsDisplay()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         state?.setViewport(width: Int(bounds.width), height: Int(bounds.height))
+        // The editor works in points, so a rotation is a new editor.
+        if isEditing, let layout {
+            editor = TouchPadEditor(
+                layout: layout,
+                width: Float(bounds.width),
+                height: Float(bounds.height)
+            )
+        }
         rebuildAccessibility()
     }
 
@@ -183,9 +260,55 @@ final class TouchPadUIView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(), let current = state else { return }
+        if isEditing {
+            drawEditor(current, in: context)
+            return
+        }
         let held = current.heldControls
         for entry in entries where entry.placement.visible {
             draw(entry, pressed: held.contains(entry.control), state: current, in: context)
+        }
+    }
+
+    /// Draws the editor: every control, including the hidden ones.
+    ///
+    /// A hidden control is drawn as a ghost, because its ghost is the only way
+    /// to show it again: a control that is not on screen cannot be tapped.
+    private func drawEditor(_ current: TouchPadState, in context: CGContext) {
+        guard let editor else { return }
+        for entry in entries {
+            draw(
+                entry,
+                pressed: false,
+                state: current,
+                in: context,
+                ghost: !entry.placement.visible
+            )
+        }
+        guard
+            let selected = editor.selected,
+            let entry = entries.first(where: { $0.control == selected }),
+            let body = touchRect(entry, width: Float(bounds.width), height: Float(bounds.height))
+        else { return }
+        context.setStrokeColor(UIColor.white.cgColor)
+        context.setLineWidth(4)
+        context.stroke(CGRect(
+            x: CGFloat(body.left), y: CGFloat(body.top),
+            width: CGFloat(body.width), height: CGFloat(body.height)
+        ))
+        guard let eye = editor.eyeRect(selected) else { return }
+        context.setFillColor(UIColor.white.cgColor)
+        context.fillEllipse(in: CGRect(
+            x: CGFloat(eye.left), y: CGFloat(eye.top),
+            width: CGFloat(eye.width), height: CGFloat(eye.height)
+        ))
+        if !entry.placement.visible {
+            // A slash through the eye: the control is hidden.
+            context.setStrokeColor(UIColor.black.cgColor)
+            context.setLineWidth(3)
+            context.move(to: CGPoint(x: CGFloat(eye.left), y: CGFloat(eye.bottom)))
+            context.addLine(to: CGPoint(x: CGFloat(eye.right), y: CGFloat(eye.top)))
+            context.strokePath()
         }
     }
 
@@ -193,7 +316,8 @@ final class TouchPadUIView: UIView {
         _ entry: TouchEntryFfi,
         pressed: Bool,
         state current: TouchPadState,
-        in context: CGContext
+        in context: CGContext,
+        ghost: Bool = false
     ) {
         let placement = entry.placement
         let unit = min(bounds.width, bounds.height)
@@ -208,7 +332,10 @@ final class TouchPadUIView: UIView {
         let centreX = origin.map { CGFloat($0.x) } ?? cx
         let centreY = origin.map { CGFloat($0.y) } ?? cy
 
-        let alpha = min(1, opacity + (pressed ? 0.25 : 0))
+        // A ghost is a control the person hid: faint, so it reads as "not on
+        // the pad" while still being something to tap.
+        let base = ghost ? opacity * 0.35 : opacity
+        let alpha = min(1, base + (pressed ? 0.25 : 0))
         let fill = UIColor.white.withAlphaComponent(alpha)
         let stroke = UIColor.white.withAlphaComponent(alpha)
 
@@ -301,6 +428,10 @@ final class TouchPadUIView: UIView {
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isEditing {
+            editBegan(touches)
+            return
+        }
         guard var current = state else { return }
         var consumed = false
         for touch in touches {
@@ -315,6 +446,10 @@ final class TouchPadUIView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isEditing {
+            editMoved(touches)
+            return
+        }
         guard var current = state else { return }
         var consumed = false
         for touch in touches {
@@ -329,6 +464,10 @@ final class TouchPadUIView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isEditing {
+            editEnded(touches)
+            return
+        }
         guard var current = state else { return }
         var consumed = false
         for touch in touches {
@@ -342,6 +481,10 @@ final class TouchPadUIView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isEditing {
+            editEnded(touches)
+            return
+        }
         guard var current = state else { return }
         current.releaseAll()
         state = current
@@ -352,6 +495,82 @@ final class TouchPadUIView: UIView {
     private func finish(_ consumed: Bool, _ current: TouchPadState) {
         guard consumed else { return }
         onReading?(current.reading())
+        setNeedsDisplay()
+    }
+
+    // MARK: Editing (plan 06 M4)
+
+    /// A touch in edit mode: a tap selects, a drag moves, a pinch resizes, and
+    /// a tap on the eye hides or shows. Nothing here reaches the host.
+    private func editBegan(_ touches: Set<UITouch>) {
+        guard var editor else { return }
+        for touch in touches {
+            let point = touch.location(in: self)
+            if editTouch == nil {
+                switch editor.hit(x: Float(point.x), Float(point.y)) {
+                case let .eye(control):
+                    editor.toggleVisible(control)
+                    self.editor = editor
+                    changed()
+                case let .body(control):
+                    editor.grab(control, x: Float(point.x), y: Float(point.y))
+                    self.editor = editor
+                    editTouch = touch
+                    setNeedsDisplay()
+                case .none:
+                    break
+                }
+            } else if pinchTouch == nil, let grabbed = editor.grabbed {
+                guard let first = editTouch else { break }
+                let start = first.location(in: self)
+                pinchStartDistance = hypot(point.x - start.x, point.y - start.y)
+                guard pinchStartDistance > 0 else { break }
+                editor.beginPinch(grabbed)
+                self.editor = editor
+                pinchTouch = touch
+            }
+        }
+    }
+
+    /// The drag or the pinch, whichever is running.
+    private func editMoved(_ touches: Set<UITouch>) {
+        guard var editor else { return }
+        if editor.pinching != nil {
+            guard
+                let first = editTouch,
+                let second = pinchTouch,
+                touches.contains(first) || touches.contains(second)
+            else { return }
+            let a = first.location(in: self)
+            let b = second.location(in: self)
+            let distance = hypot(b.x - a.x, b.y - a.y)
+            editor.pinch(factor: Float(distance / pinchStartDistance))
+        } else if let touch = editTouch, touches.contains(touch) {
+            let point = touch.location(in: self)
+            editor.dragTo(x: Float(point.x), Float(point.y))
+        }
+        self.editor = editor
+        setNeedsDisplay()
+    }
+
+    /// The finger lifted.
+    private func editEnded(_ touches: Set<UITouch>) {
+        guard var editor else { return }
+        if let pinch = pinchTouch, touches.contains(pinch) {
+            editor.endPinch()
+            pinchTouch = nil
+        }
+        if let drag = editTouch, touches.contains(drag) {
+            editor.release()
+            editTouch = nil
+        }
+        self.editor = editor
+        changed()
+    }
+
+    /// Tells the caller the layout changed, and redraws.
+    private func changed() {
+        onLayoutChanged?()
         setNeedsDisplay()
     }
 

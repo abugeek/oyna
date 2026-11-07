@@ -113,6 +113,13 @@
  <string name="touch_control_view">Botón Ver</string>
  <string name="touch_control_menu">Botón Menú</string>
  <string name="touch_control_guide">Botón Guía</string>
+ <string name="touch_edit_symbol">✎</string>
+ <string name="touch_edit">Editar distribución</string>
+ <string name="touch_edit_done_symbol">✓</string>
+ <string name="touch_edit_done">Terminar</string>
+ <string name="touch_edit_reset_symbol">↺</string>
+ <string name="touch_edit_reset">Restablecer distribución</string>
+ <string name="touch_edit_hint">Toca un control para seleccionarlo, arrástralo para moverlo, pellízcalo para cambiar su tamaño y toca el ojo para ocultarlo.</string>
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Capturar el ratón para apuntar</string>
  <string name="pointer_capture_on_description">Ratón capturado. Mantén Escape un segundo para soltarlo.</string>

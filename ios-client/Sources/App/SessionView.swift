@@ -32,11 +32,13 @@ struct SessionView: View {
                 // video, never composited into the decode path. It hides while
                 // a real controller is attached, so a person is never fighting
                 // two pads for the same stick.
-                if session.showsTouchPad {
+                if session.showsTouchPad || session.isEditingTouchPad {
                     TouchPadOverlay(
                         layout: session.touchPadLayout,
                         onReading: { reading in session.updateTouchPad(reading) },
-                        onLook: { dx, dy in session.lookMoved(dx: dx, dy: dy) }
+                        onLook: { dx, dy in session.lookMoved(dx: dx, dy: dy) },
+                        isEditing: session.isEditingTouchPad,
+                        onLayoutChanged: { session.saveTouchLayout() }
                     )
                     .ignoresSafeArea()
                     .onAppear { session.attachTouchPad() }
@@ -119,6 +121,20 @@ struct SessionView: View {
                 }
                 if session.offersGameMode {
                     modeButton
+                }
+                if session.isEditingTouchPad {
+                    capsuleButton("Reset layout", "arrow.counterclockwise", id: "resetPadButton") {
+                        session.resetTouchLayout()
+                    }
+                }
+                if session.showsTouchPad || session.isEditingTouchPad {
+                    capsuleButton(
+                        session.isEditingTouchPad ? "Done editing" : "Edit layout",
+                        session.isEditingTouchPad ? "checkmark" : "pencil.tip",
+                        id: "editPadButton"
+                    ) {
+                        session.setEditingTouchPad(!session.isEditingTouchPad)
+                    }
                 }
                 Menu {
                     ViewerControls(session: session)

@@ -55,3 +55,8 @@
 "View button" = "Botón Ver";
 "Menu button" = "Botón Menú";
 "Guide button" = "Botón Guía";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Editar distribución";
+"Done editing" = "Terminar";
+"Reset layout" = "Restablecer distribución";

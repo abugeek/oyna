@@ -556,6 +556,35 @@ impl TouchLayoutHandle {
         }
     }
 
+    /// Moves one control's centre, which is what the editor's drag does.
+    ///
+    /// Returns whether the control is in this layout.
+    pub fn move_control(&self, control: TouchControlFfi, x: f32, y: f32) -> bool {
+        lock(&self.inner).move_control(control.into(), x, y)
+    }
+
+    /// Resizes one control, which is what the editor's pinch does.
+    ///
+    /// Returns whether the control is in this layout.
+    pub fn resize_control(&self, control: TouchControlFfi, percent: u16) -> bool {
+        lock(&self.inner).resize_control(control.into(), percent)
+    }
+
+    /// Shows or hides one control, which is what the editor's eye does.
+    ///
+    /// Returns whether the control is in this layout.
+    pub fn set_visible(&self, control: TouchControlFfi, visible: bool) -> bool {
+        lock(&self.inner).set_visible(control.into(), visible)
+    }
+
+    /// Puts every control back where the defaults put it.
+    ///
+    /// The orientation and the two mode choices are kept: a person who resets
+    /// the arrangement has not asked to be turned back to a right stick.
+    pub fn reset(&self) {
+        lock(&self.inner).reset();
+    }
+
     /// Sets every control's scale, which is the larger-controls preset.
     ///
     /// One number rather than a second layout: a person who needs bigger targets
@@ -1050,6 +1079,27 @@ mod tests {
         assert!(placement.y <= 1.0 && placement.y >= 0.0);
         assert_eq!(placement.scale_percent, 200);
         assert_eq!(placement.opacity_percent, 20);
+    }
+
+    #[test]
+    fn the_editor_moves_resizes_hides_and_resets_through_the_ffi() {
+        let layout = TouchLayoutHandle::default_for(OrientationFfi::Landscape);
+        assert!(layout.move_control(TouchControlFfi::A, 0.5, 0.5));
+        let moved = layout.placement(TouchControlFfi::A).expect("A");
+        assert!((moved.x - 0.5).abs() < 1e-6);
+        assert!(layout.resize_control(TouchControlFfi::A, 175));
+        assert_eq!(
+            layout
+                .placement(TouchControlFfi::A)
+                .expect("A")
+                .scale_percent,
+            175
+        );
+        assert!(layout.set_visible(TouchControlFfi::B, false));
+        assert!(!layout.placement(TouchControlFfi::B).expect("B").visible);
+        layout.reset();
+        let defaults = TouchLayoutHandle::default_for(OrientationFfi::Landscape);
+        assert_eq!(layout.entries(), defaults.entries());
     }
 
     #[test]

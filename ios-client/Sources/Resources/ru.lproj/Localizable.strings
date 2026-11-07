@@ -55,3 +55,8 @@
 "View button" = "Кнопка View";
 "Menu button" = "Кнопка Menu";
 "Guide button" = "Кнопка Guide";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Изменить раскладку";
+"Done editing" = "Готово";
+"Reset layout" = "Сбросить раскладку";

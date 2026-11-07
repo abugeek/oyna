@@ -62,6 +62,7 @@ import uniffi.oyna_viewer_ffi.ModePolicyHandle
 import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
+import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -98,6 +99,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var modeButton: Button
     private lateinit var modeChip: TextView
     private lateinit var touchPad: TouchPadOverlay
+
+    /** The layout the overlay draws, so the editor's changes can be stored. */
+    private var touchLayout: TouchLayoutHandle? = null
+
+    /** Whether the on-screen gamepad is being arranged (plan 06 M4). */
+    private var editingPad = false
+
+    private lateinit var editPadButton: Button
+    private lateinit var resetPadButton: Button
     private lateinit var pointerButton: Button
     private val pointerCapture = PointerCapture()
     private lateinit var keyboardInput: RemoteEditText
@@ -304,6 +314,7 @@ class MainActivity : ComponentActivity() {
                     client?.sendRelative(stepX, stepY, 0)
                 }
             },
+            onLayoutChanged = { saveTouchLayout() },
         ).apply {
             visibility = View.GONE
         }
@@ -445,6 +456,20 @@ class MainActivity : ComponentActivity() {
         ) { togglePointerCapture() }.apply {
             visibility = View.GONE
         }
+        // The editor (plan 06 M4): arrange the on-screen gamepad. Only offered
+        // when the pad is on, because there is nothing to arrange otherwise.
+        editPadButton = actionButton(
+            getString(R.string.touch_edit_symbol),
+            getString(R.string.touch_edit),
+        ) { togglePadEditor() }.apply {
+            visibility = View.GONE
+        }
+        resetPadButton = actionButton(
+            getString(R.string.touch_edit_reset_symbol),
+            getString(R.string.touch_edit_reset),
+        ) { touchPad.resetLayout() }.apply {
+            visibility = View.GONE
+        }
         if (!developer) {
             pairingButton.visibility = View.GONE
             qualityButton.visibility = View.GONE
@@ -457,6 +482,8 @@ class MainActivity : ComponentActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
             addView(modeButton)
+            addView(editPadButton)
+            addView(resetPadButton)
             addView(pointerButton)
             addView(relativeButton)
             addView(keyboardButton)
@@ -1473,7 +1500,47 @@ class MainActivity : ComponentActivity() {
         // The larger-controls preset is one number on the layout, so a person
         // who needs bigger targets keeps the arrangement they made.
         stored.setScale(TouchPadLayoutStore.scale(this).toUShort())
+        touchLayout = stored
         touchPad.setLayout(stored)
+        updateEditPadButton()
+    }
+
+    /** Stores the layout the overlay is drawing, after an edit. */
+    private fun saveTouchLayout() {
+        touchLayout?.let { TouchPadLayoutStore.save(this, it) }
+    }
+
+    /**
+     * Enters or leaves the on-screen gamepad's editor (plan 06 M4).
+     *
+     * The pad is forced on screen while editing: a person arranging controls
+     * with no controls in front of them has nothing to arrange.
+     */
+    private fun togglePadEditor() {
+        if (!::touchPad.isInitialized) return
+        editingPad = !editingPad
+        touchPad.setEditing(editingPad)
+        if (editingPad) {
+            touchPad.visibility = View.VISIBLE
+            Toast.makeText(this, R.string.touch_edit_hint, Toast.LENGTH_LONG).show()
+        } else {
+            updateTouchPadVisibility()
+        }
+        updateEditPadButton()
+    }
+
+    /** Shows the editor's buttons only when there is a pad to arrange. */
+    private fun updateEditPadButton() {
+        if (!::editPadButton.isInitialized) return
+        val offered = TouchPadSetting.isOn(this) && touchLayout != null
+        editPadButton.visibility = if (offered) View.VISIBLE else View.GONE
+        editPadButton.text = getString(
+            if (editingPad) R.string.touch_edit_done_symbol else R.string.touch_edit_symbol,
+        )
+        editPadButton.contentDescription = getString(
+            if (editingPad) R.string.touch_edit_done else R.string.touch_edit,
+        )
+        resetPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
     }
 
     /**

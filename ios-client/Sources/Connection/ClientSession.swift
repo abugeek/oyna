@@ -351,6 +351,9 @@ final class ClientSession {
     /// Whether the overlay is attached to the session.
     @ObservationIgnored private(set) var touchPadAttached = false
 
+    /// Whether the person is arranging the on-screen gamepad (plan 06 M4).
+    private(set) var isEditingTouchPad = false
+
     /// Whether the on-screen gamepad should be showing.
     ///
     /// The plan's rule: it hides while a real controller is attached and comes
@@ -367,6 +370,29 @@ final class ClientSession {
         // who needs bigger targets keeps the arrangement they made.
         layout.setScale(percent: UInt16(TouchPadLayoutStore.scale))
         touchPadLayout = layout
+    }
+
+    /// Enters or leaves the on-screen gamepad's editor.
+    ///
+    /// The pad is forced on screen while editing: a person arranging controls
+    /// with no controls in front of them has nothing to arrange.
+    func setEditingTouchPad(_ on: Bool) {
+        guard on != isEditingTouchPad else { return }
+        isEditingTouchPad = on
+        if on {
+            attachTouchPad()
+        }
+    }
+
+    /// Stores the layout the overlay is drawing, after an edit.
+    func saveTouchLayout() {
+        TouchPadLayoutStore.save(touchPadLayout)
+    }
+
+    /// Puts every control back where the defaults put it.
+    func resetTouchLayout() {
+        touchPadLayout.reset()
+        saveTouchLayout()
     }
 
     /// Applies the larger-controls preset to the layout on screen.

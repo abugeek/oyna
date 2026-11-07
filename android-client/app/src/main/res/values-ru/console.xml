@@ -113,6 +113,13 @@
  <string name="touch_control_view">Кнопка View</string>
  <string name="touch_control_menu">Кнопка Menu</string>
  <string name="touch_control_guide">Кнопка Guide</string>
+ <string name="touch_edit_symbol">✎</string>
+ <string name="touch_edit">Изменить раскладку</string>
+ <string name="touch_edit_done_symbol">✓</string>
+ <string name="touch_edit_done">Готово</string>
+ <string name="touch_edit_reset_symbol">↺</string>
+ <string name="touch_edit_reset">Сбросить раскладку</string>
+ <string name="touch_edit_hint">Коснитесь элемента, чтобы выбрать его, тяните, чтобы переместить, сожмите двумя пальцами, чтобы изменить размер, и коснитесь глаза, чтобы скрыть.</string>
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Захватить мышь для прицеливания</string>
  <string name="pointer_capture_on_description">Мышь захвачена. Удерживайте Escape секунду, чтобы отпустить.</string>
