@@ -25,7 +25,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 04-M2 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | ViGEm backend: attach/update/detach | not started | | |
 | 04-M3 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Rumble listener → OYN2 16 | not started | | |
 | 04-M4 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Driver detection, status, install prompt, packaging of the installer | not started | | |
-| 04-M5 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Latency probe hook: host timestamp of every `update` for 13-M0 | not started | | |
+| 04-M5 | [windows-host-virtual-controllers](04-windows-host-virtual-controllers.md) | Latency probe hook: host timestamp of every `update` for 13-M0 | done | `b8a2d0b7` | [pad latency hook](../../verification/phase-3-pad-latency-hook-2026-11-07.md) |
 | 05-M1 | [viewer-controllers](05-viewer-controllers.md) | `crates/viewer/src/gamepad.rs` mapping + gyro mapper + FFI; golden vectors | done | `404ad4cd` | [shared controller mapping](../../verification/phase-3-shared-controller-mapping-2026-11-07.md) |
 | 05-M2 | [viewer-controllers](05-viewer-controllers.md) | Mac + iPad/iPhone in `apple-client-core` (one Swift module) | not started | | |
 | 05-M3 | [viewer-controllers](05-viewer-controllers.md) | Android | not started | | |
