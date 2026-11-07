@@ -2476,6 +2476,75 @@ async fn stream_refusals_name_the_requested_stream_and_status() {
 }
 
 #[tokio::test]
+async fn the_viewers_screen_caps_the_frame_rate() {
+    let state = PipelineState::with_displays(1);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    assert_eq!(
+        state.last_fps(0),
+        Some(60),
+        "the session starts at the rate the hello asked for"
+    );
+
+    // The viewer says the screen showing the session is 30 Hz.
+    let set_display = oyna_protocol::SetDisplay {
+        display: oyna_protocol::DisplayCapability::fixed(30),
+    };
+    client
+        .write_all(&set_display.packet())
+        .await
+        .expect("set display");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert_eq!(
+        state.last_fps(0),
+        Some(30),
+        "a frame the screen cannot show is wasted, so the encoder follows it down"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_screen_faster_than_the_policy_cap_changes_nothing() {
+    let state = PipelineState::with_displays(1);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    // 240 Hz, against a policy cap of 60: the cap is what the person set.
+    let set_display = oyna_protocol::SetDisplay {
+        display: oyna_protocol::DisplayCapability::variable(240, 48),
+    };
+    client
+        .write_all(&set_display.packet())
+        .await
+        .expect("set display");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert_eq!(
+        state.last_fps(0),
+        Some(60),
+        "the encoder is not retargeted when the cap did not change"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
 async fn a_matched_display_is_what_the_session_captures() {
     let state = PipelineState::with_displays(4);
     let selector = Arc::new(FakeSelector {

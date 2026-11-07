@@ -38,6 +38,7 @@ use crate::backend::{
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+use crate::display_policy::DisplayPolicy;
 use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, decline, refusal};
 use crate::gamepad::{PadSlots, SharedPads};
@@ -545,6 +546,11 @@ where
         .as_ref()
         .map_or(config.monitor, |lease| lease.monitor());
 
+    // Plan 08 M1: the highest rate this host can produce, and the screen the
+    // viewer is watching once it says. The two together cap the frame rate.
+    let host_max_fps = backends.display.output_refresh_hz(monitor);
+    let mut display_policy = DisplayPolicy::new(host_max_fps, config.fps);
+
     let display = backends.display.display(monitor)?;
     let width = display.width & !1;
     let height = display.height & !1;
@@ -870,7 +876,7 @@ where
     // Phase 3 plan 08 M1: the highest frame rate this host can produce. A
     // viewer combines it with its own screen's refresh, so a 120 Hz tablet on a
     // 60 Hz PC is not asked for frames that never arrive.
-    .with_max_fps(backends.display.output_refresh_hz(monitor))
+    .with_max_fps(host_max_fps)
     .with_adv_key(trust.is_some());
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
@@ -1540,6 +1546,33 @@ where
                                     if let Err(error) = packet_tx.send(confirm.packet()).await {
                                         tracing::debug!(?error, "packet_tx.send failed");
                                     }
+                                }
+                            }
+                        }
+                        oyna_protocol::CONTROL_SET_DISPLAY => {
+                            // Plan 08 M1: the screen showing the session. The
+                            // viewer is the only side that knows it, and it
+                            // re-sends when the window moves screens.
+                            if let Some(command) = oyna_protocol::SetDisplay::from_control(&event) {
+                                let changed = display_policy.set_viewer(command.display);
+                                tracing::info!(
+                                    %peer,
+                                    max_hz = command.display.max_hz,
+                                    vrr = command.display.vrr,
+                                    vrr_min_hz = command.display.vrr_min_hz,
+                                    fps_cap = display_policy.fps_cap(),
+                                    "viewer screen"
+                                );
+                                if let Some(fps) = changed {
+                                    let fps = crate::control::set_fps(
+                                        fps,
+                                        capture.as_deref_mut(),
+                                        &mut encoder_target,
+                                    );
+                                    tracing::info!(
+                                        fps,
+                                        "the viewer's screen changed the frame rate; the encoder will reconfigure"
+                                    );
                                 }
                             }
                         }

@@ -125,11 +125,7 @@ pub fn handle_control(
             );
         }
         CONTROL_SET_FPS => {
-            let requested = event.value.clamp(1, 240);
-            target.store_fps(requested);
-            if let Some(capture) = capture {
-                capture.set_fps(requested);
-            }
+            let requested = set_fps(event.value, capture, target);
             tracing::info!(
                 requested,
                 current = limits.fps,
@@ -138,6 +134,23 @@ pub fn handle_control(
         }
         _ => {}
     }
+}
+
+/// Retargets the encoder to `fps` and returns the rate it settled on.
+///
+/// A viewer asking for a rate and the screen showing the session changing its
+/// rate both end up here, so there is one clamp and one reconfigure path.
+pub fn set_fps(
+    fps: u32,
+    capture: Option<&mut (dyn CaptureHandle + '_)>,
+    target: &mut EncoderTarget,
+) -> u32 {
+    let fps = fps.clamp(1, 240);
+    target.store_fps(fps);
+    if let Some(capture) = capture {
+        capture.set_fps(fps);
+    }
+    fps
 }
 
 /// Scales a negotiated dimension by an ABR rung while keeping it even.

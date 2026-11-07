@@ -33,8 +33,8 @@ use oyna_device::DeviceRuntime;
 use oyna_protocol::gamepad::{GamepadState, PadAttach, PadDetach, PadKind, Rumble};
 use oyna_protocol::{
     CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
-    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, ModePolicy, ModeSource, MouseAction,
-    SessionMode, SetMode, TYPE_CLIPBOARD, packet, ping_packet,
+    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, DisplayCapability, ModePolicy,
+    ModeSource, MouseAction, SessionMode, SetDisplay, SetMode, TYPE_CLIPBOARD, packet, ping_packet,
 };
 use oyna_transport::Receiver;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -934,6 +934,21 @@ impl SessionHandle {
             }
             .packet(),
         );
+        true
+    }
+
+    /// Tells the host what the screen showing this session can do (plan 08 M1).
+    ///
+    /// The host is the only side that cannot see it, and it is what caps the
+    /// frame rate: a 60 Hz laptop must not be sent 120 fps. The platform layer
+    /// calls this once the session window knows which screen it is on, and
+    /// again when the window moves. Returns `false` for a closed session and
+    /// for a capability that names no rate, which the host would refuse anyway.
+    pub fn report_display(&self, display: DisplayCapability) -> bool {
+        if self.shared.is_closed() || display.max_hz == 0 {
+            return false;
+        }
+        self.shared.enqueue(SetDisplay { display }.packet());
         true
     }
 
