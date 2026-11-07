@@ -70,7 +70,16 @@ wire (relative motion, pads, rumble), controller-only guests, the shared
 controller mapping, the Windows game-input FFI, WinUI controller input, the
 WinUI Desk/Game/Auto switch, WinUI raw-mouse pointer lock, host full-screen
 detection, the display capability and the host's `maxFps`, the pad latency
-probe hook, and the ViGEmBus virtual pads with rumble back to the viewer.
+probe hook, the ViGEmBus virtual pads with rumble back to the viewer, the viewer
+FFI that carries the shared rules into Swift, physical controllers on the Mac,
+iPad and iPhone, the controller driver's status and its one install offer, and
+an encoder reconfigure that makes a mode switch cost no keyframe.
+
+Owed before the phase closes: the hardware passes the plans name (a controller
+on each viewer, a 20× mode switch in a live session, a fresh Windows user for
+the driver install), the Android half of the viewer FFI, the on-screen gamepad
+overlays, pointer lock on Mac and iPad, 120–240 fps and VRR, HDR, game audio,
+and the measured bar against Moonlight + Sunshine, Parsec and Steam Link.
 Blocked on hardware: the virtual display (attestation signing).
 
 - 120 fps, controllers with rumble, relative mouse, on-screen gamepad.
