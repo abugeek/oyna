@@ -29,6 +29,7 @@ use nvenc::sys::guids::{
     NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID,
     NV_ENC_PRESET_P6_GUID,
 };
+use nvenc::sys::result::NVencError;
 use nvenc::sys::structs::{Guid, NVencConfig, NVencRcParams};
 use oyna_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
 use windows::Win32::Foundation::HMODULE;
@@ -1105,12 +1106,12 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     );
     let (preset_guid, tuning) = encoder_profile(flags.encode_quality);
     let init = InitParams {
-        encode_guid: codec_guid,
-        preset_guid,
+        encode_guid: codec_guid.clone(),
+        preset_guid: preset_guid.clone(),
         resolution: [width, height],
         aspect_ratio: [width, height],
         frame_rate: [fps, 1],
-        tuning_info: tuning,
+        tuning_info: tuning.clone(),
         buffer_format: NVencBufferFormat::ABGR,
         encode_config: &mut config.preset_cfg,
         enable_ptd: true,
