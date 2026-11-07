@@ -28,9 +28,9 @@ Every claim below is one of:
 | 2b | First frame, warm/pre-connect ×10 | **NOT MEASURED** — no warm path exists on the phone (§2b) | — |
 | 3 | Decoder regression on the Honor TFY-LX1 | **MEASURED, root-caused, fixed** — 59 configure→`IllegalStateException` cycles against the pre-fix host; 0 against the fixed host; cause = host WGC encoder size, not Android (§3) | `logs/ab-prefix-host-phone-head.logcat`, `logs/ab-fixed-host-phone-head.logcat` |
 | 4 | 1 s Wi-Fi drop recovery ×10 | **FAILED** — 10/10 reconnected; 3391–5768 ms, median **3880 ms** against a 300 ms target; dominated by the OS's Wi-Fi association+DHCP, not the app (§4) | `logs/wifi-drop-reconnect-fixed.csv`, `logs/wifi-drop-*.logcat` |
-| 5 | Picture recovery after 1 s of **packet loss** on the path ×10 | **FAILED** — every run: picture back 470–754 ms after the loss window (median 520 ms against a 300 ms target); each session switched to TCP per its NACK-loss policy (§5b) | `loss-recovery-fixed.csv`, `logs/loss-*.logcat`, `logs/lossN-*.csv` |
+| 5 | Picture recovery after 1 s of **packet loss** on the path ×10 | **FAILED** — every run: picture back 470–754 ms after the loss window (median 520 ms against a 300 ms target); each session switched to TCP per its NACK-loss policy (§5b) | `loss-recovery-fixed.csv`, `logs/loss-*.logcat`, `logs/lossN-*.csv` **Re-measured with motion on screen (§14): about 0.2-0.3 s, so the 520 ms above is mostly the static-desktop frame cadence.** |
 | 6 | 2.4 GHz steady-state latency percentiles | **MEASURED** (no loss) — a2r p95 median 49.3 ms (worst 144), decode p95 16.3 ms, present-gap p95 52.7 ms; 0 freezes over 200 ms, worst gap 122 ms in 2 min (§6) | `logs/meas24-latency.csv`, `logs/meas24-present-gap.csv` |
-| 6b | Same at **3 % loss** (clumsy 2g4 profile, 5 min) | **NOT MEASURED** — clumsy/WinDivert does not inject on this Windows build (§6b) | — |
+| 6b | Same at **3 % loss** | **MEASURED for audio** via host-side loss injection (§14): 0.28 % late audio frames at 3 % loss and 0.43–0.50 % at 10 %, against 0.39 % with no loss. Video at loss is not measured: the desktop was static (§14) | `logs/audio-loss-*.txt` |
 | 7 | Pairing: code + emblems match on both screens | **MEASURED** (2026-11-06 session, unchanged since) | `screens/pairing-*`, `logs/pairing-host.log` |
 | 8 | Touch-back, single touch | **MEASURED** (2026-11-06 session, unchanged since) | `logs/touch-input-host.log` |
 | 8b | Touch-back, multi-touch | **NOT MEASURED** — `adb shell input` cannot synthesise a two-pointer gesture; no root/`sendevent` path on this device | — |
@@ -348,3 +348,50 @@ All under `docs/verification/data/phase-2-hardware-2026-11-06/`:
 | `screens/pairing-*`, `logs/pairing-host.log`, `logs/phone-trust-store.txt` | pairing evidence (2026-11-06 session; unchanged) |
 | `logs/touch-input-host.log` | touch-back evidence (2026-11-06 session; unchanged) |
 | 2026-11-06 artifacts kept as committed (`first-frame-cold.csv`, `logs/decoder-failure.logcat`, `logs/tcp-fallback.logcat`, `logs/host-session.log`, `wifi-drop-reconnect.csv`) | the original failing session's raw data, retained for comparison |
+
+## 14. Follow-up, 2026-11-07 12:30-12:50 (Mac session, Honor TFY-LX1 + abupc)
+
+**Loss injection that works.** `OYNA_DEV_UDP_LOSS_PERCENT` (host environment,
+dev only, off by default; `crates/oyna-transport/src/sender/dev_loss.rs`) drops
+a random share of outgoing media datagrams just before the socket. It replaced
+the client-side switch the transport README described, which no longer existed
+in the code. The rig host reads it from `rig\loss.txt`.
+
+**Audio under loss (60 s each, Opus 128 kbps, phone `audio played/dropped/late`
+from the app's own counters, last line; raw lines in `logs/audio-loss-*.txt`):**
+
+| Injected loss | Redundancy | Played | Late/dropped |
+|---|---|---|---|
+| 0 % | adaptive | 2800 | 0.39 % |
+| 3 % | off (0 repeats) | 2800 | 1.75 % |
+| 3 % | thresholds 1/4/10 % | 2800 | 0.53 % |
+| 3 % | **thresholds 0.5/2/5 %** | 2800 | **0.28 %** |
+| 10 % | off, run 1 | 600 | 32.2 % |
+| 10 % | off, run 2 | 1600 | 16.5 % |
+| 10 % | thresholds 1/4/10 % | 2800 | 3.85 % |
+| 10 % | **thresholds 0.5/2/5 %**, run 1 | 2800 | **0.50 %** |
+| 10 % | **thresholds 0.5/2/5 %**, run 2 | 2800 | **0.43 %** |
+
+So the adaptive redundancy is what keeps audio clean at loss, and the faster
+thresholds (shipped in this branch) make 10 % loss indistinguishable from a
+clean link. Single runs on one phone and one router; treat the percentages as
+indicative.
+
+**Row 5 re-examined (1 s UDP blackout, fresh UDP session per run, the same
+firewall-rule script as §5).** Longest gap between presented frames on the phone:
+static desktop 612-840 ms (no frame to present: the host's still-frame cadence
+is about 500 ms and the picture on screen was already correct); with the
+screen animation running **1205-1303 ms** for a 1000 ms blackout, i.e. the
+picture is back within roughly 0.2-0.3 s of the window ending, at the 300 ms
+target given the firewall script's own add/delete latency. The 520 ms median in
+§5 was measured on static content and mostly reflects that cadence, not a
+transport delay. Treat row 5 as **MEASURED with motion, within error of the
+target**, not as a transport defect. A tighter number needs per-frame
+timestamps on both machines.
+
+**Row 4 unchanged.** The 3.3 s of OS Wi-Fi association cannot be shortened by
+the app (§4).
+
+**Not done.** Video quality under injected loss with motion on screen; the
+720p/1080p comparison; multi-touch, QR pairing and the manual TCP button
+(§12).

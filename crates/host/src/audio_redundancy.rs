@@ -16,10 +16,10 @@ pub const MAX_REDUNDANCY: u8 = 3;
 const MIN_SAMPLE_PACKETS: u32 = 20;
 
 /// Consecutive calm reports before the count drops one step.
-const CALM_REPORTS_BEFORE_STEP_DOWN: u32 = 5;
+const CALM_REPORTS_BEFORE_STEP_DOWN: u32 = 8;
 
 /// Loss, in percent of packets, at which each redundancy level is wanted.
-const LEVEL_THRESHOLDS_PCT: [f64; MAX_REDUNDANCY as usize] = [1.0, 4.0, 10.0];
+const LEVEL_THRESHOLDS_PCT: [f64; MAX_REDUNDANCY as usize] = [0.5, 2.0, 5.0];
 
 /// Picks the audio redundancy from receiver reports.
 #[derive(Debug, Clone)]
@@ -99,21 +99,21 @@ mod tests {
     #[test]
     fn loss_raises_the_count_at_once_by_severity() {
         let mut tuner = AudioRedundancyTuner::new(0);
-        assert_eq!(tuner.update(980, 20), Some(1));
-        assert_eq!(tuner.update(940, 60), Some(2));
-        assert_eq!(tuner.update(800, 200), Some(3));
+        assert_eq!(tuner.update(995, 5), Some(1));
+        assert_eq!(tuner.update(975, 25), Some(2));
+        assert_eq!(tuner.update(900, 100), Some(3));
         assert_eq!(tuner.update(0, 1_000), None, "already at the maximum");
     }
 
     #[test]
     fn the_count_steps_down_one_level_after_calm_reports() {
         let mut tuner = AudioRedundancyTuner::new(0);
-        assert_eq!(tuner.update(800, 200), Some(3));
-        for _ in 0..4 {
+        assert_eq!(tuner.update(900, 100), Some(3));
+        for _ in 0..(CALM_REPORTS_BEFORE_STEP_DOWN - 1) {
             assert_eq!(tuner.update(1_000, 0), None);
         }
         assert_eq!(tuner.update(1_000, 0), Some(2));
-        for _ in 0..4 {
+        for _ in 0..(CALM_REPORTS_BEFORE_STEP_DOWN - 1) {
             assert_eq!(tuner.update(1_000, 0), None);
         }
         assert_eq!(tuner.update(1_000, 0), Some(1));
@@ -122,12 +122,12 @@ mod tests {
     #[test]
     fn a_lossy_report_restarts_the_calm_count() {
         let mut tuner = AudioRedundancyTuner::new(0);
-        assert_eq!(tuner.update(940, 60), Some(2));
-        for _ in 0..4 {
+        assert_eq!(tuner.update(975, 25), Some(2));
+        for _ in 0..(CALM_REPORTS_BEFORE_STEP_DOWN - 1) {
             tuner.update(1_000, 0);
         }
-        assert_eq!(tuner.update(940, 60), None, "loss still wants 2");
-        for _ in 0..4 {
+        assert_eq!(tuner.update(975, 25), None, "loss still wants 2");
+        for _ in 0..(CALM_REPORTS_BEFORE_STEP_DOWN - 1) {
             assert_eq!(tuner.update(1_000, 0), None);
         }
         assert_eq!(tuner.update(1_000, 0), Some(1));

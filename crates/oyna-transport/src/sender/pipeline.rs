@@ -335,6 +335,9 @@ fn send_paced(
     let Some(wire) = seal_packet(packet_to_send, stats, session_id, cipher, crypto_counter) else {
         return;
     };
+    if super::dev_loss::should_drop() {
+        return;
+    }
     match socket.send(&wire) {
         Ok(sent) => {
             stats.packets_sent.fetch_add(1, Ordering::Relaxed);
@@ -362,6 +365,9 @@ fn send_once(
     let Some(wire) = seal_packet(packet, stats, session_id, cipher, crypto_counter) else {
         return;
     };
+    if super::dev_loss::should_drop() {
+        return;
+    }
     if socket.send(&wire).is_err() {
         stats.send_errors.fetch_add(1, Ordering::Relaxed);
     }

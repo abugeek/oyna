@@ -1,0 +1,15 @@
+11-07 12:32:49.105 I/Oyna    (19398): audio played=1 dropped=1 (33.33%) late=1 overflow=0 lost=0 target=-14ms queue=20ms
+11-07 12:32:53.163 I/Oyna    (19398): audio played=200 dropped=6 (2.90%) late=6 overflow=0 lost=0 target=-5ms queue=38ms
+11-07 12:32:57.161 I/Oyna    (19398): audio played=400 dropped=7 (1.72%) late=7 overflow=0 lost=0 target=24ms queue=62ms
+11-07 12:33:01.200 I/Oyna    (19398): audio played=600 dropped=8 (1.32%) late=8 overflow=0 lost=0 target=19ms queue=49ms
+11-07 12:33:05.201 I/Oyna    (19398): audio played=800 dropped=8 (0.99%) late=8 overflow=0 lost=0 target=10ms queue=53ms
+11-07 12:33:09.181 I/Oyna    (19398): audio played=1000 dropped=8 (0.79%) late=8 overflow=0 lost=0 target=29ms queue=73ms
+11-07 12:33:13.182 I/Oyna    (19398): audio played=1200 dropped=8 (0.66%) late=8 overflow=0 lost=0 target=26ms queue=72ms
+11-07 12:33:17.240 I/Oyna    (19398): audio played=1400 dropped=11 (0.78%) late=11 overflow=0 lost=0 target=27ms queue=63ms
+11-07 12:33:21.235 I/Oyna    (19398): audio played=1600 dropped=11 (0.68%) late=11 overflow=0 lost=0 target=33ms queue=69ms
+11-07 12:33:25.259 I/Oyna    (19398): audio played=1800 dropped=11 (0.61%) late=11 overflow=0 lost=0 target=15ms queue=46ms
+11-07 12:33:29.261 I/Oyna    (19398): audio played=2000 dropped=12 (0.60%) late=12 overflow=0 lost=0 target=33ms queue=78ms
+11-07 12:33:33.337 I/Oyna    (19398): audio played=2200 dropped=15 (0.68%) late=15 overflow=0 lost=0 target=18ms queue=59ms
+11-07 12:33:37.325 I/Oyna    (19398): audio played=2400 dropped=15 (0.62%) late=15 overflow=0 lost=0 target=33ms queue=71ms
+11-07 12:33:41.325 I/Oyna    (19398): audio played=2600 dropped=15 (0.57%) late=15 overflow=0 lost=0 target=33ms queue=71ms
+11-07 12:33:45.338 I/Oyna    (19398): audio played=2800 dropped=15 (0.53%) late=15 overflow=0 lost=0 target=18ms queue=58ms

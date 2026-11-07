@@ -40,7 +40,7 @@ Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
 
 ## Phase 2 — classroom casting
 
-Status: **implemented on all platforms, awaiting the real-device rig pass (2026-11-06).**
+Status: **implemented on all platforms; real-device pass done 2026-11-07 with gaps** (Wi-Fi drop recovery is OS-bound, multi-touch, QR pairing, video under loss and the manual TCP button are still unmeasured). See `docs/verification/phase-2-windows-android-hardware.md`.
 Code, wire messages and per-platform UI have landed; verification records are in
 `docs/verification/phase-2-*.md`. Windows, Android and iOS builds, and the
 classroom quality targets, still need a run on real devices. Design:
