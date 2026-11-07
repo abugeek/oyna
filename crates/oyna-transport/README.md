@@ -186,12 +186,10 @@ glass-to-glass. External-camera measurement is in
 `docs/verification/latency-and-fuzz.md`.
 
 For development only, setting `OYNA_DEV_UDP_LOSS_PERCENT` to `1`-`100` in the
-**host's** environment
-drops that percentage of outgoing media (video and audio) datagrams just before
-the socket. This exercises FEC, NACK, retransmission, audio redundancy and the reorderers
-with independent random loss and no change to the client or the production default (unset/zero). A 5% run held
-120 decoded / 120 shown with zero output drops on the test link, while the ABR
-lowered the encoder target.
+host's environment drops that percentage of outgoing media (video and audio)
+datagrams just before the socket. It exercises FEC, NACK, retransmission, audio
+redundancy and the reorderers with independent random loss, without changing
+the client or the production default (unset/zero).
 
 ## Test
 

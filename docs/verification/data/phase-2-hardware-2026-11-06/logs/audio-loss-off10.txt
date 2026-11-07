@@ -1,0 +1,4 @@
+11-07 12:39:24.381 I/Oyna    (20113): audio played=1 dropped=1 (25.00%) late=1 overflow=0 lost=0 target=-14ms queue=20ms
+11-07 12:39:29.537 I/Oyna    (20113): audio played=200 dropped=61 (23.28%) late=60 overflow=0 lost=1 target=-15ms queue=27ms
+11-07 12:39:34.497 I/Oyna    (20113): audio played=400 dropped=109 (21.41%) late=108 overflow=0 lost=1 target=-10ms queue=27ms
+11-07 12:39:41.998 I/Oyna    (20113): audio played=600 dropped=285 (32.20%) late=283 overflow=0 lost=2 target=-10ms queue=20ms
