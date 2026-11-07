@@ -148,6 +148,9 @@ fn windows_backends(observer: Arc<dyn HostObserver>) -> Backends {
     Backends {
         display: Arc::new(WindowsDisplay),
         input: Arc::new(WindowsInput),
+        // Phase 3 plan 04 M2 replaces this with the ViGEmBus sink; until then
+        // the host advertises no `gamepad` capability.
+        gamepads: oyna_host_engine::no_gamepads(),
         audio: Some(Arc::new(WindowsAudio)),
         audio_mute: Some(Arc::new(crate::audio_output::WindowsAudioOutputMute::new())),
         clipboard: Arc::new(WindowsClipboard),

@@ -154,6 +154,8 @@ pub struct SenderStatsSnapshot {
     pub uplink_inputs: u64,
     /// Input acknowledgements sent to the client (plan 10).
     pub input_acks_sent: u64,
+    /// Rumble datagrams sent to the client (Phase 3 plan 03).
+    pub rumble_sent: u64,
     /// Datagrams on the sender socket that were rejected (unauthenticated,
     /// replayed, malformed, or over the rate limit). The client's one-byte
     /// UDP punch lands here too.
@@ -177,6 +179,7 @@ struct SenderStats {
     uplink_inputs: AtomicU64,
     uplink_rejected: AtomicU64,
     input_acks_sent: AtomicU64,
+    rumble_sent: AtomicU64,
 }
 
 impl SenderStats {
@@ -196,6 +199,7 @@ impl SenderStats {
             uplink_nacks: self.uplink_nacks.load(Ordering::Relaxed),
             uplink_inputs: self.uplink_inputs.load(Ordering::Relaxed),
             input_acks_sent: self.input_acks_sent.load(Ordering::Relaxed),
+            rumble_sent: self.rumble_sent.load(Ordering::Relaxed),
             uplink_rejected: self.uplink_rejected.load(Ordering::Relaxed),
         }
     }
@@ -618,6 +622,21 @@ impl ThreadedSender {
     pub fn input_ack(&self, highest_contiguous_seq: u32) -> Result<(), SenderError> {
         let queue = self.queue.as_ref().ok_or(SenderError::Closed)?;
         queue.push_control(Command::InputAck(highest_contiguous_seq), &self.stats)
+    }
+
+    /// Sends one rumble command to the client (Phase 3 plan 03).
+    ///
+    /// `payload` is the 7-byte body from `oyna_protocol::gamepad::Rumble`; the
+    /// transport seals it like every other datagram and does not interpret it.
+    /// The host repeats a non-zero command every 100 ms with a fresh ttl, so a
+    /// lost datagram costs at most one repeat.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SenderError::Closed`] after shutdown.
+    pub fn rumble(&self, payload: &[u8]) -> Result<(), SenderError> {
+        let queue = self.queue.as_ref().ok_or(SenderError::Closed)?;
+        queue.push_control(Command::Rumble(payload.to_vec()), &self.stats)
     }
 
     /// Takes one authenticated input datagram from the viewer, if any arrived

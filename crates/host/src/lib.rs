@@ -35,6 +35,7 @@ pub mod capabilities;
 pub mod control;
 pub mod engine;
 pub mod files;
+pub mod gamepad;
 pub mod input_udp;
 pub mod observer;
 pub mod opus;
@@ -57,7 +58,8 @@ pub use backend::{
     AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioMuteControl, AudioOutput,
     AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard,
     DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo, DisplaySource, EncodedFrame, FileSinkSource, FrameSink,
-    HostClock, InputSink, InputSource, MuteGuard, NoopAudioMute, PermissionSource, WakeSource,
+    GamepadSink, GamepadSource, HostClock, InputSink, InputSource, MuteGuard, NoGamepadSink,
+    NoGamepads, NoopAudioMute, PermissionSource, RumbleCallback, WakeSource,
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -65,6 +67,10 @@ pub use engine::{
     EngineConfig, dial_and_serve, dial_and_serve_with_shutdown, run, run_with_shutdown,
 };
 pub use files::SessionFiles;
+pub use gamepad::{
+    PAD_KEEPALIVE_TIMEOUT, PadSlots, RUMBLE_REPEAT, SharedPads, SlotRumble, next_viewer_id,
+    no_gamepads,
+};
 pub use observer::{HostObserver, NoopObserver};
 pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};
 pub use power::{CountingPower, PowerAssertion, PowerHold, PowerScope, SessionPower};

@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use oyna_protocol::GamepadState;
 use oyna_protocol::input_udp::InputEvent;
 
 use crate::InputSink;
@@ -34,6 +35,9 @@ pub const ACK_INTERVAL: Duration = Duration::from_millis(5);
 /// Most events held while waiting for a missing one. The viewer's window is
 /// 64; anything beyond this is a peer that will never catch up.
 pub const MAX_PENDING: usize = 1024;
+/// Largest single relative step handed to the injector. A bigger total delta is
+/// split into several calls, because `relative_pointer` takes `i16`.
+const MAX_RELATIVE_STEP: i32 = i16::MAX as i32;
 
 /// What one accepted batch produced.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -59,15 +63,21 @@ pub struct InputPipeline {
     /// Pointer state the sink does not remember, for button-only events.
     position: (u16, u16),
     buttons: u8,
+    /// Last applied running total per display stream (Phase 3 plan 03).
+    ///
+    /// The viewer counts every pixel it has ever sent; the host injects
+    /// `total - last_applied`. A lost datagram therefore loses nothing, and a
+    /// duplicate or a reorder injects nothing because the sequencer never
+    /// applies an older sequence.
+    relative_totals: BTreeMap<u8, (i32, i32)>,
     /// Counters for logs.
     pub applied: u64,
     pub duplicates: u64,
     pub stale: u64,
     pub gaps_released: u64,
     pub foreign_stream_events: u64,
-    /// Game input kinds (4 and 5) that arrived before the host had a sink for
-    /// them. Phase 3 plan 03 M2 replaces this with the real apply path.
-    pub game_events_ignored: u64,
+    /// Relative events whose total had not moved, so nothing was injected.
+    pub relative_noops: u64,
 }
 
 impl Default for InputPipeline {
@@ -87,12 +97,13 @@ impl InputPipeline {
             last_ack_at: None,
             position: (0, 0),
             buttons: 0,
+            relative_totals: BTreeMap::new(),
             applied: 0,
             duplicates: 0,
             stale: 0,
             gaps_released: 0,
             foreign_stream_events: 0,
-            game_events_ignored: 0,
+            relative_noops: 0,
         }
     }
 
@@ -171,7 +182,11 @@ impl InputPipeline {
     /// Events for a display stream other than 0 are counted and skipped:
     /// per-stream input routing is plan 16 MD3, and applying coordinates from
     /// another display to the primary would click the wrong place.
-    pub fn apply(&mut self, sink: &mut dyn InputSink, event: InputEvent) {
+    ///
+    /// A gamepad snapshot is returned instead of applied: the pad slots are a
+    /// host-wide resource behind their own lock, and taking that lock inside
+    /// this one would nest two mutexes for no reason.
+    pub fn apply(&mut self, sink: &mut dyn InputSink, event: InputEvent) -> Option<GamepadState> {
         match event {
             InputEvent::Pointer {
                 stream_id,
@@ -181,7 +196,7 @@ impl InputPipeline {
             } => {
                 if stream_id != 0 {
                     self.foreign_stream_events = self.foreign_stream_events.saturating_add(1);
-                    return;
+                    return None;
                 }
                 self.position = (x, y);
                 self.buttons = buttons;
@@ -194,13 +209,13 @@ impl InputPipeline {
             } => {
                 if stream_id != 0 {
                     self.foreign_stream_events = self.foreign_stream_events.saturating_add(1);
-                    return;
+                    return None;
                 }
                 let bit = match button {
                     0 => 1,
                     1 => 4,
                     2 => 2,
-                    _ => return,
+                    _ => return None,
                 };
                 if down {
                     self.buttons |= bit;
@@ -215,7 +230,7 @@ impl InputPipeline {
             } => {
                 if stream_id != 0 {
                     self.foreign_stream_events = self.foreign_stream_events.saturating_add(1);
-                    return;
+                    return None;
                 }
                 sink.scroll(dx, dy);
             }
@@ -224,13 +239,43 @@ impl InputPipeline {
                 // not have yet; the keysym is the shared vocabulary today.
                 sink.key(down, keysym);
             }
-            InputEvent::Relative { .. } | InputEvent::Gamepad { .. } => {
-                // Phase 3 plan 03 M1 defines the kinds; M2 gives the host a
-                // sink to apply them to. Until then they are counted, never
-                // injected as something else.
-                self.game_events_ignored = self.game_events_ignored.saturating_add(1);
+            InputEvent::Relative {
+                stream_id,
+                total_dx,
+                total_dy,
+                buttons,
+            } => {
+                if stream_id != 0 {
+                    self.foreign_stream_events = self.foreign_stream_events.saturating_add(1);
+                    return None;
+                }
+                let applied = self.relative_totals.entry(stream_id).or_insert((0, 0));
+                // Wrapping subtraction is what makes a total that wrapped
+                // around `i32` still produce the right small delta.
+                let dx = total_dx.wrapping_sub(applied.0);
+                let dy = total_dy.wrapping_sub(applied.1);
+                *applied = (total_dx, total_dy);
+                let buttons_changed = buttons != self.buttons;
+                self.buttons = buttons;
+                let steps = relative_steps(dx, dy);
+                if steps.is_empty() {
+                    if buttons_changed {
+                        // The totals did not move but a button did: inject the
+                        // mask change with a zero delta so a click is never
+                        // lost.
+                        sink.relative_pointer(buttons, 0, 0, 0, 0);
+                    } else {
+                        self.relative_noops = self.relative_noops.saturating_add(1);
+                    }
+                } else {
+                    for (step_x, step_y) in steps {
+                        sink.relative_pointer(buttons, step_x, step_y, 0, 0);
+                    }
+                }
             }
+            InputEvent::Gamepad { state } => return Some(state),
         }
+        None
     }
 
     /// The sequence to acknowledge now, if enough time has passed.
@@ -248,6 +293,25 @@ impl InputPipeline {
         self.last_ack_at = Some(now);
         Some(highest)
     }
+}
+
+/// Splits one relative delta into `i16`-sized injector steps.
+///
+/// A viewer that was away for a second can accumulate a delta far larger than
+/// `i16`; the injector takes `i16`, so the motion is replayed in as few calls as
+/// the range allows. A zero delta produces no steps.
+fn relative_steps(dx: i32, dy: i32) -> Vec<(i16, i16)> {
+    let mut out = Vec::new();
+    let mut remaining_x = dx;
+    let mut remaining_y = dy;
+    while remaining_x != 0 || remaining_y != 0 {
+        let step_x = remaining_x.clamp(-MAX_RELATIVE_STEP, MAX_RELATIVE_STEP) as i16;
+        let step_y = remaining_y.clamp(-MAX_RELATIVE_STEP, MAX_RELATIVE_STEP) as i16;
+        out.push((step_x, step_y));
+        remaining_x -= i32::from(step_x);
+        remaining_y -= i32::from(step_y);
+    }
+    out
 }
 
 /// Shared by the TCP session loop and the UDP poll task so both paths feed one
@@ -406,6 +470,122 @@ mod tests {
         fn scroll(&mut self, _: i16, _: i16) {}
         fn key(&mut self, _: bool, _: u32) {}
         fn release_all(&mut self) {}
+    }
+
+    /// Records every relative call so the running-total rules can be asserted.
+    struct Relative(Vec<(u8, i16, i16)>);
+
+    impl InputSink for Relative {
+        fn pointer(&mut self, _: u8, _: u16, _: u16) {}
+        fn relative_pointer(&mut self, buttons: u8, dx: i16, dy: i16, _: i16, _: i16) {
+            self.0.push((buttons, dx, dy));
+        }
+        fn scroll(&mut self, _: i16, _: i16) {}
+        fn key(&mut self, _: bool, _: u32) {}
+        fn release_all(&mut self) {}
+    }
+
+    fn relative_event(horizontal: i32, vertical: i32, mask: u8) -> InputEvent {
+        InputEvent::Relative {
+            stream_id: 0,
+            total_dx: horizontal,
+            total_dy: vertical,
+            buttons: mask,
+        }
+    }
+
+    #[test]
+    fn relative_totals_inject_only_the_difference() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Relative(Vec::new());
+        pipeline.apply(&mut sink, relative_event(10, 5, 0));
+        pipeline.apply(&mut sink, relative_event(25, 5, 0));
+        pipeline.apply(&mut sink, relative_event(25, 5, 0));
+        assert_eq!(
+            sink.0,
+            vec![(0, 10, 5), (0, 15, 0)],
+            "a repeated total injects nothing"
+        );
+        assert_eq!(pipeline.relative_noops, 1);
+    }
+
+    #[test]
+    fn a_lost_relative_datagram_loses_no_motion() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Relative(Vec::new());
+        pipeline.apply(&mut sink, relative_event(10, 0, 0));
+        // The datagram carrying 20 is lost; 30 arrives next.
+        pipeline.apply(&mut sink, relative_event(30, 0, 0));
+        assert_eq!(sink.0, vec![(0, 10, 0), (0, 20, 0)]);
+    }
+
+    /// The motion a recording sink actually received, as one total.
+    fn injected(steps: &[(u8, i16, i16)]) -> (i64, i64) {
+        steps.iter().fold((0i64, 0i64), |(x, y), (_, dx, dy)| {
+            (x + i64::from(*dx), y + i64::from(*dy))
+        })
+    }
+
+    #[test]
+    fn a_wrapped_total_still_produces_the_right_delta() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Relative(Vec::new());
+        pipeline.apply(&mut sink, relative_event(i32::MAX - 4, 0, 0));
+        // Five more pixels takes the total past `i32::MAX` and around to
+        // `i32::MIN`; the delta is still five, not four billion.
+        pipeline.apply(&mut sink, relative_event(i32::MIN, 0, 0));
+        let last = sink.0.last().copied().expect("a step");
+        assert_eq!(last, (0, 5, 0), "the wrap injects five pixels, not a jump");
+        // And the whole run adds up to the total the viewer counted.
+        assert_eq!(
+            injected(&sink.0),
+            (i64::from(i32::MAX - 4) + 5, 0),
+            "no motion is invented or lost across the wrap"
+        );
+    }
+
+    #[test]
+    fn a_huge_delta_is_split_into_injector_sized_steps() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Relative(Vec::new());
+        pipeline.apply(&mut sink, relative_event(70_000, -70_000, 0));
+        assert_eq!(
+            sink.0.len(),
+            3,
+            "70,000 px needs three i16 steps, not one truncated one"
+        );
+        assert_eq!(injected(&sink.0), (70_000, -70_000));
+        assert_eq!(sink.0[0], (0, i16::MAX, -i16::MAX));
+    }
+
+    #[test]
+    fn a_button_change_without_motion_is_still_injected() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Relative(Vec::new());
+        pipeline.apply(&mut sink, relative_event(10, 10, 0));
+        pipeline.apply(&mut sink, relative_event(10, 10, 1));
+        pipeline.apply(&mut sink, relative_event(10, 10, 0));
+        assert_eq!(
+            sink.0,
+            vec![(0, 10, 10), (1, 0, 0), (0, 0, 0)],
+            "a click is never lost when the totals are equal"
+        );
+    }
+
+    #[test]
+    fn a_gamepad_snapshot_is_returned_for_the_pad_slots() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Counting(0);
+        let state = GamepadState {
+            buttons: oyna_protocol::PAD_A,
+            ..GamepadState::neutral(1)
+        };
+        assert_eq!(
+            pipeline.apply(&mut sink, InputEvent::Gamepad { state }),
+            Some(state)
+        );
+        assert_eq!(sink.0, 0, "a pad snapshot never reaches the pointer sink");
+        assert_eq!(pipeline.apply(&mut sink, pointer(1)), None);
     }
 
     #[test]

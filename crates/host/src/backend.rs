@@ -268,6 +268,85 @@ pub trait InputSource: Send + Sync {
     fn open(&self, width: u32, height: u32) -> Box<dyn InputSink>;
 }
 
+/// Virtual gamepad injection (Phase 3 plan 03 / 04).
+///
+/// One sink serves the whole host, not one session: player slots are a host
+/// resource, so two viewers on one PC get slots 0 and 1 rather than both
+/// getting 0. [`crate::PadSlots`] owns the slot map and calls this; the sink
+/// only knows how to make a slot behave like a pad.
+///
+/// Every method is called from the session that owns the pad, under the slot
+/// map's lock, so an implementation must not block.
+pub trait GamepadSink: Send {
+    /// Makes `slot` a pad of `kind` with a human-readable `name`.
+    ///
+    /// Returns `false` when the platform cannot provide the pad (no driver, no
+    /// free device); the host then answers the viewer with a refusal instead of
+    /// pretending the pad exists.
+    fn attach(&mut self, slot: u8, kind: oyna_protocol::PadKind, name: &str) -> bool;
+
+    /// Applies one complete snapshot to `slot`.
+    ///
+    /// Snapshots are idempotent, so a repeated or reordered one is harmless.
+    /// A slot that was never attached is ignored.
+    fn update(&mut self, slot: u8, state: &oyna_protocol::GamepadState);
+
+    /// Unplugs `slot`. Called on detach, on session end and on keep-alive
+    /// timeout, so a viewer that vanishes never leaves a button held.
+    fn detach(&mut self, slot: u8);
+}
+
+/// Where a [`GamepadSink`] reports rumble the game asked for.
+///
+/// The arguments are `(slot, low, high)`; the host maps the slot back to the
+/// viewer that owns it and sends the command there.
+pub type RumbleCallback = Arc<dyn Fn(u8, u16, u16) + Send + Sync>;
+
+/// Creates the host's one [`GamepadSink`].
+pub trait GamepadSource: Send + Sync {
+    /// Whether this platform can inject virtual pads at all.
+    ///
+    /// The engine advertises the `gamepad` capability only when this is true,
+    /// so a viewer never attaches a pad that nothing would inject.
+    fn available(&self) -> bool {
+        true
+    }
+
+    /// Opens the sink. `rumble` is called whenever the game changes a motor.
+    fn open(&self, rumble: RumbleCallback) -> Box<dyn GamepadSink>;
+}
+
+/// The sink for a platform with no virtual gamepad (the Mac host, G1).
+///
+/// It refuses every attach, so the host never advertises the capability and a
+/// viewer never sends a pad message.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoGamepads;
+
+impl GamepadSource for NoGamepads {
+    fn available(&self) -> bool {
+        false
+    }
+
+    fn open(&self, _rumble: RumbleCallback) -> Box<dyn GamepadSink> {
+        Box::new(NoGamepadSink)
+    }
+}
+
+/// The [`GamepadSink`] [`NoGamepads`] hands out.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoGamepadSink;
+
+impl GamepadSink for NoGamepadSink {
+    fn attach(&mut self, _slot: u8, _kind: oyna_protocol::PadKind, _name: &str) -> bool {
+        false
+    }
+
+    fn update(&mut self, _slot: u8, _state: &oyna_protocol::GamepadState) {}
+
+    fn detach(&mut self, _slot: u8) {}
+}
+
 /// Text clipboard on the host.
 pub trait Clipboard: Send + Sync {
     /// Current clipboard text, or `None` when it holds no text.
@@ -489,6 +568,12 @@ pub struct Backends {
     pub display: Arc<dyn DisplaySource>,
     /// Pointer and keyboard injection.
     pub input: Arc<dyn InputSource>,
+    /// Virtual gamepad injection and the host's player slots (Phase 3 plan 03).
+    ///
+    /// One map for the whole host, not one per session: player slots are a host
+    /// resource, so two viewers get slots 0 and 1. [`NoGamepads`] behind it on a
+    /// platform that cannot provide a pad.
+    pub gamepads: crate::gamepad::SharedPads,
     /// System audio, when the platform has it.
     pub audio: Option<Arc<dyn AudioSource>>,
     /// Host speaker / audio output muting during casting/streaming.
@@ -520,6 +605,10 @@ impl fmt::Debug for Backends {
             .field("audio", &self.audio.is_some())
             .field("audio_mute", &self.audio_mute.is_some())
             .field("files", &self.files.is_some())
+            .field(
+                "gamepads",
+                &self.gamepads.lock().is_ok_and(|pads| pads.available()),
+            )
             .field("advertiser", &self.advertiser.is_some())
             .field("power", &self.power.is_some())
             .field("wake", &self.wake.is_some())

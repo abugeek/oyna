@@ -485,6 +485,7 @@ pub(crate) fn backends(
             state,
         }),
         input: recorder,
+        gamepads: oyna_host_engine::no_gamepads(),
         audio: options
             .audio
             .then(|| Arc::new(FakeAudio) as Arc<dyn AudioSource>),

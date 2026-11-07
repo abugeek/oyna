@@ -60,6 +60,8 @@ pub fn mac_backends_with_audio(
     Backends {
         display,
         input,
+        // G1: game mode is Windows-only, so this host never advertises a pad.
+        gamepads: oyna_host_engine::no_gamepads(),
         audio,
         audio_mute: Some(Arc::new(crate::audio_output::MacAudioOutputMute::new())),
         clipboard: Arc::new(MacClipboard),

@@ -79,4 +79,6 @@ pub(super) enum Command {
     SetAudioRedundancy(u8),
     /// Highest contiguous input sequence the host has applied (plan 10 M2).
     InputAck(u32),
+    /// Rumble for one pad, already encoded by the host (Phase 3 plan 03).
+    Rumble(Vec<u8>),
 }

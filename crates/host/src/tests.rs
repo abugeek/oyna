@@ -393,6 +393,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
     Backends {
         display: Arc::new(FakeDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::clone(state))),
+        gamepads: crate::no_gamepads(),
         audio: None,
         audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
@@ -416,6 +417,7 @@ fn test_backends_with_files(
     Backends {
         display: Arc::new(FakeDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::clone(state))),
+        gamepads: crate::no_gamepads(),
         audio: None,
         audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
@@ -754,6 +756,39 @@ fn capabilities_offer_udp_input_only_when_a_sealed_sender_exists() {
     let mut without = json;
     without.as_object_mut().expect("object").remove("udpInput");
     assert_eq!(without, baseline);
+}
+
+/// Phase 3 plan 03: `gamepad` is additive and only appears when this host can
+/// inject a pad.
+#[test]
+fn capabilities_offer_gamepads_only_when_a_sink_exists() {
+    use oyna_protocol::GamepadCapability;
+
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let with_pads = plain.with_gamepad(Some(GamepadCapability::current()));
+    let json: serde_json::Value = serde_json::from_slice(&with_pads.payload()).expect("JSON");
+    assert_eq!(
+        json["gamepad"],
+        serde_json::json!({"version": 1, "maxPads": 4, "kinds": ["xbox360"]})
+    );
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("gamepad");
+    assert_eq!(without, baseline);
+}
+
+/// A host with no virtual pad never advertises one, so a viewer never attaches
+/// a pad that nothing would inject.
+#[test]
+fn a_host_without_a_sink_advertises_no_gamepad() {
+    let pads = crate::no_gamepads();
+    assert!(!pads.lock().expect("lock").available());
 }
 
 #[test]
@@ -2003,6 +2038,7 @@ fn spawn_display_session(
     let backends = Arc::new(Backends {
         display: Arc::new(PipelineDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::new(FakeState::default()))),
+        gamepads: crate::no_gamepads(),
         audio: None,
         audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::new(FakeState::default()))),

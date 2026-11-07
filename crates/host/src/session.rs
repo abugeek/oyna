@@ -40,6 +40,7 @@ use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, decline, refusal};
+use crate::gamepad::{PadSlots, SharedPads};
 use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 use crate::permissions::HostAction;
@@ -54,6 +55,8 @@ use crate::takeover::{ActiveSessionInfo, SessionCoordinator};
 /// spellings cannot drift apart.
 const TYPE_STREAM_OPEN: u8 = protocol::PacketType::StreamOpen as u8;
 const TYPE_STREAM_CLOSE: u8 = protocol::PacketType::StreamClose as u8;
+const TYPE_PAD_ATTACH: u8 = protocol::PacketType::PadAttach as u8;
+const TYPE_PAD_DETACH: u8 = protocol::PacketType::PadDetach as u8;
 const TYPE_TOUCH: u8 = protocol::PacketType::Touch as u8;
 const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
 
@@ -792,6 +795,14 @@ where
     };
     let multi_offered =
         multi_display_offer(backends.display.as_ref(), keys.streams.is_some(), access);
+    // Phase 3 plan 03: advertise pads only when this host can inject one and
+    // the viewer may send gamepad input. A viewer that sees no `gamepad` object
+    // never attaches a pad.
+    let gamepad_offered = {
+        let pads = lock_pads(&backends.gamepads);
+        (pads.available() && access.allows(HostAction::GamepadInput, Instant::now()))
+            .then(oyna_protocol::GamepadCapability::current)
+    };
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
@@ -803,6 +814,7 @@ where
     .with_multi_display(multi_offered)
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
     .with_udp_input(udp_offered)
+    .with_gamepad(gamepad_offered)
     .with_adv_key(trust.is_some());
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
@@ -868,6 +880,9 @@ where
         backends.input.open(width, height),
         InputPipeline::new(),
     )));
+    // Phase 3 plan 03: this session's identity in the host-wide pad slot map.
+    let viewer_id = crate::gamepad::next_viewer_id();
+    let pads = Arc::clone(&backends.gamepads);
     if access.view_only() {
         tracing::info!(%peer, "viewer is watch-only; input and clipboard are ignored");
     } else if access.control_after() > Instant::now() {
@@ -890,6 +905,7 @@ where
         .filter(|_| udp_offered.is_some())
         .map(|sender| {
             let input = Arc::clone(&input);
+            let pads = Arc::clone(&pads);
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_millis(1));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -908,7 +924,8 @@ where
                             }
                             continue;
                         };
-                        if let Some(ack) = feed_input_batch(&input, &batch.events, now)
+                        if let Some(ack) =
+                            feed_input_batch(&input, &pads, viewer_id, &batch.events, now)
                             && sender.input_ack(ack).is_err()
                         {
                             return;
@@ -927,6 +944,46 @@ where
             }
         })
     });
+    // Phase 3 plan 03: pad keep-alive expiry and rumble out.
+    //
+    // Its own task, not the packet loop: a viewer that vanished sends no
+    // packets, so a loop-driven expiry would never run and a held button would
+    // stay held. Rumble repeats on the same tick, which is what makes a lost
+    // datagram cost one repeat rather than a silent motor.
+    let pads_task = {
+        let pads = Arc::clone(&pads);
+        let packet_tx = packet_tx.clone();
+        let sender = sender.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(crate::gamepad::RUMBLE_REPEAT);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let now = Instant::now();
+                let (expired, rumble) = {
+                    let mut slots = lock_pads(&pads);
+                    let expired = slots.expire(now);
+                    let mut rumble = slots.drain_rumble(viewer_id, now);
+                    rumble.extend(slots.repeat_rumble(viewer_id, now));
+                    (expired, rumble)
+                };
+                for (_, pad, slot) in expired {
+                    tracing::info!(%peer, pad, slot, "pad expired without a keep-alive");
+                }
+                for command in rumble {
+                    // UDP first: rumble is realtime and a lost datagram is
+                    // repaired by the next repeat. TCP is the fallback for a
+                    // viewer whose UDP path is blocked.
+                    let sent = sender
+                        .as_ref()
+                        .is_some_and(|sender| sender.rumble(&command.encode()).is_ok());
+                    if !sent && packet_tx.send(command.packet()).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+    };
 
     // Plan 07 M2: one sharp frame after the screen stops, then quiet again.
     //
@@ -1115,27 +1172,78 @@ where
                 // copy arrived first and acknowledges the contiguous run.
                 if access.allows(HostAction::InputBatch, Instant::now())
                     && let Ok(batch) = InputBatch::decode(&payload)
-                    && let Some(ack) = feed_input_batch(&input, &batch.events, Instant::now())
+                    && let Some(ack) =
+                        feed_input_batch(&input, &pads, viewer_id, &batch.events, Instant::now())
                     && let Some(sender) = sender.as_ref()
                 {
                     let _ = sender.input_ack(ack);
                 }
             }
             TYPE_GAMEPAD => {
+                // The legacy 13-byte message (8-bit triggers, 16-bit buttons).
+                // A viewer that speaks `udpInput` version 2 sends kind 5
+                // instead; this stays for an older viewer and for the TCP
+                // fallback.
                 if access.allows(HostAction::GamepadInput, Instant::now())
                     && let Some(event) = GamepadEvent::parse(&payload)
-                    && log_input
                 {
-                    tracing::debug!(
+                    if log_input {
+                        tracing::debug!(
+                            %peer,
+                            id = event.id,
+                            buttons = event.buttons,
+                            lt = event.left_trigger,
+                            rt = event.right_trigger,
+                            lx = event.left_stick_x,
+                            ly = event.left_stick_y,
+                            "input: gamepad"
+                        );
+                    }
+                    let state = oyna_protocol::GamepadState {
+                        pad: event.id,
+                        buttons: u32::from(event.buttons),
+                        left_trigger: u16::from(event.left_trigger) * 257,
+                        right_trigger: u16::from(event.right_trigger) * 257,
+                        left_stick_x: event.left_stick_x,
+                        left_stick_y: event.left_stick_y,
+                        right_stick_x: event.right_stick_x,
+                        right_stick_y: event.right_stick_y,
+                    };
+                    apply_pad_state(&backends.gamepads, viewer_id, &state, peer);
+                }
+            }
+            TYPE_PAD_ATTACH => {
+                if access.allows(HostAction::GamepadInput, Instant::now())
+                    && let Ok(attach) = oyna_protocol::PadAttach::decode(&payload)
+                {
+                    let assign = {
+                        let mut pads = lock_pads(&backends.gamepads);
+                        pads.attach(
+                            viewer_id,
+                            attach.pad,
+                            attach.kind,
+                            &attach.name,
+                            Instant::now(),
+                        )
+                    };
+                    tracing::info!(
                         %peer,
-                        id = event.id,
-                        buttons = event.buttons,
-                        lt = event.left_trigger,
-                        rt = event.right_trigger,
-                        lx = event.left_stick_x,
-                        ly = event.left_stick_y,
-                        "input: gamepad"
+                        pad = attach.pad,
+                        kind = ?attach.kind,
+                        name = %attach.name,
+                        slot = assign.slot,
+                        reason = ?assign.reason,
+                        "pad attached"
                     );
+                    if let Err(error) = packet_tx.send(assign.packet()).await {
+                        tracing::debug!(?error, "packet_tx.send failed");
+                    }
+                }
+            }
+            TYPE_PAD_DETACH => {
+                if let Ok(detach) = oyna_protocol::PadDetach::decode(&payload) {
+                    let slot = lock_pads(&backends.gamepads).detach(viewer_id, detach.pad);
+                    tracing::info!(%peer, pad = detach.pad, ?slot, "pad detached");
                 }
             }
             TYPE_TRUST => {
@@ -1664,6 +1772,13 @@ where
     if let Some(task) = udp_input_task {
         task.abort();
     }
+    pads_task.abort();
+    // A viewer that leaves must not leave a pad plugged in: the game would see
+    // a controller that is no longer there.
+    let freed = lock_pads(&pads).detach_viewer(viewer_id);
+    if !freed.is_empty() {
+        tracing::info!(%peer, ?freed, "released this viewer's pads");
+    }
     lock_input(&input).0.release_all();
     writer.abort();
     result
@@ -1848,11 +1963,38 @@ fn lock_input(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Locks the host-wide pad slot map.
+///
+/// A poisoned lock means another session panicked while holding it; the pads
+/// are still worth releasing, so the guard is recovered rather than dropped.
+fn lock_pads(pads: &SharedPads) -> std::sync::MutexGuard<'_, PadSlots> {
+    pads.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Applies one pad snapshot, logging the first time a pad is unknown.
+///
+/// An unknown pad means the viewer sent a snapshot before its `PAD_ATTACH`
+/// arrived, or after the host expired it. The viewer re-attaches on its next
+/// keep-alive, so this is a debug line, not an error.
+fn apply_pad_state(
+    pads: &SharedPads,
+    viewer_id: u64,
+    state: &oyna_protocol::GamepadState,
+    peer: std::net::SocketAddr,
+) {
+    if !lock_pads(pads).update(viewer_id, state, Instant::now()) {
+        tracing::debug!(%peer, pad = state.pad, "gamepad snapshot for an unattached pad");
+    }
+}
+
 /// Feeds one decoded batch through the sequencer, applying what is ready.
 ///
 /// Returns the sequence to acknowledge when the 5 ms window allows it.
 fn feed_input_batch(
     input: &SharedInput,
+    pads: &SharedPads,
+    viewer_id: u64,
     events: &[(u32, InputEvent)],
     now: Instant,
 ) -> Option<u32> {
@@ -1862,8 +2004,24 @@ fn feed_input_batch(
     if applied.released {
         sink.release_all();
     }
+    // Pad snapshots are collected here and applied after the input lock is
+    // released: the slot map is host-wide and must never be taken inside a
+    // per-session lock.
+    let mut snapshots = Vec::new();
     for event in applied.events {
-        pipeline.apply(&mut **sink, event);
+        if let Some(state) = pipeline.apply(&mut **sink, event) {
+            snapshots.push(state);
+        }
     }
-    pipeline.ack_due(now)
+    let ack = pipeline.ack_due(now);
+    drop(guard);
+    if !snapshots.is_empty() {
+        let mut slots = lock_pads(pads);
+        for state in snapshots {
+            if !slots.update(viewer_id, &state, now) {
+                tracing::debug!(pad = state.pad, "gamepad snapshot for an unattached pad");
+            }
+        }
+    }
+    ack
 }
