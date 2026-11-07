@@ -20,6 +20,9 @@
 #include <d3d10.h>
 #include <dxgi1_2.h>
 #include <dxgi1_3.h>
+// DXGI_FEATURE_PRESENT_ALLOW_TEARING and IDXGIFactory5, for the tearing probe
+// (plan 08 M3).
+#include <dxgi1_5.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -654,9 +657,15 @@ bool CreateSwapchain(Handle *handle) {
     // tearing there would do nothing; only the popup path asks for it.
     bool want_tearing = false;
     if (handle->mode == SurfaceMode::Popup && handle->tearing.load()) {
+        // The probe lives on IDXGIFactory5, not on the factory we already hold:
+        // an older runtime has no such interface, which is itself the answer.
+        ComPtr<IDXGIFactory5> factory5;
         BOOL supported = FALSE;
-        const HRESULT probe = factory->CheckFeatureSupport(
-            DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported));
+        HRESULT probe = factory.As(&factory5);
+        if (SUCCEEDED(probe)) {
+            probe = factory5->CheckFeatureSupport(
+                DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported));
+        }
         if (SUCCEEDED(probe) && supported) {
             want_tearing = true;
             description.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
