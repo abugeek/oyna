@@ -44,7 +44,7 @@ One row per milestone. Update with each merge: status (not started / in progress
 | 07-M4 | [pointer-lock](07-pointer-lock.md) | iPad pointer lock | not started | | |
 | 07-M5 | [pointer-lock](07-pointer-lock.md) | Android pointer capture | not started | | |
 | 07-M6 | [pointer-lock](07-pointer-lock.md) | Auto-relative from host cursor state | not started | | |
-| 08-M1 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | `display` / `maxFps` capabilities; policy picks game fps | not started | | |
+| 08-M1 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | `display` / `maxFps` capabilities; policy picks game fps | done | `42b76707` | [display capability](../../verification/phase-3-display-capability-2026-11-07.md) |
 | 08-M2 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Host: 240 Hz capture timing, NVENC settings per fps, NACK window per fps | not started | | |
 | 08-M3 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | WinUI: tearing/VRR in full screen | not started | | |
 | 08-M4 | [high-refresh-and-vrr](08-high-refresh-and-vrr.md) | Apple 120 Hz via `CAMetalDisplayLink` (after 09) | not started | | |
