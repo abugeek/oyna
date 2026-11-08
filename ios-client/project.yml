@@ -31,6 +31,9 @@ targets:
         NSBonjourServices: [_oyna._tcp]
     dependencies:
       - package: OynaStreamCore
+      # Plan 09-M3: decode to the decoder's own surface and draw it with Metal.
+      - package: OynaStreamCore
+        product: OynaRender
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.ios

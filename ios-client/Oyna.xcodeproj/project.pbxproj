@@ -43,6 +43,7 @@
 		B64ACC739115A9EA90973297 /* VideoPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC953701C5DCD5B15EA91D83 /* VideoPresenter.swift */; };
 		B8985B4ED7EDD210B0854039 /* StreamPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D080FC7C09B193952745A49 /* StreamPolicy.swift */; };
 		BC44CC9FBB1F3567E4E31D07 /* VideoLayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DED707DAAF57A5372F35A353 /* VideoLayerView.swift */; };
+		C92B137F4A92A79C6F3E3D12 /* OynaRender in Frameworks */ = {isa = PBXBuildFile; productRef = E9B16DFB8F72F5C8654E1AA0 /* OynaRender */; };
 		C9662A2209C3790511ABEC05 /* AudioSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06ADB7EDD7752D3D49C0FE6C /* AudioSessionController.swift */; };
 		D18EDB273C6491FC75A41932 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = EBC374387E24DF7D2C963A7A /* Localizable.strings */; };
 		D3F5DB531D3ADA5D8BBB9364 /* StreamMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80031FD367070F9F645FB819 /* StreamMetrics.swift */; };
@@ -127,6 +128,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				413790A130978FED167CF692 /* OynaStreamCore in Frameworks */,
+				C92B137F4A92A79C6F3E3D12 /* OynaRender in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -336,6 +338,7 @@
 			name = Oyna;
 			packageProductDependencies = (
 				406E45FB3DA8BE79EE2BB24A /* OynaStreamCore */,
+				E9B16DFB8F72F5C8654E1AA0 /* OynaRender */,
 			);
 			productName = Oyna;
 			productReference = 79BA3D44040AFDED0FF98F40 /* Oyna.app */;
@@ -745,6 +748,10 @@
 		406E45FB3DA8BE79EE2BB24A /* OynaStreamCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OynaStreamCore;
+		};
+		E9B16DFB8F72F5C8654E1AA0 /* OynaRender */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OynaRender;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -1,6 +1,7 @@
 import CoreMedia
 import CoreVideo
 import Foundation
+import OynaRender
 import OynaStreamCore
 import Synchronization
 import VideoToolbox
@@ -13,6 +14,9 @@ final class VideoDecoder {
     private var parameterSets: [Data] = []
     private var av1SequenceHeader: Data?
     private let stream: StreamDescription
+    /// The YUV→RGB matrix the stream declares, read from the format
+    /// description. BT.601 until a keyframe says otherwise.
+    private(set) var colourMatrix: ColourMatrix = .bt601
     private var gate = KeyframeGate()
     /// Delta frames skipped while waiting for an IDR.
     var skippedFrames: Int { gate.skipped }
@@ -170,7 +174,10 @@ final class VideoDecoder {
         session = nil
         let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
+            // The presenter wraps this buffer as a Metal texture; without the
+            // key VideoToolbox may hand back a buffer Metal cannot see.
+            kCVPixelBufferMetalCompatibilityKey: true
         ]
         let decoderSpecification: [CFString: Any] = [
             kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
@@ -246,7 +253,10 @@ final class VideoDecoder {
         session = nil
         let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
+            // The presenter wraps this buffer as a Metal texture; without the
+            // key VideoToolbox may hand back a buffer Metal cannot see.
+            kCVPixelBufferMetalCompatibilityKey: true
         ]
         let decoderSpecification: [CFString: Any] = [
             kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true
@@ -262,6 +272,12 @@ final class VideoDecoder {
         }
         format = newFormat
         parameterSets = sets
+        colourMatrix = ColourMatrix(
+            matrixCFString: CMFormatDescriptionGetExtension(
+                newFormat,
+                extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix
+            ) as? String
+        )
         gate.awaitKeyframe()
     }
 

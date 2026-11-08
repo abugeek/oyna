@@ -341,7 +341,12 @@ actor StreamEngine {
             if decodeSamples.count > 120 { decodeSamples.removeFirst() }
             lastVideo = ProcessInfo.processInfo.systemUptime
             metrics.frameCount += 1
-            try await callbacks.onFrame(DecodedFrame(image: image, ptsMicroseconds: frame.ptsMicroseconds, count: metrics.frameCount))
+            try await callbacks.onFrame(DecodedFrame(
+                image: image,
+                ptsMicroseconds: frame.ptsMicroseconds,
+                count: metrics.frameCount,
+                matrix: decoder.colourMatrix
+            ))
             consecutiveErrors = 0
         } catch {
             metrics.droppedFrames += 1

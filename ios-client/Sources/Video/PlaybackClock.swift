@@ -1,13 +1,14 @@
 ﻿import OynaStreamCore
 import QuartzCore
 
-/// Shared host-PTS playout anchor for audio and video.
+/// The host-PTS playout anchor for audio.
 ///
-/// Video is scheduled by AVSampleBufferRenderSynchronizer on the host PTS
-/// timeline; audio schedules player-node buffers against the same anchor. The
-/// short startup delay gives both pipelines room to fill without adding a
-/// growing offset. A backwards timestamp (host encoder restart) or an
-/// impossible future timestamp re-anchors the timeline.
+/// Audio schedules player-node buffers against this anchor. Video no longer
+/// uses it: since plan 09-M3 the picture is presented on arrival, latest frame
+/// wins (R6), so audio is the clock and video follows it. The short startup
+/// delay gives the audio pipeline room to fill without adding a growing offset.
+/// A backwards timestamp (host encoder restart) or an impossible future
+/// timestamp re-anchors the timeline.
 @MainActor
 final class PlaybackClock {
     /// The audio playout target, per mode (plan 12 M2).

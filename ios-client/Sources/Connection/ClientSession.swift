@@ -103,7 +103,7 @@ final class ClientSession {
     init() {
         let clock = PlaybackClock()
         self.clock = clock
-        self.presenter = VideoPresenter(clock: clock)
+        self.presenter = VideoPresenter()
         self.audio = AudioPlayback(clock: clock)
         let overrides = ["--host", "--port", "--legacy", "--pairing-file", "--pairing-document", "--autoconnect"]
         if !overrides.contains(where: ProcessInfo.processInfo.arguments.contains), let host = library.hosts.first {

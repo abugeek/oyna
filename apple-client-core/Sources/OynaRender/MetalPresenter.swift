@@ -84,7 +84,11 @@ public final class MetalPresenter {
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
         layer.maximumDrawableCount = 2
+        #if os(macOS)
+        // macOS only. On iOS the display link owns the cadence and the layer
+        // follows the screen.
         layer.displaySyncEnabled = false
+        #endif
         layer.allowsNextDrawableTimeout = false
         layer.isOpaque = true
     }
@@ -103,11 +107,17 @@ public final class MetalPresenter {
         onPresented: ((CFTimeInterval) -> Void)? = nil
     ) -> Bool {
         guard let drawable = layer.nextDrawable() else { return false }
+        #if os(macOS)
+        // `addPresentedHandler` is macOS-only on `CAMetalDrawable`. iOS gets its
+        // display timing from the display link instead (plan 08-M4).
         if let onPresented {
             drawable.addPresentedHandler { presented in
                 onPresented(presented.presentedTime)
             }
         }
+        #else
+        _ = onPresented
+        #endif
         return render(
             pixelBuffer: pixelBuffer,
             to: drawable.texture,

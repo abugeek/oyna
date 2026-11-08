@@ -1,12 +1,12 @@
-import AVFoundation
+import QuartzCore
 import SwiftUI
 
-/// SwiftUI has no sample-buffer layer host; keep this bridge limited to layout.
+/// SwiftUI has no Metal-layer host; keep this bridge limited to layout.
 struct VideoSurface: UIViewRepresentable {
     let presenter: VideoPresenter
 
     func makeUIView(context: Context) -> VideoLayerView {
-        VideoLayerView(displayLayer: presenter.layer)
+        VideoLayerView(metalLayer: presenter.layer)
     }
 
     func updateUIView(_ uiView: VideoLayerView, context: Context) {}

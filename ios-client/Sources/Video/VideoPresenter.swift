@@ -1,101 +1,75 @@
-import AVFoundation
 import CoreMedia
+import CoreVideo
 import Foundation
+import Metal
+import OynaRender
+import QuartzCore
 
+/// Draws decoded frames on a `CAMetalLayer`.
+///
+/// This used to be an `AVSampleBufferDisplayLayer` fed through an
+/// `AVSampleBufferRenderSynchronizer`, which schedules frames by timestamp
+/// before the display. R6 says the opposite: a decoded frame is shown as soon
+/// as its decode completes, with no presentation queue and the latest frame
+/// winning. The synchroniser also cost a `CMSampleBuffer` per frame and a
+/// compositor pass; here the decoder's own IOSurface is wrapped as two Metal
+/// textures and drawn once.
+///
+/// Audio is the clock. Video follows on arrival, which is what every
+/// low-latency game stream does: a frame that is late is worse than a frame
+/// that is early.
 @MainActor
 final class VideoPresenter {
-    let layer = AVSampleBufferDisplayLayer()
-    private let synchronizer = AVSampleBufferRenderSynchronizer()
-    private let receiver: AVSampleBufferVideoRenderer.Receiver
-    private let clock: PlaybackClock
-    private var timelineAnchorPtsUs: UInt64?
-    private var started = false
-    /// Set when the renderer needs to restart at the next frame's PTS instead
-    /// of the session anchor. Re-anchoring at the session start after a decode
-    /// error rewinds the media clock by the whole session and freezes the
-    /// picture until it catches up.
-    private var rebaseOnNextFrame = false
-    /// Frames handed to the synchronizer, with the local time each is due.
-    private var frameMarks: [(ptsUs: UInt64, target: CFTimeInterval)] = []
+    let layer = CAMetalLayer()
+    private let presenter: MetalPresenter?
+    /// The host PTS of the frame currently on screen, for the metrics overlay.
+    private var shownPtsUs: UInt64?
+    private var frames: UInt64 = 0
+    private var dropped: UInt64 = 0
 
-    init(clock: PlaybackClock) {
-        self.clock = clock
-        layer.videoGravity = .resizeAspect
+    init() {
+        layer.framebufferOnly = true
+        layer.maximumDrawableCount = 2
+        layer.allowsNextDrawableTimeout = false
+        layer.isOpaque = true
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
-        receiver = synchronizer.sampleBufferReceiver(adding: layer.sampleBufferRenderer)
-        synchronizer.setRate(0, time: .zero)
+        layer.contentsGravity = .resizeAspect
+        do {
+            presenter = try MetalPresenter()
+            presenter?.attach(layer)
+        } catch {
+            presenter = nil
+            DebugLog.write("video: no Metal presenter (\(error))")
+        }
     }
 
+    /// Draws one decoded frame.
     func display(_ frame: DecodedFrame) throws {
-        var format: CMVideoFormatDescription?
-        let status = CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault,
-            imageBuffer: frame.image.buffer, formatDescriptionOut: &format)
-        guard status == noErr, let format else { throw ClientError.video("Describe decoded frame", status) }
-        let timing = CMSampleTimingInfo(duration: .invalid,
-            presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
-            decodeTimeStamp: .invalid)
-        let sample = try CMSampleBuffer(imageBuffer: frame.image.buffer, formatDescription: format, sampleTiming: timing)
-        let anchorPts = clock.anchorIfNeeded(frame.ptsMicroseconds)
-        let target = clock.targetLocalSeconds(frame.ptsMicroseconds)
-        frameMarks.append((ptsUs: frame.ptsMicroseconds, target: target))
-        if frameMarks.count > 16 {
-            frameMarks.removeFirst(frameMarks.count - 16)
+        guard let presenter else { throw ClientError.message("No Metal device for video.") }
+        // No drawable means the compositor has not released the previous frame
+        // yet. That is the normal way to drop a frame when presenting on
+        // arrival, not an error.
+        guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix) else {
+            dropped += 1
+            return
         }
-        if layer.status == .failed || layer.requiresFlushToResumeDecoding {
-            // A decode error leaves the layer failed and the synchronizer's
-            // timeline stale; flush it and restart at the next frame.
-            receiver.flush()
-            layer.flushAndRemoveImage()
-            started = false
-            rebaseOnNextFrame = true
-        }
-        if !started || rebaseOnNextFrame || anchorPts != timelineAnchorPtsUs {
-            // Start the synchronizer slightly before the anchor so the first
-            // frame is presented on the same schedule as the first audio
-            // packet rather than instantly. After a recovery, rebase on the
-            // live frame instead of rewinding to the session start.
-            let basePts = rebaseOnNextFrame ? frame.ptsMicroseconds : anchorPts
-            let startPts = basePts > clock.startupDelayUs
-                ? basePts - clock.startupDelayUs
-                : 0
-            synchronizer.setRate(1, time: CMTime(value: Int64(startPts), timescale: 1_000_000))
-            timelineAnchorPtsUs = anchorPts
-            started = true
-            rebaseOnNextFrame = false
-        }
-        let ready = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)
-        switch receiver.enqueueImmediately(ready) {
-        case .enqueued: break
-        case .enqueuedWithDecodeFailures(let errors):
-            throw ClientError.message("Video presentation failed: \(errors)")
-        case .cancelledDueToFlush: break
-        case .cancelledDueToFlushRequiredToResume(let error), .cancelledDueToError(let error):
-            receiver.flush()
-            throw error
-        @unknown default: throw ClientError.message("Unknown video presentation result.")
+        shownPtsUs = frame.ptsMicroseconds
+        frames += 1
+        if frames == 1 {
+            DebugLog.write("video: first picture pts=\(frame.ptsMicroseconds)")
         }
     }
 
-    /// Host PTS whose frame the synchronizer expects on screen at [now].
+    /// Host PTS of the frame on screen.
     ///
-    /// Uses the scheduled presentation times rather than a decode callback: a
-    /// frame stays visible until the next one is due, so its PTS advances with
-    /// the clock inside its own slot.
+    /// With present-on-arrival there is no schedule to interpolate along: the
+    /// last frame handed to the layer is the one showing until the next
+    /// arrives.
     func ptsOnScreen(now: CFTimeInterval) -> UInt64? {
-        guard let index = frameMarks.lastIndex(where: { $0.target <= now }) else { return nil }
-        let shown = frameMarks[index]
-        let elapsedUs = max(0, (now - shown.target) * 1_000_000)
-        let next = index + 1 < frameMarks.count ? frameMarks[index + 1] : nil
-        let advanceUs = next.map { min(elapsedUs, Double($0.ptsUs - shown.ptsUs)) } ?? elapsedUs
-        return shown.ptsUs + UInt64(max(0, advanceUs))
+        shownPtsUs
     }
 
     func reset() {
-        receiver.flush()
-        layer.flushAndRemoveImage()
-        started = false
-        timelineAnchorPtsUs = nil
-        frameMarks.removeAll()
-        rebaseOnNextFrame = true
+        shownPtsUs = nil
     }
 }

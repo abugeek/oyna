@@ -177,7 +177,8 @@ public final class VideoDecoder {
                 case .av1:
                     // AV1 carries its sequence header in the bitstream, not in
                     // parameter sets; it needs a different format builder.
-                    return OSStatus(paramErr)
+                    // `paramErr` is a macOS-only constant.
+                    return OSStatus(-50)
                 }
             }
         }
