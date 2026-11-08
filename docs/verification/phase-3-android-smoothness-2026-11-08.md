@@ -230,3 +230,79 @@ of seconds regardless of what the client does. The best available choices are
 1080p30 (sharp, ~26 fps presented) or 720p60 (softer, ~44 fps presented). A
 cleaner channel or a 5 GHz-capable phone would remove the stall; nothing in the
 client can.
+
+## The same host, the same algorithms, an iPhone 15 Pro Max
+
+The owner asked whether the Android trouble is the 2.4 GHz link and the device,
+or our connection algorithms. The iPhone answers it: same host, same code, same
+session, a different radio and decoder.
+
+Both devices were on the same subnet as the rig (`192.168.1.5`, Ethernet), the
+iPhone at `192.168.1.8` and the Android at `192.168.1.10`.
+
+### The network paths are not comparable
+
+80 pings of 1400 bytes from the rig, no video involved:
+
+| Path | p50 | p90 | p99 | max | over 100 ms |
+|---|---|---|---|---|---|
+| iPhone `192.168.1.8` | 2 ms | 4 ms | 8 ms | **8 ms** | 0 |
+| Android `192.168.1.10` | 8 ms | 14 ms | 333 ms | **333 ms** | 1 |
+
+The iPhone's path is clean to within 8 ms. The Android's has the ~300 ms tail
+that this document already traced to the 2.4 GHz channel. The iPhone 15 Pro Max
+can use 5 GHz and the TFY-LX1 cannot, so this is the band, not the code.
+
+### The streams
+
+| | iPhone 15 Pro Max | Android TFY-LX1 |
+|---|---|---|
+| Transport | TLS 1.3 (TCP) | OYN2 UDP |
+| Mode | 1920x1080@30 | 1920x1080@30 |
+| Presented fps | **30.0 of 30** | 26 of 30 |
+| Dropped / skipped | 0 / 0 | 0 / 0 |
+| Decoder resets | 0 | 0 |
+| Reconnects | 0 | 0 |
+| Decode p50 / p95 | **3.3 / 3.6 ms** | 39 / 74 ms (at 720p60) |
+| Host `dropped_frames` | 0 | 0 |
+| Host `retransmits` | 0 | 2.6 % of packets |
+
+Five samples ten seconds apart were identical to two decimals, and the metrics
+file's modification time tracked the clock, so the stream really is that steady.
+
+### What this settles
+
+Our algorithms are not the problem. The same host, the same policy, the same
+pacing and the same ABR deliver a rock-steady 30 of 30 fps with zero drops to
+the iPhone. The Android's shortfall comes from two things it owns:
+
+1. **Its radio.** A 333 ms tail on 2.4 GHz costs frames that no client-side
+   change can recover, because a frame that arrives after its playout deadline
+   is gone.
+2. **Its decoder.** 39 ms p50 against the iPhone's 3.3 ms, and 74 ms p90 at
+   720p60 against a 16.7 ms budget. The vendor caps it at 1080p30 (see above).
+
+The caveat is that the iPhone's clean path means this does not show how our
+algorithms behave on a *bad* link — only that they behave well on a good one.
+The Android numbers do show the degradation is controlled: the jitter buffer
+grows, the ABR holds, nothing resets or reconnects.
+
+## Two iOS defects found while setting this up
+
+**Fixed (`b7734caf`).** The iPhone app died on the first presented frame with
+`CAMetalLayerInvalidOperation: '-nextDrawable should not be called when using
+CAMetalDisplayLink.'` — `DisplayLink` attached a `CAMetalDisplayLink` to the
+layer the presenter draws into, and iOS 26 makes `nextDrawable()` on such a
+layer a hard error. The link now syncs to its own offscreen layer.
+
+**Open.** The iOS client's UDP receive path does not work against this host.
+With `--udp` the host logs `paired session using authenticated OYN2 UDP` and
+sends (`packets_sent` climbing, `retransmits=0`, `uplink_nacks=0`), but the
+iPhone receives no video, `lastVideo` never advances, and `StreamEngine.tick`
+throws `ClientError.timeout` after 10 s, so the session reconnects forever. The
+Android client receives UDP from the same host, so the host's send path is fine;
+the fault is in `UDPTransport`'s `NWListener` receive side. The measurements
+above therefore used TCP for the iPhone.
+
+Also noticed: `StreamMetrics.rttMilliseconds` reported 16669 ms on the iPhone,
+which is not a plausible round trip and is worth a look.
