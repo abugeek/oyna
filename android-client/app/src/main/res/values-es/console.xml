@@ -119,6 +119,10 @@
  <string name="touch_edit_done">Terminar</string>
  <string name="touch_edit_reset_symbol">↺</string>
  <string name="touch_edit_reset">Restablecer distribución</string>
+ <string name="touch_pad_hide_symbol">◧</string>
+ <string name="touch_pad_hide">Ocultar mando</string>
+ <string name="touch_pad_show_symbol">◨</string>
+ <string name="touch_pad_show">Mostrar mando</string>
  <string name="touch_edit_hint">Toca un control para seleccionarlo, arrástralo para moverlo, pellízcalo para cambiar su tamaño y toca el ojo para ocultarlo.</string>
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Capturar el ratón para apuntar</string>

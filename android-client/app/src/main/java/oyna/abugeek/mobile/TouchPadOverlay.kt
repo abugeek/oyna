@@ -152,6 +152,11 @@ class TouchPadOverlay(
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
     }
+    /** A dark disc under every control, so white stays readable on any picture. */
+    private val backing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.BLACK
+    }
     private val rect = RectF()
     private val outline = RectF()
 
@@ -370,12 +375,17 @@ class TouchPadOverlay(
         fill.alpha = ((if (pressed) base + 0.25f else base) * 255).toInt().coerceIn(0, 255)
         stroke.alpha = fill.alpha
         stroke.strokeWidth = 2f * resources.displayMetrics.density
-        label.alpha = fill.alpha
+        // The face is dark glass with a white ring; only the pressed state
+        // fills in. The label is always near-opaque so it reads on any frame.
+        backing.alpha = ((if (ghost) 0.12f else 0.38f) * 255).toInt()
+        fill.alpha = if (pressed) 200 else (fill.alpha * 0.55f).toInt()
+        label.alpha = if (ghost) fill.alpha else 235
         label.textSize = minOf(w, h) * 0.42f
 
         when (entry.control) {
             TouchControlFfi.LEFT_STICK, TouchControlFfi.RIGHT_STICK -> {
                 val radius = minOf(w, h) / 2f
+                canvas.drawCircle(centreX, centreY, radius, backing)
                 canvas.drawCircle(centreX, centreY, radius, stroke)
                 canvas.drawCircle(centreX, centreY, radius * 0.45f, fill)
             }
@@ -385,6 +395,7 @@ class TouchPadOverlay(
             }
             TouchControlFfi.DPAD -> {
                 val radius = minOf(w, h) / 2f
+                canvas.drawCircle(centreX, centreY, radius, backing)
                 canvas.drawCircle(centreX, centreY, radius, stroke)
                 val arm = radius * 0.55f
                 val thickness = radius * 0.32f
@@ -398,11 +409,15 @@ class TouchPadOverlay(
             TouchControlFfi.VIEW, TouchControlFfi.MENU, TouchControlFfi.GUIDE,
             -> {
                 rect.set(centreX - w / 2f, centreY - h / 2f, centreX + w / 2f, centreY + h / 2f)
+                canvas.drawRoundRect(rect, h / 2f, h / 2f, backing)
                 canvas.drawRoundRect(rect, h / 2f, h / 2f, fill)
+                canvas.drawRoundRect(rect, h / 2f, h / 2f, stroke)
                 canvas.drawText(symbolOf(entry.control), centreX, centreY + label.textSize * 0.35f, label)
             }
             else -> {
+                canvas.drawCircle(centreX, centreY, minOf(w, h) / 2f, backing)
                 canvas.drawCircle(centreX, centreY, minOf(w, h) / 2f, fill)
+                canvas.drawCircle(centreX, centreY, minOf(w, h) / 2f, stroke)
                 canvas.drawText(symbolOf(entry.control), centreX, centreY + label.textSize * 0.35f, label)
             }
         }

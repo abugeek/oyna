@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
     private var editingPad = false
 
     private lateinit var editPadButton: Button
+    private lateinit var hidePadButton: Button
     private lateinit var resetPadButton: Button
     private lateinit var pointerButton: Button
     private val pointerCapture = PointerCapture()
@@ -465,6 +466,14 @@ class MainActivity : ComponentActivity() {
         ) { togglePadEditor() }.apply {
             visibility = View.GONE
         }
+        // The pad can be put away in the middle of a game and brought back from
+        // the same place; the choice is the same one Settings shows.
+        hidePadButton = actionButton(
+            getString(R.string.touch_pad_hide_symbol),
+            getString(R.string.touch_pad_hide),
+        ) { toggleTouchPadSetting() }.apply {
+            visibility = View.GONE
+        }
         resetPadButton = actionButton(
             getString(R.string.touch_edit_reset_symbol),
             getString(R.string.touch_edit_reset),
@@ -483,6 +492,7 @@ class MainActivity : ComponentActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
             addView(modeButton)
+            addView(hidePadButton)
             addView(editPadButton)
             addView(resetPadButton)
             addView(pointerButton)
@@ -1570,10 +1580,31 @@ class MainActivity : ComponentActivity() {
         updateEditPadButton()
     }
 
+    /** Hides or shows the on-screen gamepad for this and later sessions. */
+    private fun toggleTouchPadSetting() {
+        if (editingPad) return
+        TouchPadSetting.set(this, !TouchPadSetting.isOn(this))
+        updateTouchPadVisibility()
+        updateEditPadButton()
+    }
+
     /** Shows the editor's buttons only when there is a pad to arrange. */
     private fun updateEditPadButton() {
         if (!::editPadButton.isInitialized) return
-        val offered = TouchPadSetting.isOn(this) && touchLayout != null
+        val padOn = TouchPadSetting.isOn(this)
+        // Offered whenever the stream has a layout, even when the pad is off,
+        // so a pad that was put away can always be brought back.
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        hidePadButton.visibility =
+            if (touchLayout != null && !editingPad && landscape) View.VISIBLE else View.GONE
+        hidePadButton.text = getString(
+            if (padOn) R.string.touch_pad_hide_symbol else R.string.touch_pad_show_symbol,
+        )
+        hidePadButton.contentDescription = getString(
+            if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show,
+        )
+        val offered = padOn && touchLayout != null
         editPadButton.visibility = if (offered) View.VISIBLE else View.GONE
         editPadButton.text = getString(
             if (editingPad) R.string.touch_edit_done_symbol else R.string.touch_edit_symbol,
@@ -1582,6 +1613,12 @@ class MainActivity : ComponentActivity() {
             if (editingPad) R.string.touch_edit_done else R.string.touch_edit,
         )
         resetPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateTouchPadVisibility()
+        updateEditPadButton()
     }
 
     /**
@@ -1594,7 +1631,13 @@ class MainActivity : ComponentActivity() {
     private fun updateTouchPadVisibility() {
         if (!::touchPad.isInitialized) return
         val active = pads
+        // The pad is a landscape control: stretched over a portrait phone it
+        // covered the picture and the session toolbar. In portrait the person
+        // gets the picture and the trackpad gestures; turn the phone to play.
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val wanted = active != null &&
+            landscape &&
             TouchPadSetting.isOn(this) &&
             active.physicalCount == 0 &&
             touchPad.hasLayout

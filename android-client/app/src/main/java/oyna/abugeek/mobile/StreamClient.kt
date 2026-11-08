@@ -479,7 +479,9 @@ class StreamClient(
                 soTimeout = 20_000
             }
             try {
-                val pairedNow = CoreTls.pair(core, raw, host, confirm)
+                val pairedNow = // No name here: the address is not a name. The sheet falls back to the
+                // card the person tapped ("Mac · F7WE") when the host sends none.
+                CoreTls.pair(core, raw, "", confirm)
                 if (pairedNow) {
                     _status.value = "paired with $host"
                     Log.i(TAG, "device paired with $host")
@@ -806,6 +808,20 @@ class StreamClient(
                 }
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
+                // With TLS 1.3 a host that refuses this device's certificate says
+                // so after the handshake, on the first read, as an alert such as
+                // `AccessDenied`. Reconnecting would meet the same refusal forever;
+                // the only way forward is to add the device (rig, 2026-11-09).
+                val refused = generateSequence<Throwable>(error) { it.cause }.any { cause ->
+                    REFUSED_ALERTS.any { alert -> cause.message?.contains(alert) == true }
+                }
+                if (refused) {
+                    if (currentCoroutineContext().isActive) {
+                        _phase.value = Phase.NEEDS_ADD
+                        _status.value = "the host does not know this device yet"
+                    }
+                    break
+                }
                 unreachable = error.message?.contains("ENETUNREACH") == true
                 if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.RECONNECTING
@@ -935,7 +951,15 @@ class StreamClient(
                     is CoreException.Trust,
                     is CoreException.Pairing,
                     is CoreException.Offer -> true
-                    else -> error.message?.contains("invalid peer certificate") == true
+                    // Our own check of the host's certificate failed, or the host
+                    // refused this device with a TLS alert. A Windows host answers
+                    // an unknown phone with `AccessDenied` (found on the rig,
+                    // 2026-11-09); without this the phone retried forever and never
+                    // offered to add the device.
+                    else -> error.message?.let { text ->
+                        text.contains("invalid peer certificate") ||
+                            REFUSED_ALERTS.any { alert -> text.contains(alert) }
+                    } == true
                 }
                 if (unpaired) {
                     throw PairingRequiredException(
@@ -1860,6 +1884,8 @@ class StreamClient(
 
     companion object {
         private const val TAG = "Oyna"
+        /** TLS alerts a host sends to a device it does not trust yet. */
+        private val REFUSED_ALERTS = listOf("AccessDenied", "BadCertificate", "CertificateUnknown", "UnknownCA")
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())

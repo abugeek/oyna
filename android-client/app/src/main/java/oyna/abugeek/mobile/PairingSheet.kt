@@ -137,18 +137,10 @@ class PairingSheet(
         column.addView(text(activity.getString(R.string.add_same), MaterialR.style.TextAppearance_Material3_TitleMedium, ConsoleStyle.text(activity)).apply {
             setPadding(0, 20.dp, 0, 12.dp)
         })
+        // Stacked, with Yes on top: side by side, each button got half the width
+        // and "Да, совпадает" wrapped mid-word ("совпада / ет") in Russian.
         column.addView(LinearLayout(activity).apply {
-            gravity = Gravity.CENTER
-            addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = activity.getString(R.string.add_no)
-                isAllCaps = false
-                minHeight = 56.dp
-                setOnClickListener {
-                    answer(PairingChoice.Reject)
-                    finished = true
-                    dismiss()
-                }
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6.dp })
+            orientation = LinearLayout.VERTICAL
             addView(MaterialButton(activity).apply {
                 text = activity.getString(R.string.add_yes)
                 ConsoleStyle.button(this, true)
@@ -158,7 +150,17 @@ class PairingSheet(
                     answer(PairingChoice.Accept)
                     waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
                 }
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 6.dp })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = activity.getString(R.string.add_no)
+                isAllCaps = false
+                minHeight = 56.dp
+                setOnClickListener {
+                    answer(PairingChoice.Reject)
+                    finished = true
+                    dismiss()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         column.addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = activity.getString(R.string.pair_cant_see)

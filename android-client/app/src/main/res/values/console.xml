@@ -119,6 +119,10 @@
  <string name="touch_edit_done">Done editing</string>
  <string name="touch_edit_reset_symbol">↺</string>
  <string name="touch_edit_reset">Reset layout</string>
+ <string name="touch_pad_hide_symbol">◧</string>
+ <string name="touch_pad_hide">Hide gamepad</string>
+ <string name="touch_pad_show_symbol">◨</string>
+ <string name="touch_pad_show">Show gamepad</string>
  <string name="touch_edit_hint">Tap a control to select it, drag to move it, pinch to resize it, and tap the eye to hide it.</string>
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Capture the mouse for aiming</string>
