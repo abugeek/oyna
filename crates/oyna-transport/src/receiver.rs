@@ -295,12 +295,15 @@ impl Receiver {
     /// Returns NACKs whose grace period has expired.
     pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
         let requests = self.assembler.nack_candidates(now, policy);
-        for request in &requests {
-            self.nack_requests = self.nack_requests.saturating_add(1);
-            self.lost_packets = self
-                .lost_packets
-                .saturating_add(u32::try_from(request.indices.len()).unwrap_or(u32::MAX));
-        }
+        self.nack_requests = self
+            .nack_requests
+            .saturating_add(u32::try_from(requests.len()).unwrap_or(u32::MAX));
+        // `lost_packets` is the ABR's loss signal, so it counts each lost packet
+        // once. Summing the requested indices instead would multiply a loss by
+        // the number of NACK retries (`NackPolicy::max_requests`).
+        self.lost_packets = self
+            .lost_packets
+            .saturating_add(self.assembler.take_newly_missing());
         requests
     }
 
@@ -913,6 +916,45 @@ mod tests {
         );
         let next = receiver.report(start + Duration::from_millis(200));
         assert_eq!(next.nack_requests, 0);
+    }
+
+    #[test]
+    fn a_retried_nack_does_not_multiply_the_reported_loss() {
+        let packets = packets(9, 7, &(0..37).collect::<Vec<u8>>());
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let (header, _) = PacketHeader::parse(packet).unwrap();
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && u16::from(header.fec_index) < 3)
+            })
+            .collect();
+        let mut receiver = Receiver::new(9);
+        let start = Instant::now();
+        for (index, packet) in kept.iter().enumerate() {
+            receiver
+                .ingest_datagram(packet, start + Duration::from_millis(index as u64))
+                .unwrap();
+        }
+        let policy = NackPolicy::new(
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            4,
+        )
+        .unwrap();
+        let first = receiver.nack_candidates(start + Duration::from_millis(20), policy);
+        let second = receiver.nack_candidates(start + Duration::from_millis(40), policy);
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1, "the retry must still be requested");
+        let report = receiver.report(start + Duration::from_millis(100));
+        assert_eq!(report.nack_requests, 2);
+        assert_eq!(
+            report.lost_packets,
+            u32::try_from(first[0].indices.len()).unwrap(),
+            "one lost packet counted once, not once per NACK retry"
+        );
     }
 
     #[test]
