@@ -40,6 +40,7 @@
 		AF4E2CAEB3625CAFA79F7142 /* ViewerRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6D89E290A53B3EAA0326E1 /* ViewerRenderer.swift */; };
 		B02DBAAC4B6E5A775536D3F8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8523AC2B41493DB044CE71 /* SettingsView.swift */; };
 		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
+		CFE49F15C3888D3426FD6061 /* OynaRender in Frameworks */ = {isa = PBXBuildFile; productRef = 3B5DC48006DE8D32BEFB4EB5 /* OynaRender */; };
 		D5497A7C1ED04378E5F873DF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B81636793186DE2BC435C9CB /* Assets.xcassets */; };
 		D8F0FEBBBE3C4246AB73C8E4 /* LoginItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985008D7340EAE30A8D53B5F /* LoginItem.swift */; };
 		E69205AFD33A26B897462566 /* ForgetEverything.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13376C399D677EEE366EC95D /* ForgetEverything.swift */; };
@@ -75,6 +76,7 @@
 		2F852578741D0827F064A378 /* ViewerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerWindowController.swift; sourceTree = "<group>"; };
 		3201D56FCA9648B19E07FB49 /* ViewerAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerAudio.swift; sourceTree = "<group>"; };
 		32FBE31383D6FEA24873FDC4 /* Paths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Paths.swift; sourceTree = "<group>"; };
+		3405EA20056401B9E98C2A6D /* apple-client-core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "apple-client-core"; path = "../../apple-client-core"; sourceTree = SOURCE_ROOT; };
 		3F986706FFC2453FB62DB53F /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		44E277CD5331E46FAE08DDEF /* StoredDataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredDataView.swift; sourceTree = "<group>"; };
 		48024B713933045D21F13D9E /* HostEngineProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostEngineProtocol.swift; sourceTree = "<group>"; };
@@ -108,6 +110,7 @@
 			files = (
 				962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */,
 				689D5881828955B64A0743F1 /* OynaHostFfi in Frameworks */,
+				CFE49F15C3888D3426FD6061 /* OynaRender in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -125,6 +128,7 @@
 		03FC3E9F7A6FD314565FE15A /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				3405EA20056401B9E98C2A6D /* apple-client-core */,
 				E7E6A2256FE1E1414830A25F /* macos-host */,
 			);
 			name = Packages;
@@ -263,6 +267,7 @@
 			packageProductDependencies = (
 				75B7F3499A3CF3A495D56DCC /* OynaHostKit */,
 				D9DE52ABF45B22BD10EDADB0 /* OynaHostFfi */,
+				3B5DC48006DE8D32BEFB4EB5 /* OynaRender */,
 			);
 			productName = OynaHostApp;
 			productReference = 8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */;
@@ -290,6 +295,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A06A9306691713ED49EAE87D /* XCLocalSwiftPackageReference ".." */,
+				7FB59FA713B346AA97E89016 /* XCLocalSwiftPackageReference "../../apple-client-core" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 435373C209BDDD23B4CF71EC /* Products */;
@@ -660,6 +666,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		7FB59FA713B346AA97E89016 /* XCLocalSwiftPackageReference "../../apple-client-core" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../apple-client-core";
+		};
 		A06A9306691713ED49EAE87D /* XCLocalSwiftPackageReference ".." */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ..;
@@ -667,6 +677,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		3B5DC48006DE8D32BEFB4EB5 /* OynaRender */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OynaRender;
+		};
 		75B7F3499A3CF3A495D56DCC /* OynaHostKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OynaHostKit;

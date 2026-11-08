@@ -8,6 +8,10 @@ options:
 packages:
   OynaHost:
     path: ..
+  # Declared here as well as inside OynaHost so the app can name the
+  # `OynaRender` product directly; the same path resolves to the same package.
+  OynaStreamCore:
+    path: ../../apple-client-core
 
 settings:
   base:
@@ -59,6 +63,9 @@ targets:
         product: OynaHostKit
       - package: OynaHost
         product: OynaHostFfi
+      # Plan 09-M2: decode and present without a CPU copy per frame.
+      - package: OynaStreamCore
+        product: OynaRender
       - target: OynaPrivileged
     sources:
       - path: Sources/HostApp

@@ -3,11 +3,17 @@ import AppKit
 import CoreMedia
 import CoreVideo
 import OynaHostKit
+import OynaRender
 import OynaStreamCore
 import VideoToolbox
 
-/// Decodes encoded access units with VideoToolbox and presents each picture as
-/// a `CGImage` in the view's layer.
+/// Decodes encoded access units and presents them.
+///
+/// H.264 and HEVC go through `OynaRender`: the decoder's own IOSurface is drawn
+/// by one Metal pass, with no CPU copy per frame (plan 09-M2). AV1 still takes
+/// the older route — decode, `VTCreateCGImageFromCVPixelBuffer`, set the layer's
+/// `contents` — because `OynaRender` builds its format from Annex-B parameter
+/// sets and AV1 carries a sequence header instead.
 ///
 /// The first version used `AVSampleBufferDisplayLayer`; on macOS 27 that layer
 /// reports `.rendering` and `isReadyForDisplay`, but the window captures (and
@@ -15,6 +21,11 @@ import VideoToolbox
 /// process and makes it both visible and testable from a screenshot.
 final class ViewerRenderer: @unchecked Sendable {
     let contentLayer = CALayer()
+    /// The Metal surface the H.264/HEVC path draws into. A sublayer rather than
+    /// the view's own layer so the AV1 path can still set `contents` on the
+    /// parent.
+    let metalLayer = CAMetalLayer()
+    private let renderer: OynaRenderer?
     private let queue = DispatchQueue(label: "dev.oyna.viewer.video")
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
@@ -33,16 +44,34 @@ final class ViewerRenderer: @unchecked Sendable {
         contentLayer.contentsGravity = .resizeAspect
         contentLayer.magnificationFilter = .linear
         contentLayer.minificationFilter = .linear
+        // The drawable is the stream's own size; the layer scales it to fit, so
+        // a 1440p stream on a 1080p window is not stretched.
+        metalLayer.contentsGravity = .resizeAspect
+        metalLayer.isHidden = true
+        renderer = try? OynaRenderer()
+        if let renderer {
+            renderer.attach(to: metalLayer)
+        } else {
+            log("viewer: no Metal device; H.264 and HEVC will not draw")
+        }
     }
 
     func attach(to view: NSView) {
         view.wantsLayer = true
         contentLayer.frame = view.bounds
+        metalLayer.frame = contentLayer.bounds
+        contentLayer.addSublayer(metalLayer)
         view.layer = contentLayer
     }
 
     func layout(in view: NSView) {
         contentLayer.frame = view.bounds
+        // Implicit animations would make the picture lag the window during a
+        // resize.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = contentLayer.bounds
+        CATransaction.commit()
     }
 
     func configure(codec: OynaStreamCore.VideoCodec, fps: Int) {
@@ -53,6 +82,11 @@ final class ViewerRenderer: @unchecked Sendable {
                 self.codec = codec
             }
             self.fps = max(1, fps)
+            self.renderer?.configure(
+                codec: codec,
+                width: self.streamWidth,
+                height: self.streamHeight
+            )
             log("viewer: renderer configured \(codec.name) @\(fps)")
         }
     }
@@ -70,6 +104,7 @@ final class ViewerRenderer: @unchecked Sendable {
             self.fps = max(1, fps)
             self.streamWidth = width
             self.streamHeight = height
+            self.renderer?.configure(codec: codec, width: width, height: height)
             log("viewer: renderer configured \(codec.name) @\(fps) \(width)x\(height)")
         }
     }
@@ -84,86 +119,38 @@ final class ViewerRenderer: @unchecked Sendable {
                 self.pushAv1(data, ptsUs: ptsUs, keyframe: keyframe)
                 return
             }
-            let nals = AnnexB.split(data)
-            if self.format == nil {
-                guard keyframe || self.frames == 0, !nals.isEmpty else { return }
-                guard let format = self.buildFormat(from: nals, codec: self.codec) else {
-                    return
-                }
-                self.format = format
-                self.makeSession(format)
-                log("viewer: \(self.codec.name) decoder ready")
-            }
-            guard let format = self.format, let session = self.session else { return }
-            guard let (blockBuffer, encodedSize) = try? AnnexB.makeAVCCBlockBuffer(data, codec: self.codec) else {
-                self.noteFailure("AVCC block buffer conversion failed")
-                return
-            }
-            var timing = CMSampleTimingInfo(
-                duration: CMTime(value: 1, timescale: CMTimeScale(self.fps)),
-                presentationTimeStamp: CMTime(value: Int64(ptsUs), timescale: 1_000_000),
-                decodeTimeStamp: .invalid
+            guard let renderer = self.renderer else { return }
+            renderer.push(
+                VideoAccessUnit(
+                    ptsMicroseconds: ptsUs,
+                    isKeyframe: keyframe,
+                    data: data
+                )
             )
-            var sampleSize = encodedSize
-            var sampleBuffer: CMSampleBuffer?
-            let status = CMSampleBufferCreateReady(
-                allocator: kCFAllocatorDefault,
-                dataBuffer: blockBuffer,
-                formatDescription: format,
-                sampleCount: 1,
-                sampleTimingEntryCount: 1,
-                sampleTimingArray: &timing,
-                sampleSizeEntryCount: 1,
-                sampleSizeArray: &sampleSize,
-                sampleBufferOut: &sampleBuffer
-            )
-            guard status == noErr, let sampleBuffer else {
-                self.noteFailure("CMSampleBufferCreateReady failed: \(status)")
-                return
-            }
-            let output = CVImageBox()
-            let decodeStatus = VTDecompressionSessionDecodeFrame(
-                session,
-                sampleBuffer: sampleBuffer,
-                flags: [],
-                infoFlagsOut: nil
-            ) { status, _, imageBuffer, _, _ in
-                output.status = status
-                output.image = imageBuffer
-            }
-            if decodeStatus != noErr {
-                self.noteFailure("VTDecompressionSessionDecodeFrame failed: \(decodeStatus)")
-                return
-            }
-            VTDecompressionSessionWaitForAsynchronousFrames(session)
-            guard output.status == noErr, let imageBuffer = output.image else {
-                self.noteFailure("decode produced no picture (\(output.status))")
-                return
-            }
-            var image: CGImage?
-            let imageStatus = VTCreateCGImageFromCVPixelBuffer(
-                imageBuffer,
-                options: nil,
-                imageOut: &image
-            )
-            guard imageStatus == noErr, let image else {
-                self.noteFailure("VTCreateCGImageFromCVPixelBuffer failed: \(imageStatus)")
-                return
-            }
-            if self.frames == 0 {
-                log("viewer: first picture \(image.width)x\(image.height) pts=\(ptsUs) key=\(keyframe)")
-            }
             self.frames += 1
             if keyframe { self.keyframes += 1 }
-            DispatchQueue.main.async { [weak self] in
-                self?.contentLayer.contents = image
+            if self.frames == 1 {
+                log("viewer: first picture pts=\(ptsUs) key=\(keyframe)")
+                DispatchQueue.main.async { [weak self] in
+                    self?.metalLayer.isHidden = false
+                }
             }
             let now = Date()
             if now.timeIntervalSince(self.lastLog) >= 2 {
-                log("viewer: frames=\(self.frames) keyframes=\(self.keyframes)")
+                let counters = renderer.counters
+                log(
+                    "viewer: frames=\(counters.frames) keyframes=\(counters.keyframes) "
+                        + "dropped=\(counters.dropped) "
+                        + "decode p95=\(Self.millis(counters.decodeP95Milliseconds)) "
+                        + "present p95=\(Self.millis(counters.presentP95Milliseconds))"
+                )
                 self.lastLog = now
             }
         }
+    }
+
+    private static func millis(_ value: Double) -> String {
+        String(format: "%.1fms", value)
     }
 
     /// AV1 samples are OBU temporal units, not Annex-B. VideoToolbox wants the
@@ -310,7 +297,11 @@ final class ViewerRenderer: @unchecked Sendable {
         frames += 1
         if keyframe { keyframes += 1 }
         DispatchQueue.main.async { [weak self] in
-            self?.contentLayer.contents = image
+            guard let self else { return }
+            // AV1 draws through the parent layer; the Metal sublayer would
+            // cover it.
+            self.metalLayer.isHidden = true
+            self.contentLayer.contents = image
         }
         let now = Date()
         if now.timeIntervalSince(lastLog) >= 2 {
@@ -348,60 +339,6 @@ final class ViewerRenderer: @unchecked Sendable {
         format = nil
         av1SequenceHeader = nil
         frames = 0
-    }
-
-    private func buildFormat(from nals: [Data], codec: OynaStreamCore.VideoCodec) -> CMVideoFormatDescription? {
-        let parameterSets = codec.parameterSetTypes.compactMap { type in
-            nals.first { $0.first.map(codec.nalType) == type }
-        }
-        guard parameterSets.count == codec.parameterSetTypes.count else {
-            noteFailure("keyframe has no complete \(codec.name) parameter sets")
-            return nil
-        }
-        var allocations: [UnsafeMutablePointer<UInt8>] = []
-        defer { for pointer in allocations { pointer.deallocate() } }
-        var pointers: [UnsafePointer<UInt8>] = []
-        var sizes: [Int] = []
-        for set in parameterSets {
-            let pointer = UnsafeMutablePointer<UInt8>.allocate(capacity: set.count)
-            set.copyBytes(to: pointer, count: set.count)
-            allocations.append(pointer)
-            pointers.append(UnsafePointer(pointer))
-            sizes.append(set.count)
-        }
-        var description: CMVideoFormatDescription?
-        let status = pointers.withUnsafeBufferPointer { pointerBuffer in
-            sizes.withUnsafeBufferPointer { sizeBuffer in
-                switch codec {
-                case .hevc:
-                    return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-                        allocator: kCFAllocatorDefault,
-                        parameterSetCount: parameterSets.count,
-                        parameterSetPointers: pointerBuffer.baseAddress!,
-                        parameterSetSizes: sizeBuffer.baseAddress!,
-                        nalUnitHeaderLength: 4,
-                        extensions: nil,
-                        formatDescriptionOut: &description
-                    )
-                case .h264:
-                    return CMVideoFormatDescriptionCreateFromH264ParameterSets(
-                        allocator: kCFAllocatorDefault,
-                        parameterSetCount: parameterSets.count,
-                        parameterSetPointers: pointerBuffer.baseAddress!,
-                        parameterSetSizes: sizeBuffer.baseAddress!,
-                        nalUnitHeaderLength: 4,
-                        formatDescriptionOut: &description
-                    )
-                case .av1:
-                    return -1 // AV1 builds its format in makeAv1Format, never here.
-                }
-            }
-        }
-        guard status == noErr, let description else {
-            noteFailure("format description failed: \(status)")
-            return nil
-        }
-        return description
     }
 
     private func noteFailure(_ message: String) {
