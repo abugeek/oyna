@@ -25,9 +25,13 @@ targets=(-t x86_64 -t arm64-v8a)
 
 cd "$repo"
 
-cargo ndk "${targets[@]}" -o "$jni" build -p oyna-transport --features android-jni --release
-cargo ndk "${targets[@]}" -o "$jni" build -p oyna-core-ffi --release
-cargo ndk "${targets[@]}" -o "$jni" build -p oyna-viewer-ffi --release
+# One invocation, not three. `cargo ndk -o` copies every library it built, so a
+# later invocation without `android-jni` rebuilds oyna-transport without the
+# feature and overwrites the good .so with one that has no JNI exports — the app
+# then dies on session start with UnsatisfiedLinkError on StreamPolicy.nativeNew.
+cargo ndk "${targets[@]}" -o "$jni" build \
+    -p oyna-transport -p oyna-core-ffi -p oyna-viewer-ffi \
+    --features oyna-transport/android-jni --release
 
 # UniFFI generates the Kotlin bridge for the host build machine, then the
 # Android build compiles it against the .so files above.

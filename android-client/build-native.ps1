@@ -17,17 +17,15 @@ $repo = Split-Path -Parent $PSScriptRoot
 Push-Location $repo
 try {
     $jni = Join-Path $PSScriptRoot "app\src\main\jniLibs"
+    # One invocation, not three. `cargo ndk -o` copies every library it built,
+    # so a later invocation without `android-jni` rebuilds oyna-transport
+    # without the feature and overwrites the good .so with one that has no JNI
+    # exports — the app then dies on session start with UnsatisfiedLinkError on
+    # StreamPolicy.nativeNew.
     cargo ndk -t x86_64 -t arm64-v8a -o $jni `
-        build -p oyna-transport --features android-jni --release
-    if ($LASTEXITCODE -ne 0) { throw "cargo ndk (transport) failed with $LASTEXITCODE" }
-
-    cargo ndk -t x86_64 -t arm64-v8a -o $jni `
-        build -p oyna-core-ffi --release
-    if ($LASTEXITCODE -ne 0) { throw "cargo ndk (core-ffi) failed with $LASTEXITCODE" }
-
-    cargo ndk -t x86_64 -t arm64-v8a -o $jni `
-        build -p oyna-viewer-ffi --release
-    if ($LASTEXITCODE -ne 0) { throw "cargo ndk (viewer-ffi) failed with $LASTEXITCODE" }
+        build -p oyna-transport -p oyna-core-ffi -p oyna-viewer-ffi `
+        --features oyna-transport/android-jni --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo ndk failed with $LASTEXITCODE" }
 
     # UniFFI generates the Kotlin bridge for the host build machine, then the
     # Android build compiles it against the .so files above.
