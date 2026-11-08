@@ -24,6 +24,9 @@ public struct PermissionState: Equatable {
 @MainActor
 public final class PermissionProbe: ObservableObject {
     @Published public private(set) var state = PermissionState.probe()
+    /// True once the person has pressed an Allow button, so the window can offer
+    /// the "not in the list?" help only when it is needed.
+    @Published public private(set) var requested = false
     @Published public var hasOnboarded: Bool {
         didSet { defaults.set(hasOnboarded, forKey: Self.onboardedKey) }
     }
@@ -63,28 +66,49 @@ public final class PermissionProbe: ObservableObject {
     }
 
     public func requestScreenRecording() {
-        // `CGRequestScreenCaptureAccess` puts the app in the list and shows the
-        // system prompt; the person then allows it without leaving the app.
-        // It blocks until answered, so it runs off the main thread.
+        requested = true
+        guideDrag(title: L("onboarding.screen_recording", "Screen Recording")) { $0.screenRecording }
+        // The system asks first, in its own box. Oyna must not open System
+        // Settings itself here: that window lands on top of the box and the
+        // person never sees the question (the first-run bug of 2026-11-08).
+        // `CGRequestScreenCaptureAccess` can block until answered, so it runs
+        // off the main thread; the one-second poll picks up the answer.
         DispatchQueue.global(qos: .userInitiated).async {
-            let granted = CGRequestScreenCaptureAccess()
-            DispatchQueue.main.async { [weak self] in
-                self?.refresh()
-                if !granted {
-                    self?.open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-                }
-            }
+            _ = CGRequestScreenCaptureAccess()
         }
     }
 
+    /// Opens the Screen Recording list. A second press of Allow, after the
+    /// system has already asked once, goes straight here.
+    public func openScreenRecordingSettings() {
+        guideDrag(title: L("onboarding.screen_recording", "Screen Recording")) { $0.screenRecording }
+        open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    }
+
+    public func openAccessibilitySettings() {
+        guideDrag(title: L("onboarding.accessibility", "Accessibility")) { $0.accessibility }
+        open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    }
+
     public func requestAccessibility() {
+        requested = true
+        guideDrag(title: L("onboarding.accessibility", "Accessibility")) { $0.accessibility }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         // The system prompt owns the jump to Settings; opening the pane again
         // here would stack two windows in front of the person.
     }
 
-    private func open(_ url: String) {
+    /// Shows the drag strip under System Settings until `granted` says yes.
+    private func guideDrag(title: String, granted: @escaping (PermissionState) -> Bool) {
+        SettingsDragHelper.shared.start(title: title) { [weak self] in
+            guard let self else { return true }
+            self.refresh()
+            return granted(self.state)
+        }
+    }
+
+    func open(_ url: String) {
         guard let target = URL(string: url) else { return }
         NSWorkspace.shared.open(target)
     }

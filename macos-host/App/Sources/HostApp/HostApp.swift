@@ -40,6 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var onboardingWindow: NSWindow?
     private let banner = SessionBanner()
 
+    /// Opening Oyna again (Finder, Spotlight, the Dock) is how a person looks for
+    /// the app. A menu-bar app with no window answered that with nothing at all,
+    /// so the Devices window opens, or setup does while it is unfinished.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if probe.hasOnboarded {
+            showDevices()
+        } else {
+            showOnboarding()
+        }
+        return true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
 
@@ -560,10 +572,16 @@ final class HostModel: ObservableObject {
     }
 
     func openScreenRecordingSettings() {
+        SettingsDragHelper.shared.start(title: L("onboarding.screen_recording", "Screen Recording")) {
+            CGPreflightScreenCaptureAccess()
+        }
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
     }
 
     func openAccessibilitySettings() {
+        SettingsDragHelper.shared.start(title: L("onboarding.accessibility", "Accessibility")) {
+            AXIsProcessTrusted()
+        }
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 

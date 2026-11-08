@@ -41,3 +41,14 @@ enum OynaPaths {
         try? fm.removeItem(at: legacy)
     }
 }
+
+
+/// The name other devices see for this Mac: what the person calls it in System
+/// Settings → General → About ("Abdullah's Mac mini"). It used to be the literal
+/// "Oyna", so a PC that paired with this Mac asked "Add Oyna?".
+enum DeviceName {
+    static var thisMac: String {
+        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? ProcessInfo.processInfo.hostName : name
+    }
+}

@@ -323,10 +323,13 @@ struct ThisMacView: View {
                     }
                 }
             }
-            if host.isRunning {
-                Section {
-                    Button(L("this_mac.add_device", "Add a device…")) { host.pairDevice() }
-                } footer: {
+            Section {
+                Button(L("this_mac.add_device", "Add a device…")) { host.pairDevice() }
+                    .disabled(!host.isRunning)
+            } footer: {
+                if !host.isRunning {
+                    Text(L("this_mac.add_device_off", "Turn on “Share this Mac” first, then add a device."))
+                } else {
                     Text(L("this_mac.add_device_footer",
                            "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page."))
                 }

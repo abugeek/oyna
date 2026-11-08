@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Shown once, on first launch. It exists to explain *why* Oyna needs Screen
@@ -50,6 +51,7 @@ struct OnboardingView: View {
             .oynaProminentButton()
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
+            .accessibilityLabel(L("onboarding.continue", "Continue"))
             .padding(.bottom, 24)
         }
         .padding(32)
@@ -78,6 +80,13 @@ struct OnboardingView: View {
                 action: probe.requestAccessibility
             )
 
+            // macOS does not always add an app to its Privacy list by itself.
+            // Shown once the person has pressed Allow and something is still
+            // missing, so nobody has to know about the "+" button.
+            if probe.requested && !probe.state.isReady {
+                notListedHelp
+            }
+
             // Plan 02 M5: the things people are surprised by later, one step away.
             DisclosureGroup(L("onboarding.sleep_title", "Leaving this Mac on its own?")) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -105,17 +114,59 @@ struct OnboardingView: View {
                 Spacer()
                 Button(L("onboarding.done", "Done")) {
                     probe.hasOnboarded = true
-                    if !loginItem.enabled { loginItem.setEnabled(true) }
+                    // The checkbox is the only say: Done must not switch on a
+                    // login item the person left unchecked.
                     probe.stopPolling()
                     onDone()
                 }
                 .oynaProminentButton()
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
+                .accessibilityLabel(L("onboarding.done", "Done"))
+                .accessibilityHint(probe.state.isReady
+                                   ? ""
+                                   : L("onboarding.done_hint", "Available once both permissions are granted"))
                 .disabled(!probe.state.isReady)
             }
         }
         .padding(28)
+    }
+
+    /// Offered when Oyna is not a row in System Settings: the app's own icon,
+    /// which can be dragged straight into the list, and the two jumps.
+    private var notListedHelp: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                .resizable()
+                .frame(width: 40, height: 40)
+                .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
+                .help(L("onboarding.drag_help", "Drag Oyna into the list in System Settings"))
+                .accessibilityLabel(L("onboarding.drag_label", "Oyna app icon, drag it into the list"))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("onboarding.not_listed", "Don't see Oyna in the list?"))
+                    .font(.subheadline.weight(.semibold))
+                Text(L("onboarding.not_listed_body",
+                       "Drag this icon into the list, or press + under the list and choose Oyna. Then switch it on."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if !probe.state.screenRecording {
+                        Button(L("onboarding.open_screen_list", "Open Screen Recording")) {
+                            probe.openScreenRecordingSettings()
+                        }
+                    }
+                    if !probe.state.accessibility {
+                        Button(L("onboarding.open_access_list", "Open Accessibility")) {
+                            probe.openAccessibilitySettings()
+                        }
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func permission(title: String,
@@ -136,10 +187,11 @@ struct OnboardingView: View {
             Spacer()
             if !granted {
                 Button(L("onboarding.allow", "Allow…")) { action() }
-                    .accessibilityLabel(LF("onboarding.open_settings_label", "Open %@ settings", title))
+                    .accessibilityLabel(LF("onboarding.allow_label", "Allow %@", title))
+                    .accessibilityHint(L("onboarding.allow_hint", "macOS asks you to confirm"))
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(LF("onboarding.permission_label", "%@. %@", title, reason))
         .accessibilityValue(granted
                             ? L("onboarding.granted", "Granted")

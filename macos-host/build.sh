@@ -17,9 +17,13 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-cargo build -p oyna-transport --release --manifest-path ../Cargo.toml
-cargo build -p oyna-core-ffi --release --manifest-path ../Cargo.toml
-cargo build -p oyna-viewer-ffi --release --manifest-path ../Cargo.toml
+# One cargo call for every Rust library the app links. Separate `-p` calls
+# resolve features per package, so each FFI staticlib would embed its own,
+# differently-hashed copy of `oyna-transport` and the merge below could not
+# collapse them (38 duplicate symbols, or unresolved mangled names when one
+# copy is dropped). One call unifies the features: the copies are identical.
+cargo build -p oyna-transport -p oyna-core-ffi -p oyna-viewer-ffi -p oyna-host-ffi \
+  --release --manifest-path ../Cargo.toml
 
 # Generated UniFFI sources are not committed. Put them where Package.swift
 # expects them before SwiftPM loads the package.
@@ -50,7 +54,6 @@ cp "$VIEWERFFI/oyna_viewer_ffiFFI.modulemap" ../apple-client-core/Sources/CViewe
 
 # Plan 09-M6: the menu-bar app's Rust-engine control surface. Generated (not
 # committed) like the core bindings; Package.swift expects these paths.
-cargo build -p oyna-host-ffi --release --manifest-path ../Cargo.toml
 HOSTFFI=../target/uniffi-swift/host-ffi
 rm -rf "$HOSTFFI"
 mkdir -p "$HOSTFFI" Sources/OynaHostFfi Sources/CHostFfi/include

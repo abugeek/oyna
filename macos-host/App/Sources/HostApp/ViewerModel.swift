@@ -42,7 +42,7 @@ struct DeviceCard: Identifiable, Hashable {
             return L("card.unreachable", "Turned off or on another network")
         }
         if isLoginWindow { return L("card.login_window", "At the login window") }
-        return isKnown ? L("card.ready", "Ready") : L("card.nearby", "Nearby · Click to add")
+        return isKnown ? L("card.ready", "Ready") : L("card.nearby", "New device nearby · Click to add")
     }
 }
 
@@ -251,7 +251,7 @@ final class ViewerModel: ObservableObject {
         do {
             pairingAttempt = try ViewerPairing.start(
                 config: PairingConfig(host: card.host, port: card.port,
-                                      deviceDir: deviceDirectory, instanceName: "Oyna"),
+                                      deviceDir: deviceDirectory, instanceName: DeviceName.thisMac),
                 events: bridge
             )
         } catch {
@@ -305,7 +305,7 @@ final class ViewerModel: ObservableObject {
         let auth: ViewerAuth = code.isEmpty ? .device : .pinned(code: code)
         // Quality and codec are our job (§2): the host picks the final values.
         let config = ViewerConfig(
-            host: card.host, port: card.port, deviceDir: deviceDirectory, instanceName: "Oyna",
+            host: card.host, port: card.port, deviceDir: deviceDirectory, instanceName: DeviceName.thisMac,
             auth: auth, width: 2560, height: 1440, fps: 60, bitrateKbps: 20_000, codec: 2, udp: true
         )
         let id = card.id
@@ -333,14 +333,31 @@ final class ViewerModel: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     log("viewer: connect failed: \(error)")
-                    let message = L("card.not_reachable",
-                                    "Couldn't open it. It may be asleep or on another network.")
+                    let message = Self.connectFailureMessage(for: error)
                     self.setPhase(.failed(message), for: id)
                     self.openCardID = nil
                     controller.showFailure(message)
                 }
             }
         }
+    }
+
+    /// Says what probably happened, from what the connection actually did. A
+    /// device that accepted the connection but never answered is awake and
+    /// reachable: it is waiting for a person (a Windows Hello or consent prompt),
+    /// and "asleep or on another network" sent people looking in the wrong place.
+    static func connectFailureMessage(for error: Error) -> String {
+        let text = "\(error)".lowercased()
+        if text.contains("did not answer the handshake") {
+            return L("card.waiting_for_other",
+                     "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.")
+        }
+        if text.contains("refused") || text.contains("not trusted") {
+            return L("card.refused",
+                     "The other device didn't accept this connection. Add it again from its Devices page.")
+        }
+        return L("card.not_reachable",
+                 "Couldn't open it. It may be asleep or on another network.")
     }
 
     /// Developer path (N6): an address that discovery cannot see.
