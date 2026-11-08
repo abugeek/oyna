@@ -958,8 +958,20 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             capture_control.stop();
             return Ok(());
         }
-        let interval = Duration::from_micros(1_000_000 / u64::from(self.flags.fps.max(1)));
-        if self.last_emit.is_some_and(|last| last.elapsed() < interval) {
+        // WGC already throttles to the frame interval through
+        // `MinimumUpdateIntervalSettings`, so this only has to catch a frame
+        // rate the viewer changed after capture started. It must not be exact:
+        // Windows timers have ~15.6 ms granularity, so WGC delivers a frame a
+        // little before the interval elapses, a strict `elapsed() < interval`
+        // test rejects it, and the next one is a whole interval later — which
+        // halves the rate. Measured on the rig: 15.3 fps at a 30 fps target.
+        let interval = Duration::from_micros(
+            1_000_000 / u64::from(self.flags.desired_fps.load(Ordering::Relaxed).max(1)),
+        );
+        if self
+            .last_emit
+            .is_some_and(|last| last.elapsed() < interval.mul_f32(0.9))
+        {
             return Ok(());
         }
         let capture_host_us = host_monotonic_us();
