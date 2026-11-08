@@ -45,6 +45,7 @@
 		E69205AFD33A26B897462566 /* ForgetEverything.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13376C399D677EEE366EC95D /* ForgetEverything.swift */; };
 		EBDE48AFB220E324738A5797 /* EmblemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DBEE922064454CE02627F35 /* EmblemView.swift */; };
 		F0A92FCD14187BF62E856BD2 /* ViewerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5DFE749B90F1FB7EBA4D711 /* ViewerModel.swift */; };
+		F80CE22D0D0A52DABDE5F065 /* QrCodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28007E4E1820EBF3A404A815 /* QrCodeView.swift */; };
 		F8BF58339B524A7271FF9335 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */; };
 /* End PBXBuildFile section */
 
@@ -68,6 +69,7 @@
 		151039DB19B65DEFC8D6306F /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		1E7F1824191C7B731C91E54A /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		266C5B35D082562779E71865 /* RustEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustEngine.swift; sourceTree = "<group>"; };
+		28007E4E1820EBF3A404A815 /* QrCodeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrCodeView.swift; sourceTree = "<group>"; };
 		2DBEE922064454CE02627F35 /* EmblemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmblemView.swift; sourceTree = "<group>"; };
 		2E8707931CDDD321628FA038 /* PromptPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptPanel.swift; sourceTree = "<group>"; };
 		2F852578741D0827F064A378 /* ViewerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerWindowController.swift; sourceTree = "<group>"; };
@@ -149,6 +151,7 @@
 				32FBE31383D6FEA24873FDC4 /* Paths.swift */,
 				1075E702BECC7CDF36648715 /* PermissionProbe.swift */,
 				2E8707931CDDD321628FA038 /* PromptPanel.swift */,
+				28007E4E1820EBF3A404A815 /* QrCodeView.swift */,
 				72A645918D076818CB699BB8 /* SessionBanner.swift */,
 				FB8523AC2B41493DB044CE71 /* SettingsView.swift */,
 				44E277CD5331E46FAE08DDEF /* StoredDataView.swift */,
@@ -367,6 +370,7 @@
 				28ED1DE3638FDB356ACF252A /* Paths.swift in Sources */,
 				8D42EA99C2D7CA5C553EA460 /* PermissionProbe.swift in Sources */,
 				845461E2D7DEDB41390AE209 /* PromptPanel.swift in Sources */,
+				F80CE22D0D0A52DABDE5F065 /* QrCodeView.swift in Sources */,
 				32980B12BEFECCFDD3BB207F /* RustEngine.swift in Sources */,
 				05E98507D9E74E9B7A4127D2 /* SessionBanner.swift in Sources */,
 				B02DBAAC4B6E5A775536D3F8 /* SettingsView.swift in Sources */,
@@ -468,16 +472,11 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/../../target/release",
-				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MARKETING_VERSION = 0.3.5;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = (
-					"-loyna_transport",
-					"$(SRCROOT)/../../target/release/liboyna_core_ffi.a",
 					"-framework ScreenCaptureKit",
 					"-framework VideoToolbox",
 					"-framework CoreMedia",
@@ -585,17 +584,12 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/../../target/release",
-				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MARKETING_VERSION = 0.3.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = (
-					"-loyna_transport",
-					"$(SRCROOT)/../../target/release/liboyna_core_ffi.a",
 					"-framework ScreenCaptureKit",
 					"-framework VideoToolbox",
 					"-framework CoreMedia",

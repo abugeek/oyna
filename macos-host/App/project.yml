@@ -15,13 +15,9 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "13.0"
-    # The kit comes from the local SwiftPM package; only the Rust static
-    # libraries and frameworks are linked by hand.
-    LIBRARY_SEARCH_PATHS:
-      - $(SRCROOT)/../../target/release
+    # The Rust archive comes from the local SwiftPM packages (the merged
+    # `liboyna_apple.a`); only the frameworks are linked by hand.
     OTHER_LDFLAGS:
-      - -loyna_transport
-      - $(SRCROOT)/../../target/release/liboyna_core_ffi.a
       - -framework ScreenCaptureKit
       - -framework VideoToolbox
       - -framework CoreMedia

@@ -11,9 +11,9 @@ let rustLibraryDirectory = repositoryRoot.appendingPathComponent("target/release
 
 // The host lives in a library so the menu-bar app (01-A3) and the CLI drive
 // the same code, and so 09-M7 can swap the engine behind one protocol.
+// The Rust archive itself comes from `OynaStreamCore` (the merged
+// `liboyna_apple.a`); these are only the frameworks the host code calls into.
 let hostLinkerSettings: [LinkerSetting] = [
-    .unsafeFlags([rustLibraryDirectory + "/liboyna_core_ffi.a"]),
-    .unsafeFlags(["-L", rustLibraryDirectory, "-loyna_transport"]),
     .linkedFramework("ScreenCaptureKit"),
     .linkedFramework("VideoToolbox"),
     .linkedFramework("CoreMedia"),
@@ -40,8 +40,12 @@ let loginWindowLinkerSettings: [LinkerSetting] = [
 /// The Rust engine's control surface (plan 09-M6). `build.sh` generates the
 /// UniFFI sources into `Sources/OynaHostFfi` and `Sources/CHostFfi/include`
 /// before SwiftPM loads the package.
+///
+/// No archive here: `OynaHostFfi` depends on `OynaStreamCore`, which already
+/// links the merged `liboyna_apple.a`. Declaring it in both places puts the
+/// same archive on the link line twice, and the linker then pulls every member
+/// twice — which is a duplicate-symbol error, not a harmless repeat.
 let hostFfiLinkerSettings: [LinkerSetting] = [
-    .unsafeFlags([rustLibraryDirectory + "/liboyna_host_ffi.a"]),
     .linkedFramework("ScreenCaptureKit"),
     .linkedFramework("VideoToolbox"),
     .linkedFramework("CoreMedia"),
@@ -75,7 +79,11 @@ let package = Package(
         ),
         .target(
             name: "OynaHostFfi",
-            dependencies: ["CHostFfi"],
+            dependencies: [
+                "CHostFfi",
+                // For the merged Rust archive, not for the Swift API.
+                .product(name: "OynaStreamCore", package: "apple-client-core"),
+            ],
             path: "Sources/OynaHostFfi",
             linkerSettings: hostFfiLinkerSettings
         ),

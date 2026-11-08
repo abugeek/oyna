@@ -6,11 +6,14 @@ import PackageDescription
 // `macos-host/build.sh` builds them and generates the UniFFI Swift bindings
 // before SwiftPM runs; generated sources are not committed.
 //
-// Two static libraries, not one: `oyna-viewer-ffi` carries the controller
-// mapping, the on-screen gamepad layout and the Desk/Game rule table, which the
-// viewer needs and the identity/pairing core does not. Both contain
-// `oyna-protocol`, and the linker takes the first definition it finds, so the
-// duplication costs archive size and nothing else.
+// On macOS the link is one merged archive, `liboyna_apple.a`. Each FFI
+// staticlib embeds its own copy of `oyna-transport`, so linking two of them is
+// a duplicate-symbol error as soon as a third joins — which is what the
+// menu-bar app does. `macos-host/build.sh` merges them with `libtool`.
+//
+// iOS links the per-crate archives by name because the app is built from a
+// framework that carries them; it never links the host FFI, so it has no third
+// copy to collide with.
 let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 let rustRelease = repositoryRoot.appendingPathComponent("target/release").path
 
@@ -39,9 +42,8 @@ let package = Package(
             dependencies: ["CCoreFfi", "CViewerFfi"],
             path: "Sources/OynaStreamCore",
             linkerSettings: [
-                .unsafeFlags([rustRelease + "/liboyna_core_ffi.a"], .when(platforms: [.macOS])),
+                .unsafeFlags([rustRelease + "/liboyna_apple.a"], .when(platforms: [.macOS])),
                 .unsafeFlags(["-loyna_core_ffi"], .when(platforms: [.iOS])),
-                .unsafeFlags([rustRelease + "/liboyna_viewer_ffi.a"], .when(platforms: [.macOS])),
                 .unsafeFlags(["-loyna_viewer_ffi"], .when(platforms: [.iOS])),
                 .linkedFramework("LocalAuthentication"),
                 .linkedFramework("Security")

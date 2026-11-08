@@ -61,6 +61,33 @@ cp "$HOSTFFI/oyna_host_ffi.swift" Sources/OynaHostFfi/
 cp "$HOSTFFI/oyna_host_ffiFFI.h" Sources/CHostFfi/include/
 cp "$HOSTFFI/oyna_host_ffiFFI.modulemap" Sources/CHostFfi/include/module.modulemap
 
+# One archive, not three. Every FFI staticlib embeds its own copy of
+# `oyna-transport` and `oyna-protocol`, so linking more than one of them is a
+# duplicate-symbol error the moment a third joins — which is exactly what the
+# menu-bar app does (core and viewer through `OynaStreamCore`, host through
+# `OynaHostFfi`).
+#
+# `libtool -static` alone is not enough: it concatenates the members, so the
+# linker still pulls two copies of the same object. Extracting each archive and
+# copying the objects into one directory with `cp -n` collapses the duplicates
+# by name — they are byte-identical, only the archive index differs — and
+# `libtool` then builds one archive from the unique set.
+TARGET="$(cd ../target/release && pwd)"
+APPLELIB="$TARGET/liboyna_apple.a"
+MERGEDIR="$GEN/merged"
+EXTRACT="$GEN/extract"
+rm -rf "$MERGEDIR" "$EXTRACT" "$APPLELIB"
+mkdir -p "$MERGEDIR"
+for archive in core_ffi viewer_ffi host_ffi; do
+  rm -rf "$EXTRACT"
+  mkdir -p "$EXTRACT"
+  # `__.SYMDEF` is the archive index and is not an object; skip it.
+  (cd "$EXTRACT" && ar x "$TARGET/liboyna_$archive.a" 2>/dev/null || true)
+  cp -n "$EXTRACT"/*.o "$MERGEDIR"/ 2>/dev/null || true
+done
+libtool -static -o "$APPLELIB" "$MERGEDIR"/*.o 2>/dev/null
+rm -rf "$MERGEDIR" "$EXTRACT"
+
 swift build -c release
 
 BIN="$(pwd)/.build/release/oyna-host"
