@@ -288,6 +288,9 @@ final class ClientSession {
             self.notice = ""
             self.refreshDecodeCeiling()
             self.presenter.reset()
+            // Plan 08-M4: ask the panel for the stream's rate. A ProMotion
+            // display sits at 60 Hz until something asks.
+            self.presenter.setFrameRate(Int(stream.fps))
             self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
             self.cursor = CGPoint(x: Double(stream.inputWidth) / 2, y: Double(stream.inputHeight) / 2)
             self.audio.enabled = self.settings.audio

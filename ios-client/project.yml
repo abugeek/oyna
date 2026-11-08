@@ -29,6 +29,11 @@ targets:
       path: Info.plist
       properties:
         NSBonjourServices: [_oyna._tcp]
+        # Plan 08-M4. `INFOPLIST_KEY_` only covers keys Xcode knows, and this
+        # one is not among them, so it has to be written into the plist.
+        # Without it a phone caps the display link at 60 Hz whatever range it
+        # asks for.
+        CADisableMinimumFrameDurationOnPhone: true
     dependencies:
       - package: OynaStreamCore
       # Plan 09-M3: decode to the decoder's own surface and draw it with Metal.

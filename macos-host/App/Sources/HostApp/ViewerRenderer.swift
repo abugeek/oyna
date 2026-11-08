@@ -26,6 +26,9 @@ final class ViewerRenderer: @unchecked Sendable {
     /// parent.
     let metalLayer = CAMetalLayer()
     private let renderer: OynaRenderer?
+    /// Asks the panel for the stream's rate. Without it a ProMotion display
+    /// sits at 60 Hz (plan 08-M4).
+    private let cadence: DisplayCadence?
     private let queue = DispatchQueue(label: "dev.oyna.viewer.video")
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
@@ -54,6 +57,7 @@ final class ViewerRenderer: @unchecked Sendable {
         } else {
             log("viewer: no Metal device; H.264 and HEVC will not draw")
         }
+        cadence = DisplayCadence(layer: metalLayer)
     }
 
     func attach(to view: NSView) {
@@ -87,6 +91,7 @@ final class ViewerRenderer: @unchecked Sendable {
                 width: self.streamWidth,
                 height: self.streamHeight
             )
+            self.applyFrameRate(fps)
             log("viewer: renderer configured \(codec.name) @\(fps)")
         }
     }
@@ -105,12 +110,28 @@ final class ViewerRenderer: @unchecked Sendable {
             self.streamWidth = width
             self.streamHeight = height
             self.renderer?.configure(codec: codec, width: width, height: height)
+            self.applyFrameRate(fps)
             log("viewer: renderer configured \(codec.name) @\(fps) \(width)x\(height)")
         }
     }
 
     private var streamWidth = 0
     private var streamHeight = 0
+
+    /// Asks the display for the stream's rate and starts the cadence probe.
+    ///
+    /// The panel's own maximum comes from the screen the window is on, so a
+    /// session moved to a 60 Hz monitor asks for 60 rather than silently
+    /// showing judder.
+    private func applyFrameRate(_ fps: Int) {
+        guard let cadence else { return }
+        let maximum = Float(NSScreen.main?.maximumFramesPerSecond ?? 60)
+        let reachable = cadence.setFrameRate(fps, displayMaximum: maximum)
+        cadence.start()
+        if !reachable {
+            log("viewer: limited to \(Int(maximum)) fps by this display")
+        }
+    }
 
     func push(_ data: Data, ptsUs: UInt64, keyframe: Bool) {
         queue.async { [weak self] in
@@ -138,11 +159,14 @@ final class ViewerRenderer: @unchecked Sendable {
             let now = Date()
             if now.timeIntervalSince(self.lastLog) >= 2 {
                 let counters = renderer.counters
+                let cadence = self.cadence?.report
                 log(
                     "viewer: frames=\(counters.frames) keyframes=\(counters.keyframes) "
                         + "dropped=\(counters.dropped) "
                         + "decode p95=\(Self.millis(counters.decodeP95Milliseconds)) "
-                        + "present p95=\(Self.millis(counters.presentP95Milliseconds))"
+                        + "present p95=\(Self.millis(counters.presentP95Milliseconds)) "
+                        + "display=\(cadence.map { String(format: "%.0fHz", $0.measuredRefreshRate) } ?? "n/a") "
+                        + "gap p99=\(cadence.map { Self.millis($0.gapP99Milliseconds) } ?? "n/a")"
                 )
                 self.lastLog = now
             }

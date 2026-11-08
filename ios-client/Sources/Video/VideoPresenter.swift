@@ -4,6 +4,7 @@ import Foundation
 import Metal
 import OynaRender
 import QuartzCore
+import UIKit
 
 /// Draws decoded frames on a `CAMetalLayer`.
 ///
@@ -22,6 +23,9 @@ import QuartzCore
 final class VideoPresenter {
     let layer = CAMetalLayer()
     private let presenter: MetalPresenter?
+    /// Asks the panel for the stream's rate. Without it a ProMotion display
+    /// sits at 60 Hz (plan 08-M4).
+    private let cadence: DisplayCadence?
     /// The host PTS of the frame currently on screen, for the metrics overlay.
     private var shownPtsUs: UInt64?
     private var frames: UInt64 = 0
@@ -41,7 +45,25 @@ final class VideoPresenter {
             presenter = nil
             DebugLog.write("video: no Metal presenter (\(error))")
         }
+        cadence = DisplayCadence(layer: layer)
     }
+
+    /// Asks the display for the stream's rate.
+    ///
+    /// `UIScreen.maximumFramesPerSecond` is 120 on ProMotion and 60 elsewhere,
+    /// so a 120 fps session on a 60 Hz phone asks for 60 and says so rather
+    /// than showing judder.
+    func setFrameRate(_ fps: Int) {
+        guard let cadence else { return }
+        let maximum = Float(UIScreen.main.maximumFramesPerSecond)
+        if !cadence.setFrameRate(fps, displayMaximum: maximum) {
+            DebugLog.write("video: limited to \(Int(maximum)) fps by this display")
+        }
+        cadence.start()
+    }
+
+    /// What the display is doing, for the stats overlay.
+    var cadenceReport: DisplayCadence.Report? { cadence?.report }
 
     /// Draws one decoded frame.
     func display(_ frame: DecodedFrame) throws {
