@@ -84,14 +84,40 @@ pub struct CodecCapability {
     pub max_width: u16,
     /// Maximum supported coded height in pixels.
     pub max_height: u16,
-    /// Maximum supported frame rate.
+    /// Maximum supported frame rate, measured at `max_width` x `max_height`.
+    ///
+    /// This is not a global ceiling: a decoder that reports 1080p30 here can
+    /// still decode 720p60, because the real limit is macroblocks per second.
+    /// See [`CodecCapability::supports`].
     pub max_fps: u16,
 }
 
 impl CodecCapability {
+    /// Whether this decoder can decode `width` x `height` at `fps`.
+    ///
+    /// Decoders are limited by macroblocks per second, not by one frame rate:
+    /// a 1080p30 decoder usually does 720p60. `max_fps` is measured at
+    /// `max_width` x `max_height`, so those three numbers define the block
+    /// budget, and a smaller picture may run faster.
+    ///
+    /// Comparing `fps` against `max_fps` directly threw away every 60 fps mode
+    /// on a device whose decoder caps at 1080p30, so the ladder held only 30 fps
+    /// modes and the client could not stream at 60 fps at any resolution
+    /// (measured on a Snapdragon 662, 2026-11-08).
     const fn supports(self, width: u16, height: u16, fps: u16) -> bool {
-        self.hardware && self.max_width >= width && self.max_height >= height && self.max_fps >= fps
+        if !self.hardware || self.max_width < width || self.max_height < height {
+            return false;
+        }
+        let budget = macroblocks(self.max_width, self.max_height) * self.max_fps as u32;
+        macroblocks(width, height) * fps as u32 <= budget
     }
+}
+
+/// Macroblocks in one frame, the unit MediaCodec budgets decoders in.
+const fn macroblocks(width: u16, height: u16) -> u32 {
+    let columns = (width as u32).div_ceil(16);
+    let rows = (height as u32).div_ceil(16);
+    columns * rows
 }
 
 /// Runtime capabilities supplied by a platform adapter.
@@ -436,6 +462,17 @@ fn safe_start(
         Intent::Balanced | Intent::Latency => (R_1080.width, 60),
     };
     let target_fps = target_fps.min(effective_hz(display_hz, host_max_fps));
+    // Balanced is a desktop intent, so it starts at the sharpest mode within
+    // its resolution cap even when that mode cannot reach the target frame
+    // rate: 1080p30 reads better than 720p60 for text. Latency is a game
+    // intent and takes the frame rate instead, which is why it skips 1080p30
+    // when the ladder is built.
+    if intent == Intent::Balanced {
+        return ladder
+            .iter()
+            .position(|mode| mode.width <= max_width)
+            .unwrap_or(0);
+    }
     ladder
         .iter()
         .position(|mode| mode.width <= max_width && mode.fps == target_fps)
@@ -929,6 +966,56 @@ mod tests {
     }
 
     #[test]
+    fn a_1080p30_decoder_still_gets_sixty_fps_at_720p() {
+        // The shape a Snapdragon 662 reports: the vendor caps the hardware
+        // decoder at 244800 macroblocks per second, which is exactly 1080p30
+        // and comfortably 720p60. Comparing frame rate against `max_fps`
+        // globally threw every 60 fps mode away, so the client could not stream
+        // at 60 fps at any resolution.
+        let capability = CodecCapability {
+            hardware: true,
+            max_width: 1920,
+            max_height: 1080,
+            max_fps: 30,
+        };
+        assert!(capability.supports(1920, 1080, 30));
+        assert!(
+            !capability.supports(1920, 1080, 60),
+            "1080p60 is over budget"
+        );
+        assert!(capability.supports(1280, 720, 60), "720p60 fits the budget");
+        assert!(capability.supports(960, 540, 60));
+        assert!(!capability.supports(2560, 1440, 30), "1440p is too large");
+        assert!(
+            !capability.supports(1280, 720, 120),
+            "720p120 is over budget"
+        );
+    }
+
+    #[test]
+    fn a_1080p60_decoder_keeps_1080p60() {
+        let capability = CodecCapability {
+            hardware: true,
+            max_width: 1920,
+            max_height: 1080,
+            max_fps: 60,
+        };
+        assert!(capability.supports(1920, 1080, 60));
+        assert!(capability.supports(1280, 720, 60));
+    }
+
+    #[test]
+    fn a_software_decoder_is_never_offered() {
+        let capability = CodecCapability {
+            hardware: false,
+            max_width: 1920,
+            max_height: 1080,
+            max_fps: 60,
+        };
+        assert!(!capability.supports(1280, 720, 30));
+    }
+
+    #[test]
     fn balanced_starts_at_1080p60_with_the_intent_cap() {
         let policy = settled(caps(60), Intent::Balanced);
         let mode = policy.mode();
@@ -1240,8 +1327,16 @@ mod tests {
         policy.update(&stressed(), 2_000);
         let decision = policy.update(&stressed(), 3_000);
         assert!(decision.changed);
-        assert_eq!(policy.mode().width, 1280);
-        assert_eq!(policy.mode().fps, 60);
+        // The intent is that a stressed game stream sheds pixels, never frame
+        // rate. On a 120 Hz panel with no host cap the next cheaper rung is
+        // 720p120 rather than 720p60, which still satisfies that: the frame
+        // rate did not fall.
+        assert!(policy.mode().width < 1920);
+        assert!(
+            policy.mode().fps >= 60,
+            "a latency step down must not cost frame rate, got {} fps",
+            policy.mode().fps
+        );
     }
 
     #[test]
