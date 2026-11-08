@@ -155,3 +155,78 @@ the old code:
 - The deep link's `maxJitterMs` extra is read by `StreamQuality` but did not
   take effect on device; writing `shared_prefs/stream_quality.xml` through
   `run-as` did. Worth fixing if the setting is meant to be scriptable.
+
+## Can this phone do 1080p60? No — and 60 fps was also blocked by a bug
+
+The owner asked whether a fully stable 60 fps at 1080p is reachable on 2.4 GHz,
+having seen Parsec do it. Two independent limits, one of them ours.
+
+### The decoder cannot do 1080p60
+
+`/vendor/etc/media_codecs*.xml` on the TFY-LX1 (Snapdragon 662, `bengal`)
+declares exactly two hardware decoders, `OMX.qcom.video.decoder.avc` and
+`.hevc`, both with:
+
+```
+<Limit name="size" min="128x128" max="1920x1088" />
+<Limit name="blocks-per-second" min="64" max="244800" />
+```
+
+1920x1080 is 120 x 68 = 8160 macroblocks, so 244800 / 8160 = **30 fps**. That is
+the vendor's own ceiling, not a policy choice. The only other decoders are
+`c2.android.avc.decoder` and `OMX.google.hevc.decoder`, which are software; a
+Snapdragon 662 will not sustain 1080p60 in software. 1080p60 is not reachable on
+this device by any client.
+
+The same budget does allow 720p60: 3600 macroblocks x 60 = 216000, under 244800.
+
+### Our capability model threw away every 60 fps mode
+
+`CodecCapability::supports` compared the requested frame rate against `max_fps`
+globally, but `max_fps` is measured at `max_width` x `max_height`. The probe
+reported `decoder limits H264: 1920x1080@30`, so `supports(1280, 720, 60)`
+failed and the ladder held only 30 fps modes — the client could not stream at
+60 fps at *any* resolution. Fixed in `63d2e9a1` by deriving a macroblock budget
+from the three reported numbers.
+
+`safe_start` for Balanced now takes the sharpest mode within its resolution cap,
+so a desktop session still starts at 1080p30 rather than silently becoming
+720p60. Latency keeps preferring frame rate, which is what makes Game mode reach
+720p60.
+
+### Measured: 720p60 works, and the radio is what limits it
+
+Host side, 720p60 at CQ84: `frames_sent` advanced 600 per 10 s (60 fps),
+`dropped_frames=0`, `retransmits` 2.6 % of packets, 2.5 Mbps.
+
+Viewer side, 40 s at 720p60:
+
+| Metric | 1080p30 | 720p60 |
+|---|---|---|
+| Presented fps (median second) | 26 of 30 | 42 of 60 |
+| `stutter` per second (mean) | 2.28 | 1.08 |
+| `ptsgap` (source interval) | 33.4 ms | 16.8 ms |
+| `dlat` p90 (decode latency) | 40 ms | 74.5 ms |
+| Frames fed -> presented | — | 93.4 % |
+| `drop` | 0 | 0 |
+
+So 720p60 presents 42-47 fps against 26 for 1080p30, with fewer stutters. It is
+the smoother option, at the cost of sharpness.
+
+The binding constraint is arrival, not decode: only ~47 of the 60 frames the
+host sends reach the decoder each second, and 93.4 % of those are presented. The
+missing frames are the ~300 ms radio stalls, which push frames past their
+playout deadline.
+
+Raising `maxJitterMs` from 150 to 350 at 720p60 barely moved it (`stutter` 1.08
+-> 0.98, `pres` p50 42 -> 42) while adding ~100 ms of latency, because the
+stalls exceed the buffer and the frames are dropped rather than merely delayed.
+
+### The honest answer
+
+A fully stable 60 fps at 1080p on this phone is not achievable: the hardware
+decoder stops at 1080p30, and the 2.4 GHz path stalls for ~300 ms every couple
+of seconds regardless of what the client does. The best available choices are
+1080p30 (sharp, ~26 fps presented) or 720p60 (softer, ~44 fps presented). A
+cleaner channel or a 5 GHz-capable phone would remove the stall; nothing in the
+client can.
