@@ -76,8 +76,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     /** What the person calls the other device; never its address (§3). */
     private var deviceName = ""
-    /** Opened from a nearby card: add this phone to that device first (F2). */
-    private var addMode = false
     private var addAttempted = false
     /** Technical details on (N6): protocol status, quality and pairing controls. */
     private var developer = false
@@ -236,7 +234,6 @@ class MainActivity : ComponentActivity() {
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
         port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         deviceName = intent.getStringExtra("name")?.trim()?.takeIf { it.isNotEmpty() } ?: host
-        addMode = intent.getBooleanExtra("add", false)
         developer = DeveloperMode.isOn(this) || intent.getBooleanExtra("showStats", false)
         val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
@@ -997,13 +994,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (addMode && !addAttempted) {
-            // Nothing is streamed before this phone is one of the device's own.
-            addAttempted = true
-            addThisDevice(stream, startWhenAdded = true)
-        } else {
-            stream.start()
-        }
+        // Always connect first. The host answers `PairingRequiredException` when
+        // this phone is not one of its own devices, and `showPhase` starts the
+        // comparison then. Pairing up front broke every link to a host this
+        // phone already trusts: the host refuses a second pairing, and the
+        // viewer waits out its read timeout instead of streaming.
+        stream.start()
         gamepadJob = lifecycleScope.launch {
             while (isActive) {
                 delay(16)
@@ -2173,7 +2169,7 @@ class MainActivity : ComponentActivity() {
                 if (!developer) statusView.text = getString(R.string.session_needs_add, deviceName)
                 if (!addAttempted) {
                     addAttempted = true
-                    addThisDevice(stream, startWhenAdded = false)
+                    addThisDevice(stream)
                 }
             }
             // A typed failure (an old version) already says what happened and what to do.
@@ -2187,7 +2183,7 @@ class MainActivity : ComponentActivity() {
      * F2: both screens show the same six digits and emblems. The other device
      * must be waiting to add one (its person chose Add a device).
      */
-    private fun addThisDevice(stream: StreamClient, startWhenAdded: Boolean) {
+    private fun addThisDevice(stream: StreamClient) {
         lifecycleScope.launch {
             statusView.visibility = View.VISIBLE
             statusView.text = getString(R.string.add_waiting, deviceName)
@@ -2199,7 +2195,7 @@ class MainActivity : ComponentActivity() {
             when {
                 result.getOrNull() == true -> {
                     statusView.text = getString(R.string.session_opening, deviceName)
-                    if (startWhenAdded) stream.start() else restartSession()
+                    restartSession()
                 }
                 else -> {
                     val message = if (result.isFailure) {
@@ -2226,7 +2222,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, getString(R.string.session_opening, deviceName), Toast.LENGTH_SHORT).show()
             return
         }
-        addThisDevice(active, startWhenAdded = false)
+        addThisDevice(active)
     }
 
     /** The open pairing sheet, ended by [addThisDevice] with the result. */

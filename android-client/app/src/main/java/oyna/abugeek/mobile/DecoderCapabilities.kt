@@ -1,6 +1,7 @@
 package oyna.abugeek.mobile
 
 import android.media.MediaCodecList
+import android.util.Log
 
 /** Queries decoders before offering a codec or quality mode. */
 object DecoderCapabilities {
@@ -33,9 +34,12 @@ object DecoderCapabilities {
         }
 
     /**
-     * Largest size and frame-rate range advertised by a decoder for this
-     * codec. These are capability ranges, not a device table; the shared
-     * policy still verifies them with measured decode time.
+     * Largest size and frame rate a decoder actually accepts for this codec.
+     *
+     * `supportedWidths.upper` is a range bound, not a promise: budget devices
+     * routinely report 1280 there while decoding 1080p without trouble, and
+     * trusting it capped the whole session at 720p. Ask the decoder about the
+     * sizes we actually offer instead, the same way [decoderName] does.
      */
     fun limits(codec: VideoCodec, hardwareOnly: Boolean = true): Limits {
         var best = Limits(false, 0, 0, 0)
@@ -53,23 +57,45 @@ object DecoderCapabilities {
                 val capabilities = runCatching {
                     info.getCapabilitiesForType(codec.mime).videoCapabilities
                 }.getOrNull() ?: continue
-                val width = runCatching { capabilities.supportedWidths.upper }.getOrDefault(0)
-                val height = runCatching { capabilities.supportedHeights.upper }.getOrDefault(0)
-                val fps = runCatching { capabilities.supportedFrameRates.upper.toInt() }
-                    .getOrDefault(0)
-                if (width <= 0 || height <= 0) {
-                    continue
-                }
-                if (width * height > best.maxWidth * best.maxHeight) {
-                    best = Limits(true, width, height, fps.coerceAtLeast(30))
+                for ((width, height) in SIZE_CANDIDATES) {
+                    if (width * height <= best.maxWidth * best.maxHeight) {
+                        continue
+                    }
+                    val supported = runCatching { capabilities.isSizeSupported(width, height) }
+                        .getOrDefault(false)
+                    if (!supported) {
+                        continue
+                    }
+                    val fps = FPS_CANDIDATES.firstOrNull { rate ->
+                        runCatching {
+                            capabilities.areSizeAndRateSupported(width, height, rate.toDouble())
+                        }.getOrDefault(false)
+                    } ?: 30
+                    best = Limits(true, width, height, fps)
                 }
             }
         } catch (_: Exception) {
             // A vendor codec list can throw on malformed capabilities; the
             // caller falls back to the manual quality path.
         }
+        Log.i(
+            "Oyna",
+            "decoder limits ${codec.name}: ${best.maxWidth}x${best.maxHeight}@${best.maxFps}" +
+                " hardware=$hardwareOnly available=${best.available}",
+        )
         return best
     }
+
+    /** Sizes the shared policy can ask for, largest first. */
+    private val SIZE_CANDIDATES = listOf(
+        2560 to 1440,
+        1920 to 1080,
+        1280 to 720,
+        960 to 540,
+    )
+
+    /** Frame rates the shared policy can ask for, fastest first. */
+    private val FPS_CANDIDATES = listOf(120, 90, 60, 30)
 
     /**
      * Picks a non-secure decoder that supports the requested size. Hardware
