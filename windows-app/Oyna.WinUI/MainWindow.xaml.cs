@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
         _memory = DeviceMemory.Load();
         InitializeComponent();
         Title = "Oyna";
+        WindowIcon.Apply(AppWindow);
         AppWindow.Resize(new SizeInt32(960, 680));
         YoursGrid.ItemsSource = _yours;
         NearbyGrid.ItemsSource = _nearby;
@@ -321,6 +322,40 @@ public sealed partial class MainWindow : Window
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         ShowPlace(args.SelectedItem as NavigationViewItem);
+    }
+
+    /// "Help someone": pick a nearby device that is not yours and ask for
+    /// one-time, view-only access. With nothing nearby, offer the address form.
+    private void HelpSomeone_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout();
+        foreach (var card in _nearby.Where(card => !card.IsKnown && !card.NeedsUpdate).ToList())
+        {
+            var item = new MenuFlyoutItem { Text = card.Name };
+            item.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0)
+        {
+            menu.Items.Add(new MenuFlyoutItem { Text = "No one nearby yet", IsEnabled = false });
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var byAddress = new MenuFlyoutItem { Text = "Someone else…" };
+        byAddress.Click += (_, _) => ShowAddressForm(oneTimeHelp: true);
+        menu.Items.Add(byAddress);
+        menu.ShowAt((FrameworkElement)sender);
+    }
+
+    private void OpenByAddress_Click(object sender, RoutedEventArgs e) => ShowAddressForm(oneTimeHelp: false);
+
+    /// Takes the person to the address form and fills in how they want to open it.
+    private void ShowAddressForm(bool oneTimeHelp)
+    {
+        Nav.SelectedItem = SettingsNav;
+        ShowPlace(SettingsNav);
+        AdvancedPanel.IsExpanded = true;
+        AuthBox.SelectedIndex = oneTimeHelp ? 2 : 0;
+        HostBox.Focus(FocusState.Programmatic);
     }
 
     private void ShowPlace(NavigationViewItem? item)
@@ -1193,7 +1228,7 @@ public sealed partial class MainWindow : Window
                 "Turn this on to use a display shaped like the viewer's when theirs is faster than this PC's.";
             return;
         }
-        MatchScreenText.Text = "On. Used when the viewer's screen is faster than this PC's.";
+        MatchScreenText.Text = "On. Used when the other device's screen is faster than this PC's.";
         MatchScreenDetailText.Text =
             "Oyna adds a display shaped like the viewer's and uses only that one, so the game is on the screen being sent. This PC's own screen goes dark until the session ends, then comes back.";
     }

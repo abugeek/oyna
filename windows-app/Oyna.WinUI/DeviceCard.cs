@@ -44,7 +44,7 @@ public sealed class DeviceCard
             }
             if (!IsKnown)
             {
-                return "Nearby · Click to add";
+                return "New device nearby · Click to add";
             }
             if (!IsNearby)
             {

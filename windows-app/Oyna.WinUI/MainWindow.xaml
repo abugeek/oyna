@@ -20,6 +20,7 @@
     <NavigationView
         x:Name="Nav"
         PaneDisplayMode="Left"
+        KeyboardAcceleratorPlacementMode="Hidden"
         OpenPaneLength="200"
         IsBackButtonVisible="Collapsed"
         IsSettingsVisible="False"
@@ -140,6 +141,24 @@
                         Text="Devices"
                         Style="{StaticResource TitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
+
+                    <!-- The two things people look for first, in plain words.
+                         Both used to live under Settings → Advanced. -->
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            x:Name="HelpSomeoneButton"
+                            Content="Help someone"
+                            Click="HelpSomeone_Click"
+                            AutomationProperties.Name="Help someone"
+                            AutomationProperties.HelpText="See another person's screen once, view only, after they allow it"
+                            AutomationProperties.AutomationId="HelpSomeoneButton" />
+                        <Button
+                            x:Name="OpenByAddressButton"
+                            Content="Open by address…"
+                            Click="OpenByAddress_Click"
+                            AutomationProperties.Name="Open a device by address"
+                            AutomationProperties.AutomationId="OpenByAddressButton" />
+                    </StackPanel>
 
                     <InfoBar
                         x:Name="DevicesInfo"
@@ -273,7 +292,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock
-                                    Text="Match the viewer's screen"
+                                    Text="Match the other screen"
                                     Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
                                     x:Name="MatchSessionText"
@@ -289,7 +308,7 @@
                                 OnContent="On"
                                 OffContent="Off"
                                 Toggled="MatchSessionToggle_Toggled"
-                                AutomationProperties.Name="Match the viewer's screen for this session"
+                                AutomationProperties.Name="Match the other screen for this session"
                                 AutomationProperties.AutomationId="MatchSessionToggle" />
                         </Grid>
                     </Border>
@@ -327,10 +346,10 @@
                                 AutomationProperties.LiveSetting="Polite" />
                             <Button
                                 x:Name="AllowPairingButton"
-                                Content="Allow a new device…"
+                                Content="Add a device…"
                                 Click="AllowPairing_Click"
                                 IsEnabled="False"
-                                AutomationProperties.Name="Allow a new device"
+                                AutomationProperties.Name="Add a device"
                                 AutomationProperties.AutomationId="AllowPairingButton" />
                             <Button
                                 x:Name="CastToRoomButton"
@@ -339,7 +358,7 @@
                                 AutomationProperties.Name="Cast to a classroom panel"
                                 AutomationProperties.AutomationId="CastToRoomButton" />
                             <TextBlock
-                                Text="To add this PC from another device, choose Allow a new device, then pick this PC on the other device within two minutes and check that both screens show the same code."
+                                Text="To add this PC from another device, choose Add a device, then pick this PC on the other device within two minutes and check that both screens show the same code."
                                 TextWrapping="Wrap"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -374,7 +393,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Phase 3 plan 11 M2: match the viewer's screen. The
+                    <!-- Phase 3 plan 11 M2: match the other device's screen. The
                          PC's own screen goes dark for the session, so the card
                          says so before the switch is touched. -->
                     <Border Style="{StaticResource PlaceCardStyle}">
@@ -386,7 +405,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock
-                                        Text="Match the viewer's screen"
+                                        Text="Match the other screen"
                                         Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock
                                         x:Name="MatchScreenText"
@@ -402,7 +421,7 @@
                                     OnContent="On"
                                     OffContent="Off"
                                     Toggled="MatchScreenToggle_Toggled"
-                                    AutomationProperties.Name="Match the viewer's screen"
+                                    AutomationProperties.Name="Match the other screen"
                                     AutomationProperties.AutomationId="MatchScreenToggle" />
                             </Grid>
                             <TextBlock

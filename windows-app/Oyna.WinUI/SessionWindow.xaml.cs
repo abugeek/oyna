@@ -97,6 +97,7 @@ public sealed partial class SessionWindow : Window
         Title = options.DisplayName.Length > 0
             ? $"Oyna — {options.DisplayName}"
             : $"Oyna — {options.Host}:{options.Port}";
+        WindowIcon.Apply(AppWindow);
         AppWindow.Resize(new SizeInt32(1280, 800));
         AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;
@@ -191,9 +192,11 @@ public sealed partial class SessionWindow : Window
             if (_session == IntPtr.Zero)
             {
                 var message = Native.LastError();
-                MetricsText.Text = $"Could not connect: {message}";
-                HintText.Text = message;
+                var friendly = FriendlyConnectError(message);
+                MetricsText.Text = friendly;
+                HintText.Text = friendly;
                 HintText.Visibility = Visibility.Visible;
+                // The technical text stays in the log, where a report picks it up.
                 Log.Write("session", $"connect to {_options.Host}:{_options.Port} failed ({error}): {message}");
                 FreeHandle();
                 return;
@@ -1153,6 +1156,24 @@ public sealed partial class SessionWindow : Window
         _controllers?.Dispose();
         _controllers = null;
         FreeHandle();
+    }
+
+    /// Says what probably happened. A device that accepted the connection and
+    /// never answered is awake and reachable: it is waiting for a person (a
+    /// consent or Windows Hello prompt), so "could not connect" and the raw
+    /// protocol text sent people looking in the wrong place.
+    private static string FriendlyConnectError(string technical)
+    {
+        var text = technical.ToLowerInvariant();
+        if (text.Contains("did not answer the handshake"))
+        {
+            return "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.";
+        }
+        if (text.Contains("refused") || text.Contains("not trusted"))
+        {
+            return "The other device didn't accept this connection. Add it again from its Devices page.";
+        }
+        return "Couldn't open it. It may be asleep or on another network.";
     }
 
     private void FreeHandle()

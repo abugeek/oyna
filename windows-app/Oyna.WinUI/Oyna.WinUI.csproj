@@ -5,6 +5,10 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Oyna.WinUI</RootNamespace>
     <AssemblyName>Oyna.WinUI</AssemblyName>
+    <Product>Oyna</Product>
+    <AssemblyTitle>Oyna</AssemblyTitle>
+    <Description>Oyna</Description>
+    <Company>Oyna</Company>
     <ApplicationId>oyna.abugeek.windows</ApplicationId>
     <PackageId>oyna.abugeek.windows</PackageId>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -22,6 +26,11 @@
     <LangVersion>latest</LangVersion>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Beside the exe so every window can set its title-bar icon. -->
+    <Content Include="..\packaging\Oyna.ico" Link="Oyna.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Concentus" Version="2.2.2" />

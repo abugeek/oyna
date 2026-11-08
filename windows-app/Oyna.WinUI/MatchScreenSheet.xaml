@@ -12,7 +12,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Style="{StaticResource DefaultContentDialogStyle}"
-    Title="Use a display shaped like the viewer's?"
+    Title="Use a display shaped like the other screen?"
     PrimaryButtonText="Use It"
     CloseButtonText="Keep This PC's Screen"
     DefaultButton="Primary">
@@ -20,7 +20,7 @@
         <TextBlock
             x:Name="DetailText"
             TextWrapping="Wrap"
-            Text="The viewer's screen is faster than this PC's, so Oyna can add a display shaped like theirs and use only that one." />
+            Text="The other device's screen is faster than this PC's, so Oyna can add a display shaped like theirs and use only that one." />
         <InfoBar
             IsOpen="True"
             IsClosable="False"

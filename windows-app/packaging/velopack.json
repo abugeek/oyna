@@ -10,7 +10,7 @@
     "packId": "Oyna",
     "packVersionFrom": "VERSION",
     "packTitle": "Oyna",
-    "packAuthors": "Oyna Contributors",
+    "packAuthors": "Oyna",
     "mainExe": "Oyna.WinUI.exe",
     "framework": "net8.0-x64-desktop",
     "runtime": "win-x64",
