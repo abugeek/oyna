@@ -558,27 +558,9 @@ async fn handle_connection(
                         allow_control = trust.allows(&one.peer_key, Permissions::CONTROL);
                     }
                 }
-                if !config.headless && backends.prompter.ask_remember(peer).await {
-                    let name = format!("Guest at {}", peer.ip());
-                    if let Some(device) = config.device.as_ref() {
-                        match device.runtime().remember_one_off(
-                            one.peer_key,
-                            &name,
-                            Platform::Unknown,
-                        ) {
-                            Ok(event) => {
-                                tracing::info!(?event, "remembered a one-off visitor");
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, "could not remember the one-off visitor");
-                            }
-                        }
-                    } else {
-                        tracing::warn!("no device store to remember this visitor");
-                    }
-                }
+                let guest_key = one.peer_key;
                 let slot = ViewerSlot::acquire(&active_viewers, slots);
-                tokio::time::timeout(
+                let served = tokio::time::timeout(
                     Duration::from_secs(3_600),
                     admit_and_serve_with_continuity(
                         one.stream,
@@ -606,8 +588,30 @@ async fn handle_connection(
                         hello,
                     ),
                 )
-                .await
-                .map_err(|_| "the one-off session reached its one-hour limit".to_string())?
+                .await;
+                // Ask once the visit is over, not before it: the host person
+                // has then seen what the visitor did, and a "no" costs nothing.
+                // The visitor is stored with view and control only, never
+                // clipboard or files (see `remember_one_off`).
+                if !config.headless && backends.prompter.ask_remember(peer).await {
+                    let name = format!("Guest at {}", peer.ip());
+                    if let Some(device) = config.device.as_ref() {
+                        match device
+                            .runtime()
+                            .remember_one_off(guest_key, &name, Platform::Unknown)
+                        {
+                            Ok(event) => {
+                                tracing::info!(?event, "remembered a one-off visitor");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "could not remember the one-off visitor");
+                            }
+                        }
+                    } else {
+                        tracing::warn!("no device store to remember this visitor");
+                    }
+                }
+                served.map_err(|_| "the one-off session reached its one-hour limit".to_string())?
             }
             Err(error) => Err(format!("device handshake: {error}")),
         };

@@ -743,20 +743,38 @@ where
     // video. Receiving never needs an unlock; sending does, which is why a
     // failure is non-fatal for the session.
     if let Some(trust) = trust {
-        match trust.runtime.records_for(&trust.peer_key) {
-            Ok(records) => {
-                tracing::info!(count = records.len(), %peer, "sending signed trust records");
-                for record in records {
-                    if packet_tx
-                        .send(protocol::packet(TYPE_TRUST, 0, &record))
-                        .await
-                        .is_err()
-                    {
-                        break;
+        // Off the session's path: the unlock can wait on a person (Windows
+        // Hello, Touch ID) for as long as they take, and the picture must not
+        // wait with it. The records follow whenever the unlock is answered;
+        // the viewer applies them whenever they arrive.
+        {
+            let runtime = Arc::clone(&trust.runtime);
+            let peer_key = trust.peer_key;
+            let tx = packet_tx.clone();
+            tokio::spawn(async move {
+                let built =
+                    tokio::task::spawn_blocking(move || runtime.records_for(&peer_key)).await;
+                match built {
+                    Ok(Ok(records)) => {
+                        tracing::info!(count = records.len(), %peer, "sending signed trust records");
+                        for record in records {
+                            if tx
+                                .send(protocol::packet(TYPE_TRUST, 0, &record))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, %peer, "could not build trust records");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, %peer, "the trust records task failed");
                     }
                 }
-            }
-            Err(error) => tracing::warn!(%error, %peer, "could not build trust records"),
+            });
         }
         // Plan 14 PR2: the advertising key goes right after the trust records,
         // and only on a session whose peer passed the trust check. It is the

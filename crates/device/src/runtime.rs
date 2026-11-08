@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use oyna_core::{
     DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore, Message, PairedPeer,
-    PairingSession, PeerPolicy, PeerVerification, Platform, Resumption, StoreMode, TrustStore,
-    client_config_with,
+    PairingSession, PeerPolicy, PeerVerification, Permissions, Platform, Resumption, StoreMode,
+    TrustStore, client_config_with,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -166,7 +166,7 @@ impl DeviceRuntime {
         platform: Platform,
         kind: DeviceKind,
     ) -> Result<DeviceEvent, DeviceError> {
-        self.lock_trust()?.authenticate("Add a device")?;
+        self.unlock("Add a device")?;
         Ok(self
             .lock_trust()?
             .add_paired_without_prompt(peer, platform, kind, now_secs())?)
@@ -182,7 +182,7 @@ impl DeviceRuntime {
         if self.lock_trust()?.device(&peer.public_key).is_some() {
             return Ok(());
         }
-        self.lock_trust()?.authenticate("Add a device")?;
+        self.unlock("Add a device")?;
         let mut trust = self.lock_trust()?;
         if trust.device(&peer.public_key).is_none() {
             trust.add_paired_without_prompt(peer, platform, DeviceKind::Personal, now_secs())?;
@@ -198,19 +198,21 @@ impl DeviceRuntime {
         name: &str,
         platform: Platform,
     ) -> Result<DeviceEvent, DeviceError> {
-        self.lock_trust()?.authenticate("Remember this device")?;
+        self.unlock("Remember this device")?;
         let peer = PairedPeer {
             public_key,
             device_id: DeviceId::from_public_key(&public_key),
             name: name.to_owned(),
             platform,
         };
-        Ok(self.lock_trust()?.add_paired_without_prompt(
-            &peer,
-            platform,
-            DeviceKind::Personal,
-            now_secs(),
-        )?)
+        // A remembered visitor is not one of the person's own devices: it may
+        // look and control, but it gets no clipboard and no files. The person
+        // can widen that later from the trusted-devices list.
+        let mut trust = self.lock_trust()?;
+        let event =
+            trust.add_paired_without_prompt(&peer, platform, DeviceKind::Personal, now_secs())?;
+        trust.set_permissions(&public_key, Permissions::VIEW.union(Permissions::CONTROL))?;
+        Ok(event)
     }
 
     /// Trusts a device this machine paired locally, without a network
@@ -230,8 +232,7 @@ impl DeviceRuntime {
         name: &str,
         platform: Platform,
     ) -> Result<DeviceEvent, DeviceError> {
-        self.lock_trust()?
-            .authenticate("Trust a device on this Mac")?;
+        self.unlock("Trust a device on this Mac")?;
         let mut trust = self.lock_trust()?;
         if trust.is_revoked(&public_key) {
             return Err(oyna_core::TrustError::Revoked.into());
@@ -255,12 +256,33 @@ impl DeviceRuntime {
     /// The signed introductions and revocations this device should send to
     /// `peer_key` on a session. Asks for the unlock, as sending records does.
     pub fn records_for(&self, peer_key: &[u8; 32]) -> Result<Vec<Vec<u8>>, DeviceError> {
+        // Unlock before taking the trust lock, and only when there is something
+        // to send. The unlock can wait on a person (Windows Hello, Touch ID)
+        // for as long as they take, while the TLS handshake of every other
+        // session needs this same lock to check its peer. Holding it across the
+        // prompt made every later viewer hang in the handshake (Mac to Windows
+        // rig, 2026-11-09; the same bug as `Core::records_for` on 2026-11-01).
+        let pending = self.lock_trust()?.has_pending_introductions(peer_key)?;
+        if !pending {
+            return Ok(Vec::new());
+        }
+        self.unlock("Introduce your devices")?;
         let mut trust = self.lock_trust()?;
-        let records = trust.records_for(peer_key, &self.identity, now_secs())?;
+        let records = trust.records_for_without_prompt(peer_key, &self.identity, now_secs())?;
         Ok(records
             .iter()
             .map(oyna_core::SignedRecord::encode)
             .collect())
+    }
+
+    /// Asks the person to unlock, without holding the trust lock while they
+    /// answer. Every caller that used to write `lock_trust()?.authenticate(..)`
+    /// blocked every other session's handshake for the length of the prompt.
+    fn unlock(&self, reason: &str) -> Result<(), DeviceError> {
+        let keystore = self.lock_trust()?.keystore();
+        keystore
+            .authenticate(reason)
+            .map_err(|error| DeviceError::Trust(error.into()))
     }
 
     /// Applies one record received from a session. Receiving never asks for an

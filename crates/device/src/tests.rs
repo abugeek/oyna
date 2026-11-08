@@ -779,3 +779,96 @@ fn a_local_sibling_is_trusted_without_a_handshake_and_a_revoked_one_stays_out() 
         DeviceError::Trust(oyna_core::TrustError::Revoked)
     ));
 }
+
+#[test]
+fn a_remembered_visitor_can_look_and_control_but_not_share_clipboard_or_files() {
+    let host = dev("Teacher laptop");
+    let visitor_key = [7u8; 32];
+    host.runtime
+        .remember_one_off(visitor_key, "Guest", Platform::Unknown)
+        .unwrap();
+    let trust = host.runtime.trust().lock().unwrap();
+    assert!(trust.allows(&visitor_key, Permissions::VIEW));
+    assert!(trust.allows(&visitor_key, Permissions::CONTROL));
+    assert!(!trust.allows(&visitor_key, Permissions::CLIPBOARD));
+    assert!(!trust.allows(&visitor_key, Permissions::FILES));
+}
+
+/// A keystore whose unlock blocks until the test releases it, standing in for
+/// Windows Hello or Touch ID: the person may take as long as they like.
+#[derive(Debug)]
+struct SlowKeyStore {
+    inner: MemoryKeyStore,
+    entered: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl oyna_core::KeyStore for SlowKeyStore {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+        self.inner.seal(plaintext)
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+        self.inner.unseal(sealed)
+    }
+
+    fn authenticate(&self, _reason: &str) -> Result<(), oyna_core::KeyStoreError> {
+        let _ = self.entered.send(());
+        self.release
+            .lock()
+            .unwrap()
+            .recv()
+            .map_err(|_| oyna_core::KeyStoreError::Denied)
+    }
+}
+
+/// Regression, Mac to Windows rig 2026-11-09: adding a device unlocked while
+/// holding the trust lock, so while the person looked at the Windows Hello
+/// prompt every other connection hung in its handshake ("the host did not
+/// answer the handshake").
+#[test]
+fn an_unlock_prompt_does_not_hold_the_trust_lock() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let runtime = Arc::new(
+        DeviceRuntime::open(
+            dir.path(),
+            Arc::new(SlowKeyStore {
+                inner: MemoryKeyStore::new(),
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+            StoreMode::Personal,
+            "Host",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    let worker = {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || runtime.remember_one_off([9u8; 32], "Guest", Platform::Unknown))
+    };
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the unlock should have started");
+    // The prompt is still open. Another session's handshake must still get the
+    // trust store.
+    let (tx, rx) = mpsc::channel();
+    {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || {
+            let _ = runtime.trust().lock().map(|_| tx.send(()));
+        });
+    }
+    let got_lock = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+    release_tx.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert!(
+        got_lock,
+        "the trust store stayed locked while the prompt was open"
+    );
+}
