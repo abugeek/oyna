@@ -17,7 +17,12 @@ let rustRelease = repositoryRoot.appendingPathComponent("target/release").path
 let package = Package(
     name: "OynaStreamCore",
     platforms: [.macOS(.v13), .iOS("27.0")],
-    products: [.library(name: "OynaStreamCore", targets: ["OynaStreamCore"])],
+    products: [
+        .library(name: "OynaStreamCore", targets: ["OynaStreamCore"]),
+        // Decode and present. A separate product so a consumer that only pairs
+        // devices does not link Metal and VideoToolbox.
+        .library(name: "OynaRender", targets: ["OynaRender"]),
+    ],
     targets: [
         .target(
             name: "CCoreFfi",
