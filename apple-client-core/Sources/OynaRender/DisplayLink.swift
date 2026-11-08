@@ -9,6 +9,14 @@ import QuartzCore
 /// cadence we actually got, which is the only way to know the request was
 /// honoured.
 ///
+/// The link is attached to its own offscreen layer, never to the layer the
+/// presenter draws into. A `CAMetalDisplayLink` owns its layer's drawables, and
+/// iOS 26 makes `nextDrawable()` on such a layer a hard error: the app died on
+/// the first presented frame with `CAMetalLayerInvalidOperation`
+/// ("-nextDrawable should not be called when using CAMetalDisplayLink"). The
+/// cadence only needs a display to sync to, so a separate layer keeps both
+/// jobs: the presenter keeps its drawables, and the link keeps the vsync.
+///
 /// `CAMetalDisplayLink` is macOS 14 / iOS 17. On an older system there is no
 /// way to ask, so the type simply does not exist and the caller keeps the
 /// layer's default cadence.
@@ -23,6 +31,8 @@ public final class DisplayLink: NSObject, CAMetalDisplayLinkDelegate {
     }
 
     private let link: CAMetalDisplayLink
+    /// Kept alive for the link's lifetime; the link does not retain it.
+    private let cadenceLayer: CAMetalLayer
     private var lastTarget: CFTimeInterval?
     private var gaps: [Double] = []
     private var running = false
@@ -33,8 +43,14 @@ public final class DisplayLink: NSObject, CAMetalDisplayLinkDelegate {
     /// How many gaps the percentiles are computed over.
     private static let window = 120
 
+    /// `layer` is the surface the cadence belongs to. The link is attached to a
+    /// separate layer so the presenter keeps `nextDrawable()`; see above.
     public init(layer: CAMetalLayer) {
-        link = CAMetalDisplayLink(metalLayer: layer)
+        cadenceLayer = CAMetalLayer()
+        cadenceLayer.device = layer.device
+        cadenceLayer.framebufferOnly = true
+        cadenceLayer.isHidden = true
+        link = CAMetalDisplayLink(metalLayer: cadenceLayer)
         super.init()
         link.delegate = self
         link.preferredFrameRateRange = CAFrameRateRange(
@@ -118,7 +134,7 @@ public final class DisplayLink: NSObject, CAMetalDisplayLinkDelegate {
     private static func percentile(_ samples: [Double], _ fraction: Double) -> Double {
         guard !samples.isEmpty else { return 0 }
         let sorted = samples.sorted()
-        let rank = Int((fraction * Double(sorted.count)).rounded(.up)) - 1
-        return sorted[min(max(rank, 0), sorted.count - 1)]
+        let position = Int((Double(sorted.count - 1) * fraction).rounded())
+        return sorted[min(max(position, 0), sorted.count - 1)]
     }
 }
