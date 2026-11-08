@@ -103,7 +103,14 @@ last sample, the sample count, p50 and p95.
 |---|---|
 | `cargo fmt --all -- --check` | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean (excluding `oyna-tauri` and `oyna-windows-host`, which need the rig) |
-| `cargo test --workspace` | 1158 tests, 0 failures |
+| `cargo test --workspace` (Mac) | 1158 tests, 0 failures |
+| `cargo clippy --workspace --all-targets -- -D warnings` (rig `abupc`) | exit 0 |
+| `cargo test --workspace` (rig `abupc`) | 1141 tests, 0 failures |
+
+The rig run matters here: `crates/windows-host` depends on `oyna-transport` and
+cannot be type-checked on the Mac, so the header change is only proven to compile
+for Windows by that run. Rig master stayed at `c4d5038a`; the worktree and bundle
+were removed afterwards.
 
 ## What is not done
 
