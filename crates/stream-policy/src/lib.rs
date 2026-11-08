@@ -45,6 +45,16 @@ const MAX_LATE_PER_INTERVAL: u32 = 5;
 /// Loss or NACK pressure that blocks upward moves. The host ABR owns the
 /// response; the client only avoids climbing while the path is stressed.
 const NETWORK_STRESS_PPM: u32 = 50_000;
+/// How long after a session start or a mode change measurements are ignored.
+///
+/// A new session begins with an empty jitter buffer, a cold decoder, and a
+/// keyframe that costs several frame intervals to decode, so `presented_fps`
+/// is far below the target for the first samples. Two stressed samples are
+/// enough to step down, so the policy used to drop 1080p to 540p about 1.7 s
+/// into every session before the stream had a chance to settle (rig,
+/// 2026-11-08). Three seconds covers the warm-up and still reacts to a mode
+/// that is genuinely too heavy.
+const SETTLE_MS: u64 = 3_000;
 
 /// A video codec the client can request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +458,13 @@ pub struct Policy {
     /// `maxFps` capability. `None` means the host did not say, which is what an
     /// older host does and is treated as no limit.
     host_max_fps: Option<u16>,
+    /// Measurements are not judged before this time. A session starts with an
+    /// empty jitter buffer, a cold decoder, and a keyframe that takes longer to
+    /// decode than the frames after it, so the first samples always look
+    /// stressed. See [`SETTLE_MS`].
+    settle_until_ms: u64,
+    /// Whether the settle window has been anchored to the first sample.
+    settled: bool,
 }
 
 impl Policy {
@@ -477,6 +494,8 @@ impl Policy {
             blocked_above_index: 0,
             blocked_until_ms: 0,
             host_max_fps: None,
+            settle_until_ms: 0,
+            settled: false,
         })
     }
 
@@ -508,6 +527,8 @@ impl Policy {
         policy.last_update_ms = now_ms;
         policy.blocked_above_index = index;
         policy.blocked_until_ms = now_ms.saturating_add(FAILED_MODE_BACKOFF_MS);
+        policy.settle_until_ms = now_ms.saturating_add(SETTLE_MS);
+        policy.settled = true;
         Ok(policy)
     }
 
@@ -617,6 +638,15 @@ impl Policy {
             return self.decision(false, Reason::Hold);
         }
         self.last_update_ms = now_ms;
+        if !self.settled {
+            self.settled = true;
+            self.settle_until_ms = now_ms.saturating_add(SETTLE_MS);
+        }
+        if now_ms < self.settle_until_ms {
+            // Warm-up: the decoder is cold and the jitter buffer is empty, so
+            // cadence and drop counters say nothing about the mode yet.
+            return self.decision(false, Reason::Hold);
+        }
 
         let low_power = measurements.low_power;
         let thermal = matches!(measurements.thermal, Thermal::Serious | Thermal::Critical);
@@ -776,6 +806,7 @@ impl Policy {
         self.last_change_ms = now_ms;
         self.stress_samples = 0;
         self.clean_samples = 0;
+        self.settle_until_ms = now_ms.saturating_add(SETTLE_MS);
         if down {
             self.cooldown_until_ms = now_ms.saturating_add(DOWN_COOLDOWN_MS);
             self.blocked_above_index = index;
@@ -868,9 +899,21 @@ mod tests {
         (now, last)
     }
 
+    /// A policy whose warm-up window has already elapsed.
+    ///
+    /// Steady-state tests are about how the policy reacts to measurements, not
+    /// about the warm-up, so they start past [`super::SETTLE_MS`] instead of
+    /// spending their first samples inside it.
+    fn settled(capabilities: Capabilities, intent: Intent) -> Policy {
+        let mut policy = Policy::new(capabilities, intent).unwrap();
+        policy.settled = true;
+        policy.settle_until_ms = 0;
+        policy
+    }
+
     #[test]
     fn balanced_starts_at_1080p60_with_the_intent_cap() {
-        let policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let policy = settled(caps(60), Intent::Balanced);
         let mode = policy.mode();
         assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
         assert_eq!(mode.codec, Codec::Hevc);
@@ -880,7 +923,7 @@ mod tests {
 
     #[test]
     fn quality_climbs_to_1440p60_after_clean_samples() {
-        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let mut policy = settled(caps(60), Intent::Quality);
         assert_eq!(policy.mode().width, 2560);
         assert_eq!(policy.mode().height, 1440);
         assert_eq!(policy.mode().fps, 30);
@@ -920,7 +963,7 @@ mod tests {
 
     #[test]
     fn asynchronous_decoder_uses_presentation_lag_not_latency() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let lagging = Measurements {
             decode_p50_ms: 0,
             decode_p95_ms: 0,
@@ -936,8 +979,62 @@ mod tests {
     }
 
     #[test]
-    fn presentation_lag_steps_down_even_with_a_low_median() {
+    fn a_cold_session_does_not_step_down_before_it_settles() {
         let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        assert_eq!(policy.mode().width, 1920);
+        // A session starts with an empty jitter buffer and a cold decoder, so
+        // the first samples always present far below the target. That is not
+        // evidence about the mode.
+        let warming = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            presented_fps: 4,
+            dropped_frames: 9,
+            ..good()
+        };
+        for now in [1_000, 2_000, 3_000] {
+            let decision = policy.update(&warming, now);
+            assert!(!decision.changed, "warm-up sample at {now} ms stepped down");
+            assert_eq!(decision.reason, Reason::Hold);
+        }
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+        // Once the window has elapsed the same measurements do count.
+        assert!(!policy.update(&warming, 4_000).changed);
+        let decision = policy.update(&warming, 5_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn a_mode_change_restarts_the_settle_window() {
+        let mut policy = settled(caps(60), Intent::Balanced);
+        let lagging = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            presented_fps: 40,
+            ..good()
+        };
+        assert!(!policy.update(&lagging, 1_000).changed);
+        assert!(!policy.update(&lagging, 2_000).changed);
+        // The dwell rule holds the change until 3 s after the last one.
+        let decision = policy.update(&lagging, 3_000);
+        assert!(decision.changed, "two stressed samples step down");
+        let changed_at = 3_000;
+        // The new mode gets its own warm-up: the decoder has to reconfigure and
+        // the buffer has to refill, so the next samples must not step again.
+        for now in [4_000, 5_000, 6_000] {
+            let decision = policy.update(&lagging, now);
+            assert!(
+                !decision.changed,
+                "sample at {now} ms stepped down inside the settle window opened at {changed_at} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn presentation_lag_steps_down_even_with_a_low_median() {
+        let mut policy = settled(caps(60), Intent::Balanced);
         let lagging = Measurements {
             decode_p50_ms: 10,
             decode_p95_ms: 25,
@@ -954,7 +1051,7 @@ mod tests {
 
     #[test]
     fn a_failed_higher_mode_is_not_retried_immediately() {
-        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let mut policy = settled(caps(60), Intent::Quality);
         let (mut now, _) = feed_good(&mut policy, 1_000, 10);
         assert_eq!(policy.mode().width, 2560);
         assert_eq!(policy.mode().fps, 60);
@@ -987,7 +1084,7 @@ mod tests {
 
     #[test]
     fn ipad_balanced_profile_holds_1080p60() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let measured = Measurements {
             decode_p95_ms: 13,
             ..good()
@@ -1019,7 +1116,7 @@ mod tests {
 
     #[test]
     fn jitter_without_sustained_pressure_does_not_step_down() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let jittery = Measurements {
             decode_p50_ms: 10,
             decode_p95_ms: 25,
@@ -1034,7 +1131,7 @@ mod tests {
 
     #[test]
     fn ipad_quality_profile_settles_at_1440p30() {
-        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let mut policy = settled(caps(60), Intent::Quality);
         let mut now = 0;
         // Ramp up with a decode time that is fast enough for each rung.
         for _ in 0..25 {
@@ -1065,7 +1162,7 @@ mod tests {
 
     #[test]
     fn decode_pressure_drops_frame_rate_before_resolution() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         assert!(!policy.update(&stressed(), 1_000).changed);
         assert!(!policy.update(&stressed(), 2_000).changed);
         let decision = policy.update(&stressed(), 3_000);
@@ -1077,7 +1174,7 @@ mod tests {
 
     #[test]
     fn latency_drops_resolution_before_frame_rate() {
-        let mut policy = Policy::new(caps(120), Intent::Latency).unwrap();
+        let mut policy = settled(caps(120), Intent::Latency);
         assert_eq!(policy.mode().fps, 60);
         policy.update(&stressed(), 1_000);
         policy.update(&stressed(), 2_000);
@@ -1089,7 +1186,7 @@ mod tests {
 
     #[test]
     fn saver_drops_resolution_before_frame_rate() {
-        let mut policy = Policy::new(caps(60), Intent::Saver).unwrap();
+        let mut policy = settled(caps(60), Intent::Saver);
         assert_eq!(policy.mode().width, 1280);
         policy.update(&stressed(), 1_000);
         policy.update(&stressed(), 2_000);
@@ -1101,7 +1198,7 @@ mod tests {
 
     #[test]
     fn thermal_pressure_drops_to_30_fps() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let hot = Measurements {
             thermal: Thermal::Serious,
             ..good()
@@ -1116,7 +1213,7 @@ mod tests {
 
     #[test]
     fn low_power_is_reported_as_its_own_reason() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let low = Measurements {
             low_power: true,
             ..good()
@@ -1130,7 +1227,7 @@ mod tests {
 
     #[test]
     fn network_stress_blocks_recovery_without_changing_resolution() {
-        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let mut policy = settled(caps(60), Intent::Quality);
         let lossy = Measurements {
             loss_ppm: 120_000,
             ..good()
@@ -1146,7 +1243,7 @@ mod tests {
 
     #[test]
     fn updates_inside_the_sample_interval_are_ignored() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         assert!(!policy.update(&stressed(), 1_000).changed);
         assert!(!policy.update(&stressed(), 1_500).changed);
         assert!(!policy.update(&stressed(), 2_000).changed);
@@ -1157,7 +1254,7 @@ mod tests {
 
     #[test]
     fn hevc_is_preferred_when_it_supports_the_mode() {
-        let policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let policy = settled(caps(60), Intent::Balanced);
         assert_eq!(policy.mode().codec, Codec::Hevc);
     }
 
@@ -1170,14 +1267,14 @@ mod tests {
             max_height: 720,
             max_fps: 60,
         });
-        let policy = Policy::new(capabilities, Intent::Balanced).unwrap();
+        let policy = settled(capabilities, Intent::Balanced);
         assert_eq!(policy.mode().width, 1920);
         assert_eq!(policy.mode().codec, Codec::H264);
     }
 
     #[test]
     fn changing_intent_rebuilds_to_its_safe_start() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let decision = policy.set_intent(Intent::Saver).unwrap();
         assert!(decision.changed);
         assert_eq!(decision.reason, Reason::IntentChanged);
@@ -1188,7 +1285,7 @@ mod tests {
 
     #[test]
     fn codec_fallback_rebuilds_without_a_reconnect() {
-        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut policy = settled(caps(60), Intent::Balanced);
         let mut capabilities = caps(60);
         capabilities.hevc = None;
         let decision = policy.set_capabilities(capabilities).unwrap();
@@ -1214,7 +1311,7 @@ mod tests {
 
     #[test]
     fn a_120_hz_screen_on_a_60_hz_host_tops_out_at_60() {
-        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(120, 120), Intent::Latency);
         policy.set_host_max_fps(Some(60)).unwrap();
 
         assert!(
@@ -1227,7 +1324,7 @@ mod tests {
 
     #[test]
     fn a_120_hz_screen_on_a_120_hz_host_reaches_120() {
-        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(120, 120), Intent::Latency);
         policy.set_host_max_fps(Some(120)).unwrap();
 
         assert!(
@@ -1240,7 +1337,7 @@ mod tests {
 
     #[test]
     fn moving_to_a_60_hz_screen_rebuilds_the_ladder() {
-        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(120, 120), Intent::Latency);
         policy.set_host_max_fps(Some(120)).unwrap();
         assert!(policy.ladder.iter().any(|mode| mode.fps == 120));
 
@@ -1258,7 +1355,7 @@ mod tests {
 
     #[test]
     fn a_host_that_says_nothing_is_not_a_limit() {
-        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(120, 120), Intent::Latency);
         policy.set_host_max_fps(None).unwrap();
 
         assert!(policy.ladder.iter().any(|mode| mode.fps == 120));
@@ -1269,7 +1366,7 @@ mod tests {
     #[test]
     fn a_host_ceiling_of_zero_is_not_a_ceiling() {
         // A host that advertised `maxFps: 0` is saying nothing, not "no frames".
-        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(120, 120), Intent::Latency);
         policy.set_host_max_fps(Some(0)).unwrap();
 
         assert_eq!(policy.host_max_fps(), None);
@@ -1278,7 +1375,7 @@ mod tests {
 
     #[test]
     fn the_host_ceiling_does_not_raise_a_slow_screen() {
-        let mut policy = Policy::new(caps_hz(60, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(60, 120), Intent::Latency);
         policy.set_host_max_fps(Some(240)).unwrap();
 
         assert!(
@@ -1291,7 +1388,7 @@ mod tests {
 
     #[test]
     fn setting_the_same_ceiling_twice_holds() {
-        let mut policy = Policy::new(caps_hz(120, 120), Intent::Latency).unwrap();
+        let mut policy = settled(caps_hz(120, 120), Intent::Latency);
         policy.set_host_max_fps(Some(60)).unwrap();
         let decision = policy.set_host_max_fps(Some(60)).unwrap();
 
