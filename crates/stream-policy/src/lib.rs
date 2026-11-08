@@ -45,6 +45,16 @@ const MAX_LATE_PER_INTERVAL: u32 = 5;
 /// Loss or NACK pressure that blocks upward moves. The host ABR owns the
 /// response; the client only avoids climbing while the path is stressed.
 const NETWORK_STRESS_PPM: u32 = 50_000;
+/// An arrival gap this large means frames are reaching the client late.
+///
+/// A healthy 30 fps link shows a p95 gap of about one frame interval, because
+/// a frame leaves the host as a burst. A 2.4 GHz path with a congested channel
+/// stalls for 250-500 ms now and then (measured on the rig with plain ping:
+/// p99 = 333 ms), which costs a few presented frames per second. That is a
+/// latency problem: a smaller picture is not delivered any sooner, so the
+/// client must not trade resolution for it. The host ABR owns the network
+/// response.
+const NETWORK_LATE_GAP_MS: u32 = 120;
 /// How long after a session start or a mode change measurements are ignored.
 ///
 /// A new session begins with an empty jitter buffer, a cold decoder, and a
@@ -664,8 +674,15 @@ impl Policy {
         // A high p95 with a healthy median is usually jitter. If the client is
         // also presenting far fewer frames than requested, the tail is real
         // and the mode is not sustainable.
+        //
+        // A late arrival is not decode pressure: the frame was not there to
+        // decode. Stepping resolution down for it made a latency-bound 2.4 GHz
+        // link walk 1080p30 to 540p30 while the decoder reported no queue and
+        // no drops (rig, 2026-11-08).
+        let network_late = measurements.arrival_gap_p95_ms >= NETWORK_LATE_GAP_MS;
         let presentation_lagging = measurements.presented_fps > 0
-            && u32::from(measurements.presented_fps) * 100 < u32::from(self.current.fps) * 95;
+            && u32::from(measurements.presented_fps) * 100 < u32::from(self.current.fps) * 95
+            && !network_late;
         // Asynchronous platform decoders (MediaCodec) pipeline frames: a
         // 20 ms feed-to-output latency can still sustain 60 fps. Such adapters
         // leave both decode percentiles at zero and let presentation cadence,
@@ -1030,6 +1047,49 @@ mod tests {
                 "sample at {now} ms stepped down inside the settle window opened at {changed_at} ms"
             );
         }
+    }
+
+    #[test]
+    fn a_late_arrival_does_not_cost_resolution() {
+        let mut policy = settled(caps(60), Intent::Balanced);
+        // The decoder is idle: no queue, no drops. Frames are simply arriving
+        // late, which is what a congested 2.4 GHz channel does.
+        let late = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            presented_fps: 26,
+            arrival_gap_p95_ms: 300,
+            ..good()
+        };
+        for now in [1_000, 2_000, 3_000, 4_000, 5_000, 6_000] {
+            let decision = policy.update(&late, now);
+            assert!(
+                !decision.changed,
+                "a late arrival at {now} ms stepped the mode down"
+            );
+        }
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn a_decoder_backlog_still_steps_down_when_arrivals_are_late() {
+        let mut policy = settled(caps(60), Intent::Balanced);
+        // Late arrivals must not mask a decoder that genuinely cannot keep up:
+        // the queue is the direct evidence, and it still counts.
+        let backlogged = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            presented_fps: 26,
+            decode_queue: 20,
+            arrival_gap_p95_ms: 300,
+            ..good()
+        };
+        assert!(!policy.update(&backlogged, 1_000).changed);
+        assert!(!policy.update(&backlogged, 2_000).changed);
+        let decision = policy.update(&backlogged, 3_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().fps, 30);
     }
 
     #[test]
