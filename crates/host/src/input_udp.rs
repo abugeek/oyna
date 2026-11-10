@@ -30,6 +30,15 @@ use crate::InputSink;
 
 /// How long a missing sequence is allowed to block later events.
 pub const GAP_RELEASE_AFTER: Duration = Duration::from_secs(1);
+/// How long a held button may go without a pointer event before the host
+/// releases it.
+///
+/// A viewer that stops sending mid-drag — its window closed, the app was
+/// killed, or the release was never transmitted — would otherwise leave the
+/// button latched, and every later click would arrive as a drag. Five seconds
+/// is long enough that a deliberate pause mid-drag is not mistaken for a
+/// dropped viewer.
+pub const STUCK_BUTTON_TIMEOUT: Duration = Duration::from_secs(5);
 /// Shortest interval between two acknowledgements.
 pub const ACK_INTERVAL: Duration = Duration::from_millis(5);
 /// Most events held while waiting for a missing one. The viewer's window is
@@ -66,6 +75,8 @@ pub struct InputPipeline {
     /// Pointer state the sink does not remember, for button-only events.
     position: (u16, u16),
     buttons: u8,
+    /// When the last pointer event arrived, for the stuck-button watchdog.
+    last_pointer_at: Option<Instant>,
     /// Last applied running total per display stream (Phase 3 plan 03).
     ///
     /// The viewer counts every pixel it has ever sent; the host injects
@@ -100,6 +111,7 @@ impl InputPipeline {
             last_ack_at: None,
             position: (0, 0),
             buttons: 0,
+            last_pointer_at: None,
             relative_totals: BTreeMap::new(),
             applied: 0,
             duplicates: 0,
@@ -297,6 +309,33 @@ impl InputPipeline {
         self.last_ack_at = Some(now);
         Some(highest)
     }
+
+    /// Stamps pointer activity for the stuck-button watchdog. The mask is
+    /// whatever [`Self::apply`] last recorded.
+    pub fn note_pointer(&mut self, now: Instant) {
+        self.last_pointer_at = Some(now);
+    }
+
+    /// Records a pointer event that bypassed [`Self::apply`] (the OYN1 path).
+    pub fn note_pointer_mask(&mut self, buttons: u8, now: Instant) {
+        self.buttons = buttons;
+        self.last_pointer_at = Some(now);
+    }
+
+    /// True when a button is still held but no pointer event has arrived for
+    /// [`STUCK_BUTTON_TIMEOUT`]: the viewer stopped sending mid-drag.
+    #[must_use]
+    pub fn stuck_buttons(&self, now: Instant) -> bool {
+        self.buttons != 0
+            && self
+                .last_pointer_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= STUCK_BUTTON_TIMEOUT)
+    }
+
+    /// Forgets the held mask after the watchdog released it.
+    pub fn clear_buttons(&mut self) {
+        self.buttons = 0;
+    }
 }
 
 /// Splits one relative delta into `i16`-sized injector steps.
@@ -462,6 +501,68 @@ mod tests {
             },
         );
         assert_eq!(sink.0, vec![(0, 10, 0), (4, 10, 0), (0, 10, 0)]);
+    }
+
+    #[test]
+    fn a_button_held_without_pointer_events_is_reported_stuck() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Sink(Vec::new());
+        let now = Instant::now();
+        pipeline.apply(
+            &mut sink,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 10,
+                y: 0,
+                buttons: 1,
+            },
+        );
+        pipeline.note_pointer(now);
+        assert!(!pipeline.stuck_buttons(now), "just pressed");
+        assert!(
+            !pipeline
+                .stuck_buttons(now + STUCK_BUTTON_TIMEOUT.saturating_sub(Duration::from_millis(1))),
+            "a pause mid-drag is not a dropped viewer"
+        );
+        assert!(
+            pipeline.stuck_buttons(now + STUCK_BUTTON_TIMEOUT),
+            "no pointer event for the whole timeout"
+        );
+        pipeline.clear_buttons();
+        assert!(
+            !pipeline.stuck_buttons(now + STUCK_BUTTON_TIMEOUT),
+            "released, so nothing is stuck"
+        );
+    }
+
+    #[test]
+    fn a_pointer_event_keeps_a_held_button_alive() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Sink(Vec::new());
+        let now = Instant::now();
+        pipeline.apply(
+            &mut sink,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 10,
+                y: 0,
+                buttons: 1,
+            },
+        );
+        pipeline.note_pointer(now);
+        // A drag that keeps moving must never be released by the watchdog.
+        pipeline.note_pointer(now + STUCK_BUTTON_TIMEOUT.saturating_sub(Duration::from_millis(1)));
+        assert!(!pipeline.stuck_buttons(now + STUCK_BUTTON_TIMEOUT));
+    }
+
+    #[test]
+    fn a_released_button_is_never_stuck() {
+        let mut pipeline = InputPipeline::new();
+        let mut sink = Sink(Vec::new());
+        let now = Instant::now();
+        pipeline.apply(&mut sink, pointer(10));
+        pipeline.note_pointer(now);
+        assert!(!pipeline.stuck_buttons(now + STUCK_BUTTON_TIMEOUT));
     }
 
     struct Counting(usize);

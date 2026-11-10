@@ -41,7 +41,10 @@ public final class CoreTlsChannel: @unchecked Sendable {
 
 /// What the person chose after comparing the code.
 public enum CorePairingChoice: Sendable {
+    /// The codes match: trust the device from now on (asks for the unlock).
     case accept
+    /// The codes match, for this visit only: nothing is stored, no unlock.
+    case acceptOnce
     case reject
     case showOnly
     case enterCode(String)
@@ -257,12 +260,19 @@ public enum CoreTls {
             shapes: [UInt8](confirmation.emblemShapes),
             colors: [UInt8](confirmation.emblemColors)
         )
-        switch prompt(shown) {
+        let choice = prompt(shown)
+        switch choice {
         case .reject:
             try writeFrame(channel, try start.session.reject())
             return
-        case .accept:
-            try writeFrame(channel, try start.session.accept())
+        case .accept, .acceptOnce:
+            let local: Data
+            if case .acceptOnce = choice {
+                local = try start.session.acceptOnce()
+            } else {
+                local = try start.session.accept()
+            }
+            try writeFrame(channel, local)
             let peerConfirm = try readFrame(channel)
             _ = try start.session.handleMessage(message: peerConfirm)
         case .enterCode(let digits):
@@ -314,12 +324,19 @@ public enum CoreTls {
             shapes: [UInt8](confirmation.emblemShapes),
             colors: [UInt8](confirmation.emblemColors)
         )
-        switch prompt(shown) {
+        let choice = prompt(shown)
+        switch choice {
         case .reject:
             try writeFrame(channel, try start.session.reject())
             return
-        case .accept:
-            try writeFrame(channel, try start.session.accept())
+        case .accept, .acceptOnce:
+            let local: Data
+            if case .acceptOnce = choice {
+                local = try start.session.acceptOnce()
+            } else {
+                local = try start.session.accept()
+            }
+            try writeFrame(channel, local)
             let peerConfirm = try readFrame(channel)
             _ = try start.session.handleMessage(message: peerConfirm)
         case .enterCode(let digits):

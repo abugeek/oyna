@@ -347,6 +347,88 @@ fn per_stream_secrets(
     Some(StreamSecrets::new(secret, nonce))
 }
 
+/// Releases a one-time device's session hold when the session ends, however it
+/// ends, so its reconnect grace starts and it is then forgotten.
+struct OnceHold {
+    runtime: Arc<oyna_device::DeviceRuntime>,
+    key: [u8; 32],
+}
+
+impl Drop for OnceHold {
+    fn drop(&mut self) {
+        self.runtime.end_once(&self.key);
+        tracing::info!(device = %device_tag(&self.key), "one-time session ended");
+    }
+}
+
+/// Serves a device paired "Just this once".
+///
+/// Both people compared the code, so there is no further prompt, but the visit
+/// follows the one-off visitor rules: control only after the ten-second wait,
+/// no files or clipboard grant, no introductions or approvals, and an end when
+/// the one-time trust runs out (at most an hour from the pairing).
+#[allow(clippy::too_many_arguments)]
+async fn serve_once_session(
+    session: oyna_device::SessionAccepted,
+    peer: SocketAddr,
+    config: &Arc<EngineConfig>,
+    backends: &Arc<Backends>,
+    has_slot: bool,
+    runtime: &Arc<oyna_device::DeviceRuntime>,
+    coordinator: &Arc<SessionCoordinator>,
+    resume_tokens: &Arc<ResumeTokenStore>,
+    active_viewers: &Arc<AtomicUsize>,
+) -> Result<(), String> {
+    let key = session.peer.public_key;
+    let Some(remaining) = runtime.begin_once(&key) else {
+        return Err("the one-time pairing has ended".to_string());
+    };
+    let _hold = OnceHold {
+        runtime: Arc::clone(runtime),
+        key,
+    };
+    tracing::info!(
+        %peer,
+        device = %device_tag(&key),
+        remaining_secs = remaining.as_secs(),
+        "one-time device authenticated"
+    );
+    let session_info = ActiveSessionInfo {
+        peer_name: session.peer.name.clone(),
+        peer_key: key,
+        is_owner: false,
+        is_room: false,
+    };
+    let stream_secrets = per_stream_secrets(|stream_id| session.stream_keys(stream_id));
+    tokio::time::timeout(
+        remaining,
+        admit_and_serve_with_continuity(
+            session.stream,
+            peer,
+            config,
+            backends,
+            has_slot,
+            MediaKeys {
+                token: Some(&session.media_secret),
+                nonce: Some(&session.media_nonce),
+                streams: stream_secrets.as_ref(),
+            },
+            false,
+            false,
+            Some(ONE_OFF_CONTROL_DELAY),
+            None,
+            true,
+            Some(coordinator),
+            Some(resume_tokens),
+            Some(session_info),
+            Some(active_viewers),
+            None,
+        ),
+    )
+    .await
+    .map_err(|_| "the one-time session reached its time limit".to_string())?
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     stream: TcpStream,
@@ -374,6 +456,21 @@ async fn handle_connection(
                 {
                     tracing::warn!(%peer, device = %device_tag(&session.peer.public_key), "trusted device may not view this screen");
                     return Err("the device lacks the view permission".to_string());
+                }
+                let peer_key = session.peer.public_key;
+                if device.runtime().is_once(&peer_key) {
+                    return serve_once_session(
+                        session,
+                        peer,
+                        config,
+                        backends,
+                        slot.is_some(),
+                        device.runtime(),
+                        &coordinator,
+                        &resume_tokens,
+                        &active_viewers,
+                    )
+                    .await;
                 }
                 tracing::info!(
                     %peer,

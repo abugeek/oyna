@@ -257,6 +257,7 @@ private final class RustPrompts: HostPrompts, @unchecked Sendable {
                                             colors: Array(emblemColors))
         switch AppPrompter.shared.pairRequest(confirmation, peer: peer) {
         case .accept: return .accept
+        case .acceptOnce: return .acceptOnce
         default: return .reject
         }
     }

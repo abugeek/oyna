@@ -144,6 +144,82 @@ fn trusts(a: &Dev, b: &Dev) -> bool {
         .any(|d| d.public_key.as_slice() == key)
 }
 
+/// Either person choosing "Just this once" makes both ends keep the other in
+/// memory only, without an unlock, and a session still opens with no code.
+#[tokio::test]
+async fn a_once_pairing_opens_a_session_but_stores_nothing() {
+    for host_chooses_once in [true, false] {
+        let (host_dev, viewer) = (dev("Classroom panel"), dev("Student laptop"));
+        let (host_answer, viewer_answer) = if host_chooses_once {
+            (PairingAnswer::AcceptOnce, PairingAnswer::Accept)
+        } else {
+            (PairingAnswer::Accept, PairingAnswer::AcceptOnce)
+        };
+        let host_person = Person::with_answer(host_answer);
+        let viewer_person = Person::with_answer(viewer_answer);
+        let host = host_of(&host_dev, &host_person);
+
+        pair(&host, &host_dev, &viewer, &viewer_person).await;
+        assert!(!trusts(&host_dev, &viewer), "host stored a once device");
+        assert!(!trusts(&viewer, &host_dev), "viewer stored a once host");
+        let viewer_key: [u8; 32] = viewer.runtime.identity().public_key().try_into().unwrap();
+        let host_key: [u8; 32] = host_dev.runtime.identity().public_key().try_into().unwrap();
+        assert!(host_dev.runtime.is_once(&viewer_key));
+        assert!(viewer.runtime.is_once(&host_key));
+
+        // The session opens like a trusted one.
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let (_tls, secrets) =
+            connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+                .await
+                .unwrap();
+        assert_eq!(secrets.host_key, host_key);
+        match served.await.unwrap().unwrap() {
+            Accepted::Session(session) => {
+                assert_eq!(session.peer.public_key, viewer_key);
+                assert!(!session.peer.permissions.contains(Permissions::FILES));
+            }
+            other => panic!("expected a session, got {other:?}"),
+        }
+
+        // Once the host forgets it, the next connection is refused.
+        assert!(host_dev.runtime.forget_once(&viewer_key));
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let viewer_side =
+            connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime).await;
+        let host_side = served.await.unwrap();
+        assert!(viewer_side.is_err() || host_side.is_err());
+        assert!(host_side.is_err(), "a forgotten once device got back in");
+    }
+}
+
+/// Two devices that already trust each other pair "Just this once": both keep
+/// their stored trust, and the viewer still learns the visit was one-time, so
+/// the app does not file the host as newly added.
+#[tokio::test]
+async fn a_once_pairing_between_stored_devices_reports_once_and_keeps_trust() {
+    let (host_dev, viewer) = (dev("Phone"), dev("Mac"));
+    let host = host_of(&host_dev, &Person::new(true));
+    pair(&host, &host_dev, &viewer, &Person::new(true)).await;
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+
+    host.open_pairing_offer();
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let (_, once) = pair_with_choice(
+        TcpStream::connect(address).await.unwrap(),
+        &viewer.runtime,
+        &*Person::with_answer(PairingAnswer::AcceptOnce),
+    )
+    .await
+    .unwrap();
+    served.await.unwrap().unwrap();
+    assert!(once, "the choice must be reported even for a stored host");
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+}
+
 #[tokio::test]
 async fn two_devices_pair_by_comparing_then_open_sessions() {
     let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));

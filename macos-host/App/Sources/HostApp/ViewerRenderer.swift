@@ -389,6 +389,10 @@ final class ViewerVideoView: NSView {
     /// Files dropped on the picture are offered to the remote computer.
     var onFiles: (([URL]) -> Void)?
     private var buttons: UInt8 = 0
+    /// The last point inside the picture. A release that lands on the letterbox
+    /// or outside the window still has to reach the host: a lost release latches
+    /// the button down there, and every later click arrives as a drag.
+    private var lastPoint: (x: UInt16, y: UInt16)?
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -456,6 +460,11 @@ final class ViewerVideoView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil {
+            // The session window is going away: never leave a button latched on
+            // the host, or the next session starts mid-drag.
+            releaseButtons()
+        }
         needsLayout = true
         layoutSubtreeIfNeeded()
         renderer.layout(in: self)
@@ -479,13 +488,28 @@ final class ViewerVideoView: NSView {
         return (x, y)
     }
 
-    private func send(_ event: NSEvent, action: UInt8) {
-        guard let (x, y) = remotePoint(for: event) else {
+    /// Sends one pointer event. Returns `false` when nothing reached the host.
+    ///
+    /// A move outside the picture is dropped on purpose: the remote cursor must
+    /// not jump to the edge when the pointer crosses the letterbox. A press or
+    /// a release is never dropped — it falls back to the last point inside the
+    /// picture, because a lost release leaves the button held on the host.
+    @discardableResult
+    private func send(_ event: NSEvent, action: UInt8) -> Bool {
+        let point = remotePoint(for: event)
+        if let point {
+            lastPoint = point
+        } else if action == 0 {
             Self.noteInput("pointer outside the picture (\(event.type.rawValue))")
-            return
+            return false
+        }
+        guard let (x, y) = point ?? lastPoint else {
+            Self.noteInput("pointer outside the picture (\(event.type.rawValue))")
+            return false
         }
         Self.noteInput("pointer x=\(x) y=\(y) buttons=\(buttons) action=\(action)")
         onPointer?(x, y, buttons, action, 0, 0)
+        return true
     }
 
     /// Rate-limited input logging, enabled with `OYNA_VIEWER_INPUT_LOG=1`
@@ -512,35 +536,56 @@ final class ViewerVideoView: NSView {
         }
     }
 
+    /// Latches a press, and unlatches it again if the host never saw it, so the
+    /// mask can never claim a button the host does not hold.
+    private func press(_ event: NSEvent) {
+        let previous = buttons
+        buttons |= buttonBit(for: event)
+        if !send(event, action: 1) {
+            buttons = previous
+        }
+    }
+
+    /// Releases a button. The mask is cleared first so the release carries the
+    /// new state; `send` falls back to the last point inside the picture, so a
+    /// release outside the window still reaches the host.
+    private func release(_ event: NSEvent) {
+        buttons &= ~buttonBit(for: event)
+        send(event, action: 2)
+    }
+
+    /// Releases every button this view still holds, for teardown.
+    private func releaseButtons() {
+        guard buttons != 0 else { return }
+        buttons = 0
+        if let (x, y) = lastPoint {
+            onPointer?(x, y, 0, 2, 0, 0)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        buttons |= buttonBit(for: event)
-        send(event, action: 1)
+        press(event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        buttons &= ~buttonBit(for: event)
-        send(event, action: 2)
+        release(event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        buttons |= buttonBit(for: event)
-        send(event, action: 1)
+        press(event)
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        buttons &= ~buttonBit(for: event)
-        send(event, action: 2)
+        release(event)
     }
 
     override func otherMouseDown(with event: NSEvent) {
-        buttons |= buttonBit(for: event)
-        send(event, action: 1)
+        press(event)
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        buttons &= ~buttonBit(for: event)
-        send(event, action: 2)
+        release(event)
     }
 
     override func mouseMoved(with event: NSEvent) { send(event, action: 0) }

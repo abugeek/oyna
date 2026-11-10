@@ -64,17 +64,23 @@ public final class AppPrompter: HostPrompter {
             log("auto-accepting pairing from \(peer)")
             return .accept
         }
-        let accepted = ask(timeout: pairingTimeout) {
+        let choice = ask(timeout: pairingTimeout) {
             self.willPrompt?()
             return self.pairingAlert(confirmation, peer: peer)
-        } == true
+        } ?? .reject
+        let accepted: Bool
+        switch choice {
+        case .accept, .acceptOnce: accepted = true
+        default: accepted = false
+        }
         // The answer arrives on the session thread. The app closes its "Ready
         // to pair" window here, and AppKit windows may only be touched on the
         // main thread — doing it inline crashed the host with EXC_BREAKPOINT
         // ("Must only be used from the main thread") right after a comparison
         // was accepted from the iOS viewer on 2026-11-02.
         reportPairingAnswer(accepted)
-        return accepted ? .accept : .reject
+        if case .acceptOnce = choice { log("pairing with \(peer) accepted just this once") }
+        return choice
     }
 
     /// Hands the pairing answer to the app on the main thread.
@@ -182,7 +188,7 @@ public final class AppPrompter: HostPrompter {
 
     /// The host's half of F2: the same code and emblems the other screen shows.
     private func pairingAlert(_ confirmation: CoreConfirmation,
-                              peer: String) -> (PromptSurface, (NSApplication.ModalResponse) -> Bool) {
+                              peer: String) -> (PromptSurface, (NSApplication.ModalResponse) -> CorePairingChoice) {
         let panel = PromptPanel(title: LF("pairing.title", "Add %@?", peer)) { finish in
             HostPairingPrompt(peer: peer,
                               digits: confirmation.groupedDigits,
@@ -191,7 +197,13 @@ public final class AppPrompter: HostPrompter {
                               spoken: EmblemSpeech.sentence(for: confirmation),
                               finish: finish)
         }
-        return (panel, { $0 == .alertFirstButtonReturn })
+        return (panel, { response in
+            switch response {
+            case .alertFirstButtonReturn: return .accept
+            case .alertThirdButtonReturn: return .acceptOnce
+            default: return .reject
+            }
+        })
     }
 
     /// F5: a full sheet, never a toast. Viewing is the primary answer; control

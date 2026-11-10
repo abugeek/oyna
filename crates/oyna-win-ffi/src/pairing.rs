@@ -24,8 +24,8 @@ use crate::identity::OynaIdentity;
 use crate::strings::{c_string, fail, fail_message, read_string};
 use crate::{
     OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_CONNECTED, OYNA_OK,
-    OYNA_PAIR_ACCEPT, OYNA_PAIR_ENTER_CODE, OYNA_PAIR_REJECT, OYNA_PAIRING_DECLINED,
-    OYNA_PAIRING_FAILED, OYNA_PAIRING_PAIRED,
+    OYNA_PAIR_ACCEPT, OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_ENTER_CODE, OYNA_PAIR_REJECT,
+    OYNA_PAIRING_DECLINED, OYNA_PAIRING_FAILED, OYNA_PAIRING_PAIRED, OYNA_PAIRING_PAIRED_ONCE,
 };
 
 /// The longest accepted host name or address, in bytes.
@@ -291,10 +291,17 @@ async fn run_pairing(
         }
     };
 
-    match oyna_device::pair_with(stream, &device, &prompt).await {
-        Ok(peer) => {
-            tracing::info!(device = %peer.name, "paired with a host");
-            shared.emit_result(OYNA_PAIRING_PAIRED, None);
+    match oyna_device::pair_with_choice(stream, &device, &prompt).await {
+        Ok((peer, once)) => {
+            tracing::info!(device = %peer.name, once, "paired with a host");
+            shared.emit_result(
+                if once {
+                    OYNA_PAIRING_PAIRED_ONCE
+                } else {
+                    OYNA_PAIRING_PAIRED
+                },
+                None,
+            );
         }
         Err(oyna_device::DeviceError::Declined) => {
             tracing::info!(%host, "the comparison was declined");
@@ -354,6 +361,7 @@ pub unsafe extern "C" fn oyna_pairing_answer(
     };
     let answer = match choice {
         OYNA_PAIR_ACCEPT => PairingAnswer::Accept,
+        OYNA_PAIR_ACCEPT_ONCE => PairingAnswer::AcceptOnce,
         OYNA_PAIR_REJECT => PairingAnswer::Reject,
         OYNA_PAIR_ENTER_CODE => {
             // SAFETY: `code` is null or NUL-terminated per the contract.

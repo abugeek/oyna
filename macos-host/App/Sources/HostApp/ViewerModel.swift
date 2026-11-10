@@ -286,6 +286,13 @@ final class ViewerModel: ObservableObject {
             // F2 → F3: the card becomes live and opens without another click.
             setPhase(.idle, for: card.id)
             if let fresh = cards.first(where: { $0.id == id }) { connect(fresh) }
+        case .pairedOnce:
+            // Just this once: not remembered and not listed. Open it now; the
+            // next visit compares a new code.
+            log("viewer: paired with \(card.name) just this once")
+            Announce.say(LF("card.once_announce", "Connecting to %@ just this once", card.name))
+            setPhase(.idle, for: card.id)
+            if let fresh = cards.first(where: { $0.id == id }) { connect(fresh) }
         case .declined:
             setPhase(.failed(L("card.codes_differed", "The codes were different. Nothing was added.")), for: id)
         case .failed(let detail):

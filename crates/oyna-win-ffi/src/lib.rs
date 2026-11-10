@@ -79,7 +79,7 @@ pub use presenter::{
     oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO,
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE,
     OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback,
     OynaHostPromptCancelCallback, oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
 };
@@ -203,6 +203,9 @@ pub const OYNA_PAIRING_PAIRED: i32 = 0;
 pub const OYNA_PAIRING_FAILED: i32 = 1;
 /// The comparison was rejected on one of the two screens.
 pub const OYNA_PAIRING_DECLINED: i32 = 2;
+/// Paired "Just this once": the host is trusted for this visit only and is
+/// not stored. Connect now; do not add it to the device list.
+pub const OYNA_PAIRING_PAIRED_ONCE: i32 = 3;
 
 /// The person confirmed the codes match.
 pub const OYNA_PAIR_ACCEPT: i32 = 0;
@@ -210,6 +213,8 @@ pub const OYNA_PAIR_ACCEPT: i32 = 0;
 pub const OYNA_PAIR_REJECT: i32 = 1;
 /// The other screen shows the code; this one typed it.
 pub const OYNA_PAIR_ENTER_CODE: i32 = 2;
+/// The person confirmed the codes match, for this visit only.
+pub const OYNA_PAIR_ACCEPT_ONCE: i32 = 3;
 
 /// H.264 (Annex-B).
 pub const OYNA_CODEC_H264: u8 = 1;

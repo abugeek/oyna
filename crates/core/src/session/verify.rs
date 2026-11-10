@@ -29,7 +29,7 @@ pub trait PeerPolicy: Send + Sync + fmt::Debug {
 impl PeerPolicy for Mutex<TrustStore> {
     fn is_trusted(&self, public_key: &[u8; PUBLIC_KEY_LEN]) -> bool {
         self.lock()
-            .is_ok_and(|store| store.device(public_key).is_some() && !store.is_revoked(public_key))
+            .is_ok_and(|store| store.is_trusted_peer(public_key))
     }
 }
 

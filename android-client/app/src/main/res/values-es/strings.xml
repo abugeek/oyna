@@ -85,8 +85,12 @@
     <string name="add_title">¿Añadir %1$s?</string>
     <string name="add_message">Comprueba que ambas pantallas muestran el mismo código.</string>
     <string name="add_same">¿Igual en ambas pantallas?</string>
-    <string name="add_yes">Sí, coinciden</string>
+    <string name="add_yes">Sí, confiar</string>
     <string name="add_no">No</string>
+    <string name="add_once">Solo esta vez</string>
+    <string name="add_once_hint">Solo esta vez: no se guarda y la próxima vez necesitará un código nuevo.</string>
+    <string name="pair_once_done">Conectado a %1$s solo esta vez</string>
+    <string name="pair_once_done_unknown">Conectado solo esta vez</string>
     <string name="add_type_title">Escribe el código</string>
     <string name="add_type_message">Introduce los seis dígitos que muestra %1$s.</string>
     <string name="add_type_confirm">Añadir</string>

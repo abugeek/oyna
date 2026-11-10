@@ -456,7 +456,10 @@ where
     let Some(mut access) = authorize_viewer(peer, policy, &*backends.prompter).await else {
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
-    if !trusted {
+    // A control delay is a visitor rule: an unpaired one-off visitor, or a
+    // device paired "Just this once" (trusted, so no consent prompt, but still
+    // a visitor).
+    if !trusted || control_delay.is_some() {
         access.mark_one_off();
     }
     if force_view_only {

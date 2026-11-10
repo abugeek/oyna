@@ -18,6 +18,8 @@ const TAG_REVEAL: u8 = 3;
 const TAG_CONFIRM: u8 = 4;
 const TAG_REJECT: u8 = 5;
 const TAG_SCAN_PROOF: u8 = 6;
+/// Trailing byte of a `Confirm` whose sender chose a one-time connection.
+const CONFIRM_ONCE: u8 = 1;
 
 /// One pairing message.
 #[derive(Clone, PartialEq, Eq)]
@@ -46,7 +48,16 @@ pub enum Message {
     Reveal { nonce: [u8; 32] },
     /// "My person accepted": a signature over the transcript by the sender's
     /// identity key.
-    Confirm { signature: [u8; SIGNATURE_LEN] },
+    ///
+    /// `once` says the sender's person chose "Just this once": neither device
+    /// stores the other, and the trust lasts for one visit. It is covered by
+    /// the signature. A `false` flag is sent as no byte at all, so a confirm
+    /// without it reads the same as before; an older peer refuses a `true`
+    /// flag as trailing bytes, which fails closed.
+    Confirm {
+        signature: [u8; SIGNATURE_LEN],
+        once: bool,
+    },
     /// "My person rejected, or the codes did not match."
     Reject,
     /// Scanner to host: proves the phone saw the one-time secret on the host's screen.
@@ -119,9 +130,12 @@ impl Message {
                 out.push(TAG_REVEAL);
                 out.extend_from_slice(nonce);
             }
-            Self::Confirm { signature } => {
+            Self::Confirm { signature, once } => {
                 out.push(TAG_CONFIRM);
                 out.extend_from_slice(signature);
+                if *once {
+                    out.push(CONFIRM_ONCE);
+                }
             }
             Self::Reject => out.push(TAG_REJECT),
             Self::ScanProof { mac } => {
@@ -169,9 +183,18 @@ impl Message {
             TAG_REVEAL => Self::Reveal {
                 nonce: reader.array()?,
             },
-            TAG_CONFIRM => Self::Confirm {
-                signature: reader.array()?,
-            },
+            TAG_CONFIRM => {
+                let signature = reader.array()?;
+                let once = match reader.0 {
+                    [] => false,
+                    [CONFIRM_ONCE] => {
+                        reader.byte()?;
+                        true
+                    }
+                    _ => return Err(PairingError::Malformed("confirm flag")),
+                };
+                Self::Confirm { signature, once }
+            }
             TAG_REJECT => Self::Reject,
             TAG_SCAN_PROOF => Self::ScanProof {
                 mac: reader.array()?,

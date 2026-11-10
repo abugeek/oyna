@@ -377,8 +377,12 @@ impl MacInputSink {
         if let Some(bit) = first_button(added) {
             Self::post_mouse(down_type(bit), point, cg_button(bit));
         }
-        if let Some(bit) = first_button(removed) {
-            Self::post_mouse(up_type(bit), point, cg_button(bit));
+        // Every released bit, not just the first: a mask that drops two buttons
+        // at once must not leave one of them held.
+        for bit in [1u8, 4, 2] {
+            if removed & bit != 0 {
+                Self::post_mouse(up_type(bit), point, cg_button(bit));
+            }
         }
         if added == 0 && removed == 0 {
             Self::post_mouse(move_type(buttons), point, CGMouseButton::Left);

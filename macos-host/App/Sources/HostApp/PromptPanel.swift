@@ -144,7 +144,12 @@ struct HostPairingPrompt: View {
                 Button(L("pair_sheet.no", "No")) { finish(.alertSecondButtonReturn) }
                     .oynaGlassButton()
                     .keyboardShortcut(.cancelAction)
-                Button(L("pair_sheet.yes", "Yes, They Match")) {
+                Button(L("pair_sheet.once", "Just This Once")) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    finish(.alertThirdButtonReturn)
+                }
+                .oynaGlassButton()
+                Button(L("pair_sheet.trust", "Yes, Trust It")) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                     finish(.alertFirstButtonReturn)
                 }
@@ -152,8 +157,14 @@ struct HostPairingPrompt: View {
                 .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)
+            Text(L("pair_sheet.once_hint",
+                   "Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(32)
-        .frame(width: 460)
+        .frame(width: 520)
     }
 }

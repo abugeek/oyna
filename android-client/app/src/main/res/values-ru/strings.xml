@@ -89,8 +89,12 @@
     <string name="add_title">Добавить %1$s?</string>
     <string name="add_message">Убедитесь, что на обоих экранах один и тот же код.</string>
     <string name="add_same">На обоих экранах одинаково?</string>
-    <string name="add_yes">Да, совпадает</string>
+    <string name="add_yes">Да, доверять</string>
     <string name="add_no">Нет</string>
+    <string name="add_once">Только в этот раз</string>
+    <string name="add_once_hint">Только в этот раз: устройство не сохраняется, в следующий раз нужен новый код.</string>
+    <string name="pair_once_done">%1$s подключено только в этот раз</string>
+    <string name="pair_once_done_unknown">Подключено только в этот раз</string>
     <string name="add_type_title">Введите код</string>
     <string name="add_type_message">Введите шесть цифр, которые показывает %1$s.</string>
     <string name="add_type_confirm">Добавить</string>

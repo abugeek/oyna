@@ -49,6 +49,7 @@ internal static unsafe class Native
     internal const int PairingPaired = 0;
     internal const int PairingFailed = 1;
     internal const int PairingDeclined = 2;
+    internal const int PairingPairedOnce = 3;
     internal const int HostStopped = 0;
     internal const int HostRunning = 1;
     internal const int HostFailed = 2;
@@ -57,6 +58,7 @@ internal static unsafe class Native
     internal const int PairAccept = 0;
     internal const int PairReject = 1;
     internal const int PairEnterCode = 2;
+    internal const int PairAcceptOnce = 3;
 
     // ABI 6: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
     internal const int PromptConsent = 0;
@@ -66,6 +68,7 @@ internal static unsafe class Native
     internal const int PromptControl = 2;
     internal const int PromptNo = 0;
     internal const int PromptYes = 1;
+    internal const int PromptOnce = 2;
 
     // ABI 11: match the viewer's screen (Phase 3 plan 11 M2).
     internal const byte MatchScreenOff = 0;

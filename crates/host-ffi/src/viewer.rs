@@ -892,8 +892,10 @@ impl From<OynaHost> for DiscoveredHost {
 /// The pairing comparison, driven by the Mac app's window.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum PairingChoice {
-    /// The codes match.
+    /// The codes match: trust the host from now on.
     Accept,
+    /// The codes match, for this visit only: nothing is stored.
+    AcceptOnce,
     /// They do not match, or the person cancelled.
     Reject,
     /// Show this device's code and let the other person type it.
@@ -907,6 +909,10 @@ pub enum PairingChoice {
 pub enum PairingOutcome {
     /// The host is now in this Mac's trust store.
     Paired,
+    /// Either person chose "Just this once": the host is trusted for this
+    /// visit only and is not in the trust store. Connect now; the next visit
+    /// needs a new code.
+    PairedOnce,
     /// The comparison was rejected on one of the screens.
     Declined,
     /// The network or the protocol failed; `detail` says why.
@@ -937,6 +943,7 @@ impl PairingShared {
         tracing::info!(choice = ?choice, "viewer pairing: answer");
         let answer = match choice {
             PairingChoice::Accept => PairingAnswer::Accept,
+            PairingChoice::AcceptOnce => PairingAnswer::AcceptOnce,
             PairingChoice::Reject => PairingAnswer::Reject,
             PairingChoice::ShowOnly => PairingAnswer::ShowOnly,
             PairingChoice::EnterCode { code } => PairingAnswer::EnterCode(code),
@@ -1062,10 +1069,14 @@ impl ViewerPairing {
                         return;
                     }
                 };
-            match oyna_device::pair_with(stream, &device, &*bridge).await {
-                Ok(peer) => {
-                    tracing::info!(device = %peer.name, "paired with a host");
-                    shared.events.on_result(PairingOutcome::Paired);
+            match oyna_device::pair_with_choice(stream, &device, &*bridge).await {
+                Ok((peer, once)) => {
+                    tracing::info!(device = %peer.name, once, "paired with a host");
+                    shared.events.on_result(if once {
+                        PairingOutcome::PairedOnce
+                    } else {
+                        PairingOutcome::Paired
+                    });
                 }
                 Err(oyna_device::DeviceError::Declined) => {
                     shared.events.on_result(PairingOutcome::Declined);

@@ -22,6 +22,7 @@ use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, kAudioFormatFlagIsFloat,
     kAudioFormatFlagIsNonInterleaved, kAudioFormatLinearPCM,
 };
+use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
     CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMSampleBuffer,
 };
@@ -137,9 +138,7 @@ pub(crate) fn audio_sample(sample: &CMSampleBuffer) -> Option<AudioSample> {
     let mut storage = BufferList::new();
     let mut block: *mut CMBlockBuffer = std::ptr::null_mut();
     // SAFETY: `storage` is a correctly aligned buffer of the size passed, the
-    // sample is alive, and `block` is a valid out-pointer. The samples are
-    // copied out through `&storage` before the block buffer CoreMedia retains
-    // can be released.
+    // sample is alive, and `block` is a valid out-pointer.
     let status = unsafe {
         sample.audio_buffer_list_with_retained_block_buffer(
             std::ptr::null_mut(),
@@ -151,6 +150,13 @@ pub(crate) fn audio_sample(sample: &CMSampleBuffer) -> Option<AudioSample> {
             &raw mut block,
         )
     };
+    // CoreMedia hands back the block buffer retained (+1), and `storage`
+    // points into it. Owning it here releases it when this function returns,
+    // after the samples are copied out. Leaking it starved ScreenCaptureKit's
+    // buffer pool: capture stopped after ~60 buffers (about 1.2 s) every time.
+    // SAFETY: a non-null `block` is the +1 reference the call above returned,
+    // and nothing else releases it.
+    let _block = NonNull::new(block).map(|block| unsafe { CFRetained::from_raw(block) });
     if status != NO_ERR {
         return None;
     }

@@ -424,20 +424,29 @@ struct PairingSheet: View {
                     .controlSize(.large)
                     .disabled(typed.count < 4)
                 } else {
-                    Button(L("pair_sheet.yes", "Yes, They Match")) { onAnswer(.accept) }
+                    Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
+                        .oynaGlassButton()
+                        .controlSize(.large)
+                    Button(L("pair_sheet.trust", "Yes, Trust It")) { onAnswer(.accept) }
                         .oynaProminentButton()
                         .controlSize(.large)
                         .keyboardShortcut(.defaultAction)
                 }
             }
             if !typing {
+                Text(L("pair_sheet.once_hint",
+                       "Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button(L("pair_sheet.type_instead", "Can't see the other screen? Type its code")) { typing = true }
                     .buttonStyle(.link)
                     .font(.callout)
             }
         }
         .padding(32)
-        .frame(width: 460)
+        .frame(width: 520)
     }
 
     private func grouped(_ digits: String) -> String {

@@ -104,7 +104,10 @@ pub enum PromptDecision {
 /// The person's answer to a pairing comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PairAnswer {
+    /// Trust the device from now on (Touch ID or password, then stored).
     Accept,
+    /// Let it in for one visit only: no unlock, nothing stored.
+    AcceptOnce,
     Reject,
 }
 
@@ -320,6 +323,7 @@ impl PairingPrompt for PromptBridge {
             .unwrap_or(PairAnswer::Reject);
             match answer {
                 PairAnswer::Accept => PairingAnswer::Accept,
+                PairAnswer::AcceptOnce => PairingAnswer::AcceptOnce,
                 PairAnswer::Reject => PairingAnswer::Reject,
             }
         })

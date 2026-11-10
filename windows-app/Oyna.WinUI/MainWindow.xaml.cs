@@ -701,8 +701,14 @@ public sealed partial class MainWindow : Window
         var name = card.Name;
         var host = card.Host;
         var port = card.Port;
-        _ = AddDeviceAsync(host, port, name, _ =>
+        _ = AddDeviceAsync(host, port, name, (_, once) =>
         {
+            if (once)
+            {
+                // Just this once: open it now, keep nothing.
+                OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
+                return;
+            }
             _memory.Remember(name, host, port);
             Rebuild();
             BloomCard(name);
@@ -1329,9 +1335,14 @@ public sealed partial class MainWindow : Window
         }
         var known = FoundAt(address);
         var (host, port) = ParseAddress(address, known?.Value.Port ?? 5901);
-        _ = AddDeviceAsync(host, port, known?.Key ?? host, peer =>
+        _ = AddDeviceAsync(host, port, known?.Key ?? host, (peer, once) =>
         {
             var name = known?.Key ?? (string.IsNullOrWhiteSpace(peer) ? host : peer);
+            if (once)
+            {
+                OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
+                return;
+            }
             _memory.Remember(name, host, port);
             Rebuild();
             AdvancedStatusText.Text = $"{name} is added. It is on the Devices page.";

@@ -1095,3 +1095,162 @@ fn a_legacy_control_grant_gains_files_once() {
         .unwrap();
     assert!(!a.reload().allows(&b_key, Permissions::FILES));
 }
+
+// ---- one-time devices ----
+
+use std::time::{Duration, Instant};
+
+use crate::trust::{ONCE_LIFETIME, ONCE_RECONNECT_GRACE, ONCE_START_WINDOW};
+
+#[test]
+fn a_once_device_is_trusted_without_an_unlock_and_never_stored() {
+    let mut host = Node::personal();
+    let visitor = Node::personal();
+    host.keystore.set_unlock_denied(true);
+    let unlocks = host.keystore.unlock_count();
+    host.store
+        .add_once(
+            &visitor.peer("Student laptop"),
+            Platform::Windows,
+            NOW,
+            ONCE_START_WINDOW,
+        )
+        .unwrap();
+    assert_eq!(host.keystore.unlock_count(), unlocks, "no unlock for once");
+    let key = visitor.key();
+    assert!(host.store.is_trusted_peer(&key));
+    assert!(host.store.is_once(&key));
+    assert!(host.store.allows(&key, Permissions::CONTROL));
+    assert!(!host.store.allows(&key, Permissions::CLIPBOARD));
+    assert!(!host.store.allows(&key, Permissions::FILES));
+    assert!(host.store.devices().is_empty(), "not listed as trusted");
+    assert_eq!(host.store.once_devices().len(), 1);
+    // Nothing reached the file.
+    let reloaded = host.reload();
+    assert!(reloaded.device(&key).is_none());
+    assert!(!reloaded.is_trusted_peer(&key));
+}
+
+#[test]
+fn a_once_device_gets_no_introductions_and_cannot_sign_records() {
+    let (mut a, b, _c) = trio();
+    let visitor = Node::personal();
+    a.store
+        .add_once(
+            &visitor.peer("Visitor"),
+            Platform::Android,
+            NOW,
+            ONCE_START_WINDOW,
+        )
+        .unwrap();
+    assert!(a.store.has_pending_introductions(&visitor.key()).is_err());
+    let forged = SignedRecord::sign(
+        &visitor.identity,
+        1,
+        NOW,
+        RecordBody::Revocation { subject: b.key() },
+    );
+    assert!(a.store.apply_record(&forged, NOW).is_err());
+    assert!(a.store.device(&b.key()).is_some());
+}
+
+#[test]
+fn once_trust_runs_out_unless_a_session_holds_it() {
+    let mut host = Node::personal();
+    let visitor = Node::personal();
+    let key = visitor.key();
+    let start = Instant::now();
+    host.store
+        .add_once_at(
+            &visitor.peer("Visitor"),
+            Platform::Unknown,
+            NOW,
+            ONCE_START_WINDOW,
+            start,
+        )
+        .unwrap();
+    let once = &mut host.store.once;
+    let second = Duration::from_secs(1);
+    assert!(
+        once.get(
+            &key,
+            (start + ONCE_START_WINDOW).checked_sub(second).unwrap()
+        )
+        .is_some()
+    );
+    assert!(
+        once.get(&key, start + ONCE_START_WINDOW).is_none(),
+        "an unused start window ends"
+    );
+
+    // A session that starts in time holds the trust past the window.
+    let begun = start + Duration::from_secs(10);
+    let left = once.begin(&key, begun).unwrap();
+    assert_eq!(
+        left,
+        ONCE_LIFETIME.checked_sub(Duration::from_secs(10)).unwrap()
+    );
+    let later = start + Duration::from_mins(30);
+    assert!(once.get(&key, later).is_some());
+    // It ends: a short grace for a reconnect, then nothing.
+    once.end(&key, later);
+    assert!(
+        once.get(
+            &key,
+            (later + ONCE_RECONNECT_GRACE).checked_sub(second).unwrap()
+        )
+        .is_some()
+    );
+    assert!(once.get(&key, later + ONCE_RECONNECT_GRACE).is_none());
+    assert!(once.begin(&key, later + ONCE_RECONNECT_GRACE).is_none());
+}
+
+#[test]
+fn once_trust_never_outlives_its_lifetime_even_mid_session() {
+    let mut host = Node::personal();
+    let visitor = Node::personal();
+    let key = visitor.key();
+    let start = Instant::now();
+    host.store
+        .add_once_at(
+            &visitor.peer("Visitor"),
+            Platform::Unknown,
+            NOW,
+            ONCE_START_WINDOW,
+            start,
+        )
+        .unwrap();
+    let once = &mut host.store.once;
+    once.begin(&key, start).unwrap();
+    assert!(once.get(&key, start + ONCE_LIFETIME).is_none());
+}
+
+#[test]
+fn a_stored_device_keeps_its_trust_when_paired_once() {
+    let mut a = Node::personal();
+    let mut b = Node::personal();
+    pair(&mut a, "Mac", &mut b, "PC");
+    a.store
+        .add_once(&b.peer("PC"), Platform::Windows, NOW, ONCE_START_WINDOW)
+        .unwrap();
+    assert!(!a.store.is_once(&b.key()));
+    assert!(a.store.begin_once(&b.key()).is_none());
+    assert!(a.store.allows(&b.key(), Permissions::FILES));
+}
+
+#[test]
+fn forgetting_ends_once_trust() {
+    let mut host = Node::personal();
+    let visitor = Node::personal();
+    host.store
+        .add_once(
+            &visitor.peer("Visitor"),
+            Platform::Unknown,
+            NOW,
+            ONCE_START_WINDOW,
+        )
+        .unwrap();
+    assert!(host.store.forget_once(&visitor.key()));
+    assert!(!host.store.is_trusted_peer(&visitor.key()));
+    assert!(!host.store.forget_once(&visitor.key()));
+}

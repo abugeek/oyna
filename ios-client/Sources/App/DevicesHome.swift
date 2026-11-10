@@ -506,10 +506,17 @@ struct PairingSheet: View {
                 Button("No") { finish(.reject) }
                     .buttonStyle(.glass)
                     .controlSize(.large)
-                Button("Yes, They Match") { finish(.accept) }
+                Button("Yes, Trust It") { finish(.accept) }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
             }
+            Button("Just This Once") { finish(.acceptOnce) }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+            Text("Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             Button("Can't see the other screen?") { finish(.showOnly) }
                 .font(.callout)
         }
@@ -520,7 +527,10 @@ struct PairingSheet: View {
     }
 
     private func finish(_ choice: CorePairingChoice) {
-        if case .accept = choice { answered = true }
+        switch choice {
+        case .accept, .acceptOnce: answered = true
+        default: break
+        }
         answer(choice)
     }
 }

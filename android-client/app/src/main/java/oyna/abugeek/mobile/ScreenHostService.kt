@@ -376,6 +376,10 @@ class ScreenHostService : Service() {
         var oneOff = false
         var oneOffControl = false
         var oneOffRemember = false
+        // Set for a device paired "Just this once": held while this session runs.
+        var onceKey: ByteArray? = null
+        var onceHeld = false
+        var onceTimer: java.util.Timer? = null
         var input: InputStream = socket.getInputStream()
         var output: OutputStream = socket.getOutputStream()
         val core = deviceCore
@@ -389,7 +393,7 @@ class ScreenHostService : Service() {
             Log.i(TAG, "TLS handshake done for $peer (pairing=${secure.isPairing()} once=${secure.isOnce()})")
             if (secure.isPairing()) {
                 Log.i(TAG, "pairing comparison from $peer")
-                val paired = try {
+                val paired: PairResult = try {
                     kotlinx.coroutines.runBlocking {
                         CoreTls.pairAccept(
                             core,
@@ -406,11 +410,11 @@ class ScreenHostService : Service() {
                     }
                 } catch (error: Exception) {
                     Log.w(TAG, "pairing failed for $peer: ${error.message}")
-                    false
+                    PairResult.DECLINED
                 }
-                hostPairingSheet?.finish(paired)
+                hostPairingSheet?.finish(paired == PairResult.TRUSTED, once = paired == PairResult.ONCE)
                 hostPairingSheet = null
-                Log.i(TAG, if (paired) "paired with $peer" else "pairing refused")
+                Log.i(TAG, "pairing with $peer: ${paired.name.lowercase()}")
                 return
             }
             oneOff = secure.isOnce()
@@ -452,7 +456,9 @@ class ScreenHostService : Service() {
                     runCatching {
                         core.trustedDevices().firstOrNull {
                             it.publicKey.contentEquals(candidate)
-                        }
+                        } ?: core.onceDevices().firstOrNull {
+                            it.publicKey.contentEquals(candidate)
+                        }?.also { onceKey = candidate }
                     }.getOrNull()
                 }
                 if (trusted == null) {
@@ -492,6 +498,25 @@ class ScreenHostService : Service() {
             }
         }
         try {
+            onceKey?.let { key ->
+                val left = deviceCore?.let { runCatching { it.beginOnce(key) }.getOrNull() }
+                if (left == null) {
+                    Log.w(TAG, "the one-time pairing with $peer has ended")
+                    return
+                }
+                onceHeld = true
+                trustedName = "$trustedName (just this once)"
+                Log.i(TAG, "one-time device at $peer, ${left}s left")
+                // The visit ends when the one-time trust does, at most an hour.
+                onceTimer = java.util.Timer("oyna-once", true).apply {
+                    schedule(object : java.util.TimerTask() {
+                        override fun run() {
+                            Log.i(TAG, "one-time session with $peer reached its time limit")
+                            runCatching { socket.close() }
+                        }
+                    }, left.toLong() * 1000)
+                }
+            }
             val (kind, hello) = readPacket(input)
             Log.i(TAG, "first packet kind=$kind from $peer")
             if (kind != TYPE_HELLO) {
@@ -594,6 +619,10 @@ class ScreenHostService : Service() {
         } catch (error: Exception) {
             Log.i(TAG, "client $peer ended: ${error.message}")
         } finally {
+            onceTimer?.cancel()
+            if (onceHeld) {
+                onceKey?.let { key -> runCatching { deviceCore?.endOnce(key) } }
+            }
             synchronized(clientLock) { if (client === session) client = null }
             session.audioOn = false
             if (synchronized(clientLock) { client } == null) audio?.stop()

@@ -4,16 +4,16 @@ use std::future::Future;
 use std::time::Duration;
 
 use oyna_core::{
-    DeviceKind, Message, PairedPeer, PairingSession, PeerVerification, Platform, SESSION_NONCE_LEN,
-    client_config, once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key,
-    server_name, session_keys,
+    Message, PairedPeer, PairingSession, PeerVerification, SESSION_NONCE_LEN, client_config,
+    once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key, server_name,
+    session_keys,
 };
 use oyna_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
-use crate::runtime::confirm_and_finish;
+use crate::runtime::{confirm_and_finish, keep_paired};
 use crate::{DeviceError, DeviceRuntime, PairingPrompt, frame};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -112,6 +112,19 @@ pub async fn pair_with(
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
 ) -> Result<PairedPeer, DeviceError> {
+    Ok(pair_with_choice(stream, runtime, prompt).await?.0)
+}
+
+/// [`pair_with`], also saying whether either person chose "Just this once".
+///
+/// Use this, not [`DeviceRuntime::is_once`], to decide what the app does
+/// next: a host that was already stored keeps its stored trust after a
+/// one-time pairing, so the store alone cannot tell the visit was one-time.
+pub async fn pair_with_choice(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+    prompt: &dyn PairingPrompt,
+) -> Result<(PairedPeer, bool), DeviceError> {
     tokio::time::timeout(PAIRING_TIMEOUT, run_pairing(stream, runtime, prompt))
         .await
         .map_err(|_| DeviceError::Timeout)?
@@ -121,7 +134,7 @@ async fn run_pairing(
     stream: TcpStream,
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
-) -> Result<PairedPeer, DeviceError> {
+) -> Result<(PairedPeer, bool), DeviceError> {
     let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
     let mut tls = TlsConnector::from(config)
         .connect(pairing_server_name(), stream)
@@ -153,11 +166,14 @@ async fn run_pairing(
     frame::write(&mut tls, &reveal.encode()).await?;
     tracing::debug!("pairing reveal sent");
 
-    let peer = confirm_and_finish(&mut tls, &mut session, runtime, prompt).await?;
-    tracing::debug!(peer = %peer.name, "pairing confirmed; storing the device");
-    runtime.add_peer(&peer, Platform::Unknown, DeviceKind::Personal)?;
-    tracing::debug!(peer = %peer.name, "paired device stored");
-    Ok(peer)
+    let (peer, once) = confirm_and_finish(&mut tls, &mut session, runtime, prompt).await?;
+    tracing::debug!(peer = %peer.name, once, "pairing confirmed; keeping the device");
+    // The viewer does not report its sessions to the trust store, so a
+    // one-time host stays trusted here for the whole one-time lifetime; the
+    // host decides when the visit is over.
+    keep_paired(runtime, &peer, once, oyna_core::ONCE_LIFETIME)?;
+    tracing::debug!(peer = %peer.name, "paired device kept");
+    Ok((peer, once))
 }
 
 /// Pairs with a host using scan to pair. The phone read `payload` from the QR code.
@@ -223,7 +239,7 @@ async fn run_scan_pairing(
     let peer = session
         .paired_peer()
         .ok_or(DeviceError::Protocol("pairing not finished"))?;
-    runtime.add_peer(&peer, Platform::Unknown, DeviceKind::Personal)?;
+    keep_paired(runtime, &peer, session.is_once(), oyna_core::ONCE_LIFETIME)?;
     Ok(peer)
 }
 

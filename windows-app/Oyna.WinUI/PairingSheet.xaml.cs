@@ -25,7 +25,8 @@ public sealed partial class PairingSheet : ContentDialog
     }
 
     /// <summary>
-    /// The person answered: <see cref="Native.PairAccept"/>,
+    /// The person answered: <see cref="Native.PairAccept"/> (trust it),
+    /// <see cref="Native.PairAcceptOnce"/> (just this once),
     /// <see cref="Native.PairReject"/>, or <see cref="Native.PairEnterCode"/>
     /// with the typed digits. Raised once.
     /// </summary>
@@ -60,9 +61,11 @@ public sealed partial class PairingSheet : ContentDialog
         Emblem.Fill(EmblemHost, shapes, colors);
         AutomationProperties.SetName(EmblemHost, Emblem.Spoken(shapes, colors));
         QuestionText.Visibility = Visibility.Visible;
+        OnceHintText.Visibility = Visibility.Visible;
         TypeCodeLink.Visibility = allowTyping ? Visibility.Visible : Visibility.Collapsed;
         StatusText.Text = string.Empty;
         IsPrimaryButtonEnabled = true;
+        IsSecondaryButtonEnabled = true;
     }
 
     /// <summary>The flow ended: show <paramref name="text"/> and a Close button.</summary>
@@ -72,10 +75,13 @@ public sealed partial class PairingSheet : ContentDialog
         _answered = true;
         StatusText.Text = text;
         QuestionText.Visibility = Visibility.Collapsed;
+        OnceHintText.Visibility = Visibility.Collapsed;
         TypeCodeLink.Visibility = Visibility.Collapsed;
         CodeBox.Visibility = Visibility.Collapsed;
         IsPrimaryButtonEnabled = false;
+        IsSecondaryButtonEnabled = false;
         PrimaryButtonText = string.Empty;
+        SecondaryButtonText = string.Empty;
         CloseButtonText = "Close";
     }
 
@@ -89,11 +95,6 @@ public sealed partial class PairingSheet : ContentDialog
 
     private void Sheet_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
-        if (_answered)
-        {
-            args.Cancel = StaysOpenAfterAnswer;
-            return;
-        }
         string? code = null;
         var choice = Native.PairAccept;
         if (_typing)
@@ -101,15 +102,36 @@ public sealed partial class PairingSheet : ContentDialog
             code = new string(CodeBox.Text.Where(char.IsAsciiDigit).ToArray());
             choice = Native.PairEnterCode;
         }
+        Answer(args, choice, code);
+    }
+
+    /// "Just This Once": the codes match, but nothing is saved and Windows
+    /// Hello is not asked.
+    private void Sheet_SecondaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        Answer(args, Native.PairAcceptOnce, null);
+    }
+
+    private void Answer(ContentDialogButtonClickEventArgs args, int choice, string? code)
+    {
+        if (_answered)
+        {
+            args.Cancel = StaysOpenAfterAnswer;
+            return;
+        }
         _answered = true;
         IsPrimaryButtonEnabled = false;
+        IsSecondaryButtonEnabled = false;
         if (StaysOpenAfterAnswer)
         {
             args.Cancel = true;
             CloseButtonText = "Close";
             QuestionText.Visibility = Visibility.Collapsed;
+            OnceHintText.Visibility = Visibility.Collapsed;
             TypeCodeLink.Visibility = Visibility.Collapsed;
-            StatusText.Text = $"Waiting for {_name}. Windows may ask you to confirm with Windows Hello…";
+            StatusText.Text = choice == Native.PairAcceptOnce
+                ? $"Waiting for {_name}…"
+                : $"Waiting for {_name}. Windows may ask you to confirm with Windows Hello…";
         }
         Answered?.Invoke(choice, code);
     }
@@ -129,7 +151,10 @@ public sealed partial class PairingSheet : ContentDialog
         _typing = true;
         TypeCodeLink.Visibility = Visibility.Collapsed;
         QuestionText.Visibility = Visibility.Collapsed;
+        OnceHintText.Visibility = Visibility.Collapsed;
         CodeBox.Visibility = Visibility.Visible;
+        IsSecondaryButtonEnabled = false;
+        SecondaryButtonText = string.Empty;
         PrimaryButtonText = "Use This Code";
         IsPrimaryButtonEnabled = false;
         CodeBox.Focus(FocusState.Programmatic);

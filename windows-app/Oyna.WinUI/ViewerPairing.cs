@@ -15,14 +15,17 @@ internal sealed class ViewerPairing
     private readonly string _host;
     private readonly ushort _port;
     private readonly string _name;
-    private readonly Action<string> _onPaired;
+    private readonly Action<string, bool> _onPaired;
     private readonly PairingSheet _sheet;
     private readonly DispatcherQueue _dispatcher;
     private readonly PairingState _state;
     private string _peerName = string.Empty;
 
-    /// <param name="onPaired">Called on the UI thread with the name the other device gave.</param>
-    internal ViewerPairing(string host, ushort port, string name, XamlRoot root, Action<string> onPaired)
+    /// <param name="onPaired">
+    /// Called on the UI thread with the name the other device gave, and whether
+    /// the pairing is "Just this once" (then open it now and do not save it).
+    /// </param>
+    internal ViewerPairing(string host, ushort port, string name, XamlRoot root, Action<string, bool> onPaired)
     {
         _host = host;
         _port = port;
@@ -135,7 +138,7 @@ internal sealed class ViewerPairing
             case Native.PairingPaired:
                 Log.Write("pairing", $"paired with {_host}:{_port} ({_peerName})");
                 _sheet.Finish($"Added. {_name} is now one of your devices.");
-                _onPaired(_peerName);
+                _onPaired(_peerName, false);
                 // Close by itself so the new card's bloom is what the person sees.
                 var timer = _dispatcher.CreateTimer();
                 timer.Interval = TimeSpan.FromMilliseconds(900);
@@ -143,6 +146,18 @@ internal sealed class ViewerPairing
                 timer.Tick += (_, _) => _sheet.Hide();
                 timer.Start();
                 break;
+            case Native.PairingPairedOnce:
+            {
+                Log.Write("pairing", $"paired just this once with {_host}:{_port} ({_peerName})");
+                _sheet.Finish($"Connecting to {_name} just this once. It is not saved.");
+                _onPaired(_peerName, true);
+                var onceTimer = _dispatcher.CreateTimer();
+                onceTimer.Interval = TimeSpan.FromMilliseconds(900);
+                onceTimer.IsRepeating = false;
+                onceTimer.Tick += (_, _) => _sheet.Hide();
+                onceTimer.Start();
+                break;
+            }
             case Native.PairingDeclined:
                 Log.Write("pairing", $"declined: {detail}");
                 _sheet.Finish($"Not added. {_name} said no or the time ran out. Try again.");

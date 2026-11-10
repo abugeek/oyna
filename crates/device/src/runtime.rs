@@ -174,6 +174,50 @@ impl DeviceRuntime {
 
     /// Stores the device of a long-code upgrade. A device that is already
     /// trusted keeps the permissions it has.
+    /// Trusts a device paired "Just this once" in memory only: no unlock, and
+    /// nothing written. See `TrustStore::add_once` for `window`.
+    pub(crate) fn add_once_peer(
+        &self,
+        peer: &PairedPeer,
+        window: std::time::Duration,
+    ) -> Result<DeviceEvent, DeviceError> {
+        Ok(self
+            .lock_trust()?
+            .add_once(peer, Platform::Unknown, now_secs(), window)?)
+    }
+
+    /// Whether `peer_key` is trusted only "Just this once" right now.
+    #[must_use]
+    pub fn is_once(&self, peer_key: &[u8; 32]) -> bool {
+        self.trust.lock().is_ok_and(|trust| trust.is_once(peer_key))
+    }
+
+    /// A session with a one-time device started; returns how long it may run,
+    /// or `None` when the device is not (or no longer) a one-time device.
+    #[must_use]
+    pub fn begin_once(&self, peer_key: &[u8; 32]) -> Option<std::time::Duration> {
+        self.trust
+            .lock()
+            .ok()
+            .and_then(|mut trust| trust.begin_once(peer_key))
+    }
+
+    /// A session with a one-time device ended.
+    pub fn end_once(&self, peer_key: &[u8; 32]) {
+        if let Ok(mut trust) = self.trust.lock() {
+            trust.end_once(peer_key);
+        } else {
+            tracing::warn!("trust store lock poisoned; one-time device not released");
+        }
+    }
+
+    /// Forgets a one-time device now. Returns whether there was one.
+    pub fn forget_once(&self, peer_key: &[u8; 32]) -> bool {
+        self.trust
+            .lock()
+            .is_ok_and(|mut trust| trust.forget_once(peer_key))
+    }
+
     pub(crate) fn add_upgraded(
         &self,
         peer: &PairedPeer,
@@ -397,8 +441,11 @@ pub struct PairingRequest {
 /// What the person chose after comparing the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingAnswer {
-    /// The codes match: confirm and finish.
+    /// The codes match: trust the device from now on (asks for the unlock,
+    /// then stores it).
     Accept,
+    /// The codes match, but only for one visit: no unlock, nothing stored.
+    AcceptOnce,
     /// They do not match, or the person cancelled.
     Reject,
     /// Show this device's code and wait for the other person to type it there.
@@ -422,7 +469,7 @@ pub(crate) async fn confirm_and_finish<S>(
     session: &mut PairingSession,
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
-) -> Result<PairedPeer, DeviceError>
+) -> Result<(PairedPeer, bool), DeviceError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -446,6 +493,7 @@ where
         .await;
     let answered = match &answer {
         PairingAnswer::Accept => "accept",
+        PairingAnswer::AcceptOnce => "accept once",
         PairingAnswer::Reject => "reject",
         PairingAnswer::ShowOnly => "show",
         PairingAnswer::EnterCode(_) => "code",
@@ -457,8 +505,12 @@ where
             frame::write(stream, &reject.encode()).await?;
             return Err(DeviceError::Declined);
         }
-        PairingAnswer::Accept => {
-            let confirm = session.accept(identity)?;
+        PairingAnswer::Accept | PairingAnswer::AcceptOnce => {
+            let confirm = if answer == PairingAnswer::AcceptOnce {
+                session.accept_once(identity)?
+            } else {
+                session.accept(identity)?
+            };
             frame::write(stream, &confirm.encode()).await?;
             tracing::debug!("pairing confirmation sent");
             let reply = Message::decode(&frame::read(stream).await?)?;
@@ -492,9 +544,27 @@ where
             }
         }
     }
-    session
+    let peer = session
         .paired_peer()
-        .ok_or(DeviceError::Protocol("the peer did not confirm"))
+        .ok_or(DeviceError::Protocol("the peer did not confirm"))?;
+    Ok((peer, session.is_once()))
+}
+
+/// Keeps a finished pairing: for good after the unlock, or in memory only
+/// when either person chose "Just this once".
+pub(crate) fn keep_paired(
+    runtime: &DeviceRuntime,
+    peer: &PairedPeer,
+    once: bool,
+    once_window: std::time::Duration,
+) -> Result<(), DeviceError> {
+    if once {
+        tracing::info!(peer = %peer.device_id, "paired just this once; not storing the device");
+        runtime.add_once_peer(peer, once_window)?;
+    } else {
+        runtime.add_peer(peer, Platform::Unknown, DeviceKind::Personal)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn now_secs() -> u64 {

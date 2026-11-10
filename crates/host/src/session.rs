@@ -1268,6 +1268,16 @@ where
                 continue;
             }
             _ = cursor_tick.tick() => {
+                // A viewer that stops sending mid-drag must not leave a button
+                // latched on the host: every later click would arrive as a drag.
+                {
+                    let mut guard = lock_input(&input);
+                    if guard.1.stuck_buttons(Instant::now()) {
+                        guard.1.clear_buttons();
+                        guard.0.release_all();
+                        tracing::warn!(%peer, "released buttons the viewer stopped sending");
+                    }
+                }
                 if let Some(source) = backends.cursor.as_deref()
                     && let Some(state) = source.cursor()
                 {
@@ -1373,9 +1383,9 @@ where
                     } else if access.allows(HostAction::PointerInput, Instant::now()) {
                         {
                             let mut guard = lock_input(&input);
-                            guard
-                                .0
-                                .pointer(rfb_buttons(event.buttons), event.x, event.y);
+                            let mask = rfb_buttons(event.buttons);
+                            guard.0.pointer(mask, event.x, event.y);
+                            guard.1.note_pointer_mask(mask, Instant::now());
                             if event.action == 3
                                 && access.allows(HostAction::ScrollInput, Instant::now())
                             {
@@ -2343,6 +2353,16 @@ pub(crate) fn feed_input_batch(
     let applied = pipeline.accept(events, now);
     if applied.released {
         sink.release_all();
+    }
+    // Only a pointer event can move or release a button, so only a pointer
+    // event keeps the stuck-button watchdog from firing.
+    if applied.events.iter().any(|event| {
+        matches!(
+            event,
+            InputEvent::Pointer { .. } | InputEvent::Button { .. } | InputEvent::Relative { .. }
+        )
+    }) {
+        pipeline.note_pointer(now);
     }
     // Pad snapshots are collected here and applied after the input lock is
     // released: the slot map is host-wide and must never be taken inside a

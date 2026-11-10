@@ -2232,11 +2232,12 @@ class MainActivity : ComponentActivity() {
             statusView.text = getString(R.string.add_waiting, deviceName)
             val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
-            pairingSheet?.finish(result.getOrNull() == true)
+            val outcome = result.getOrNull()
+            pairingSheet?.finish(outcome == PairResult.TRUSTED, once = outcome == PairResult.ONCE)
             pairingSheet = null
             if (client !== stream) return@launch
             when {
-                result.getOrNull() == true -> {
+                outcome == PairResult.TRUSTED || outcome == PairResult.ONCE -> {
                     statusView.text = getString(R.string.session_opening, deviceName)
                     restartSession()
                 }

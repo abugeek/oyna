@@ -51,8 +51,23 @@ pub const ANSWER_VIEW_ONLY: i32 = 1;
 pub const ANSWER_CONTROL: i32 = 2;
 /// Shell answer to [`ShellPrompt::Pairing`]: the codes differ.
 pub const ANSWER_NO: i32 = 0;
-/// Shell answer to [`ShellPrompt::Pairing`]: the codes match.
+/// Shell answer to [`ShellPrompt::Pairing`]: the codes match; trust the device
+/// from now on.
 pub const ANSWER_YES: i32 = 1;
+/// Shell answer to [`ShellPrompt::Pairing`]: the codes match, but for this
+/// visit only. Nothing is stored and no unlock is asked.
+pub const ANSWER_ONCE: i32 = 2;
+
+/// What the person at this PC said about a pairing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingReply {
+    /// The codes differ, or nobody answered.
+    Reject,
+    /// The codes match: trust the device from now on.
+    Trust,
+    /// The codes match: let it in "Just this once".
+    Once,
+}
 
 /// A shell that shows prompts itself (the WinUI app). Answers come back
 /// through [`answer`]; the waiting and the timeouts stay here.
@@ -284,8 +299,14 @@ pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Asks the person at this PC whether the code and emblem on this screen match
 /// the one on the device that wants to pair. Blocks, so call it from
-/// `spawn_blocking`. No answer in [`PAIRING_TIMEOUT`] counts as "no".
-pub fn ask_pairing(peer_name: &str, digits: &str, shapes: &[u8; 4], colors: &[u8; 4]) -> bool {
+/// `spawn_blocking`. No answer in [`PAIRING_TIMEOUT`] counts as "no". The
+/// message-box fallback has no "Just this once" button.
+pub fn ask_pairing(
+    peer_name: &str,
+    digits: &str,
+    shapes: &[u8; 4],
+    colors: &[u8; 4],
+) -> PairingReply {
     const SHAPE_NAMES: [&str; 8] = [
         "circle", "square", "triangle", "diamond", "pentagon", "hexagon", "star", "plus",
     ];
@@ -299,10 +320,12 @@ pub fn ask_pairing(peer_name: &str, digits: &str, shapes: &[u8; 4], colors: &[u8
         colors: *colors,
     };
     match ask_shell(&prompt, PAIRING_TIMEOUT) {
-        ShellOutcome::Answered(answer) => return answer == ANSWER_YES,
+        ShellOutcome::Answered(ANSWER_YES) => return PairingReply::Trust,
+        ShellOutcome::Answered(ANSWER_ONCE) => return PairingReply::Once,
+        ShellOutcome::Answered(_) => return PairingReply::Reject,
         ShellOutcome::TimedOut => {
             tracing::warn!("pairing sheet timed out; declining");
-            return false;
+            return PairingReply::Reject;
         }
         ShellOutcome::NoShell => {}
     }
@@ -346,7 +369,11 @@ pub fn ask_pairing(peer_name: &str, digits: &str, shapes: &[u8; 4], colors: &[u8
     });
 
     if let Ok(answer) = rx.recv_timeout(PAIRING_TIMEOUT) {
-        answer == IDYES
+        if answer == IDYES {
+            PairingReply::Trust
+        } else {
+            PairingReply::Reject
+        }
     } else {
         tracing::warn!("pairing prompt timed out; declining");
         unsafe {
@@ -355,6 +382,6 @@ pub fn ask_pairing(peer_name: &str, digits: &str, shapes: &[u8; 4], colors: &[u8
                 PostMessageW(window, WM_CLOSE, 0, 0);
             }
         }
-        false
+        PairingReply::Reject
     }
 }

@@ -84,17 +84,24 @@ class PairingSheet(
         dialog.show()
     }
 
-    /** Ends the sheet: a bloom when the device was added, a plain close otherwise. */
-    fun finish(added: Boolean) = main.post {
+    /**
+     * Ends the sheet: a bloom when the device was added (or let in just this
+     * once), a plain close otherwise.
+     */
+    fun finish(added: Boolean, once: Boolean = false) = main.post {
         if (finished) return@post
         finished = true
         if (!::dialog.isInitialized || !dialog.isShowing) return@post
-        if (!added) {
+        if (!added && !once) {
             dismiss()
             return@post
         }
         column.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        header(named(R.string.pair_added, R.string.pair_added_unknown), null)
+        if (once) {
+            header(named(R.string.pair_once_done, R.string.pair_once_done_unknown), activity.getString(R.string.add_once_hint))
+        } else {
+            header(named(R.string.pair_added, R.string.pair_added_unknown), null)
+        }
         // Only the header and the code stay for the bloom.
         val card = codeCard
         for (index in column.childCount - 1 downTo 0) {
@@ -152,6 +159,16 @@ class PairingSheet(
                 }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                text = activity.getString(R.string.add_once)
+                isAllCaps = false
+                minHeight = 56.dp
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    answer(PairingChoice.AcceptOnce)
+                    waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
+            addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 text = activity.getString(R.string.add_no)
                 isAllCaps = false
                 minHeight = 56.dp
@@ -162,6 +179,10 @@ class PairingSheet(
                 }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(text(activity.getString(R.string.add_once_hint), MaterialR.style.TextAppearance_Material3_BodyMedium, ConsoleStyle.muted(activity)).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 12.dp, 0, 0)
+        })
         column.addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = activity.getString(R.string.pair_cant_see)
             isAllCaps = false

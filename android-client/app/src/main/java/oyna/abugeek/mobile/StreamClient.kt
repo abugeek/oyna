@@ -466,10 +466,10 @@ class StreamClient(
 
     /**
      * Pairs this device with the host by comparing a code. The host must have an
-     * offer open (its person pressed "Add a device"). Returns false when the
-     * person declined.
+     * offer open (its person pressed "Add a device"). Says whether the person
+     * declined, trusted the host, or let it in just this once.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): Boolean =
+    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairResult =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)
@@ -482,9 +482,9 @@ class StreamClient(
                 val pairedNow = // No name here: the address is not a name. The sheet falls back to the
                 // card the person tapped ("Mac · F7WE") when the host sends none.
                 CoreTls.pair(core, raw, "", confirm)
-                if (pairedNow) {
+                if (pairedNow != PairResult.DECLINED) {
                     _status.value = "paired with $host"
-                    Log.i(TAG, "device paired with $host")
+                    Log.i(TAG, "device paired with $host (${pairedNow.name.lowercase()})")
                 }
                 pairedNow
             } finally {

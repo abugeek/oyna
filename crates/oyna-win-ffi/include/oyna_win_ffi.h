@@ -72,9 +72,11 @@ extern "C" {
 #define OYNA_PAIRING_PAIRED 0
 #define OYNA_PAIRING_FAILED 1
 #define OYNA_PAIRING_DECLINED 2
+#define OYNA_PAIRING_PAIRED_ONCE 3 /* trusted for this visit only; not stored */
 #define OYNA_PAIR_ACCEPT 0
 #define OYNA_PAIR_REJECT 1
 #define OYNA_PAIR_ENTER_CODE 2
+#define OYNA_PAIR_ACCEPT_ONCE 3 /* codes match; this visit only */
 
 uint32_t oyna_win_ffi_abi_version(void);
 
@@ -539,6 +541,7 @@ int32_t oyna_host_set_paused(const void *host, int32_t paused);
 #define OYNA_PROMPT_CONTROL 2
 #define OYNA_PROMPT_NO 0        /* pairing answers */
 #define OYNA_PROMPT_YES 1
+#define OYNA_PROMPT_ONCE 2      /* codes match; this visit only */
 
 typedef void (*OynaHostPromptCallback)(void *user_data, uint32_t id, int32_t kind,
                                        const char *peer, const char *digits,

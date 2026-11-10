@@ -18,12 +18,15 @@
 //! - **Revocation is sticky**: a revoked key is refused in later introductions
 //!   even if the record is older or newer. Only a fresh, direct pairing (which
 //!   needs the person's unlock) brings it back, on that device.
+//! - A device paired **just this once** is trusted in memory only, for one
+//!   visit: no unlock, nothing stored, never part of the group (`once.rs`).
 //! - Adding or removing trust asks the person to unlock the device first
 //!   ([`KeyStore::authenticate`](crate::KeyStore::authenticate)). Receiving a
 //!   record or an approval does not, because the person who unlocked is the
 //!   one on the sending device.
 
 mod approval;
+mod once;
 mod record;
 mod store;
 
@@ -33,6 +36,7 @@ use crate::identity::{DeviceId, PUBLIC_KEY_LEN};
 use crate::keystore::KeyStoreError;
 
 pub use approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
+pub use once::{ONCE_LIFETIME, ONCE_RECONNECT_GRACE, ONCE_START_WINDOW};
 pub use record::{RecordBody, SignedRecord};
 pub use store::{StoreMode, TrustStore};
 
