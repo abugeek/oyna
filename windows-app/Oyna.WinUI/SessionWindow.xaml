@@ -18,6 +18,7 @@
             <!-- Phase 3 plan 08 M3: F11 in, Escape out. Full screen is what
                  lets the panel follow our frames instead of the compositor's. -->
             <KeyboardAccelerator Key="F11" Invoked="FullScreenAccelerator_Invoked" />
+            <KeyboardAccelerator Key="F3" Invoked="HudAccelerator_Invoked" />
             <KeyboardAccelerator Key="Escape" Invoked="ExitFullScreenAccelerator_Invoked" />
         </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
@@ -112,6 +113,22 @@
                         Padding="10,4"
                         FontSize="12"
                         AutomationProperties.Name="Capture the mouse for aiming in a game" />
+                    <ToggleButton
+                        x:Name="MuteButton"
+                        Content="Mute"
+                        Click="Mute_Click"
+                        Padding="10,4"
+                        FontSize="12"
+                        AutomationProperties.Name="Mute the other device's sound" />
+                    <Slider
+                        x:Name="VolumeSlider"
+                        Width="90"
+                        Minimum="0"
+                        Maximum="100"
+                        Value="100"
+                        VerticalAlignment="Center"
+                        ValueChanged="Volume_ValueChanged"
+                        AutomationProperties.Name="Volume" />
                     <Button
                         x:Name="FallbackTcpButton"
                         Content="Use TCP"
@@ -213,6 +230,25 @@
                     AutomationProperties.Name="The mouse is captured. Press Control and Alt to release it."
                     AutomationProperties.LiveSetting="Polite"
                     IsTextScaleFactorEnabled="True" />
+            </Border>
+            <!-- F3: the telemetry overlay. Hidden until asked for. -->
+            <Border
+                x:Name="HudPanel"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Margin="12"
+                Padding="10,8"
+                CornerRadius="6"
+                Background="#B3000000"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+                <TextBlock
+                    x:Name="HudText"
+                    Foreground="#E6E6E6"
+                    FontFamily="Consolas"
+                    FontSize="12"
+                    IsTextScaleFactorEnabled="True"
+                    AutomationProperties.Name="Telemetry overlay" />
             </Border>
             <!-- Phase 3 plan 02 M3: the chip an automatic switch shows for three
                  seconds, with an Undo that pins Desk mode. -->

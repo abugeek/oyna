@@ -27,6 +27,8 @@ internal sealed class AudioPlayer : IDisposable
     private IOpusDecoder? _opus;
     private short[] _pcm = Array.Empty<short>();
     private bool _opusFailed;
+    private double _volume = 1.0;
+    private bool _muted;
 
     internal bool IsRunning
     {
@@ -74,6 +76,10 @@ internal sealed class AudioPlayer : IDisposable
             var format = AudioEncodingProperties.CreatePcm(48_000, 2, 16);
             var node = graph.CreateFrameInputNode(format);
             node.AddOutgoingConnection(output.DeviceOutputNode);
+            lock (_gate)
+            {
+                node.OutgoingGain = _muted ? 0.0 : _volume;
+            }
             node.Start();
             graph.Start();
 
@@ -89,6 +95,20 @@ internal sealed class AudioPlayer : IDisposable
         {
             Log.Write("audio", $"could not start audio: {error.Message}");
             return false;
+        }
+    }
+
+    /// <summary>Volume 0..1 and mute. Applies now, and to a graph still starting.</summary>
+    internal void SetVolume(double volume, bool muted)
+    {
+        lock (_gate)
+        {
+            _volume = Math.Clamp(volume, 0.0, 1.0);
+            _muted = muted;
+            if (_node is not null)
+            {
+                _node.OutgoingGain = _muted ? 0.0 : _volume;
+            }
         }
     }
 

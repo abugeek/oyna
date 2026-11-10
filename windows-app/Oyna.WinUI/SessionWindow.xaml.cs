@@ -341,6 +341,42 @@ public sealed partial class SessionWindow : Window
             $" · {metrics.PacketLossPct:0.0}% loss · {presentedFps:0} fps presented" +
             (_audio.IsRunning ? " · audio 48 kHz" : string.Empty) +
             (stats.Failures > 0 ? $" · {stats.Failures} decode errors" : string.Empty);
+
+        if (_hudVisible)
+        {
+            HudText.Text =
+                $"{display}{codec} · {transport}\n" +
+                $"Presented  {presentedFps:0} fps\n" +
+                $"Round trip {metrics.RttMs:0.0} ms (p95 {metrics.RttP95Ms:0.0})\n" +
+                $"Decode     {stats.Decoded} frames, {stats.Failures} errors\n" +
+                $"Capture age {metrics.CaptureAgeMs:0.0} ms\n" +
+                $"Packet loss {metrics.PacketLossPct:0.0}%";
+        }
+    }
+
+    private bool _hudVisible;
+
+    private void HudAccelerator_Invoked(
+        Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+        Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        _hudVisible = !_hudVisible;
+        HudPanel.Visibility = _hudVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (_hudVisible)
+        {
+            UpdateMetrics();
+        }
+        args.Handled = true;
+    }
+
+    private void Mute_Click(object sender, RoutedEventArgs e) => ApplyVolume();
+
+    private void Volume_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e) => ApplyVolume();
+
+    private void ApplyVolume()
+    {
+        _audio.SetVolume(VolumeSlider.Value / 100.0, MuteButton.IsChecked == true);
+        MuteButton.Content = MuteButton.IsChecked == true ? "Unmute" : "Mute";
     }
 
     /// Consumes the presenter's one-shot "decoder reset" flag. The presenter
@@ -394,7 +430,7 @@ public sealed partial class SessionWindow : Window
                 break;
             case Native.StateFailed:
                 Log.Write("session", $"failed: {detail}");
-                MetricsText.Text = string.IsNullOrEmpty(detail) ? "The connection failed." : detail;
+                MetricsText.Text = FriendlyConnectError(detail);
                 HintText.Text = MetricsText.Text;
                 HintText.Visibility = Visibility.Visible;
                 Cleanup();
@@ -1165,6 +1201,18 @@ public sealed partial class SessionWindow : Window
     private static string FriendlyConnectError(string technical)
     {
         var text = technical.ToLowerInvariant();
+        if (text.Contains("certificate") || text.Contains("tls") || text.Contains("handshake failed"))
+        {
+            return "The secure connection couldn't be set up. The other device may have been reset. Add it again from its Devices page.";
+        }
+        if (text.Contains("timed out") || text.Contains("timeout"))
+        {
+            return "The other device took too long to answer. Check that it's awake and on the same network, then try again.";
+        }
+        if (text.Contains("reset") || text.Contains("broken pipe") || text.Contains("aborted") || text.Contains("closed"))
+        {
+            return "The connection dropped. Try again in a moment.";
+        }
         if (text.Contains("did not answer the handshake"))
         {
             return "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.";
