@@ -3,13 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm --prefix ui run dev",
-    "build": "npm --prefix ui run build",
-    "check:ipc": "node scripts/check-ipc.mjs",
-    "prepare:host": "node scripts/prepare-win-host.js",
-    "prepare:win-host": "node scripts/prepare-win-host.js",
-    "tauri": "node scripts/tauri.js",
-    "tauri:dev": "node scripts/tauri.js dev",
-    "tauri:build": "node scripts/tauri.js build"
+    "build:windows": "dotnet build windows-app/Oyna.WinUI.sln",
+    "build:macos": "macos-host/build.sh",
+    "build:android": "cd android-client && ./gradlew assembleDebug",
+    "build:ios": "cd ios-client && ./build.sh"
   }
 }

@@ -29,9 +29,7 @@ are in `docs/plans/phase-1/`; `00-overview.md` owns the order.
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --exclude oyna-tauri
-npm --prefix ui run typecheck && npm --prefix ui run lint && npm --prefix ui run build
-npm run check:ipc                     # only if src-tauri or ipc.ts changed
+cargo test --workspace
 swift test --package-path apple-client-core
 macos-host/build.sh                   # only if macos-host/Sources changed
 ```
@@ -46,8 +44,7 @@ test pass.
   ship only behind the capability that gates them.
 - Frames stay on the GPU. No per-frame allocation, no CPU copies outside the
   exception register in `docs/design/gpu-media-path.md`.
-- `crates/*` never depends on `tauri`.
-- Tauri is the reference viewer and must keep streaming at every commit.
+- `crates/*` never depends on platform UI frameworks or windowing runtimes.
 - `[owner-review]` in the commit subject for wire format, TLS, pairing/trust,
   privileged code, file handling and security/privacy rules.
 

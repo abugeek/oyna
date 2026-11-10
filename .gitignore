@@ -1,7 +1,5 @@
 target/
 node_modules/
-ui/node_modules/
-ui/dist/
 .DS_Store
 Thumbs.db
 *.log
@@ -22,10 +20,6 @@ archive/
 .claude/settings.local.json
 .perch/
 graphify-out/
-
-# Per-platform schemas Tauri regenerates on every build.
-src-tauri/gen/schemas/macOS-schema.json
-src-tauri/gen/schemas/windows-schema.json
 
 # Kotlin daemon session markers.
 android-client/.kotlin/

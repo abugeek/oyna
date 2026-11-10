@@ -2,11 +2,10 @@
 
 ## 1. Crate Dependency Rules & Layering Boundaries
 1. **Hexagonal Architecture**:
-   - `crates/core` / domain crates MUST NOT depend on `tauri` or UI libraries.
+   - `crates/core` / domain crates MUST NOT depend on platform UI frameworks or windowing runtimes.
    - All networking, decoding, input conversion, and discovery logic must be testable via standard `cargo test` without a windowing runtime.
-2. **IPC Typing**:
-   - Every Tauri command and event payload must have matching TypeScript contracts defined in `ui/src/types/ipc.ts`.
-   - Never use `any` or untyped `invoke()` / `listen()` calls.
+2. **FFI Contracts**:
+   - All FFI interfaces (`crates/*-ffi`) must have pinned layouts, strict UniFFI or C-ABI signatures, and boundary unit tests.
 
 ## 2. Error Handling & Structured Telemetry
 1. **No Silent Error Swallowing**:
@@ -29,6 +28,5 @@ Before submitting any changes, all of the following commands must succeed with e
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --exclude oyna-tauri
-cd ui && npm run typecheck && npm run lint && npm run build
+cargo test --workspace
 ```
