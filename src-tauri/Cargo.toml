@@ -9,7 +9,6 @@ oyna-mac-input-bridge = { path = "../crates/mac-input-bridge" }
 oyna-bonjour-discovery = { path = "../crates/bonjour-discovery" }
 oyna-screen-capture = { path = "../crates/screen-capture" }
 oyna-input-injector = { path = "../crates/input-injector" }
-oyna-stream = { path = "../crates/oyna-stream" }
 oyna-transport = { path = "../crates/oyna-transport" }
 oyna-pairing = { path = "../crates/pairing" }
 oyna-core = { path = "../crates/core" }

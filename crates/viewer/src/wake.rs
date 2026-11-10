@@ -45,9 +45,9 @@ pub const ROUND_INTERVAL: Duration = Duration::from_millis(100);
 /// The plan's default budget for waking and connecting.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// First wait between connection attempts.
-pub const FIRST_RETRY_DELAY: Duration = Duration::from_millis(250);
+pub const FIRST_RETRY_DELAY: Duration = oyna_policy::RECONNECT_FIRST_DELAY;
 /// Ceiling for the exponential backoff.
-pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(4);
+pub const MAX_RETRY_DELAY: Duration = oyna_policy::RECONNECT_MAX_DELAY;
 /// The global broadcast, sent alongside the subnet broadcast.
 const GLOBAL_BROADCAST: Ipv4Addr = Ipv4Addr::BROADCAST;
 

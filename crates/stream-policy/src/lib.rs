@@ -9,7 +9,26 @@
 //! network-driven resolution cap. This policy owns the client-side choice of
 //! resolution, frame rate, codec, and the bitrate ceiling requested in hello.
 
+use std::time::Duration;
+
 use thiserror::Error;
+
+/// Control (TCP/TLS) port both desktop hosts listen on. The single definition
+/// every crate and native shell must use instead of a `5901` literal.
+pub const DEFAULT_PORT: u16 = 5901;
+/// UDP port of the LAN spectator multicast group.
+pub const MULTICAST_PORT: u16 = 5991;
+/// IPv4 administratively scoped multicast group for LAN spectator streaming.
+/// There was never a second address in use: `239.255.77.88` is the only value
+/// the code and the threat model have ever carried.
+pub const MULTICAST_GROUP_V4: [u8; 4] = [239, 255, 77, 88];
+/// Idle heartbeat cadence of the media sender, so a viewer can tell a static
+/// screen from a dead UDP path.
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
+/// Delay before the first reconnect or wake retry.
+pub const RECONNECT_FIRST_DELAY: Duration = Duration::from_millis(250);
+/// Ceiling the reconnect or wake retry delay backs off to.
+pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(4);
 
 /// How often the caller must sample measurements. Extra calls inside this
 /// interval are ignored so oscillation thresholds cannot be reached faster by

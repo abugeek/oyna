@@ -410,10 +410,14 @@ fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<O
                     let Ok(parsed) = ip.parse::<IpAddr>() else {
                         continue;
                     };
-                    if local_ips.contains(&parsed) || seen.contains(&(ip.clone(), 5901)) {
+                    if local_ips.contains(&parsed)
+                        || seen.contains(&(ip.clone(), oyna_policy::DEFAULT_PORT))
+                    {
                         continue;
                     }
-                    let Ok(addr) = format!("{ip}:5901").parse::<SocketAddr>() else {
+                    let Ok(addr) =
+                        format!("{ip}:{}", oyna_policy::DEFAULT_PORT).parse::<SocketAddr>()
+                    else {
                         continue;
                     };
                     if StdTcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
@@ -422,7 +426,7 @@ fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<O
                         guard.push(OynaHost {
                             name: format!("OynaStream Host ({ip})"),
                             ip: ip.clone(),
-                            port: 5901,
+                            port: oyna_policy::DEFAULT_PORT,
                             codecs: Vec::new(),
                             // An open TCP port does not reveal whether TLS/PIN
                             // pairing is required. Only mDNS can establish that.

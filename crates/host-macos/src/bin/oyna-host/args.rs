@@ -34,7 +34,7 @@ use oyna_host_macos::prompter::PromptSwitches;
 #[command(name = "oyna-host", version, about, max_term_width = 100)]
 pub struct Args {
     /// TCP port to listen on.
-    #[arg(long, default_value_t = 5901)]
+    #[arg(long, default_value_t = oyna_policy::DEFAULT_PORT)]
     pub port: u16,
     /// Address to bind.
     #[arg(long, default_value = "0.0.0.0")]

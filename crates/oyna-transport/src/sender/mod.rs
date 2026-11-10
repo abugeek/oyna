@@ -119,7 +119,7 @@ impl SenderConfig {
     /// Returns the production idle heartbeat cadence.
     #[must_use]
     pub const fn default_heartbeat_interval() -> Duration {
-        Duration::from_secs(1)
+        oyna_policy::HEARTBEAT_INTERVAL
     }
 }
 

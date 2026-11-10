@@ -1,16 +1,22 @@
-//! OynaStream LAN UDP Multicast Engine with XOR Forward Error Correction (FEC).
+//! LAN UDP Multicast Engine with XOR Forward Error Correction (FEC).
 //!
 //! Enables 1-to-many screen broadcasting (e.g. classroom, presentation, studio mode)
-//! over IPv4 multicast `239.255.77.88:5991`. Uses chunking and XOR parity FEC
+//! over IPv4 multicast (`oyna_policy::MULTICAST_GROUP_V4`:`MULTICAST_PORT`). Uses chunking and XOR parity FEC
 //! to withstand single-packet loss per group on lossy Wi-Fi without retransmissions.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::UdpSocket;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use thiserror::Error;
-use tokio::net::UdpSocket;
 
-pub const MULTICAST_IPV4_ADDR: Ipv4Addr = Ipv4Addr::new(239, 255, 77, 88);
-pub const MULTICAST_PORT: u16 = 5991;
+/// Canonical LAN spectator group, shared with every consumer via `oyna_policy`.
+pub const MULTICAST_IPV4_ADDR: Ipv4Addr = Ipv4Addr::new(
+    oyna_policy::MULTICAST_GROUP_V4[0],
+    oyna_policy::MULTICAST_GROUP_V4[1],
+    oyna_policy::MULTICAST_GROUP_V4[2],
+    oyna_policy::MULTICAST_GROUP_V4[3],
+);
+pub const MULTICAST_PORT: u16 = oyna_policy::MULTICAST_PORT;
 pub const MULTICAST_MAGIC: [u8; 4] = *b"OPMC";
 pub const CHUNK_HEADER_SIZE: usize = 16;
 pub const DEFAULT_CHUNK_SIZE: usize = 1200;
@@ -431,9 +437,9 @@ pub struct MulticastBroadcaster {
 }
 
 impl MulticastBroadcaster {
-    pub async fn bind(port: u16) -> Result<Self, MulticastError> {
+    pub fn bind(port: u16) -> Result<Self, MulticastError> {
         let bind_addr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
-        let socket = UdpSocket::bind(bind_addr).await?;
+        let socket = UdpSocket::bind(bind_addr)?;
         socket.set_multicast_loop_v4(true)?;
         socket.set_multicast_ttl_v4(2)?;
 
@@ -446,12 +452,12 @@ impl MulticastBroadcaster {
         })
     }
 
-    pub async fn broadcast_frame(&mut self, payload: &[u8]) -> Result<usize, MulticastError> {
+    pub fn broadcast_frame(&mut self, payload: &[u8]) -> Result<usize, MulticastError> {
         let packets = self.encoder.encode_frame(payload);
         let mut total_sent = 0;
         for pkt in packets {
             let bytes = pkt.to_bytes()?;
-            total_sent += self.socket.send_to(&bytes, self.target_addr).await?;
+            total_sent += self.socket.send_to(&bytes, self.target_addr)?;
         }
         Ok(total_sent)
     }
@@ -465,9 +471,9 @@ pub struct MulticastReceiver {
 }
 
 impl MulticastReceiver {
-    pub async fn join(port: u16) -> Result<Self, MulticastError> {
-        let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)).await?;
-        socket.join_multicast_v4(MULTICAST_IPV4_ADDR, Ipv4Addr::UNSPECIFIED)?;
+    pub fn join(port: u16) -> Result<Self, MulticastError> {
+        let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
+        socket.join_multicast_v4(&MULTICAST_IPV4_ADDR, &Ipv4Addr::UNSPECIFIED)?;
 
         Ok(Self {
             socket,
@@ -475,11 +481,11 @@ impl MulticastReceiver {
         })
     }
 
-    pub async fn recv_packet(
+    pub fn recv_packet(
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(u32, Vec<u8>, bool)>, MulticastError> {
-        let (len, _src) = self.socket.recv_from(buf).await?;
+        let (len, _src) = self.socket.recv_from(buf)?;
         let packet = MulticastPacket::from_bytes(buf.get(..len).unwrap_or_default())?;
         let result = self.decoder.ingest_packet(packet);
         // Bound decoder memory even when hostile or lossy peers keep opening
