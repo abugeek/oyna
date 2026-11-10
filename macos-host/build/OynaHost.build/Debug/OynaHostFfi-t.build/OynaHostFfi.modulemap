@@ -1,4 +1,0 @@
-module OynaHostFfi {
-header "OynaHostFfi-Swift.h"
-export *
-}
