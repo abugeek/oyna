@@ -63,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?);
     let runtime = ViewerRuntime::with_device(device);
 
-    let mut request = ConnectRequest::new(host, 5901);
+    let mut request = ConnectRequest::new(host, oyna_policy::DEFAULT_PORT);
     request.auth = Auth::OneOff;
     request.width = 1920;
     request.height = 1080;

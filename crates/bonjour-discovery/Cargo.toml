@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+oyna-policy = { path = "../stream-policy" }
 tracing = { workspace = true }
 mdns-sd.workspace = true
 serde.workspace = true

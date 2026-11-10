@@ -109,7 +109,7 @@ async fn main() {
     });
     let args = HostArgs {
         bind: "0.0.0.0".to_string(),
-        port: 5901,
+        port: oyna_policy::DEFAULT_PORT,
         opus: false,
         device: Some(acceptor),
         ..HostArgs::default()

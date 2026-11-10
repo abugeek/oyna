@@ -23,6 +23,7 @@ pub mod ffi;
 pub mod fragment;
 pub mod latency;
 pub mod motion;
+pub mod multicast;
 pub mod nack;
 pub mod oyn1;
 pub use oyn1 as opv1;

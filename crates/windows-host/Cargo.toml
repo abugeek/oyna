@@ -35,6 +35,7 @@ windows-only-example = []
 vigem-tests = []
 
 [dependencies]
+oyna-policy = { path = "../stream-policy" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

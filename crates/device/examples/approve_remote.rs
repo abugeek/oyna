@@ -87,7 +87,9 @@ fn hello() -> Vec<u8> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let host = args.next().unwrap_or_else(|| "127.0.0.1".to_string());
-    let port: u16 = args.next().map_or(5901, |p| p.parse().unwrap());
+    let port: u16 = args
+        .next()
+        .map_or(oyna_policy::DEFAULT_PORT, |p| p.parse().unwrap());
     let dir = PathBuf::from(args.next().unwrap_or_else(|| "approver-device".to_string()));
     std::fs::create_dir_all(&dir)?;
     let address = format!("{host}:{port}");

@@ -17,6 +17,7 @@ oyna-host-engine = { path = "../host" }
 oyna-windows-host = { path = "../windows-host" }
 
 [dependencies]
+oyna-policy = { path = "../stream-policy" }
 # Not Windows-only: the tearing rule (plan 08 M3) is a pure function that the
 # shell asks through this ABI, and it has to be testable on a Mac.
 oyna-win-presenter = { path = "../win-presenter" }

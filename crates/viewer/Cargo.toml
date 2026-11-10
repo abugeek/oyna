@@ -10,6 +10,7 @@ name = "oyna_viewer"
 path = "src/lib.rs"
 
 [dependencies]
+oyna-policy = { path = "../stream-policy" }
 tokio.workspace = true
 tracing.workspace = true
 thiserror.workspace = true

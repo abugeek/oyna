@@ -1,7 +1,7 @@
 //! End-to-End (E2E) Integration Test Suite for Oyna.
 //!
 //! Verifies the entire multi-crate pipeline:
-//! 1. OynaStream SIMD XOR delta compression, adaptive QoS, and FEC multicast recovery.
+//! 1. LAN multicast XOR FEC packet-loss recovery.
 //! 2. Mac Input Bridge shortcuts, modifier state auto-draining, and chord synthesis.
 //! 3. LAN Bonjour discovery deduplication, IP scoring, and loopback isolation.
 //! 4. Input Injector keysym translation and guest permissions gating.
@@ -24,65 +24,7 @@ mod tests {
     use oyna_input_injector::GuestPermission;
     use oyna_input_injector::keysym::keysym_to_win_vk;
     use oyna_mac_input_bridge::{MacInputBridge, MacInputConfig};
-    use oyna_stream::multicast::{FecDecoder, FecEncoder};
-    use oyna_stream::protocol::ControlMessage;
-    use oyna_stream::{StreamEngine, StreamingQualityMode};
-
-    /// E2E TEST 3: OynaStream Engine Processing, SIMD XOR Delta,
-    /// and Adaptive QoS.
-    #[test]
-    fn test_e2e_oyna_stream_engine_and_tile_codecs() -> Result<(), Box<dyn std::error::Error>> {
-        let mut engine = StreamEngine::new(1920, 1080, StreamingQualityMode::UltraText);
-
-        let w = 1920usize;
-        let h = 1080usize;
-        let initial_frame = vec![255u8; w * h * 4];
-
-        // Process first full keyframe
-        let out1 = engine.process_frame(&initial_frame, &[])?;
-        assert!(
-            out1.dirty_tile_count > 0,
-            "First frame must have dirty tiles"
-        );
-        assert_eq!(engine.width, 1920);
-        assert_eq!(engine.height, 1080);
-
-        // Modify a 64x64 text region
-        let mut typing_frame = initial_frame.clone();
-        for y in 100..164 {
-            for x in 100..164 {
-                let off = (y * w + x) * 4;
-                typing_frame[off] = 0; // Black text
-                typing_frame[off + 1] = 0;
-                typing_frame[off + 2] = 0;
-            }
-        }
-
-        // Process second frame with small change
-        let out2 = engine.process_frame(&typing_frame, &initial_frame)?;
-        assert!(
-            out2.dirty_tile_count > 0,
-            "Incremental typing frame must emit dirty tiles"
-        );
-
-        // Verify quality mode switch
-        engine.set_quality_mode(StreamingQualityMode::BalancedAdaptive);
-        assert_eq!(
-            engine.metrics.current_mode,
-            StreamingQualityMode::BalancedAdaptive
-        );
-
-        // Verify QoS feedback reporting
-        engine.handle_qos_feedback(&ControlMessage::QoSFeedback {
-            rtt_ms: 1.2,
-            decode_time_ms: 0.5,
-            packet_loss_pct: 0.0,
-            fps: 60,
-        });
-        assert!(engine.metrics.rtt_ms <= 1.5);
-
-        Ok(())
-    }
+    use oyna_transport::multicast::{FecDecoder, FecEncoder};
 
     /// E2E TEST 4: Multicast UDP Broadcast with Reed-Solomon/XOR FEC
     /// Packet Loss Recovery.

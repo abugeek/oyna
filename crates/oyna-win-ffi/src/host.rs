@@ -40,7 +40,7 @@ pub const OYNA_HOST_STOPPING: i32 = 3;
 #[repr(C)]
 #[derive(Debug)]
 pub struct OynaHostConfig {
-    /// Control port; `0` means 5901.
+    /// Control port; `0` means `oyna_policy::DEFAULT_PORT`.
     pub port: u16,
     /// Frame rate; `0` means 60.
     pub fps: u16,
@@ -579,7 +579,11 @@ mod engine {
             Err(message) => return fail(OYNA_ERROR_INTERNAL, &message, out_error),
         };
 
-        let port = if config.port == 0 { 5901 } else { config.port };
+        let port = if config.port == 0 {
+            oyna_policy::DEFAULT_PORT
+        } else {
+            config.port
+        };
         let shared = Arc::new(Shared {
             state: AtomicI32::new(OYNA_HOST_STOPPED),
             detail: Mutex::new(String::new()),

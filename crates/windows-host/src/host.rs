@@ -75,7 +75,7 @@ impl Default for HostArgs {
     fn default() -> Self {
         Self {
             bind: "0.0.0.0".to_string(),
-            port: 5901,
+            port: oyna_policy::DEFAULT_PORT,
             fps: 120,
             bitrate_kbps: 80_000,
             monitor: 1,
