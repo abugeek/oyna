@@ -1,8 +1,8 @@
 import CoreMedia
 import Foundation
 
-// OynaStream Video v1 — wire format shared with the Rust client
-// (src-tauri/src/stream_client.rs). All integers are big-endian.
+// OynaStream Video v1 — wire format shared with the native clients
+// (crates/protocol). All integers are big-endian.
 //
 // Packet header (16 bytes):
 //   0..4   magic "OYN1"

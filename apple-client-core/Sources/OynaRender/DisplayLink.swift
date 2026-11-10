@@ -55,7 +55,7 @@ public final class DisplayLink: NSObject, CAMetalDisplayLinkDelegate {
         link.delegate = self
         link.preferredFrameRateRange = CAFrameRateRange(
             minimum: 60,
-            maximum: 120,
+            maximum: 144,
             preferred: 120
         )
     }

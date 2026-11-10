@@ -37,6 +37,7 @@ cargo run -q --manifest-path ../Cargo.toml -p oyna-core-ffi --features bindgen -
   --language swift --out-dir "$GEN" --no-format
 cp "$GEN/oyna_core_ffi.swift" ../apple-client-core/Sources/OynaStreamCore/Generated/
 cp "$GEN/oyna_core_ffiFFI.h" ../apple-client-core/Sources/CCoreFfi/include/
+cp "$GEN/oyna_core_ffiFFI.modulemap" ../apple-client-core/Sources/CCoreFfi/include/module.modulemap
 
 # Phase 3 plans 02, 05 and 06: the shared viewer logic — the controller
 # mapping, the on-screen gamepad layout and the Desk/Game rule table. A second
