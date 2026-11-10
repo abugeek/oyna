@@ -17,6 +17,20 @@ final class FrameRateRangeTests: XCTestCase {
         XCTAssertTrue(range.isReachable(fps: 120))
     }
 
+    func testAHighRefreshRangeUpTo144Hz() {
+        let range = FrameRateRange(fps: 144, displayMaximum: 144)
+        XCTAssertEqual(range.minimum, 144)
+        XCTAssertEqual(range.maximum, 144)
+        XCTAssertEqual(range.preferred, 144)
+        XCTAssertTrue(range.isReachable(fps: 144))
+    }
+
+    func testA144HzStreamClampedTo120HzDisplay() {
+        let range = FrameRateRange(fps: 144, displayMaximum: 120)
+        XCTAssertEqual(range.preferred, 120)
+        XCTAssertFalse(range.isReachable(fps: 144))
+    }
+
     func testARateTheDisplayCannotReachIsClampedNotRefused() {
         let range = FrameRateRange(fps: 120, displayMaximum: 60)
         XCTAssertEqual(range.preferred, 60)

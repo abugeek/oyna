@@ -1,0 +1,4 @@
+module oyna_host_ffiFFI {
+    header "oyna_host_ffiFFI.h"
+    export *
+}

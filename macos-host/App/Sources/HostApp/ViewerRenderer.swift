@@ -125,7 +125,8 @@ final class ViewerRenderer: @unchecked Sendable {
     /// showing judder.
     private func applyFrameRate(_ fps: Int) {
         guard let cadence else { return }
-        let maximum = Float(NSScreen.main?.maximumFramesPerSecond ?? 60)
+        let screenMax = NSScreen.screens.compactMap { $0.maximumFramesPerSecond }.max() ?? 60
+        let maximum = Float(max(NSScreen.main?.maximumFramesPerSecond ?? 60, screenMax))
         let reachable = cadence.setFrameRate(fps, displayMaximum: maximum)
         cadence.start()
         if !reachable {

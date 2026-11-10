@@ -1,0 +1,4 @@
+module oyna_viewer_ffiFFI {
+    header "oyna_viewer_ffiFFI.h"
+    export *
+}

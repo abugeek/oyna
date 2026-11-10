@@ -1,6 +1,6 @@
 .build/
+build/
 .swiftpm/
 Sources/OynaStreamCore/Generated/
 Sources/CCoreFfi/include/oyna_core_ffiFFI.h
 Sources/CViewerFfi/include/oyna_viewer_ffiFFI.h
-Sources/CViewerFfi/include/module.modulemap
