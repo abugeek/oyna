@@ -15,10 +15,23 @@ import uniffi.oyna_core_ffi.UpgradeRole
 
 /** What the person chose after comparing the code. */
 sealed class PairingChoice {
+    /** The codes match: trust the device from now on (asks for the unlock). */
     object Accept : PairingChoice()
+    /** The codes match, for this visit only: nothing is stored, no unlock. */
+    object AcceptOnce : PairingChoice()
     object Reject : PairingChoice()
     object ShowOnly : PairingChoice()
     data class EnterCode(val digits: String) : PairingChoice()
+}
+
+/** How a pairing ended. */
+enum class PairResult {
+    /** Someone said no; nothing was kept. */
+    DECLINED,
+    /** Both devices now trust each other. */
+    TRUSTED,
+    /** Someone chose "Just this once": trusted for this visit only, not listed. */
+    ONCE,
 }
 
 /** The code and emblem the person compares on both screens. */
@@ -160,7 +173,7 @@ internal object CoreTls {
         socket: Socket,
         peerName: String,
         confirm: suspend (PairingComparison) -> PairingChoice,
-    ): Boolean {
+    ): PairResult {
         val session = connect(core, socket, pairing = true)
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
@@ -186,10 +199,13 @@ internal object CoreTls {
         when (choice) {
             PairingChoice.Reject -> {
                 writeFrame(output, initiator.session.reject())
-                return false
+                return PairResult.DECLINED
             }
-            PairingChoice.Accept -> {
-                writeFrame(output, initiator.session.accept())
+            PairingChoice.Accept, PairingChoice.AcceptOnce -> {
+                writeFrame(
+                    output,
+                    if (choice == PairingChoice.AcceptOnce) initiator.session.acceptOnce() else initiator.session.accept(),
+                )
                 val peerConfirm = readFrame(input)
                 initiator.session.handleMessage(peerConfirm)
             }
@@ -214,8 +230,9 @@ internal object CoreTls {
                 }
             }
         }
+        val once = initiator.session.isOnce()
         core.finishPairing(initiator.session, DeviceKind.PERSONAL, Platform.ANDROID)
-        return true
+        return if (once) PairResult.ONCE else PairResult.TRUSTED
     }
 
     /**
@@ -228,7 +245,7 @@ internal object CoreTls {
         session: TlsSession,
         kind: DeviceKind = DeviceKind.PERSONAL,
         confirm: suspend (PairingComparison) -> PairingChoice,
-    ): Boolean {
+    ): PairResult {
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
         val commit = readFrame(input)
@@ -251,10 +268,13 @@ internal object CoreTls {
         when (choice) {
             PairingChoice.Reject -> {
                 writeFrame(output, responder.session.reject())
-                return false
+                return PairResult.DECLINED
             }
-            PairingChoice.Accept -> {
-                writeFrame(output, responder.session.accept())
+            PairingChoice.Accept, PairingChoice.AcceptOnce -> {
+                writeFrame(
+                    output,
+                    if (choice == PairingChoice.AcceptOnce) responder.session.acceptOnce() else responder.session.accept(),
+                )
                 val peerConfirm = readFrame(input)
                 responder.session.handleMessage(peerConfirm)
             }
@@ -279,8 +299,9 @@ internal object CoreTls {
                 }
             }
         }
+        val once = responder.session.isOnce()
         core.finishPairing(responder.session, kind, Platform.ANDROID)
-        return true
+        return if (once) PairResult.ONCE else PairResult.TRUSTED
     }
 
     fun writeFrame(output: OutputStream, message: ByteArray) {

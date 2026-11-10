@@ -39,6 +39,7 @@ fn bench_fragment(criterion: &mut Criterion) {
                     pts_us: 0,
                     keyframe,
                     data: std::hint::black_box(&data),
+                    input_seq: None,
                 }) {
                     std::hint::black_box(packets);
                 }

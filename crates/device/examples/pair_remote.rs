@@ -1,6 +1,10 @@
 //! Pairs with a remote host and checks that a device session carries video.
 //!
 //! `cargo run -p oyna-device --example pair_remote -- 192.168.1.3 5901`
+//!
+//! `OYNA_ONCE=1` answers "Just this once", then checks that nothing was
+//! stored and, after the session and the reconnect grace, that the host
+//! refuses the next connection.
 
 #![allow(clippy::unwrap_used)]
 
@@ -16,7 +20,7 @@ use oyna_core::{Emblem, Platform, StoreMode};
 #[cfg(windows)]
 use oyna_device::DpapiKeyStore;
 use oyna_device::{
-    DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, connect_session, pair_with,
+    DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, connect_session, pair_with_choice,
 };
 
 #[cfg(windows)]
@@ -54,9 +58,12 @@ impl PairingPrompt for Person {
             request.digits, request.peer_name, emblem.shapes, emblem.colors
         );
         let typed = std::env::var_os("OYNA_TYPE_CODE").is_some();
+        let once = std::env::var_os("OYNA_ONCE").is_some();
         let digits = request.digits;
         Box::pin(async move {
-            if typed {
+            if once {
+                PairingAnswer::AcceptOnce
+            } else if typed {
                 PairingAnswer::EnterCode(digits)
             } else {
                 PairingAnswer::Accept
@@ -115,10 +122,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Platform::Windows,
     )?);
 
+    let mut paired_once = false;
     if std::env::var_os("OYNA_SKIP_PAIR").is_none() {
         let stream = TcpStream::connect(&address).await?;
-        let peer = pair_with(stream, &runtime, &Person).await?;
-        println!("paired with {} (platform {:?})", peer.name, peer.platform);
+        let (peer, once) = pair_with_choice(stream, &runtime, &Person).await?;
+        paired_once = once;
+        println!(
+            "paired with {} (platform {:?}), once={}, stored devices={}",
+            peer.name,
+            peer.platform,
+            runtime.is_once(&peer.public_key),
+            runtime.trust().lock().unwrap().devices().len()
+        );
     }
 
     let (mut tls, secrets) = connect_session(TcpStream::connect(&address).await?, &runtime).await?;
@@ -165,5 +180,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "received {video} video packets, {bytes} bytes, {trust} trust records over device TLS"
     );
+    if paired_once {
+        drop(tls);
+        // The host keeps a one-time device for 30 s after its session ends.
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        let again = TcpStream::connect(&address).await?;
+        match connect_session(again, &runtime).await {
+            Ok((mut tls, _)) => {
+                tls.write_all(&hello()).await?;
+                let mut header = [0u8; 16];
+                match tls.read_exact(&mut header).await {
+                    Ok(_) => println!("UNEXPECTED: the host served a one-time device again"),
+                    Err(error) => println!("after the visit the host refused: {error}"),
+                }
+            }
+            Err(error) => println!("after the visit the host refused: {error}"),
+        }
+    }
     Ok(())
 }

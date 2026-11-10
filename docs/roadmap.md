@@ -40,7 +40,7 @@ Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
 
 ## Phase 2 — classroom casting
 
-Status: **implemented on all platforms; real-device pass done 2026-11-07 with gaps** (Wi-Fi drop recovery is OS-bound, multi-touch, QR pairing, video under loss and the manual TCP button are still unmeasured). See `docs/verification/phase-2-windows-android-hardware.md`.
+Status: **implemented on all platforms; real-device pass done 2026-11-07 with gaps** (Wi-Fi drop recovery is OS-bound, multi-touch, video under loss and the manual TCP button are still unmeasured; QR pairing now has a code to scan but no phone has scanned it). See `docs/verification/phase-2-windows-android-hardware.md`.
 Code, wire messages and per-platform UI have landed; verification records are in
 `docs/verification/phase-2-*.md`. Windows, Android and iOS builds, and the
 classroom quality targets, still need a run on real devices. Design:
@@ -57,11 +57,33 @@ classroom quality targets, still need a run on real devices. Design:
 
 ## Phase 3 — game mode
 
-Status: **design proposed 2026-11-07, awaiting approval.** Design:
+Status: **in progress since 2026-11-07.** Design:
 [design/phase-3-game-mode.md](design/phase-3-game-mode.md); plans:
-[plans/phase-3/00-overview.md](plans/phase-3/00-overview.md). Host is the
-Windows PC; viewers are Windows, Mac, iPad/iPhone and Android. Starts by
-closing the Phase 2 gaps (Milestone 0).
+[plans/phase-3/00-overview.md](plans/phase-3/00-overview.md); per-milestone
+state and the verification record that proves each one:
+[plans/phase-3/PROGRESS.md](plans/phase-3/PROGRESS.md). Host is the Windows PC;
+viewers are Windows, Mac, iPad/iPhone and Android. Starts by closing the Phase 2
+gaps (Milestone 0).
+
+Landed so far: the Desk/Game mode state machine and its policy, the game input
+wire (relative motion, pads, rumble), controller-only guests, the shared
+controller mapping, the Windows game-input FFI, WinUI controller input, the
+WinUI Desk/Game/Auto switch, WinUI raw-mouse pointer lock, host full-screen
+detection, the display capability and the host's `maxFps`, the pad latency
+probe hook, the ViGEmBus virtual pads with rumble back to the viewer, the viewer
+FFI that carries the shared rules into Swift, physical controllers on the Mac,
+iPad and iPhone, the controller driver's status and its one install offer, an
+encoder reconfigure that makes a mode switch cost no keyframe, the engine's
+display selector so "match this screen" actually matches, the viewer's screen
+capping the frame rate, the host reporting when a game takes the mouse, and a
+pairing QR code the Mac sheet draws.
+
+Owed before the phase closes: the hardware passes the plans name (a controller
+on each viewer, a 20× mode switch in a live session, a fresh Windows user for
+the driver install), the Android half of the viewer FFI, the on-screen gamepad
+overlays, pointer lock on Mac and iPad, 120–240 fps and VRR, HDR, game audio,
+and the measured bar against Moonlight + Sunshine, Parsec and Steam Link.
+Blocked on hardware: the virtual display (attestation signing).
 
 - 120 fps, controllers with rumble, relative mouse, on-screen gamepad.
 - Native renderers on Mac, iPad and Android; HDR.

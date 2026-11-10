@@ -29,6 +29,10 @@ required-features = ["windows-only-example"]
 [features]
 # Never enabled by default: it exists only to mark the Windows-only examples.
 windows-only-example = []
+# Phase 3 plan 04 M2: the tests that plug a real virtual pad. They need
+# ViGEmBus installed and a desktop session, so they are opt-in rather than
+# silently skipped on a machine without the driver.
+vigem-tests = []
 
 [dependencies]
 serde.workspace = true
@@ -49,6 +53,10 @@ oyna-device = { path = "../device" }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-capture = "2.0.1"
 nvenc = "0.1.0"
+# Phase 3 plan 04 M2/M3: the ViGEmBus virtual pad client. MIT; the rumble
+# notification is behind the crate's `unstable_xtarget_notification` feature,
+# which is the only way it exposes the motor values a game asks for.
+vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -61,6 +69,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows = { version = "0.62.2", features = [
@@ -70,13 +80,18 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_IO",
     "Win32_System_Performance",
     "Win32_System_Variant",
 ] }

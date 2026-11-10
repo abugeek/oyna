@@ -57,9 +57,11 @@ const FRAME_VALUES: usize = opus::FRAME_SAMPLES * 2;
 const LOG_INTERVAL: Duration = Duration::from_secs(10);
 /// How long without an audio sample before the capture stream is restarted.
 ///
-/// macOS 27.2 can stop delivering ScreenCaptureKit audio after about a
-/// second while the stream still reports no error. A restart is the only
-/// recovery available without replacing the capture API.
+/// ScreenCaptureKit delivers a buffer every ~20 ms, silence included, so a
+/// gap this long means the stream died without reporting an error. The
+/// stalls this was written for (every ~1.2 s, 2026-11-04) were the host's own
+/// leaked block buffers draining ScreenCaptureKit's pool, fixed in
+/// `ffi_audio`; this stays as a safety net.
 const AUDIO_STALL: Duration = Duration::from_millis(1_500);
 /// Minimum time between watchdog restarts, so a silent room does not spin.
 const AUDIO_RESTART_INTERVAL: Duration = Duration::from_secs(2);

@@ -71,6 +71,9 @@ pub struct PairedPeer {
 }
 
 /// One pairing exchange, from either side.
+// The flags are independent facts about the exchange (who accepted, who
+// confirmed, who chose "Just this once"), not a hidden state machine.
+#[allow(clippy::struct_excessive_bools)]
 pub struct PairingSession {
     role: Role,
     step: Step,
@@ -88,6 +91,10 @@ pub struct PairingSession {
     confirmation: Option<Confirmation>,
     local_accepted: bool,
     peer_confirmed: bool,
+    /// This side's person chose "Just this once".
+    local_once: bool,
+    /// The peer's signed confirm said "Just this once".
+    peer_once: bool,
     offer_id: Option<[u8; OFFER_ID_LEN]>,
     scan_secret: Option<ScanSecret>,
     expected_key_tag: Option<[u8; KEY_TAG_LEN]>,
@@ -187,6 +194,8 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
+            local_once: false,
+            peer_once: false,
             offer_id: None,
             scan_secret: None,
             expected_key_tag: None,
@@ -254,6 +263,8 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
+            local_once: false,
+            peer_once: false,
             offer_id: Some(payload.offer_id),
             scan_secret: Some(payload.secret),
             expected_key_tag: Some(payload.key_tag),
@@ -341,6 +352,8 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
+            local_once: false,
+            peer_once: false,
             offer_id,
             scan_secret: None,
             expected_key_tag: None,
@@ -441,24 +454,26 @@ impl PairingSession {
                 self.received_scan_proof = Some(mac);
                 Ok(None)
             }
-            (Step::Confirming, Message::Confirm { signature }) => {
+            (Step::Confirming, Message::Confirm { signature, once }) => {
                 let transcript = self.transcript.ok_or(PairingError::NotReady)?;
                 let peer = self.peer.as_ref().ok_or(PairingError::NotReady)?;
                 // The peer signs as the opposite role to ours.
-                let signed = confirm_message(self.role == Role::Responder, &transcript);
+                let signed = confirm_message(self.role == Role::Responder, &transcript, once);
                 if !verify(&peer.public_key, &signed, &signature) {
                     return Err(PairingError::BadSignature);
                 }
                 self.peer_confirmed = true;
+                self.peer_once = once;
                 let reply = if self.mode == Mode::Show && !self.local_accepted {
                     Some(self.accept_locally(identity)?)
                 } else if self.mode == Mode::Scan
                     && self.role == Role::Initiator
                     && self.local_accepted
                 {
-                    let own_signed = confirm_message(true, &transcript);
+                    let own_signed = confirm_message(true, &transcript, self.local_once);
                     Some(Message::Confirm {
                         signature: identity.sign(&own_signed),
+                        once: self.local_once,
                     })
                 } else {
                     None
@@ -509,6 +524,26 @@ impl PairingSession {
         let message = self.accept_locally(identity)?;
         self.finish_if_ready();
         Ok(message)
+    }
+
+    /// The person tapped "Just this once" on the compare screen. Like
+    /// [`accept`](Self::accept), but the `Confirm` tells the peer that neither
+    /// device keeps the other: see [`is_once`](Self::is_once).
+    pub fn accept_once(&mut self, identity: &Identity) -> Result<Message, PairingError> {
+        self.ensure_undecided()?;
+        self.local_once = true;
+        let message = self.accept_locally(identity)?;
+        self.finish_if_ready();
+        Ok(message)
+    }
+
+    /// Whether this pairing is for one visit only: either person chose "Just
+    /// this once". Meaningful once [`paired_peer`](Self::paired_peer) is
+    /// `Some`; the caller then keeps the peer in memory instead of the trust
+    /// file, and asks for no unlock.
+    #[must_use]
+    pub fn is_once(&self) -> bool {
+        self.local_once || self.peer_once
     }
 
     /// This screen only shows the code; the person types it on the other
@@ -651,10 +686,11 @@ impl PairingSession {
             return Err(PairingError::InvalidKey);
         }
         let transcript = self.transcript.ok_or(PairingError::NotReady)?;
-        let signed = confirm_message(self.role == Role::Initiator, &transcript);
+        let signed = confirm_message(self.role == Role::Initiator, &transcript, self.local_once);
         self.local_accepted = true;
         Ok(Message::Confirm {
             signature: identity.sign(&signed),
+            once: self.local_once,
         })
     }
 
@@ -761,6 +797,80 @@ mod tests {
         let seen_by_b = responder.paired_peer().unwrap();
         assert_eq!(seen_by_b.public_key.as_slice(), a.identity.public_key());
         assert_eq!(seen_by_b.name, "Mac mini");
+    }
+
+    #[test]
+    fn either_person_choosing_once_makes_the_pairing_one_time_on_both_sides() {
+        for initiator_once in [false, true] {
+            let (a, b) = (device(), device());
+            let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
+            let confirm_a = if initiator_once {
+                initiator.accept_once(&a.identity).unwrap()
+            } else {
+                initiator.accept(&a.identity).unwrap()
+            };
+            responder.handle(&b.identity, wire(&confirm_a)).unwrap();
+            let confirm_b = if initiator_once {
+                responder.accept(&b.identity).unwrap()
+            } else {
+                responder.accept_once(&b.identity).unwrap()
+            };
+            initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
+            assert!(initiator.paired_peer().is_some());
+            assert!(responder.paired_peer().is_some());
+            assert!(initiator.is_once(), "initiator_once={initiator_once}");
+            assert!(responder.is_once(), "initiator_once={initiator_once}");
+        }
+    }
+
+    #[test]
+    fn a_normal_pairing_is_not_one_time() {
+        let (a, b) = (device(), device());
+        let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
+        let confirm_a = initiator.accept(&a.identity).unwrap();
+        responder.handle(&b.identity, wire(&confirm_a)).unwrap();
+        let confirm_b = responder.accept(&b.identity).unwrap();
+        initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
+        assert!(!initiator.is_once());
+        assert!(!responder.is_once());
+    }
+
+    #[test]
+    fn the_once_choice_cannot_be_stripped_or_added_in_transit() {
+        for sent_once in [false, true] {
+            let (a, b) = (device(), device());
+            let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
+            let confirm = if sent_once {
+                initiator.accept_once(&a.identity).unwrap()
+            } else {
+                initiator.accept(&a.identity).unwrap()
+            };
+            let Message::Confirm { signature, once } = confirm else {
+                panic!("expected a confirm");
+            };
+            assert_eq!(once, sent_once);
+            let flipped = Message::Confirm {
+                signature,
+                once: !once,
+            };
+            assert_eq!(
+                responder.handle(&b.identity, wire(&flipped)),
+                Err(PairingError::BadSignature)
+            );
+        }
+    }
+
+    #[test]
+    fn a_confirm_with_an_unknown_flag_is_malformed() {
+        let mut bytes = Message::Confirm {
+            signature: [5; 64],
+            once: true,
+        }
+        .encode();
+        *bytes.last_mut().unwrap() = 2;
+        assert!(Message::decode(&bytes).is_err());
+        bytes.push(1);
+        assert!(Message::decode(&bytes).is_err());
     }
 
     #[test]
@@ -905,7 +1015,10 @@ mod tests {
         // Mallory signs the right bytes with the wrong key.
         let transcript = initiator.transcript.unwrap();
         let forged = Message::Confirm {
-            signature: mallory.identity.sign(&confirm_message(true, &transcript)),
+            signature: mallory
+                .identity
+                .sign(&confirm_message(true, &transcript, false)),
+            once: false,
         };
         assert_eq!(
             responder.handle(&b.identity, forged).unwrap_err(),
@@ -1019,7 +1132,14 @@ mod tests {
             commit,
             response,
             Message::Reveal { nonce: [1; 32] },
-            Message::Confirm { signature: [2; 64] },
+            Message::Confirm {
+                signature: [2; 64],
+                once: false,
+            },
+            Message::Confirm {
+                signature: [3; 64],
+                once: true,
+            },
             Message::Reject,
         ] {
             assert_eq!(Message::decode(&message.encode()).unwrap(), message);

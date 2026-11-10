@@ -1,0 +1,23 @@
+{
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PauseNotice.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PauseNotice.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PrivilegedClient.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedClient.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/PrivilegedInstaller.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/PrivilegedInstaller.swiftdeps"
+  }
+}

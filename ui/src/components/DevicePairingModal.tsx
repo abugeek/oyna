@@ -70,7 +70,7 @@ function Emblem({ shapes, colors }: Pick<DevicePairingRequest, "shapes" | "color
 
 interface Props {
   request: DevicePairingRequest;
-  onAnswer: (choice: "accept" | "reject" | "show" | "type", digits?: string) => void;
+  onAnswer: (choice: "accept" | "once" | "reject" | "show" | "type", digits?: string) => void;
 }
 
 /** Shows the six digits and the four-slot emblem the person must compare. */
@@ -161,6 +161,9 @@ export const DevicePairingModal: FC<Props> = ({ request, onAnswer }) => {
             </button>
             <button type="button" onClick={() => setTyping(true)}>
               Type the code
+            </button>
+            <button type="button" onClick={() => onAnswer("once")}>
+              Just this once
             </button>
             <button type="button" className="primary" onClick={() => onAnswer("accept")}>
               {t.modal.pairCompareMatch}

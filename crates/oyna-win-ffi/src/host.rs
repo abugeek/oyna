@@ -56,6 +56,14 @@ pub struct OynaHostConfig {
     pub device_dir: *const c_char,
     /// Name other devices see, UTF-8.
     pub instance_name: *const c_char,
+    /// Match the viewer's screen: `0` off, `1` match whatever the viewer's
+    /// screen turns out to be, `2` never touched so the default applies.
+    pub match_screen: u8,
+    /// Whether the person has already been told that matching blanks this PC's
+    /// screen.
+    pub match_confirmed: u8,
+    /// Keeps the struct's size a multiple of its alignment.
+    pub reserved2: [u8; 2],
 }
 
 /// Live host state, filled by `oyna_host_status`.
@@ -82,6 +90,67 @@ pub struct OynaHostStatus {
     pub files_pending: u32,
     /// Viewers connected now that may also control this PC. ABI 6.
     pub controlling: u32,
+    /// The controller driver: 0 missing, 1 ready, 2 failed. ABI 10.
+    ///
+    /// `oyna_host_controller_driver_detail` carries the version when ready and
+    /// the reason when failed.
+    pub controller_driver: i32,
+    /// Pads a viewer attached that this host refused, since it started. ABI 10.
+    ///
+    /// A non-zero count with `controller_driver == 0` is the case the shell
+    /// offers to fix: someone tried to use a controller and nothing injected
+    /// it.
+    pub pads_refused: u32,
+}
+
+/// `match_screen` value for "the person has never touched the setting".
+#[cfg(windows)]
+pub(crate) const MATCH_SCREEN_DEFAULT: u8 = 2;
+
+/// What the caller asked for about the viewer's screen.
+///
+/// The mode itself is not here: it comes from the viewer, which is the only side
+/// that knows its own screen. A value this build does not recognise is read as
+/// the default rather than as off, because a newer shell sending a newer value
+/// should not silently disable a feature the person turned on.
+#[cfg(windows)]
+fn match_screen_request(value: u8) -> oyna_windows_host::host::MatchScreenRequest {
+    match value {
+        0 => oyna_windows_host::host::MatchScreenRequest::Off,
+        _ => oyna_windows_host::host::MatchScreenRequest::Viewer,
+    }
+}
+
+/// Whether the virtual display driver is installed and reachable.
+///
+/// `1` when it is, `0` when it is not. The shell uses it to say why "Match the
+/// viewer's screen" cannot be used yet, rather than offering a switch that would
+/// fail when a viewer connects.
+///
+/// # Safety
+///
+/// No arguments, so nothing to promise.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_virtual_display_available() -> i32 {
+    match oyna_windows_host::virtual_display::DriverHandle::open() {
+        Ok(_) => 1,
+        Err(error) => {
+            tracing::debug!(%error, "the virtual display driver is not available");
+            0
+        }
+    }
+}
+
+/// Whether the virtual display driver is installed: never, off Windows.
+///
+/// # Safety
+///
+/// No arguments, so nothing to promise.
+#[cfg(not(windows))]
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_virtual_display_available() -> i32 {
+    0
 }
 
 /// The opaque host handle.
@@ -280,6 +349,39 @@ pub unsafe extern "C" fn oyna_host_error(
     OYNA_OK
 }
 
+/// The controller driver's version when it is ready, or the reason it failed.
+///
+/// Empty when the driver is missing, which is the case the shell answers with
+/// an install offer rather than a message.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `buffer` must be null or point to a
+/// writable region of `capacity` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_controller_driver_detail(
+    host: *const OynaHost,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> i32 {
+    if host.is_null() || buffer.is_null() || capacity == 0 {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, buffer and capacity are required",
+        );
+    }
+    // SAFETY: the handle is live by contract; the probe is read-only.
+    let detail = unsafe { (*host).inner.controller_driver_detail() };
+    let bytes = detail.as_bytes();
+    let length = bytes.len().min(capacity.saturating_sub(1));
+    // SAFETY: `length + 1 <= capacity`, so the write stays inside the buffer.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), buffer, length);
+        *buffer.add(length) = 0;
+    }
+    OYNA_OK
+}
+
 /// Check whether this host is currently paused.
 ///
 /// # Safety
@@ -329,14 +431,14 @@ mod engine {
     use std::thread::JoinHandle;
 
     use oyna_device::HostAcceptor;
-    use oyna_host_engine::HostObserver;
+    use oyna_host_engine::{GamepadSource, HostObserver};
     use oyna_windows_host::device::build_acceptor;
     use oyna_windows_host::{HostArgs, run_with_shutdown_observer};
     use tokio::sync::watch;
 
     use super::{
-        OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHostConfig,
-        OynaHostStatus,
+        MATCH_SCREEN_DEFAULT, OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED,
+        OYNA_HOST_STOPPING, OynaHostConfig, OynaHostStatus, match_screen_request,
     };
     use crate::{
         OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK,
@@ -360,6 +462,8 @@ mod engine {
         port: u16,
         files_received: AtomicU32,
         files_pending: AtomicU32,
+        /// Pads a viewer attached that this host refused (plan 04 M4).
+        pads_refused: AtomicU32,
     }
 
     impl Shared {
@@ -381,6 +485,11 @@ mod engine {
     struct Observer(Arc<Shared>);
 
     impl HostObserver for Observer {
+        fn pad_refused(&self, peer: std::net::SocketAddr, reason: oyna_protocol::PadAssignReason) {
+            let refused = self.0.pads_refused.fetch_add(1, Ordering::SeqCst) + 1;
+            tracing::info!(%peer, ?reason, refused, "winui host: pad refused");
+        }
+
         fn session_started(&self, peer: std::net::SocketAddr, can_control: bool) {
             let viewers = self.0.viewers.fetch_add(1, Ordering::SeqCst) + 1;
             if let Ok(mut sessions) = self.0.sessions.lock() {
@@ -443,6 +552,9 @@ mod engine {
             reserved: [0; 2],
             device_dir: std::ptr::null(),
             instance_name: std::ptr::null(),
+            match_screen: MATCH_SCREEN_DEFAULT,
+            match_confirmed: 0,
+            reserved2: [0; 2],
         };
         let config = if config.is_null() {
             &defaults
@@ -479,6 +591,7 @@ mod engine {
             port,
             files_received: AtomicU32::new(0),
             files_pending: AtomicU32::new(0),
+            pads_refused: AtomicU32::new(0),
         });
 
         if config.allow_pairing != 0 {
@@ -513,6 +626,8 @@ mod engine {
             view_only: config.view_only != 0,
             headless: false,
             approvals: None,
+            match_screen: match_screen_request(config.match_screen),
+            match_confirmed: config.match_confirmed != 0,
         };
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -598,6 +713,14 @@ mod engine {
         }
 
         #[allow(clippy::unused_self)]
+        /// The controller driver's version or failure reason, probed fresh.
+        pub(super) fn controller_driver_detail(&self) -> String {
+            oyna_windows_host::gamepad::WindowsGamepads
+                .driver()
+                .detail()
+                .to_owned()
+        }
+
         pub(super) fn status(&self, out: &mut OynaHostStatus) {
             let state = self.shared.state.load(Ordering::SeqCst);
             out.state = state;
@@ -612,6 +735,13 @@ mod engine {
                 let count = sessions.iter().filter(|(_, control)| *control).count();
                 u32::try_from(count).unwrap_or(u32::MAX)
             });
+            // Probed fresh rather than cached: the driver can be installed
+            // mid-session, and the next status must see it without an app
+            // restart (plan 04 M4).
+            out.controller_driver = oyna_windows_host::gamepad::WindowsGamepads
+                .driver()
+                .wire_id();
+            out.pads_refused = self.shared.pads_refused.load(Ordering::SeqCst);
         }
 
         #[allow(clippy::unused_self)]
@@ -718,6 +848,10 @@ mod engine {
                 view_only: false,
                 headless: false,
                 approvals: None,
+                // Casting to a room is not a viewer asking for a screen, so
+                // there is nothing to match.
+                match_screen: oyna_windows_host::host::MatchScreenRequest::Off,
+                match_confirmed: false,
             };
             let observer = Arc::new(Observer(Arc::clone(&self.shared)));
             std::thread::Builder::new()
@@ -828,6 +962,11 @@ mod engine {
         pub(super) fn stop(&self) {}
 
         #[allow(clippy::unused_self)]
+        pub(super) fn controller_driver_detail(&self) -> String {
+            String::new()
+        }
+
+        #[allow(clippy::unused_self)]
         pub(super) fn status(&self, out: &mut OynaHostStatus) {
             out.state = super::OYNA_HOST_STOPPED;
             out.port = 0;
@@ -838,6 +977,8 @@ mod engine {
             out.files_received = 0;
             out.files_pending = 0;
             out.controlling = 0;
+            out.controller_driver = 0;
+            out.pads_refused = 0;
         }
 
         #[allow(clippy::unused_self)]

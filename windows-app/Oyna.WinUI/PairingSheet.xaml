@@ -13,11 +13,14 @@
     mc:Ignorable="d"
     Style="{StaticResource DefaultContentDialogStyle}"
     Title="Add this device?"
-    PrimaryButtonText="Yes, They Match"
+    PrimaryButtonText="Yes, Trust It"
+    SecondaryButtonText="Just This Once"
     CloseButtonText="No"
     DefaultButton="Primary"
     IsPrimaryButtonEnabled="False"
+    IsSecondaryButtonEnabled="False"
     PrimaryButtonClick="Sheet_PrimaryButtonClick"
+    SecondaryButtonClick="Sheet_SecondaryButtonClick"
     Closed="Sheet_Closed">
     <StackPanel MinWidth="380" Spacing="14">
         <TextBlock
@@ -66,6 +69,17 @@
             HorizontalAlignment="Center"
             Visibility="Collapsed"
             Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+        <TextBlock
+            x:Name="OnceHintText"
+            Text="Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."
+            TextWrapping="Wrap"
+            HorizontalAlignment="Center"
+            TextAlignment="Center"
+            MaxWidth="380"
+            Visibility="Collapsed"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
         <TextBox
             x:Name="CodeBox"

@@ -323,10 +323,13 @@ struct ThisMacView: View {
                     }
                 }
             }
-            if host.isRunning {
-                Section {
-                    Button(L("this_mac.add_device", "Add a device…")) { host.pairDevice() }
-                } footer: {
+            Section {
+                Button(L("this_mac.add_device", "Add a device…")) { host.pairDevice() }
+                    .disabled(!host.isRunning)
+            } footer: {
+                if !host.isRunning {
+                    Text(L("this_mac.add_device_off", "Turn on “Share this Mac” first, then add a device."))
+                } else {
                     Text(L("this_mac.add_device_footer",
                            "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page."))
                 }
@@ -421,20 +424,29 @@ struct PairingSheet: View {
                     .controlSize(.large)
                     .disabled(typed.count < 4)
                 } else {
-                    Button(L("pair_sheet.yes", "Yes, They Match")) { onAnswer(.accept) }
+                    Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
+                        .oynaGlassButton()
+                        .controlSize(.large)
+                    Button(L("pair_sheet.trust", "Yes, Trust It")) { onAnswer(.accept) }
                         .oynaProminentButton()
                         .controlSize(.large)
                         .keyboardShortcut(.defaultAction)
                 }
             }
             if !typing {
+                Text(L("pair_sheet.once_hint",
+                       "Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button(L("pair_sheet.type_instead", "Can't see the other screen? Type its code")) { typing = true }
                     .buttonStyle(.link)
                     .font(.callout)
             }
         }
         .padding(32)
-        .frame(width: 460)
+        .frame(width: 520)
     }
 
     private func grouped(_ digits: String) -> String {

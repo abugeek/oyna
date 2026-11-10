@@ -40,3 +40,6 @@ docs/ios-client/.build/
 macos-host/Sources/OynaHostFfi/
 macos-host/Sources/CHostFfi/include/oyna_host_ffiFFI.h
 macos-host/Sources/CHostFfi/include/module.modulemap
+
+# Driver package output from windows-driver/oyna-idd/build.ps1.
+windows-driver/oyna-idd/build/

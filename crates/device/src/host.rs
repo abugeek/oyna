@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oyna_core::{
-    DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
-    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, ScanOfferManager,
+    Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN, PairedPeer,
+    PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, ScanOfferManager,
     ScanPayload, SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key,
     server_config, server_config_with, session_keys, stream_session_keys, upgrade_channel_binding,
     verify_peer,
@@ -16,7 +16,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::{LazyConfigAcceptor, StartHandshake};
 
-use crate::runtime::confirm_and_finish;
+use crate::runtime::{confirm_and_finish, keep_paired};
 use crate::{DeviceError, DeviceRuntime, PairingPrompt, frame};
 
 /// How long a client gets to finish a TLS handshake or the pinned-code check.
@@ -166,6 +166,18 @@ impl HostAcceptor {
             tracing::info!("scan pairing offer opened");
         }
         Ok(payload)
+    }
+
+    /// The payload of the scan offer that is open, if one is.
+    ///
+    /// A shell redraws its QR code from this: the offer rotates every 30 s, and
+    /// a code that has rotated is a code a phone would refuse.
+    #[must_use]
+    pub fn current_scan_payload(&self) -> Option<ScanPayload> {
+        self.scan_offer
+            .lock()
+            .ok()
+            .and_then(|offer| offer.as_ref().map(ScanOfferManager::current_payload))
     }
 
     pub fn close_scan_offer(&self) {
@@ -385,9 +397,11 @@ impl HostAcceptor {
             session.verify_scan_proof(&secret)?;
         }
 
-        let peer = confirm_and_finish(&mut tls, &mut session, &self.runtime, &*self.prompt).await?;
-        self.runtime
-            .add_peer(&peer, oyna_core::Platform::Unknown, DeviceKind::Personal)?;
+        let (peer, once) =
+            confirm_and_finish(&mut tls, &mut session, &self.runtime, &*self.prompt).await?;
+        // A one-time visitor has two minutes to open its session; the engine
+        // holds the trust while that session runs.
+        keep_paired(&self.runtime, &peer, once, oyna_core::ONCE_START_WINDOW)?;
         Ok(peer)
     }
 

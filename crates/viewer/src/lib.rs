@@ -65,11 +65,15 @@
 //!   for the duration of the callback; copy what must outlive it.
 
 mod audio;
+pub mod audio_target;
 mod connect;
+pub mod decode_budget;
 mod error;
 mod files;
+mod gamepad;
 mod input;
 mod input_udp;
+pub mod latency;
 mod metrics;
 pub mod power;
 pub mod qos_windows;
@@ -78,29 +82,41 @@ pub mod resume;
 mod session;
 mod sink;
 mod tcp_reader;
+pub mod touch_pad;
 mod udp_reader;
 pub mod wake;
 pub mod wifi_windows;
 
+pub use audio_target::{AudioTarget, JitterWindow};
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
+pub use decode_budget::{DecodeBudget, DecodeCodec, DecodeMeasurement};
 pub use error::{Rejection, ViewerError};
 pub use files::{
     FilePacing, FileProgress, FileRefusal, FileSendOptions, FileSent, FileTransfer,
     FileTransferError, FileTransferListener, FileTransferSnapshot, HostCancelReason,
     LocalPathError, TransferOutcome, TransferState,
 };
-pub use input::{InputMode, InputStats, PointerEvent};
+pub use gamepad::{
+    GYRO_FULL_SCALE_DPS, GyroConfig, GyroOutput, GyroSample, MAX_VIEWER_PADS, PAD_COALESCE,
+    PAD_KEEPALIVE, PadMapper, PadScheduler, RawPad, RumbleIn, STICK_DEADZONE, TRIGGER_THRESHOLD,
+    truncate_pad_name,
+};
+pub use input::{
+    InputMode, InputStats, MAX_POINTER_SENSITIVITY, MIN_POINTER_SENSITIVITY, PointerEvent,
+    auto_relative, clamp_pointer_sensitivity,
+};
 pub use metrics::{MediaPathStats, StreamMetricsSnapshot};
 pub use power::{is_mains_powered, is_on_battery, set_test_battery_override};
 pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostUdpInput,
-    HostWake, HostWakeInterface, InputSpace, MediaTransport, ResumeProgress, SessionSink,
-    StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostGame,
+    HostGamepad, HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport,
+    ResumeProgress, SessionSink, StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second
 // dependency for two enums.
-pub use oyna_protocol::{AudioEncoding, MouseAction as PointerAction};
+pub use oyna_protocol::gamepad::{GamepadState, PadKind};
+pub use oyna_protocol::{AudioEncoding, ModeSource, MouseAction as PointerAction, SessionMode};

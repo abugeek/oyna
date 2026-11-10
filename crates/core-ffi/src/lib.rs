@@ -433,6 +433,9 @@ pub struct PairingHandle {
     session: Mutex<oc::PairingSession>,
     /// The offer this exchange answers, on the device that was connected to.
     gate: SharedGate,
+    /// This device was connected to (the host side): a one-time pairing then
+    /// only has [`oc::ONCE_START_WINDOW`] to open its session.
+    responder: bool,
 }
 
 /// A started exchange and the first message to send.
@@ -474,10 +477,23 @@ impl PairingHandle {
         Ok(lock(&self.session)?.confirmation().map(Confirmation::from))
     }
 
-    /// The person tapped Yes on the compare screen.
+    /// The person tapped "Trust this device" on the compare screen.
     pub fn accept(&self) -> Result<Vec<u8>, CoreError> {
         let result = lock(&self.session)?.accept(&self.identity);
         Ok(self.pairing(result)?.encode())
+    }
+
+    /// The person tapped "Just this once": the codes match, but neither device
+    /// keeps the other. No unlock is asked when the pairing finishes.
+    pub fn accept_once(&self) -> Result<Vec<u8>, CoreError> {
+        let result = lock(&self.session)?.accept_once(&self.identity);
+        Ok(self.pairing(result)?.encode())
+    }
+
+    /// Whether either person chose "Just this once". Read it after the pairing
+    /// finished: the app then connects right away and does not list the device.
+    pub fn is_once(&self) -> Result<bool, CoreError> {
+        Ok(lock(&self.session)?.is_once())
     }
 
     /// This screen only shows the code; the person types it on the other device.
@@ -670,12 +686,18 @@ impl Core {
         event
     }
 
-    fn start(&self, session: oc::PairingSession, message: &oc::Message) -> PairingStart {
+    fn start(
+        &self,
+        session: oc::PairingSession,
+        message: &oc::Message,
+        responder: bool,
+    ) -> PairingStart {
         PairingStart {
             session: Arc::new(PairingHandle {
                 identity: Arc::clone(&self.identity),
                 session: Mutex::new(session),
                 gate: Arc::clone(&self.offer),
+                responder,
             }),
             message: message.encode(),
         }
@@ -826,6 +848,41 @@ impl Core {
         Ok(lock(&self.trust)?.is_revoked(&key32(&public_key)?))
     }
 
+    /// The devices trusted "Just this once" right now. They are never in
+    /// [`Core::trusted_devices`].
+    pub fn once_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
+        Ok(lock(&self.trust)?
+            .once_devices()
+            .iter()
+            .map(TrustedDevice::from)
+            .collect())
+    }
+
+    /// Whether `public_key` is trusted only "Just this once" right now.
+    pub fn is_once(&self, public_key: Vec<u8>) -> Result<bool, CoreError> {
+        Ok(lock(&self.trust)?.is_once(&key32(&public_key)?))
+    }
+
+    /// A host's session with a one-time device started. Returns the seconds it
+    /// may run, or `None` when the one-time trust has already ended.
+    pub fn begin_once(&self, public_key: Vec<u8>) -> Result<Option<u64>, CoreError> {
+        Ok(lock(&self.trust)?
+            .begin_once(&key32(&public_key)?)
+            .map(|left| left.as_secs()))
+    }
+
+    /// A host's session with a one-time device ended; it may reconnect for
+    /// 30 seconds and is then forgotten.
+    pub fn end_once(&self, public_key: Vec<u8>) -> Result<(), CoreError> {
+        lock(&self.trust)?.end_once(&key32(&public_key)?);
+        Ok(())
+    }
+
+    /// Forgets a one-time device now. Returns whether there was one.
+    pub fn forget_once(&self, public_key: Vec<u8>) -> Result<bool, CoreError> {
+        Ok(lock(&self.trust)?.forget_once(&key32(&public_key)?))
+    }
+
     // -- pairing --
 
     /// Device that waits to be paired: opens an offer for 2 minutes. Returns
@@ -853,7 +910,7 @@ impl Core {
             key32(&channel_binding)?,
         )
         .map_err(|e| CoreError::Pairing(e.to_string()))?;
-        Ok(self.start(session, &message))
+        Ok(self.start(session, &message, false))
     }
 
     /// Starts a pairing as the device that was connected to, from the peer's
@@ -885,7 +942,7 @@ impl Core {
             }
             CoreError::Pairing(e.to_string())
         })?;
-        Ok(self.start(session, &message))
+        Ok(self.start(session, &message, true))
     }
 
     /// Creates a scan offer for this host with its LAN addresses.
@@ -919,11 +976,17 @@ impl Core {
             payload,
         )
         .map_err(|e| CoreError::Pairing(e.to_string()))?;
-        Ok(self.start(session, &message))
+        Ok(self.start(session, &message, false))
     }
 
     /// Stores the device a finished pairing produced. Asks the person to unlock
     /// first. `peer_platform` comes from the app's own knowledge of the peer.
+    ///
+    /// A "Just this once" pairing ([`PairingHandle::is_once`]) is kept in memory
+    /// only, without an unlock: a host side has two minutes to see the
+    /// session start and should call [`Core::begin_once`] and
+    /// [`Core::end_once`] around it; a viewer side trusts the host for at most
+    /// an hour.
     pub fn finish_pairing(
         &self,
         session: Arc<PairingHandle>,
@@ -937,9 +1000,21 @@ impl Core {
             DeviceKind::Personal => oc::DeviceKind::Personal,
             DeviceKind::Room => oc::DeviceKind::Room,
         };
-        let event = lock(&self.trust)?
-            .add_paired(&peer, peer_platform.into(), kind, now_secs())
-            .map_err(trust_error)?;
+        let once = lock(&session.session)?.is_once();
+        let event = if once {
+            let window = if session.responder {
+                oc::ONCE_START_WINDOW
+            } else {
+                oc::ONCE_LIFETIME
+            };
+            lock(&self.trust)?
+                .add_once(&peer, peer_platform.into(), now_secs(), window)
+                .map_err(trust_error)?
+        } else {
+            lock(&self.trust)?
+                .add_paired(&peer, peer_platform.into(), kind, now_secs())
+                .map_err(trust_error)?
+        };
         if let Some(gate) = lock(&self.offer)?.as_mut() {
             gate.consume();
         }
@@ -1887,6 +1962,58 @@ mod tests {
             server.session_keys().unwrap().media_secret
         );
         assert_eq!(exchange(&client, &server, b"ping".to_vec()), b"ping");
+    }
+
+    #[test]
+    fn ffi_once_pairing_connects_but_lists_nothing() {
+        let (viewer, _viewer_dir) = device("Student phone");
+        let (host, _host_dir) = device("Classroom panel");
+        host.open_pairing_offer().unwrap();
+
+        let (client, server) = connect(&viewer, &host, true);
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let responder = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap();
+        let response = exchange(&server, &client, responder.message.clone());
+        let reveal = initiator.session.handle_message(response).unwrap().unwrap();
+        let reveal = exchange(&client, &server, reveal);
+        responder.session.handle_message(reveal).unwrap();
+
+        // The phone says "Just this once"; the panel says "Trust".
+        let confirm = initiator.session.accept_once().unwrap();
+        let confirm = exchange(&client, &server, confirm);
+        responder.session.handle_message(confirm).unwrap();
+        let confirm = responder.session.accept().unwrap();
+        let confirm = exchange(&server, &client, confirm);
+        initiator.session.handle_message(confirm).unwrap();
+        assert!(initiator.session.is_once().unwrap());
+        assert!(responder.session.is_once().unwrap());
+
+        viewer
+            .finish_pairing(initiator.session, DeviceKind::Personal, Platform::Linux)
+            .unwrap();
+        host.finish_pairing(responder.session, DeviceKind::Personal, Platform::Linux)
+            .unwrap();
+        assert_eq!(viewer.trusted_devices().unwrap().len(), 0);
+        assert_eq!(host.trusted_devices().unwrap().len(), 0);
+        let viewer_key = viewer.this_device().public_key;
+        assert!(host.is_once(viewer_key.clone()).unwrap());
+        assert_eq!(host.once_devices().unwrap().len(), 1);
+
+        // The session still opens without a code.
+        let (client, server) = connect(&viewer, &host, false);
+        assert!(!client.is_pairing());
+        assert_eq!(exchange(&client, &server, b"ping".to_vec()), b"ping");
+
+        // The host holds it while the session runs, then lets it go.
+        assert!(host.begin_once(viewer_key.clone()).unwrap().is_some());
+        host.end_once(viewer_key.clone()).unwrap();
+        assert!(host.forget_once(viewer_key.clone()).unwrap());
+        assert!(!host.is_once(viewer_key).unwrap());
     }
 
     #[test]

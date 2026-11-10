@@ -510,6 +510,7 @@ mod audio_tests {
                     sender: None,
                 },
                 mode: Arc::new(AtomicU8::new(AudioMode::Opus as u8)),
+                game: Arc::new(AtomicBool::new(false)),
                 stop: Arc::clone(&stop),
                 epoch_us: Arc::new(AtomicU64::new(0)),
                 bitrate_bps: 192_000,

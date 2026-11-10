@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 8;
+    internal const uint AbiVersionExpected = 11;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -49,6 +49,7 @@ internal static unsafe class Native
     internal const int PairingPaired = 0;
     internal const int PairingFailed = 1;
     internal const int PairingDeclined = 2;
+    internal const int PairingPairedOnce = 3;
     internal const int HostStopped = 0;
     internal const int HostRunning = 1;
     internal const int HostFailed = 2;
@@ -57,6 +58,7 @@ internal static unsafe class Native
     internal const int PairAccept = 0;
     internal const int PairReject = 1;
     internal const int PairEnterCode = 2;
+    internal const int PairAcceptOnce = 3;
 
     // ABI 6: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
     internal const int PromptConsent = 0;
@@ -66,6 +68,21 @@ internal static unsafe class Native
     internal const int PromptControl = 2;
     internal const int PromptNo = 0;
     internal const int PromptYes = 1;
+    internal const int PromptOnce = 2;
+
+    // ABI 11: match the viewer's screen (Phase 3 plan 11 M2).
+    internal const byte MatchScreenOff = 0;
+    internal const byte MatchScreenViewer = 1;
+    internal const byte MatchScreenDefault = 2;
+
+    // ABI 9: the session's Desk/Game mode (Phase 3 plan 02 M3). "Auto" is not a
+    // mode but the absence of a pin, so it has no constant of its own.
+    internal const int ModeDesk = 0;
+    internal const int ModeGame = 1;
+    internal const int ModeSourceManual = 0;
+    internal const int ModeSourceController = 1;
+    internal const int ModeSourceFullscreen = 2;
+    internal const int ModeSourceAuto = 3;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_win_ffi_abi_version();
@@ -82,6 +99,10 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_discovery_stop(IntPtr discovery);
 
+    /// <summary>ABI 11: 1 when the virtual display driver is installed.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_virtual_display_available();
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_host_start(HostConfig* config, out int error);
 
@@ -93,6 +114,10 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_status(IntPtr host, out HostStatus status);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_controller_driver_detail(
+        IntPtr host, byte[] buffer, UIntPtr capacity);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_allow_pairing(IntPtr host);
@@ -217,6 +242,48 @@ internal static unsafe class Native
         IntPtr session, ushort x, ushort y, ushort pressure, sbyte tiltX, sbyte tiltY, byte buttons, byte action);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_pad_capability(IntPtr session, out byte maxPads);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_attach_pad(
+        IntPtr session, byte pad, byte kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_update_pad(
+        IntPtr session, byte pad, uint buttons, ushort leftTrigger, ushort rightTrigger,
+        short leftStickX, short leftStickY, short rightStickX, short rightStickY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_update_pad_raw(
+        IntPtr session, byte pad, byte kind, uint buttons, float leftTrigger, float rightTrigger,
+        float leftStickX, float leftStickY, float rightStickX, float rightStickY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_detach_pad(IntPtr session, byte pad);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_relative(
+        IntPtr session, short dx, short dy, byte buttons);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_pointer_sensitivity(IntPtr session, float sensitivity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_pointer_sensitivity(IntPtr session, out float sensitivity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_game_capability(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_mode(IntPtr session, out int mode, out int pinned);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_mode(IntPtr session, int mode);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_clear_mode_pin(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_set_paused(IntPtr session, int paused);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -289,6 +356,27 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_presenter_set_relative(IntPtr presenter, int enabled);
+
+    /// <summary>
+    /// Asks for tearing presents, which is what lets a VRR panel follow our
+    /// frames instead of the other way round (Phase 3 plan 08 M3). The swap
+    /// chain is rebuilt on the render thread, so this is safe from the UI
+    /// thread at any time.
+    /// </summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_set_tearing(IntPtr presenter, int enabled);
+
+    /// <summary>Whether the live swap chain actually carries the tearing flag.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_tearing_active(IntPtr presenter);
+
+    /// <summary>
+    /// Whether tearing is allowed, and why not when it is not: 0 allowed,
+    /// 1 the person turned it off, 2 the window is not full screen, 3 the
+    /// session is in desk mode. The rule is Rust so both shells agree.
+    /// </summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_tearing_decision(int game, int fullscreen, int personEnabled);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_presenter_bind_session(IntPtr presenter, IntPtr session);
@@ -403,6 +491,16 @@ internal struct HostConfig
     public byte Reserved1;
     public IntPtr DeviceDir;
     public IntPtr InstanceName;
+    /// <summary>
+    /// ABI 11: match the viewer's screen. 0 off, 1 match whatever the viewer's
+    /// screen turns out to be, 2 never touched. The mode itself comes from the
+    /// viewer, which is the only side that knows its own screen.
+    /// </summary>
+    public byte MatchScreen;
+    /// <summary>ABI 11: the person has been told the screen goes dark.</summary>
+    public byte MatchConfirmed;
+    public byte Reserved2a;
+    public byte Reserved2b;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -417,6 +515,10 @@ internal struct HostStatus
     public uint FilesReceived;
     public uint FilesPending;
     public uint Controlling;
+    /// <summary>0 missing, 1 ready, 2 failed (ABI 10).</summary>
+    public int ControllerDriver;
+    /// <summary>Pads a viewer attached and this host refused (ABI 10).</summary>
+    public uint PadsRefused;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -440,6 +542,8 @@ internal unsafe struct SessionCallbacks
     public delegate* unmanaged[Cdecl]<void*, AudioPacket*, void> OnAudio;
     public delegate* unmanaged[Cdecl]<void*, byte*, void> OnClipboard;
     public delegate* unmanaged[Cdecl]<void*, byte*, void> OnNotice;
+    public delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void> OnRumble;
+    public delegate* unmanaged[Cdecl]<void*, int, int, void> OnMode;
     public void* UserData;
 }
 

@@ -58,6 +58,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
+import uniffi.oyna_viewer_ffi.ModePolicyHandle
+import uniffi.oyna_viewer_ffi.OrientationFfi
+import uniffi.oyna_viewer_ffi.ModeSourceFfi
+import uniffi.oyna_viewer_ffi.SessionModeFfi
+import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -70,8 +76,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     /** What the person calls the other device; never its address (§3). */
     private var deviceName = ""
-    /** Opened from a nearby card: add this phone to that device first (F2). */
-    private var addMode = false
     private var addAttempted = false
     /** Technical details on (N6): protocol status, quality and pairing controls. */
     private var developer = false
@@ -91,6 +95,24 @@ class MainActivity : ComponentActivity() {
     private lateinit var audioButton: Button
     private lateinit var clipboardButton: Button
     private lateinit var displayButton: Button
+    private lateinit var modeButton: Button
+    private lateinit var modeChip: TextView
+    private lateinit var touchPad: TouchPadOverlay
+
+    /** The layout the overlay draws, so the editor's changes can be stored. */
+    private var touchLayout: TouchLayoutHandle? = null
+
+    /** What this device's decoders were measured at (plan 08 M6). */
+    private var decodeBudget: DecodeBudgetHandle? = null
+
+    /** Whether the on-screen gamepad is being arranged (plan 06 M4). */
+    private var editingPad = false
+
+    private lateinit var editPadButton: Button
+    private lateinit var hidePadButton: Button
+    private lateinit var resetPadButton: Button
+    private lateinit var pointerButton: Button
+    private val pointerCapture = PointerCapture()
     private lateinit var keyboardInput: RemoteEditText
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
@@ -132,6 +154,12 @@ class MainActivity : ComponentActivity() {
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
+    private var pads: ControllerInput? = null
+    private val modePolicy = ModePolicyHandle()
+    private var mode = SessionModeFfi.DESK
+    private var modePinned = false
+    private var modeClock: Job? = null
+    private var modeChipJob: Job? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
     private var sessionStarted = false
@@ -207,7 +235,6 @@ class MainActivity : ComponentActivity() {
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
         port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         deviceName = intent.getStringExtra("name")?.trim()?.takeIf { it.isNotEmpty() } ?: host
-        addMode = intent.getBooleanExtra("add", false)
         developer = DeveloperMode.isOn(this) || intent.getBooleanExtra("showStats", false)
         val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
@@ -258,6 +285,43 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(
             surfaceView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+        // The captured pointer's deltas arrive here, not through
+        // onGenericMotionEvent: while captured the window owns the mouse.
+        surfaceView.setOnCapturedPointerListener { _, event ->
+            if (pointerCapture.isCaptured) {
+                handleCapturedPointer(event)
+            } else {
+                false
+            }
+        }
+
+        // The on-screen gamepad is its own layer above the surface, never
+        // composited into the video path: the picture is decoded straight to
+        // the surface, and drawing into it would cost a copy per frame.
+        touchPad = TouchPadOverlay(
+            this,
+            onReading = { reading -> pads?.updateTouchPad(reading) },
+            onLook = { dx, dy ->
+                // The look area in relative-mouse mode: the same running-total
+                // path the mouse uses, so a fast flick keeps its travel.
+                val stepX = dx.roundToInt()
+                val stepY = dy.roundToInt()
+                if (stepX != 0 || stepY != 0) {
+                    client?.sendRelative(stepX, stepY, 0)
+                }
+            },
+            onLayoutChanged = { saveTouchLayout() },
+        ).apply {
+            visibility = View.GONE
+        }
+        root.addView(
+            touchPad,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -376,6 +440,46 @@ class MainActivity : ComponentActivity() {
             getString(R.string.quality_button, quality.height),
             getString(R.string.quality_description, quality.summary),
         ) { showQuality() }
+        // The plan asks for a segmented control on a desktop and a compact icon
+        // on a phone; the capsule has five controls already, so the icon opens
+        // the three choices. "Auto" is the absence of a pin, which is why it is
+        // a separate action rather than a third segment.
+        modeButton = actionButton(
+            getString(R.string.mode_desk_symbol),
+            getString(R.string.mode_description),
+        ) { showModeMenu() }.apply {
+            visibility = View.GONE
+        }
+        // Pointer capture (plan 07 M5): the cursor stops at the window edge and
+        // the deltas are the mouse's own, which is what makes aiming feel local.
+        pointerButton = actionButton(
+            getString(R.string.pointer_capture_symbol),
+            getString(R.string.pointer_capture_description),
+        ) { togglePointerCapture() }.apply {
+            visibility = View.GONE
+        }
+        // The editor (plan 06 M4): arrange the on-screen gamepad. Only offered
+        // when the pad is on, because there is nothing to arrange otherwise.
+        editPadButton = actionButton(
+            getString(R.string.touch_edit_symbol),
+            getString(R.string.touch_edit),
+        ) { togglePadEditor() }.apply {
+            visibility = View.GONE
+        }
+        // The pad can be put away in the middle of a game and brought back from
+        // the same place; the choice is the same one Settings shows.
+        hidePadButton = actionButton(
+            getString(R.string.touch_pad_hide_symbol),
+            getString(R.string.touch_pad_hide),
+        ) { toggleTouchPadSetting() }.apply {
+            visibility = View.GONE
+        }
+        resetPadButton = actionButton(
+            getString(R.string.touch_edit_reset_symbol),
+            getString(R.string.touch_edit_reset),
+        ) { touchPad.resetLayout() }.apply {
+            visibility = View.GONE
+        }
         if (!developer) {
             pairingButton.visibility = View.GONE
             qualityButton.visibility = View.GONE
@@ -387,6 +491,11 @@ class MainActivity : ComponentActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
+            addView(modeButton)
+            addView(hidePadButton)
+            addView(editPadButton)
+            addView(resetPadButton)
+            addView(pointerButton)
             addView(relativeButton)
             addView(keyboardButton)
             // "✕" renders in every font; U+23FB (power) is missing on some
@@ -434,6 +543,26 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP,
         ))
+        // The automatic-switch chip: a small pill under the toolbar that names
+        // the mode for three seconds and offers a way back.
+        modeChip = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(ConsoleStyle.text(this@MainActivity))
+            setBackgroundColor(ConsoleStyle.canvas(this@MainActivity))
+            textSize = 14f
+            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                setMode(if (mode == SessionModeFfi.GAME) SessionModeFfi.DESK else SessionModeFfi.GAME)
+                visibility = View.GONE
+            }
+        }
+        root.addView(modeChip, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = 96.dp })
         setContentView(root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
@@ -641,12 +770,15 @@ class MainActivity : ComponentActivity() {
             avAnchorEnabled = intent.getBooleanExtra("avAnchor", false),
         )
         playbackClock = clock
+        updateClockMode()
         currentHostFps = quality.fps
+        decodeBudget = DecodeBudgetStore.load(this)
         val videoDecoder = VideoDecoder(
             clock = clock,
             telemetry = stats,
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
+            onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
         stats.setExtra {
             "jb=${clock.currentDelayMs} aq=${audioPlayer?.queueMs ?: -1} " +
@@ -671,6 +803,29 @@ class MainActivity : ComponentActivity() {
         }
         val player = AudioPlayer(clock, writeLeadMs = audioLeadMs).also { it.start() }
         client = stream
+        // The pad layer owns the shared mapping: it reads InputDevice, hands
+        // reports to the Rust PadSessionHandle, and writes the frames that come
+        // back. Nothing here reimplements the deadzone or the keep-alive.
+        stream.onMode = { next, source -> runOnUiThread { receiveMode(next, source) } }
+        val padLayer = ControllerInput(
+            send = { frame -> stream.sendFrame(frame) },
+            // The first pad is the ControllerConnected game-mode source: a
+            // person who picks up a controller is about to play. A second pad
+            // changes nothing, so the mode does not flap.
+            onFirstPad = { applyMode(SessionModeFfi.GAME, ModeSourceFfi.CONTROLLER_CONNECTED) },
+            onPadsChanged = { updateTouchPadVisibility() },
+        )
+        stream.onRumble = { pad, low, high, ttlMs ->
+            padLayer.applyRumble(pad, low, high, ttlMs)
+        }
+        stream.onPadAssign = { pad, slot, reason ->
+            padLayer.applyAssign(pad, slot, reason)
+        }
+        padLayer.start(this)
+        pads = padLayer
+        startModeClock()
+        loadTouchLayout()
+        updateTouchPadVisibility()
         decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
@@ -758,6 +913,14 @@ class MainActivity : ComponentActivity() {
             launch {
                 stream.features.collect { features ->
                     audioButton.visibility = if (features.audio) View.VISIBLE else View.GONE
+                    // Without the capability the switch is hidden and no
+                    // SET_MODE is sent: a command nothing would answer is worse
+                    // than no command.
+                    modeButton.visibility = if (features.game) View.VISIBLE else View.GONE
+                    updateModeButton()
+                    // A pointer is only worth capturing when there is one.
+                    pointerButton.visibility = if (hasPointer()) View.VISIBLE else View.GONE
+                    updatePointerButton()
                     clipboardButton.visibility = if (features.clipboard) View.VISIBLE else View.GONE
                     displayButton.visibility = if (features.displays.size > 1) View.VISIBLE else View.GONE
                     player.setEnabled(features.audio && stream.audioEnabled.value)
@@ -841,13 +1004,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (addMode && !addAttempted) {
-            // Nothing is streamed before this phone is one of the device's own.
-            addAttempted = true
-            addThisDevice(stream, startWhenAdded = true)
-        } else {
-            stream.start()
-        }
+        // Always connect first. The host answers `PairingRequiredException` when
+        // this phone is not one of its own devices, and `showPhase` starts the
+        // comparison then. Pairing up front broke every link to a host this
+        // phone already trusts: the host refuses a second pairing, and the
+        // viewer waits out its read timeout instead of streaming.
+        stream.start()
         gamepadJob = lifecycleScope.launch {
             while (isActive) {
                 delay(16)
@@ -1087,6 +1249,17 @@ class MainActivity : ComponentActivity() {
         lastGamepadScrollAt = 0L
         sessionJob?.cancel()
         sessionJob = null
+        touchPad.releaseAll()
+        touchPad.visibility = View.GONE
+        // A press that was held when the app went away must not stay held: send
+        // a neutral snapshot before the detach, so the host sees the release
+        // even if the detach frame is the one that is lost.
+        pads?.updateTouchPad(GamepadReading())
+        pads?.stop()
+        pads = null
+        stopModeClock()
+        mode = SessionModeFfi.DESK
+        modePinned = false
         client?.stop()
         client = null
         policy?.close()
@@ -1098,6 +1271,385 @@ class MainActivity : ComponentActivity() {
         audioPlayer = null
         playbackClock = null
         lastVideoSize = null
+    }
+
+    // MARK: Desk and Game mode (plan 02)
+
+    /**
+     * Tells the playout clock which mode it is in, so the audio target follows
+     * (plan 12 M2). Called wherever [mode] changes.
+     */
+    private fun updateClockMode() {
+        playbackClock?.mode = mode
+        applyPolicyIntent()
+    }
+
+    /**
+     * Tells the policy which mode the session is in (plan 02 M2).
+     *
+     * Game mode asks for `Latency`: frame rate over resolution, and the
+     * smallest bitrate that keeps the picture. Desk mode goes back to the
+     * person's own choice. Only frame rate and bitrate are applied here — a
+     * geometry change would cost a reconnect, and the switch is supposed to be
+     * free.
+     */
+    private fun applyPolicyIntent() {
+        val current = policy ?: return
+        val intent = if (mode == SessionModeFfi.GAME) StreamIntent.LATENCY else quality.intent
+        val decision = current.setIntent(intent) ?: return
+        policyHud = "\npolicy ${decision.mode.summary} · ${decision.reason}"
+        Log.i("Oyna", "policy intent $intent for $mode")
+        if (decision.mode.fps != currentHostFps &&
+            client?.setHostFrameRate(decision.mode.fps) == true
+        ) {
+            applyLiveFps(decision.mode.fps)
+        }
+        val kbps = decision.mode.bitrateCapBps / 1_000
+        if (kbps < policyTargetBitrateKbps && client?.setHostBitrate(kbps) == true) {
+            policyTargetBitrateKbps = kbps
+        }
+    }
+
+    /**
+     * A person chose Desk or Game. This pins the mode for the session.
+     */
+    private fun setMode(next: SessionModeFfi) {
+        val active = client ?: return
+        if (!active.features.value.game) return
+        applyMode(next, ModeSourceFfi.MANUAL)
+    }
+
+    /** Hands the mode back to the automatic sources. */
+    private fun setModeAuto() {
+        val active = client ?: return
+        if (!active.features.value.game) return
+        val confirmed = modePolicy.clearPin(nowMs())
+        if (confirmed != null) {
+            active.sendMode(confirmed, ModeSourceFfi.AUTO)
+            mode = confirmed
+        }
+        modePinned = modePolicy.pinned()
+        updateClockMode()
+        updateModeButton()
+    }
+
+    /**
+     * Feeds one mode event to the shared table and sends what it decided.
+     *
+     * The table is the rule: a manual choice pins, an automatic source is
+     * ignored while pinned, and leaving game mode waits for both sources to be
+     * gone for ten seconds. Sending only what it returns is what keeps the two
+     * ends from flapping.
+     */
+    private fun applyMode(next: SessionModeFfi, source: ModeSourceFfi) {
+        val active = client ?: return
+        val confirmed = modePolicy.apply(next, source, nowMs())
+        if (confirmed != null) {
+            active.sendMode(confirmed, source)
+        }
+        modePinned = modePolicy.pinned()
+        mode = modePolicy.mode()
+        updateClockMode()
+        updateModeButton()
+    }
+
+    /**
+     * Applies a `SET_MODE` the host sent, which is its confirmation.
+     *
+     * The viewer applies the host's confirmation, not its own request, so both
+     * ends switch on the same frame boundary.
+     */
+    private fun receiveMode(next: SessionModeFfi, source: ModeSourceFfi) {
+        modePolicy.apply(next, source, nowMs())
+        val confirmed = modePolicy.mode()
+        val changed = confirmed != mode
+        mode = confirmed
+        modePinned = modePolicy.pinned()
+        updateClockMode()
+        updateModeButton()
+        if (changed && source != ModeSourceFfi.MANUAL) {
+            showModeChip(confirmed)
+        }
+    }
+
+    /**
+     * Runs the ten-second rule once a second.
+     *
+     * Leaving game mode is the only thing that needs a clock; entering it is
+     * immediate, so a person who picks up a controller sees the switch at once.
+     */
+    private fun startModeClock() {
+        modeClock?.cancel()
+        modeClock = lifecycleScope.launch {
+            while (isActive) {
+                delay(1_000)
+                val confirmed = modePolicy.tick(nowMs()) ?: continue
+                client?.sendMode(confirmed, ModeSourceFfi.AUTO)
+                mode = confirmed
+                updateModeButton()
+                showModeChip(confirmed)
+            }
+        }
+    }
+
+    private fun stopModeClock() {
+        modeClock?.cancel()
+        modeClock = null
+        modeChipJob?.cancel()
+        modeChipJob = null
+        if (::modeChip.isInitialized) modeChip.visibility = View.GONE
+    }
+
+    private fun updateModeButton() {
+        if (!::modeButton.isInitialized) return
+        modeButton.text = getString(
+            if (mode == SessionModeFfi.GAME) R.string.mode_game_symbol else R.string.mode_desk_symbol,
+        )
+        modeButton.contentDescription = getString(
+            if (mode == SessionModeFfi.GAME) R.string.mode_game_description else R.string.mode_desk_description,
+        )
+    }
+
+    private fun showModeMenu() {
+        val popup = android.widget.PopupMenu(this, modeButton)
+        popup.menu.add(0, 1, 0, getString(R.string.mode_desk))
+        popup.menu.add(0, 2, 1, getString(R.string.mode_game))
+        popup.menu.add(0, 3, 2, getString(R.string.mode_auto))
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> setMode(SessionModeFfi.DESK)
+                2 -> setMode(SessionModeFfi.GAME)
+                3 -> setModeAuto()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    /**
+     * Shows "Game mode" for three seconds after an automatic switch, with an
+     * Undo that pins the other mode.
+     *
+     * An automatic switch is never something that happened without a way back.
+     */
+    private fun showModeChip(confirmed: SessionModeFfi) {
+        if (!::modeChip.isInitialized) return
+        modeChipJob?.cancel()
+        modeChip.text = getString(
+            if (confirmed == SessionModeFfi.GAME) R.string.mode_chip_game else R.string.mode_chip_desk,
+        )
+        modeChip.visibility = View.VISIBLE
+        modeChipJob = lifecycleScope.launch {
+            delay(3_000)
+            modeChip.visibility = View.GONE
+        }
+    }
+
+    private fun nowMs(): ULong = android.os.SystemClock.uptimeMillis().toULong()
+
+    // MARK: Pointer capture (plan 07 M5)
+
+    /**
+     * Asks the window for the pointer, or lets it go.
+     *
+     * The state machine decides whether the request is worth making; this only
+     * carries it out and shows the result.
+     */
+    private fun togglePointerCapture() {
+        if (pointerCapture.isCaptured || pointerCapture.isRequested) {
+            releasePointerCapture("the toolbar button")
+            return
+        }
+        requestPointerCapture()
+    }
+
+    private fun requestPointerCapture() {
+        if (!pointerCapture.request()) return
+        // The window answers through the listener below; a refusal arrives as a
+        // release with no capture in between.
+        surfaceView.requestPointerCapture()
+        updatePointerButton()
+    }
+
+    private fun releasePointerCapture(why: String) {
+        if (!pointerCapture.release(why)) return
+        surfaceView.releasePointerCapture()
+        client?.sendRelative(0, 0, 0)
+        updatePointerButton()
+    }
+
+    /**
+     * Whether a mouse is attached.
+     *
+     * A pointer is only worth capturing when there is one, so the button stays
+     * hidden on a phone with no mouse rather than offering a control that would
+     * do nothing.
+     */
+    private fun hasPointer(): Boolean {
+        val manager = getSystemService(android.hardware.input.InputManager::class.java) ?: return false
+        return manager.inputDeviceIds.any { id ->
+            val device = manager.getInputDevice(id) ?: return@any false
+            val sources = device.sources
+            sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE ||
+                sources and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
+        }
+    }
+
+    private fun updatePointerButton() {
+        if (!::pointerButton.isInitialized) return
+        pointerButton.setBackgroundColor(
+            getColor(if (pointerCapture.isCaptured) R.color.overlay_on else R.color.overlay_off),
+        )
+        pointerButton.contentDescription = getString(
+            if (pointerCapture.isCaptured) {
+                R.string.pointer_capture_on_description
+            } else {
+                R.string.pointer_capture_description
+            },
+        )
+    }
+
+    /**
+     * One captured pointer event: the mouse's own deltas, with no acceleration
+     * and no window edge in the way.
+     */
+    private fun handleCapturedPointer(event: MotionEvent): Boolean {
+        val active = client ?: return false
+        val dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X).roundToInt()
+        val dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y).roundToInt()
+        val buttons = hostButtonMask(event.buttonState)
+        if (dx != 0 || dy != 0 || buttons != 0) {
+            active.sendRelative(dx, dy, buttons)
+        }
+        return true
+    }
+
+    // MARK: The on-screen gamepad (plan 06)
+
+    /**
+     * Loads the layout for this orientation, from storage when there is one.
+     *
+     * The schema, the defaults and the validation are Rust; a stored layout
+     * that this build cannot read falls back to the default rather than leaving
+     * the person with no gamepad.
+     */
+    private fun loadTouchLayout() {
+        val orientation = if (resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_PORTRAIT
+        ) {
+            OrientationFfi.PORTRAIT
+        } else {
+            OrientationFfi.LANDSCAPE
+        }
+        val stored = TouchPadLayoutStore.load(this, orientation)
+        // The right half's job is part of the layout, so it is applied to the
+        // layout the overlay draws rather than kept beside it.
+        val rightSide = TouchPadLayoutStore.rightSide(this)
+        if (stored.rightSide() != rightSide) {
+            stored.setRightSide(rightSide)
+        }
+        // The larger-controls preset is one number on the layout, so a person
+        // who needs bigger targets keeps the arrangement they made.
+        stored.setScale(TouchPadLayoutStore.scale(this).toUShort())
+        touchLayout = stored
+        touchPad.setLayout(stored)
+        updateEditPadButton()
+    }
+
+    /** Stores the layout the overlay is drawing, after an edit. */
+    private fun saveTouchLayout() {
+        touchLayout?.let { TouchPadLayoutStore.save(this, it) }
+    }
+
+    /**
+     * Enters or leaves the on-screen gamepad's editor (plan 06 M4).
+     *
+     * The pad is forced on screen while editing: a person arranging controls
+     * with no controls in front of them has nothing to arrange.
+     */
+    private fun togglePadEditor() {
+        if (!::touchPad.isInitialized) return
+        editingPad = !editingPad
+        touchPad.setEditing(editingPad)
+        if (editingPad) {
+            touchPad.visibility = View.VISIBLE
+            Toast.makeText(this, R.string.touch_edit_hint, Toast.LENGTH_LONG).show()
+        } else {
+            updateTouchPadVisibility()
+        }
+        updateEditPadButton()
+    }
+
+    /** Hides or shows the on-screen gamepad for this and later sessions. */
+    private fun toggleTouchPadSetting() {
+        if (editingPad) return
+        TouchPadSetting.set(this, !TouchPadSetting.isOn(this))
+        updateTouchPadVisibility()
+        updateEditPadButton()
+    }
+
+    /** Shows the editor's buttons only when there is a pad to arrange. */
+    private fun updateEditPadButton() {
+        if (!::editPadButton.isInitialized) return
+        val padOn = TouchPadSetting.isOn(this)
+        // Offered whenever the stream has a layout, even when the pad is off,
+        // so a pad that was put away can always be brought back.
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        hidePadButton.visibility =
+            if (touchLayout != null && !editingPad && landscape) View.VISIBLE else View.GONE
+        hidePadButton.text = getString(
+            if (padOn) R.string.touch_pad_hide_symbol else R.string.touch_pad_show_symbol,
+        )
+        hidePadButton.contentDescription = getString(
+            if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show,
+        )
+        val offered = padOn && touchLayout != null
+        editPadButton.visibility = if (offered) View.VISIBLE else View.GONE
+        editPadButton.text = getString(
+            if (editingPad) R.string.touch_edit_done_symbol else R.string.touch_edit_symbol,
+        )
+        editPadButton.contentDescription = getString(
+            if (editingPad) R.string.touch_edit_done else R.string.touch_edit,
+        )
+        resetPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateTouchPadVisibility()
+        updateEditPadButton()
+    }
+
+    /**
+     * Shows the on-screen gamepad when there is no physical pad in hand.
+     *
+     * The plan's rule: it hides while a real controller is attached and comes
+     * back when it goes, so a person is never fighting two pads for the same
+     * stick.
+     */
+    private fun updateTouchPadVisibility() {
+        if (!::touchPad.isInitialized) return
+        val active = pads
+        // The pad is a landscape control: stretched over a portrait phone it
+        // covered the picture and the session toolbar. In portrait the person
+        // gets the picture and the trackpad gestures; turn the phone to play.
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val wanted = active != null &&
+            landscape &&
+            TouchPadSetting.isOn(this) &&
+            active.physicalCount == 0 &&
+            touchPad.hasLayout
+        if (wanted) {
+            if (active?.attachTouchPad() != null) {
+                touchPad.visibility = View.VISIBLE
+            }
+        } else {
+            touchPad.releaseAll()
+            touchPad.visibility = View.GONE
+            active?.detachTouchPad()
+        }
     }
 
     private fun updatePairingButton() {
@@ -1147,21 +1699,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Updates SurfaceFlinger/ARR votes after a live frame-rate change. */
+    /**
+     * Updates SurfaceFlinger/ARR votes after a live frame-rate change.
+     *
+     * The vote is the stream's rate capped by the panel: asking a 60 Hz panel
+     * for 120 is a vote the system cannot honour, and some ROMs answer it by
+     * dropping the surface.
+     */
     private fun applySurfaceCadence(fps: Int) {
+        val cadence = DisplayRefresh.cadence(fps, currentDisplayHz())
         if (Build.VERSION.SDK_INT >= 35) {
-            runCatching { surfaceView.requestedFrameRate = fps.toFloat() }
+            runCatching { surfaceView.requestedFrameRate = cadence }
                 .onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
         }
         val active = surface
         if (active != null && surfaceView is SurfaceView) {
             runCatching {
                 active.setFrameRate(
-                    fps.toFloat(),
+                    cadence,
                     Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                 )
             }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
         }
+        applyPreferredMode(fps)
+    }
+
+    /**
+     * Asks the panel for the highest mode at the picture's size (plan 08 M5).
+     *
+     * A phone with a 120 Hz panel does not run at 120 Hz by default: the system
+     * picks a mode for its own reasons, and a stream at 120 fps on a 60 Hz mode
+     * judders. The mode is chosen at the picture's own size so the compositor
+     * does not scale every frame.
+     */
+    private fun applyPreferredMode(fps: Int) {
+        val size = lastVideoSize ?: return
+        val modes = runCatching {
+            display?.supportedModes.orEmpty().map {
+                DisplayMode(
+                    id = it.modeId,
+                    width = it.physicalWidth,
+                    height = it.physicalHeight,
+                    hz = it.refreshRate.roundToInt(),
+                )
+            }
+        }.getOrDefault(emptyList())
+        val best = DisplayRefresh.bestMode(modes, size.width, size.height, fps) ?: return
+        val attributes = window.attributes
+        if (attributes.preferredDisplayModeId == best.id) return
+        attributes.preferredDisplayModeId = best.id
+        runCatching { window.attributes = attributes }
+            .onFailure { Log.w("Oyna", "preferredDisplayModeId failed", it) }
     }
 
     /** Active panel rate; this is the hard upper bound for a stream. */
@@ -1180,14 +1768,47 @@ class MainActivity : ComponentActivity() {
      * gets 90, and a 144 Hz phone gets 144 instead of a fixed 120 ceiling.
      */
     private fun displayFrameRates(): List<Int> {
-        val cap = currentDisplayHz()
         val native = runCatching {
             display?.supportedModes?.map { it.refreshRate.roundToInt() }.orEmpty()
         }.getOrDefault(emptyList())
-        return (listOf(30, 60) + native + cap + quality.fps)
-            .filter { it in 30..cap }
-            .distinct()
-            .sorted()
+        val rates = DisplayRefresh.rates(currentDisplayHz(), native, quality.fps)
+        // The policy never asks for frames the decoder cannot keep up with.
+        return DecodeRate.offered(rates, decoderCeiling())
+    }
+
+    /**
+     * The highest rate this device's decoder has been measured at, or `null`
+     * when it has not been measured.
+     *
+     * Unmeasured is not a limit: a device we have not measured must not be
+     * blocked from streaming at all, and the first session is how it gets
+     * measured.
+     */
+    private fun decoderCeiling(): Int? {
+        val budget = decodeBudget ?: return null
+        val size = lastVideoSize ?: return null
+        return budget.ceiling(
+            DecodeBudgetStore.codecOf(size.codec),
+            size.width.toUInt(),
+            size.height.toUInt(),
+        )?.toInt()
+    }
+
+    /**
+     * Records what the decoder sustained in its first second (plan 08 M6).
+     *
+     * A decoder's advertised frame rate is a capability range, not a
+     * measurement: a phone that says it does 120 fps at 1080p may do 90 with a
+     * game's bitrate and its own thermal budget. The measurement is cached per
+     * device, so the next session's policy asks for a rate the decoder has
+     * shown it can keep up with.
+     */
+    private fun recordDecodeWarmUp(codec: VideoCodec, width: Int, height: Int, fps: Int) {
+        val budget = decodeBudget ?: return
+        budget.record(DecodeBudgetStore.codecOf(codec), width.toUInt(), height.toUInt(), fps.toUInt())
+        DecodeBudgetStore.save(this, budget)
+        val ceiling = budget.ceiling(DecodeBudgetStore.codecOf(codec), width.toUInt(), height.toUInt())
+        Log.i("Oyna", "decode budget: ${codec.label} ${width}x$height measured $fps fps, ceiling $ceiling")
     }
 
     /**
@@ -1591,7 +2212,7 @@ class MainActivity : ComponentActivity() {
                 if (!developer) statusView.text = getString(R.string.session_needs_add, deviceName)
                 if (!addAttempted) {
                     addAttempted = true
-                    addThisDevice(stream, startWhenAdded = false)
+                    addThisDevice(stream)
                 }
             }
             // A typed failure (an old version) already says what happened and what to do.
@@ -1605,19 +2226,20 @@ class MainActivity : ComponentActivity() {
      * F2: both screens show the same six digits and emblems. The other device
      * must be waiting to add one (its person chose Add a device).
      */
-    private fun addThisDevice(stream: StreamClient, startWhenAdded: Boolean) {
+    private fun addThisDevice(stream: StreamClient) {
         lifecycleScope.launch {
             statusView.visibility = View.VISIBLE
             statusView.text = getString(R.string.add_waiting, deviceName)
             val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
-            pairingSheet?.finish(result.getOrNull() == true)
+            val outcome = result.getOrNull()
+            pairingSheet?.finish(outcome == PairResult.TRUSTED, once = outcome == PairResult.ONCE)
             pairingSheet = null
             if (client !== stream) return@launch
             when {
-                result.getOrNull() == true -> {
+                outcome == PairResult.TRUSTED || outcome == PairResult.ONCE -> {
                     statusView.text = getString(R.string.session_opening, deviceName)
-                    if (startWhenAdded) stream.start() else restartSession()
+                    restartSession()
                 }
                 else -> {
                     val message = if (result.isFailure) {
@@ -1644,7 +2266,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, getString(R.string.session_opening, deviceName), Toast.LENGTH_SHORT).show()
             return
         }
-        addThisDevice(active, startWhenAdded = false)
+        addThisDevice(active)
     }
 
     /** The open pairing sheet, ended by [addThisDevice] with the result. */
@@ -1914,6 +2536,12 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_DOWN -> {
                 mouseLastX = mouseX
                 mouseLastY = mouseY
+                // Game mode plus a click into the picture is the plan's cue to
+                // take the pointer: a person who clicks into a game is about to
+                // aim, and a cursor that stops at the window edge is not aiming.
+                if (mode == SessionModeFfi.GAME && !pointerCapture.isCaptured) {
+                    requestPointerCapture()
+                }
                 if (!relativeMode && buttons != 0) {
                     pendingMousePress = true
                     pendingMouseButtons = buttons
@@ -1956,7 +2584,14 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
-        if (active != null &&
+        // A pad drives the game unless the person asked for the desktop
+        // behaviour, so the two paths never both act on one stick.
+        val padAsMouse = ControllerMouseMode.isOn(this)
+        if (!padAsMouse && pads?.onGenericMotionEvent(event) == true) {
+            return true
+        }
+        if (padAsMouse &&
+            active != null &&
             event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK &&
             event.actionMasked == MotionEvent.ACTION_MOVE
         ) {
@@ -2173,7 +2808,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (handleGamepadButton(event, true)) {
+        // Escape is held, not tapped: a game uses it for its own menus, so a tap
+        // must reach the game and only a deliberate hold takes the pointer back.
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && pointerCapture.isCaptured) {
+            if (pointerCapture.escapeDown(SystemClock.uptimeMillis())) {
+                releasePointerCapture("Escape held")
+            }
+            return true
+        }
+        val padAsMouse = ControllerMouseMode.isOn(this)
+        if (!padAsMouse && pads?.onKeyEvent(event, true) == true) {
+            return true
+        }
+        if (padAsMouse && handleGamepadButton(event, true)) {
             return true
         }
         val active = client
@@ -2188,7 +2835,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (handleGamepadButton(event, false)) {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && pointerCapture.escapeHeld) {
+            pointerCapture.escapeUp()
+            return true
+        }
+        val padAsMouse = ControllerMouseMode.isOn(this)
+        if (!padAsMouse && pads?.onKeyEvent(event, false) == true) {
+            return true
+        }
+        if (padAsMouse && handleGamepadButton(event, false)) {
             return true
         }
         val active = client
@@ -2264,6 +2919,11 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+        } else if (pointerCapture.focusLost()) {
+            // A capture that outlived focus would keep the pointer away from
+            // whatever the person switched to.
+            surfaceView.releasePointerCapture()
+            updatePointerButton()
         }
     }
 

@@ -578,6 +578,78 @@ pub unsafe extern "C" fn oyna_presenter_set_log_callback(
     let _ = callback;
 }
 
+/// Whether tearing is allowed, and why not when it is not (plan 08 M3).
+///
+/// Returns `0` when the presenter should tear, or a refusal code the shell can
+/// turn into a sentence: `1` the person turned it off, `2` the window is not
+/// full screen, `3` the session is in desk mode. The rule is Rust so the Tauri
+/// and WinUI shells cannot disagree about it.
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_presenter_tearing_decision(
+    game: i32,
+    fullscreen: i32,
+    person_enabled: i32,
+) -> i32 {
+    match oyna_win_presenter::tearing_decision(game != 0, fullscreen != 0, person_enabled != 0) {
+        Ok(()) => 0,
+        Err(oyna_win_presenter::TearingRefusal::PersonOff) => 1,
+        Err(oyna_win_presenter::TearingRefusal::Windowed) => 2,
+        Err(oyna_win_presenter::TearingRefusal::DeskMode) => 3,
+    }
+}
+
+/// Asks for tearing presents, which is what lets a VRR panel follow our frames
+/// instead of the other way round (plan 08 M3).
+///
+/// The swap chain is rebuilt on the render thread, so this is safe to call from
+/// the UI thread at any time. Whether the machine can actually tear is
+/// [`oyna_presenter_tearing_active`], not this.
+///
+/// # Safety
+/// `presenter` must be null or a live handle from [`oyna_presenter_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_set_tearing(
+    presenter: *mut OynaPresenter,
+    enabled: i32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(presenter) = (unsafe { presenter.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_presenter_set_tearing: presenter is required",
+        );
+    };
+    #[cfg(windows)]
+    presenter.inner.set_tearing(enabled != 0);
+    #[cfg(not(windows))]
+    let _ = (presenter, enabled);
+    OYNA_OK
+}
+
+/// Whether the live swap chain actually carries the tearing flag.
+///
+/// False when the adapter or the OS refused it, so the shell can say "this
+/// machine cannot tear" instead of claiming a feature that is not running.
+///
+/// # Safety
+/// `presenter` must be null or a live handle from [`oyna_presenter_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_tearing_active(presenter: *const OynaPresenter) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(presenter) = (unsafe { presenter.as_ref() }) else {
+        return 0;
+    };
+    #[cfg(windows)]
+    {
+        i32::from(presenter.inner.tearing_active())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = presenter;
+        0
+    }
+}
+
 /// Enable or release pointer lock for the bound session.
 ///
 /// # Safety
@@ -600,4 +672,32 @@ pub unsafe extern "C" fn oyna_presenter_set_relative(
     #[cfg(not(windows))]
     let _ = (presenter, enabled);
     OYNA_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tearing_decision_crosses_the_abi_as_a_code() {
+        // Allowed.
+        assert_eq!(oyna_presenter_tearing_decision(1, 1, 1), 0);
+        // The person turned it off.
+        assert_eq!(oyna_presenter_tearing_decision(1, 1, 0), 1);
+        // Not full screen.
+        assert_eq!(oyna_presenter_tearing_decision(1, 0, 1), 2);
+        // Desk mode.
+        assert_eq!(oyna_presenter_tearing_decision(0, 1, 1), 3);
+    }
+
+    #[test]
+    fn a_null_presenter_is_not_a_crash() {
+        // SAFETY: null is explicitly allowed by both contracts, and both
+        // return without touching memory when they see it.
+        let active = unsafe { oyna_presenter_tearing_active(std::ptr::null()) };
+        assert_eq!(active, 0);
+        // SAFETY: as above.
+        let set = unsafe { oyna_presenter_set_tearing(std::ptr::null_mut(), 1) };
+        assert_ne!(set, OYNA_OK);
+    }
 }

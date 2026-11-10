@@ -1,15 +1,37 @@
-﻿import QuartzCore
+﻿import OynaStreamCore
+import QuartzCore
 
-/// Shared host-PTS playout anchor for audio and video.
+/// The host-PTS playout anchor for audio.
 ///
-/// Video is scheduled by AVSampleBufferRenderSynchronizer on the host PTS
-/// timeline; audio schedules player-node buffers against the same anchor. The
-/// short startup delay gives both pipelines room to fill without adding a
-/// growing offset. A backwards timestamp (host encoder restart) or an
-/// impossible future timestamp re-anchors the timeline.
+/// Audio schedules player-node buffers against this anchor. Video no longer
+/// uses it: since plan 09-M3 the picture is presented on arrival, latest frame
+/// wins (R6), so audio is the clock and video follows it. The short startup
+/// delay gives the audio pipeline room to fill without adding a growing offset.
+/// A backwards timestamp (host encoder restart) or an impossible future
+/// timestamp re-anchors the timeline.
 @MainActor
 final class PlaybackClock {
-    let startupDelayUs: UInt64 = 50_000
+    /// The audio playout target, per mode (plan 12 M2).
+    ///
+    /// In game mode a gunshot and its muzzle flash have to feel simultaneous, so
+    /// the target is two frame durations plus the jitter measured here, floored
+    /// at 15 ms and capped at 40 ms. Desk mode keeps the 50 ms it always had.
+    /// The rule is Rust, so all four viewers agree.
+    private let audioTarget = AudioTargetHandle(deskMs: 50)
+    /// The session mode, as the host confirmed it.
+    var mode: SessionModeFfi = .desk {
+        didSet { if mode != oldValue { reanchorForMode() } }
+    }
+    /// The fastest audio path seen, so the excess is measured against it.
+    private var audioBaseline = TransitBaseline()
+    private var audioFrameDurationUs: UInt32 = 20_000
+
+    /// How far in the future the first packet is scheduled.
+    ///
+    /// This is the audio jitter target: the anchor is what both pipelines are
+    /// scheduled against, so it is the hold the viewer keeps.
+    var startupDelayUs: UInt64 { UInt64(audioTarget.targetMs(mode: mode)) * 1_000 }
+
     private(set) var anchorPtsUs: UInt64?
     private var anchorLocal: CFTimeInterval = 0
     private var maxPtsUs: UInt64 = 0
@@ -34,6 +56,34 @@ final class PlaybackClock {
     func targetLocalSeconds(_ ptsUs: UInt64) -> CFTimeInterval {
         let anchorPts = anchorIfNeeded(ptsUs)
         return anchorLocal + Double(Int64(ptsUs) - Int64(anchorPts)) / 1_000_000
+    }
+
+    /// Records one audio packet's arrival, so the game-mode target can follow
+    /// the link (plan 12 M2).
+    ///
+    /// [frameDurationUs] is the packet's own duration, which the host varies by
+    /// mode: 20 ms in desk mode, 10 ms in game mode.
+    func observeAudio(ptsUs: UInt64, received: CFTimeInterval, frameDurationUs: UInt32) {
+        let transit = received - Double(ptsUs) / 1_000_000
+        audioBaseline.observe(transit: transit, now: received)
+        let baseline = audioBaseline.value ?? transit
+        let excess = max(0, transit - baseline)
+        audioFrameDurationUs = min(max(frameDurationUs, 1), 100_000)
+        audioTarget.setFrameDurationUs(us: audioFrameDurationUs)
+        audioTarget.observe(excessUs: UInt32(min(excess * 1_000_000, Double(UInt32.max))))
+    }
+
+    /// The audio playout target for the current mode, for telemetry.
+    var audioTargetMs: UInt32 { audioTarget.targetMs(mode: mode) }
+
+    /// The measured audio arrival jitter p95, for telemetry.
+    var audioJitterP95Ms: UInt32 { audioTarget.jitterP95Us() / 1_000 }
+
+    /// Re-anchors when the mode changes, so the new target takes effect on the
+    /// next packet rather than at the next session.
+    private func reanchorForMode() {
+        guard let pts = anchorPtsUs else { return }
+        anchor(pts, now: CACurrentMediaTime())
     }
 
     private func anchor(_ ptsUs: UInt64, now: CFTimeInterval) {

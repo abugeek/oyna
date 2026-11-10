@@ -71,6 +71,9 @@ pub enum PacketType {
     StreamAck = 32,
     /// Either side closes one extra stream (type 33).
     StreamClose = 33,
+    /// Host to viewer: where the cursor is and whether the game has taken it
+    /// (plan 10, type 26).
+    CursorUpdate = 26,
     /// Host cursor image (plan 10, type 27).
     CursorShape = 27,
     /// One input event mirrored on TCP with its UDP sequence (type 28).
@@ -85,6 +88,14 @@ pub enum PacketType {
     ResumeToken = 36,
     /// Viewer to host: resumption request carrying the 32-byte token (type 37, Phase 2 D8 / SC2).
     Resume = 37,
+    /// Viewer to host: a physical pad appeared (Phase 3 plan 03, type 38).
+    PadAttach = 38,
+    /// Viewer to host: a physical pad went away (type 39).
+    PadDetach = 39,
+    /// Host to viewer: which player slot a pad got (type 40).
+    PadAssign = 40,
+    /// Host to viewer: rumble, on TCP when the UDP path is blocked (type 41).
+    Rumble = 41,
 }
 
 impl PacketType {
@@ -126,6 +137,7 @@ impl PacketType {
             Self::StreamOpen => "streamOpen",
             Self::StreamAck => "streamAck",
             Self::StreamClose => "streamClose",
+            Self::CursorUpdate => "cursorUpdate",
             Self::CursorShape => "cursorShape",
             Self::InputSeq => "inputSeq",
             Self::AdvKey => "advKey",
@@ -133,6 +145,10 @@ impl PacketType {
             Self::Pen => "pen",
             Self::ResumeToken => "resumeToken",
             Self::Resume => "resume",
+            Self::PadAttach => "padAttach",
+            Self::PadDetach => "padDetach",
+            Self::PadAssign => "padAssign",
+            Self::Rumble => "rumble",
         }
     }
 
@@ -168,6 +184,7 @@ impl PacketType {
             31 => Some(Self::StreamOpen),
             32 => Some(Self::StreamAck),
             33 => Some(Self::StreamClose),
+            26 => Some(Self::CursorUpdate),
             27 => Some(Self::CursorShape),
             28 => Some(Self::InputSeq),
             29 => Some(Self::AdvKey),
@@ -175,6 +192,10 @@ impl PacketType {
             35 => Some(Self::Pen),
             36 => Some(Self::ResumeToken),
             37 => Some(Self::Resume),
+            38 => Some(Self::PadAttach),
+            39 => Some(Self::PadDetach),
+            40 => Some(Self::PadAssign),
+            41 => Some(Self::Rumble),
             _ => None,
         }
     }
@@ -240,6 +261,14 @@ pub const TYPE_PEN: u8 = PacketType::Pen.wire_id();
 pub const TYPE_RESUME_TOKEN: u8 = PacketType::ResumeToken.wire_id();
 /// Viewer to host: resumption request carrying the 32-byte token (Phase 2 D8 / SC2).
 pub const TYPE_RESUME: u8 = PacketType::Resume.wire_id();
+/// Viewer to host: a physical pad appeared (Phase 3 plan 03).
+pub const TYPE_PAD_ATTACH: u8 = PacketType::PadAttach.wire_id();
+/// Viewer to host: a physical pad went away (Phase 3 plan 03).
+pub const TYPE_PAD_DETACH: u8 = PacketType::PadDetach.wire_id();
+/// Host to viewer: which player slot a pad got (Phase 3 plan 03).
+pub const TYPE_PAD_ASSIGN: u8 = PacketType::PadAssign.wire_id();
+/// Host to viewer: rumble, on TCP when the UDP path is blocked (Phase 3 plan 03).
+pub const TYPE_RUMBLE: u8 = PacketType::Rumble.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -686,6 +715,10 @@ mod tests {
             (TYPE_FILE_CANCEL, PacketType::FileCancel),
             (TYPE_FILE_DONE, PacketType::FileDone),
             (TYPE_ADV_KEY, PacketType::AdvKey),
+            (TYPE_PAD_ATTACH, PacketType::PadAttach),
+            (TYPE_PAD_DETACH, PacketType::PadDetach),
+            (TYPE_PAD_ASSIGN, PacketType::PadAssign),
+            (TYPE_RUMBLE, PacketType::Rumble),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

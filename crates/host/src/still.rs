@@ -50,6 +50,8 @@ pub struct StillRefiner {
     /// motion frames still re-arms on the next real frame after this (an
     /// encoded frame inside the window is the refinement itself).
     refined_at_us: u64,
+    /// Whether refinement is wanted at all. Off in game mode.
+    enabled: bool,
 }
 
 impl Default for StillRefiner {
@@ -72,7 +74,31 @@ impl StillRefiner {
             refining_since_us: None,
             refined: false,
             refined_at_us: 0,
+            enabled: true,
         }
+    }
+
+    /// Turns refinement on or off, which is what a Desk/Game switch does.
+    ///
+    /// Sharp-text refinement spends a keyframe on a still screen so text stays
+    /// crisp. That is a desk-mode trade: in game mode a keyframe is a latency
+    /// spike and a game is never still, so the plan turns it off. Turning it
+    /// off also forgets the pass in flight, so a switch back to desk starts a
+    /// fresh still period rather than finishing one that began in a game.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        self.refining_since_us = None;
+        self.refined = false;
+        self.next_allowed_us = 0;
+    }
+
+    /// Whether refinement is wanted.
+    #[must_use]
+    pub const fn enabled(&self) -> bool {
+        self.enabled
     }
 
     /// Feeds one observation. Call on every session tick (a ping arrives about
@@ -87,6 +113,13 @@ impl StillRefiner {
         last_encoded_us: u64,
         motion_frames: u64,
     ) -> Option<RefineStep> {
+        if !self.enabled {
+            // Still track the frame counters, so re-enabling does not see a
+            // burst of "new content" that never happened.
+            self.last_encoded_seen = last_encoded_us;
+            self.last_motion_seen = motion_frames;
+            return None;
+        }
         let new_frame = last_encoded_us != self.last_encoded_seen;
         self.last_encoded_seen = last_encoded_us;
 
@@ -148,6 +181,65 @@ mod tests {
             std::time::Duration::from_millis(250),
             std::time::Duration::from_millis(400),
         )
+    }
+
+    #[test]
+    fn a_disabled_refiner_never_starts() {
+        // Game mode turns refinement off: a keyframe is a latency spike and a
+        // game is never still.
+        let mut refiner = refiner();
+        refiner.set_enabled(false);
+        assert!(!refiner.enabled());
+        let last = 1_000 * MS;
+        for tick in 0..40 {
+            let now = last + tick * 100 * MS;
+            assert_eq!(refiner.observe(now, last, 0), None);
+        }
+    }
+
+    #[test]
+    fn re_enabling_starts_a_fresh_still_period() {
+        let mut refiner = refiner();
+        let last = 1_000 * MS;
+        // A pass begins in desk mode.
+        assert_eq!(
+            refiner.observe(last + 251 * MS, last, 0),
+            Some(RefineStep::Start)
+        );
+        // The switch to game mode forgets it rather than finishing it.
+        refiner.set_enabled(false);
+        assert_eq!(refiner.observe(last + 300 * MS, last + 290 * MS, 0), None);
+        // Back in desk mode, the still period starts again from now.
+        refiner.set_enabled(true);
+        assert_eq!(refiner.observe(last + 400 * MS, last + 290 * MS, 0), None);
+        assert_eq!(
+            refiner.observe(last + 700 * MS, last + 290 * MS, 0),
+            Some(RefineStep::Start)
+        );
+    }
+
+    #[test]
+    fn a_disabled_refiner_does_not_see_a_burst_of_new_content() {
+        // The frame counters keep moving while refinement is off; re-enabling
+        // must not read that as content that never happened.
+        let mut refiner = refiner();
+        refiner.set_enabled(false);
+        let last = 1_000 * MS;
+        for tick in 0..10 {
+            refiner.observe(last + tick * 100 * MS, last + tick * 100 * MS, tick + 1);
+        }
+        refiner.set_enabled(true);
+        // The counters are current, so the first observation is not a "new
+        // frame" and does not finish a pass that never started.
+        assert_eq!(
+            refiner.observe(last + 1_000 * MS, last + 900 * MS, 10),
+            None
+        );
+        // Once the screen has been still long enough, the pass starts.
+        assert_eq!(
+            refiner.observe(last + 1_200 * MS, last + 900 * MS, 10),
+            Some(RefineStep::Start)
+        );
     }
 
     #[test]

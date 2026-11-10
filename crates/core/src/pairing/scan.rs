@@ -98,6 +98,19 @@ impl ScanPayload {
         }
     }
 
+    /// The QR matrix a shell draws for this offer.
+    ///
+    /// One implementation for every platform: the WinUI sheet and the Mac sheet
+    /// draw the same modules, so a phone that reads one reads the other.
+    ///
+    /// # Errors
+    ///
+    /// [`PairingError::Malformed`] when the URI is too long for a QR code, which
+    /// needs an address list far longer than [`MAX_ADDRESSES`] allows.
+    pub fn qr(&self, base_url: Option<&str>) -> Result<QrMatrix, PairingError> {
+        QrMatrix::generate(&self.encode(base_url))
+    }
+
     /// Parses a QR payload from a full URL or fragment string.
     pub fn parse(raw: &str) -> Result<Self, PairingError> {
         let fragment = if let Some((_, frag)) = raw.split_once('#') {
@@ -559,5 +572,88 @@ mod tests {
         let matrix = QrMatrix::generate(text).unwrap();
         assert!(matrix.width >= 21);
         assert_eq!(matrix.modules.len(), (matrix.width * matrix.width) as usize);
+    }
+
+    /// Renders a matrix the way a shell does — one module per `scale` pixels,
+    /// with a `quiet`-module light border — so the decoder sees what a camera
+    /// would.
+    fn render(matrix: &QrMatrix, scale: u32, quiet: u32) -> (usize, usize, Vec<u8>) {
+        let side = matrix.width + quiet * 2;
+        let width = usize::try_from(side * scale).unwrap();
+        let mut pixels = vec![255u8; width * width];
+        for y in 0..matrix.width {
+            for x in 0..matrix.width {
+                if !matrix.modules[usize::try_from(y * matrix.width + x).unwrap()] {
+                    continue;
+                }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let px = (x + quiet) * scale + dx;
+                        let py = (y + quiet) * scale + dy;
+                        pixels
+                            [usize::try_from(py).unwrap() * width + usize::try_from(px).unwrap()] =
+                            0;
+                    }
+                }
+            }
+        }
+        (width, width, pixels)
+    }
+
+    #[test]
+    fn a_pairing_uri_survives_the_round_trip_through_a_camera() {
+        // The plan's check: encode, render, decode, and get the same URI back.
+        let payload = ScanPayload {
+            version: 1,
+            offer_id: [9, 8, 7, 6, 5, 4, 3, 2],
+            secret: ScanSecret([0x5au8; 32]),
+            key_tag: [0x11u8; 16],
+            addresses: vec!["192.168.1.10:5901".into()],
+        };
+        let uri = payload.encode(Some("https://oyna.app"));
+
+        let matrix = QrMatrix::generate(&uri).unwrap();
+        let (width, height, pixels) = render(&matrix, 4, 4);
+
+        let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
+            pixels[y * width + x]
+        });
+        let grids = prepared.detect_grids();
+        assert_eq!(grids.len(), 1, "one code on the screen");
+        let (_, decoded) = grids[0].decode().unwrap();
+        assert_eq!(decoded, uri, "the phone reads back what the PC drew");
+        assert_eq!(ScanPayload::parse(&decoded).unwrap(), payload);
+    }
+
+    #[test]
+    fn a_payload_draws_its_own_qr() {
+        let payload = ScanPayload {
+            version: 1,
+            offer_id: [1; 8],
+            secret: ScanSecret([2; 32]),
+            key_tag: [3; 16],
+            addresses: vec!["10.0.0.5:5901".into()],
+        };
+        let matrix = payload.qr(None).unwrap();
+        assert_eq!(
+            matrix,
+            QrMatrix::generate(&payload.encode(None)).unwrap(),
+            "the matrix is the URI's, so a shell cannot draw something else"
+        );
+    }
+
+    #[test]
+    fn a_short_uri_round_trips_too() {
+        // The default scheme, which is what a host with no custom scheme sends.
+        let uri = "oyna://p#v=1&o=AQIDBAUGBwg&s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&k=AQEBAQEBAQEBAQEBAQEBAQ&a=127.0.0.1:5901";
+        let matrix = QrMatrix::generate(uri).unwrap();
+        let (width, height, pixels) = render(&matrix, 3, 4);
+        let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
+            pixels[y * width + x]
+        });
+        let grids = prepared.detect_grids();
+        assert_eq!(grids.len(), 1);
+        let (_, decoded) = grids[0].decode().unwrap();
+        assert_eq!(decoded, uri);
     }
 }

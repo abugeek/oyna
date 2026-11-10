@@ -160,6 +160,15 @@ personal group.
   host's Allow prompt: view-only by default, control after a 10-second wait, a
   one-hour cap, and a warning about callers asking for access. Nothing is
   stored unless the person chooses "Remember this device".
+- **Just this once.** The pairing comparison offers two yeses: "Yes, Trust It"
+  (unlock, then stored for good) and "Just This Once". If either person picks
+  "Just This Once", the choice travels in the signed `Confirm` and both devices
+  keep the other in memory only: no unlock, nothing written, never listed,
+  never part of the group (no introductions, records or approvals). The host
+  lets it open a session within two minutes, holds it while that session runs
+  (visitor rules: control after 10 seconds, no clipboard or files, one-hour
+  cap) and forgets it 30 seconds after the session ends. A device that is
+  already stored keeps its stored trust. See `crates/core/src/trust/once.rs`.
 
 ### 6. Core API (UniFFI)
 

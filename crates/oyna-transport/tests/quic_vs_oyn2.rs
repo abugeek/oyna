@@ -92,6 +92,7 @@ fn test_oyn2_vs_quic_datagram_benchmark_on_24ghz_profile() {
             pts_us,
             keyframe: frame_idx == 0,
             data: &frame_data,
+            input_seq: None,
         };
 
         let packets = fragmenter.fragment(frame_ref).expect("fragment succeeds");

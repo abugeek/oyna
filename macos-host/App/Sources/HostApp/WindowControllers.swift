@@ -9,9 +9,9 @@ final class PairingWindowController {
     static let shared = PairingWindowController()
     private var window: NSWindow?
 
-    func show(expiresAt: Date) {
+    func show(expiresAt: Date, qr: QrModules? = nil) {
         window?.close()
-        let view = PairingWindow(expiresAt: expiresAt)
+        let view = PairingWindow(expiresAt: expiresAt, qr: qr)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "Pair a device"
         window.styleMask = [.titled, .closable]

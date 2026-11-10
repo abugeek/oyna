@@ -44,6 +44,11 @@ public protocol HostEngine: AnyObject {
     func setPaused(_ paused: Bool)
     /// Opens a two-minute pairing offer and returns when it expires.
     func openPairingOffer() throws -> Date
+    /// The QR code for a scan offer, or `nil` when the host cannot make one.
+    ///
+    /// A second way to pair beside the six digits: a phone that scans it proves
+    /// it holds the offer's secret, so nobody compares anything by eye.
+    func scanOfferQr() -> QrModules?
 }
 
 public enum EngineStatus: Equatable {
@@ -64,7 +69,7 @@ public enum EngineStatus: Equatable {
 /// means a restart is just `stop()` followed by `start(newConfiguration)`.
 public struct EngineConfiguration: Equatable {
     public var port: UInt16 = 5901
-    public var serviceName: String = "Oyna"
+    public var serviceName: String = DeviceName.thisMac
     public var maxViewers: Int = 4
     public var requireConsent: Bool = true
     /// Where the device identity and trusted devices live. Shared with the CLI

@@ -31,6 +31,13 @@ pub const CONTROL_FALLBACK_TCP: u8 = 25;
 pub const CONTROL_SPEAKER_MUTE: u8 = 26;
 /// Control command: activate pre-connected session (Phase 2 D8).
 pub const CONTROL_ACTIVATE: u8 = 27;
+/// Control command: set the session mode (Phase 3 plan 02). The value packs
+/// `mode u8` in the low byte and `source u8` in the next one.
+pub const CONTROL_SET_MODE: u8 = 28;
+/// Control command: the viewer's display capability (Phase 3 plan 08). The
+/// value packs `maxHz u16`, `vrrMinHz u8` and a `vrr` bit; see
+/// [`crate::display::DisplayCapability`].
+pub const CONTROL_SET_DISPLAY: u8 = 29;
 
 /// Named control commands.
 #[repr(u8)]
@@ -47,6 +54,8 @@ pub enum ControlCommand {
     FallbackTcp = 25,
     SpeakerMute = 26,
     Activate = 27,
+    SetMode = 28,
+    SetDisplay = 29,
 }
 
 impl ControlCommand {
@@ -71,6 +80,8 @@ impl ControlCommand {
             25 => Some(Self::FallbackTcp),
             26 => Some(Self::SpeakerMute),
             27 => Some(Self::Activate),
+            28 => Some(Self::SetMode),
+            29 => Some(Self::SetDisplay),
             _ => None,
         }
     }

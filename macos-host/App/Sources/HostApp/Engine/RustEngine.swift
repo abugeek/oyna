@@ -144,6 +144,18 @@ public final class RustEngine: HostEngine {
         return Date().addingTimeInterval(120)
     }
 
+    /// The QR code for a scan offer, or `nil` when the host cannot make one.
+    ///
+    /// A host that cannot draw a code still pairs: the person compares the six
+    /// digits instead.
+    public func scanOfferQr() -> QrModules? {
+        guard running, let code = try? control.scanOfferQr() else { return nil }
+        return QrModules(
+            width: Int(code.width),
+            modules: code.modules.map { $0 != 0 }
+        )
+    }
+
     public enum EngineError: Error, CustomStringConvertible {
         case notRunning
 
@@ -245,6 +257,7 @@ private final class RustPrompts: HostPrompts, @unchecked Sendable {
                                             colors: Array(emblemColors))
         switch AppPrompter.shared.pairRequest(confirmation, peer: peer) {
         case .accept: return .accept
+        case .acceptOnce: return .acceptOnce
         default: return .reject
         }
     }

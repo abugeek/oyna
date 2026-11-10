@@ -41,7 +41,7 @@ Run `windows-app\Oyna.WinUI\bin\x64\Release\net8.0-windows10.0.19041.0\Oyna.WinU
    the Mac closed the connection, the offer expired or was already used:
    choose **Pair a Device…** on the Mac again and retry within two minutes.
 3. The Mac moves to **Your devices**; click its card to open it. Right-click a
-   nearby card → **Help someone (view only)** asks the other side for one-time,
+   nearby card → **Help someone (view only)**, or the **Help someone** button on the Devices page, asks the other side for one-time,
    view-only access. **Settings → Advanced** opens a device by address, with a
    long code for older hosts, and pins the picture format (codec).
 

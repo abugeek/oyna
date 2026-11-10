@@ -22,6 +22,10 @@ impl HelloFlags {
     pub const DELAY_GRADIENT: Self = Self(0x20);
     /// Bit 6: Pre-connect on hover & warm encoder (Phase 2 D8).
     pub const PRECONNECT: Self = Self(0x40);
+    /// Bit 7: the viewer asks to join as a controller-only guest (Phase 3
+    /// plan 03, P3). Its pads are injected; its mouse, keyboard, clipboard and
+    /// files are not.
+    pub const CONTROLLER_ONLY: Self = Self(0x80);
 
     /// Wrap a raw wire byte.
     #[must_use]
@@ -175,6 +179,8 @@ pub const HELLO_FLAG_TAKEOVER: u8 = HelloFlags::TAKEOVER.bits();
 pub const HELLO_FLAG_DELAY_GRADIENT: u8 = HelloFlags::DELAY_GRADIENT.bits();
 /// Hello flag byte for pre-connect on hover & warm encoder (Phase 2 D8).
 pub const HELLO_FLAG_PRECONNECT: u8 = HelloFlags::PRECONNECT.bits();
+/// Hello flag: the viewer asks to join as a controller-only guest.
+pub const HELLO_FLAG_CONTROLLER_ONLY: u8 = HelloFlags::CONTROLLER_ONLY.bits();
 /// Hello-ack uplink flag byte for sealed NACK datagrams.
 pub const UPLINK_NACK: u8 = AckUplinkFlags::NACK.bits();
 /// Hello-ack uplink flag byte for per-session media keys.
@@ -331,6 +337,15 @@ pub struct CapabilityExtras<'a> {
     pub udp_input: Option<crate::input_udp::UdpInputCapability>,
     /// Plan 10 local cursor.
     pub cursor: Option<crate::input_udp::CursorCapability>,
+    /// Phase 3 plan 03: this host injects virtual gamepads.
+    pub gamepad: Option<crate::gamepad::GamepadCapability>,
+    /// Phase 3 plan 02: this host offers Desk/Game session mode.
+    pub game: Option<crate::mode::GameCapability>,
+    /// Phase 3 plan 08: the highest frame rate this host can produce, which is
+    /// the lower of its capture output's refresh and what the encoder can keep
+    /// up with at the current resolution. Absent means "no limit known", which
+    /// is what an older host says.
+    pub max_fps: Option<u16>,
     /// Plan 14 advertising key; trusted device sessions only.
     pub adv_key: bool,
     /// Phase 2 D5: multi-touch and pen support.
@@ -428,6 +443,18 @@ pub fn capabilities_packet_with_extras(
         if let Some(cursor) = extras.cursor {
             map.insert(alloc::string::String::from("cursor"), cursor.json());
         }
+        if let Some(gamepad) = extras.gamepad {
+            map.insert(alloc::string::String::from("gamepad"), gamepad.json());
+        }
+        if let Some(game) = extras.game {
+            map.insert(alloc::string::String::from("game"), game.json());
+        }
+        if let Some(max_fps) = extras.max_fps.filter(|fps| *fps > 0) {
+            map.insert(
+                alloc::string::String::from("maxFps"),
+                serde_json::json!(max_fps),
+            );
+        }
         if let Some(interfaces) = extras.wake.filter(|interfaces| !interfaces.is_empty()) {
             let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
                 .iter()
@@ -483,6 +510,9 @@ pub fn capabilities_packet_with_options(
             wake,
             udp_input,
             cursor,
+            gamepad: None,
+            game: None,
+            max_fps: None,
             adv_key,
             touch: false,
             pause: false,
@@ -516,6 +546,7 @@ mod tests {
     fn hello_flag_constants_match_the_wire_values() {
         assert_eq!(HELLO_FLAG_MATCH_REFRESH, 0x01);
         assert_eq!(HELLO_FLAG_UDP, 0x02);
+        assert_eq!(HELLO_FLAG_CONTROLLER_ONLY, 0x80);
         assert_eq!(HELLO_SESSION_KEYS, 0x04);
         assert_eq!(UPLINK_NACK, 0x01);
         assert_eq!(SESSION_KEYS, 0x02);

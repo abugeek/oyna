@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Pad rumble (Phase 3 plan 05): the host's rumble commands drive the
+         controller's own motor. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The consent sheet (F5) opens over the lock screen like a call. Android 14+
          may downgrade it to a heads-up notification; the sheet opens from a tap. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />

@@ -43,6 +43,47 @@ final class ClientSession {
     @ObservationIgnored private var engine: StreamEngine?
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
     @ObservationIgnored private var inputCoalescer = InputCoalescer()
+    /// The physical pads connected to this device (Phase 3 plan 05 M2).
+    @ObservationIgnored private var controllers: ControllerInput?
+    /// The session-wide Desk/Game mode, as the host confirmed it (Phase 3 plan
+    /// 02). The viewer applies its settings on the confirmation, not on its own
+    /// request, so both ends switch on the same frame boundary.
+    private(set) var mode: SessionModeFfi = .desk {
+        didSet {
+            // The audio playout target follows the mode (plan 12 M2).
+            clock.mode = mode
+            // And so does the policy intent (plan 02 M2): game mode asks for
+            // latency, desk mode goes back to the person's own choice.
+            guard mode != oldValue, let engine else { return }
+            let next = mode
+            Task { [weak self] in
+                do { try await engine.setMode(next) }
+                catch { self?.logger.debug("policy intent: \(error.localizedDescription)") }
+            }
+        }
+    }
+    /// Whether a person pinned the mode, so the automatic sources are ignored.
+    private(set) var modePinned = false
+    /// The chip that says "Game mode" for three seconds after an automatic
+    /// switch, with an Undo that pins Desk.
+    private(set) var modeChip: SessionModeFfi?
+    /// The shared rule table. Both ends keep one and feed it the same events,
+    /// so they cannot disagree about what the mode should be.
+    /// What this device's decoders were measured at (Phase 3 plan 08 M6).
+    ///
+    /// A decoder's advertised frame rate is a capability range, not a
+    /// measurement, so the first second of a session is measured and cached per
+    /// codec and size.
+    @ObservationIgnored private var decodeBudget = DecodeBudgetStore.load()
+    /// The measured ceiling for the current stream's codec and size, or `nil`
+    /// when it has not been measured.
+    ///
+    /// Observable so the frame-rate picker drops the rates this decoder cannot
+    /// keep up with as soon as the warm-up reports.
+    private(set) var decodeCeiling: Int?
+    @ObservationIgnored private let modePolicy = ModePolicyHandle()
+    @ObservationIgnored private var modeTimer: Timer?
+    @ObservationIgnored private var modeChipTask: Task<Void, Never>?
     @ObservationIgnored private var inputTransport: HostTransport?
     @ObservationIgnored private var inputEngine: StreamEngine?
     @ObservationIgnored private var inputAttempt = UUID()
@@ -62,7 +103,7 @@ final class ClientSession {
     init() {
         let clock = PlaybackClock()
         self.clock = clock
-        self.presenter = VideoPresenter(clock: clock)
+        self.presenter = VideoPresenter()
         self.audio = AudioPlayback(clock: clock)
         let overrides = ["--host", "--port", "--legacy", "--pairing-file", "--pairing-document", "--autoconnect"]
         if !overrides.contains(where: ProcessInfo.processInfo.arguments.contains), let host = library.hosts.first {
@@ -201,6 +242,41 @@ final class ClientSession {
         }
     }
 
+    /// Records what the decoder sustained in its first second (plan 08 M6).
+    ///
+    /// A decoder's advertised frame rate is a capability range, not a
+    /// measurement: a phone that says it does 120 fps at 1080p may do 90 with a
+    /// game's bitrate and its own thermal budget. The measurement is cached per
+    /// device, so it survives the session and the app.
+    private func recordDecodeWarmUp(codec: VideoCodec, width: Int, height: Int, fps: Int) {
+        let shared = DecodeBudgetStore.codec(of: codec)
+        decodeBudget.record(codec: shared, width: UInt32(width), height: UInt32(height),
+                            fpsMax: UInt32(fps))
+        DecodeBudgetStore.save(decodeBudget)
+        refreshDecodeCeiling()
+        logger.info("""
+            decode budget: \(codec.name, privacy: .public) \(width)x\(height) \
+            measured \(fps) fps, ceiling \(self.decodeCeiling ?? 0)
+            """)
+    }
+
+    /// Re-reads the measured ceiling for the current stream's codec and size.
+    ///
+    /// Unmeasured is not a limit: a device we have not measured must not be
+    /// blocked from streaming at all, and the first session is how it gets
+    /// measured.
+    private func refreshDecodeCeiling() {
+        guard let stream else {
+            decodeCeiling = nil
+            return
+        }
+        decodeCeiling = decodeBudget.ceiling(
+            codec: DecodeBudgetStore.codec(of: stream.codec),
+            width: UInt32(stream.width),
+            height: UInt32(stream.height)
+        ).map(Int.init)
+    }
+
     private func callbacks(engine: StreamEngine, generation id: UUID, attempt: UUID) -> StreamCallbacks {
         StreamCallbacks(onStream: { [weak self] stream in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
@@ -210,7 +286,11 @@ final class ClientSession {
             self.hasShownPicture = true
             self.decodedFrames = 0
             self.notice = ""
+            self.refreshDecodeCeiling()
             self.presenter.reset()
+            // Plan 08-M4: ask the panel for the stream's rate. A ProMotion
+            // display sits at 60 Hz until something asks.
+            self.presenter.setFrameRate(Int(stream.fps))
             self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
             self.cursor = CGPoint(x: Double(stream.inputWidth) / 2, y: Double(stream.inputHeight) / 2)
             self.audio.enabled = self.settings.audio
@@ -273,7 +353,27 @@ final class ClientSession {
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.notice = text
             if text == "Recovering video…" { self.presenter.reset() }
+        }, onRumble: { [weak self] command in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.controllers?.apply(command, nowMilliseconds: Self.monotonicMilliseconds)
+        }, onPadAssign: { [weak self] assign in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.controllers?.apply(assign)
+        }, onMode: { [weak self] command in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.receiveMode(command)
+        }, onWarmUp: { [weak self] codec, width, height, fps in
+            Task { @MainActor in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.recordDecodeWarmUp(codec: codec, width: width, height: height, fps: fps)
+            }
         })
+    }
+
+    /// A monotonic clock in milliseconds, which is what the shared pad
+    /// scheduler takes: it must not jump when the wall clock is adjusted.
+    static var monotonicMilliseconds: UInt64 {
+        DispatchTime.now().uptimeNanoseconds / 1_000_000
     }
 
     /// Logs the host PTS audible at the hardware output against the frame the
@@ -302,10 +402,237 @@ final class ClientSession {
         inputEngine = engine
         inputAttempt = attempt
         inputDraining = false
+        startControllers()
+        startModeClock()
+    }
+
+    // MARK: The on-screen gamepad (plan 06 M3)
+
+    /// The layout the overlay draws, for the current orientation.
+    ///
+    /// The schema, the defaults and the validation are Rust; this only picks
+    /// which one to hand over. A stored layout that this build cannot read falls
+    /// back to the default rather than leaving the person with no gamepad.
+    private(set) var touchPadLayout: TouchLayoutHandle = .defaultFor(
+        orientation: .landscape
+    )
+
+    /// Whether the overlay is attached to the session.
+    @ObservationIgnored private(set) var touchPadAttached = false
+
+    /// Whether the person is arranging the on-screen gamepad (plan 06 M4).
+    private(set) var isEditingTouchPad = false
+
+    /// Whether the on-screen gamepad should be showing.
+    ///
+    /// The plan's rule: it hides while a real controller is attached and comes
+    /// back when it goes, so a person is never fighting two pads for the same
+    /// stick.
+    var showsTouchPad: Bool {
+        TouchPadSetting.isOn && (controllers?.physicalCount ?? 0) == 0
+    }
+
+    /// Loads the layout for an orientation, from storage when there is one.
+    func loadTouchLayout(portrait: Bool) {
+        let layout = TouchPadLayoutStore.load(portrait: portrait)
+        // The larger-controls preset is one number on the layout, so a person
+        // who needs bigger targets keeps the arrangement they made.
+        layout.setScale(percent: UInt16(TouchPadLayoutStore.scale))
+        touchPadLayout = layout
+    }
+
+    /// Enters or leaves the on-screen gamepad's editor.
+    ///
+    /// The pad is forced on screen while editing: a person arranging controls
+    /// with no controls in front of them has nothing to arrange.
+    func setEditingTouchPad(_ on: Bool) {
+        guard on != isEditingTouchPad else { return }
+        isEditingTouchPad = on
+        if on {
+            attachTouchPad()
+        }
+    }
+
+    /// Stores the layout the overlay is drawing, after an edit.
+    func saveTouchLayout() {
+        TouchPadLayoutStore.save(touchPadLayout)
+    }
+
+    /// Puts every control back where the defaults put it.
+    func resetTouchLayout() {
+        touchPadLayout.reset()
+        saveTouchLayout()
+    }
+
+    /// Applies the larger-controls preset to the layout on screen.
+    ///
+    /// The scale is one number on the layout rather than a second layout, so a
+    /// person who needs bigger targets keeps the arrangement they made.
+    func applyTouchScale() {
+        touchPadLayout.setScale(percent: UInt16(TouchPadLayoutStore.scale))
+    }
+
+    /// Attaches the on-screen gamepad, if it is not already.
+    func attachTouchPad() {
+        guard !touchPadAttached, let pads = controllers else { return }
+        guard pads.attachTouchPad() != nil else { return }
+        touchPadAttached = true
+    }
+
+    /// Forgets the on-screen gamepad.
+    func detachTouchPad() {
+        guard touchPadAttached else { return }
+        touchPadAttached = false
+        controllers?.detachTouchPad()
+    }
+
+    /// Applies one reading from the overlay.
+    func updateTouchPad(_ reading: GamepadReading) {
+        controllers?.updateTouchPad(reading)
+    }
+
+    /// The look area's movement, in relative-mouse mode.
+    ///
+    /// A relative move, not an absolute one: a mouse-look game reads the delta,
+    /// and an absolute position would fight the game's own cursor handling.
+    func lookMoved(dx: Float, dy: Float) {
+        let stepX = Int16(clamping: Int(dx.rounded()))
+        let stepY = Int16(clamping: Int(dy.rounded()))
+        guard stepX != 0 || stepY != 0 else { return }
+        enqueue([.relative(dx: stepX, dy: stepY, buttons: 0)])
+    }
+
+    /// Whether this host offers game mode at all.
+    ///
+    /// Without the capability the switch is hidden and no `SET_MODE` is sent: a
+    /// command nothing would answer is worse than no command.
+    var offersGameMode: Bool { features.game != nil }
+
+    /// A person chose Desk or Game. This pins the mode for the session.
+    func setMode(_ mode: SessionModeFfi) {
+        guard offersGameMode else { return }
+        applyMode(mode, source: .manual)
+    }
+
+    /// Hands the mode back to the automatic sources.
+    func setModeAuto() {
+        guard offersGameMode else { return }
+        let now = Self.monotonicMilliseconds
+        if let confirmed = modePolicy.clearPin(nowMs: now) {
+            sendMode(confirmed, source: .auto)
+        }
+        modePinned = modePolicy.pinned()
+    }
+
+    /// Feeds one mode event to the shared table and sends what it decided.
+    ///
+    /// The table is the rule: a manual choice pins, an automatic source is
+    /// ignored while pinned, and leaving game mode waits for both sources to be
+    /// gone for ten seconds. Sending only what it returns is what keeps the two
+    /// ends from flapping.
+    private func applyMode(_ mode: SessionModeFfi, source: ModeSourceFfi) {
+        let now = Self.monotonicMilliseconds
+        if let confirmed = modePolicy.apply(mode: mode, source: source, nowMs: now) {
+            sendMode(confirmed, source: source)
+        }
+        modePinned = modePolicy.pinned()
+        self.mode = modePolicy.mode()
+    }
+
+    /// Applies a `SET_MODE` the host sent, which is its confirmation.
+    private func receiveMode(_ command: ModeCommand) {
+        _ = modePolicy.apply(mode: command.mode, source: command.source, nowMs: Self.monotonicMilliseconds)
+        let confirmed = modePolicy.mode()
+        let changed = confirmed != mode
+        mode = confirmed
+        modePinned = modePolicy.pinned()
+        if changed, command.source != .manual {
+            showModeChip(confirmed)
+        }
+    }
+
+    private func sendMode(_ mode: SessionModeFfi, source: ModeSourceFfi) {
+        enqueue([ModeCommand(mode: mode, source: source).packet])
+        logger.info("session mode \(mode == .game ? "game" : "desk") from \(String(describing: source))")
+    }
+
+    /// Shows the "Game mode" chip for three seconds.
+    private func showModeChip(_ mode: SessionModeFfi) {
+        modeChipTask?.cancel()
+        modeChip = mode
+        modeChipTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.modeChip = nil
+        }
+    }
+
+    /// Runs the ten-second rule once a second.
+    ///
+    /// Leaving game mode is the only thing that needs a clock; entering it is
+    /// immediate, so a person who picks up a controller sees the switch at once.
+    private func startModeClock() {
+        modeTimer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = Self.monotonicMilliseconds
+                if let confirmed = self.modePolicy.tick(nowMs: now) {
+                    self.sendMode(confirmed, source: .auto)
+                    self.mode = confirmed
+                    self.showModeChip(confirmed)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        modeTimer = timer
+    }
+
+    private func stopModeClock() {
+        modeTimer?.invalidate()
+        modeTimer = nil
+        modeChipTask?.cancel()
+        modeChipTask = nil
+        modeChip = nil
+    }
+
+    /// Attaches the pads already connected, and watches for more.
+    ///
+    /// The first pad is the `ControllerConnected` game-mode source (plan 02
+    /// M4): a person who picks up a controller is about to play, so the host
+    /// switches to the latency-first settings without being asked. A second pad
+    /// changes nothing, so the mode does not flap.
+    private func startControllers() {
+        controllers?.stop()
+        let pads = ControllerInput(
+            send: { [weak self] frame in self?.sendFrame(frame) },
+            onFirstPad: { [weak self] in
+                // The first pad is the `ControllerConnected` source: a person
+                // who picks up a controller is about to play.
+                self?.applyMode(.game, source: .controllerConnected)
+            }
+        )
+        controllers = pads
+        pads.start()
+    }
+
+    private func stopControllers() {
+        controllers?.stop()
+        controllers = nil
+    }
+
+    /// Sends one already-encoded frame, such as a pad snapshot from the shared
+    /// scheduler, through the same queue as every other input packet.
+    private func sendFrame(_ frame: Data) {
+        var framer = OYN1Framer()
+        guard let packets = try? framer.append(frame) else { return }
+        enqueue(packets)
     }
 
     private func endAttempt() {
         releaseInput()
+        stopControllers()
+        stopModeClock()
         inputTransport = nil
         inputEngine = nil
         inputCoalescer.removeAll()
@@ -413,6 +740,8 @@ final class ClientSession {
         wantsConnection = false
         resumeRequested = false
         releaseInput()
+        stopControllers()
+        stopModeClock()
         let oldEngine = engine
         inputTransport = nil
         inputEngine = nil

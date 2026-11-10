@@ -59,9 +59,9 @@ pub use discovery::{
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
     OynaHostConfig, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
-    oyna_host_cast_to, oyna_host_close_pairing, oyna_host_error, oyna_host_free,
-    oyna_host_is_paused, oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop,
-    oyna_host_trusted,
+    oyna_host_cast_to, oyna_host_close_pairing, oyna_host_controller_driver_detail,
+    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_set_paused, oyna_host_start,
+    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_virtual_display_available,
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
@@ -74,27 +74,33 @@ pub use presenter::{
     oyna_presenter_create, oyna_presenter_create_composition, oyna_presenter_destroy,
     oyna_presenter_keysym, oyna_presenter_push, oyna_presenter_reproject, oyna_presenter_reset,
     oyna_presenter_resize, oyna_presenter_set_frame, oyna_presenter_set_log_callback,
-    oyna_presenter_set_relative, oyna_presenter_set_visible, oyna_presenter_stats,
-    oyna_presenter_supported, oyna_presenter_swap_chain,
+    oyna_presenter_set_relative, oyna_presenter_set_tearing, oyna_presenter_set_visible,
+    oyna_presenter_stats, oyna_presenter_supported, oyna_presenter_swap_chain,
+    oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO,
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE,
     OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback,
     OynaHostPromptCancelCallback, oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
-    OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaNoticeCallback,
-    OynaSession, OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback,
-    oyna_session_activate, oyna_session_cancel_files, oyna_session_cancel_pre_connect,
-    oyna_session_connect, oyna_session_disconnect, oyna_session_file_detail,
-    oyna_session_file_progress, oyna_session_free, oyna_session_is_paused,
-    oyna_session_is_preconnected, oyna_session_media_path_stats, oyna_session_metrics,
-    oyna_session_pre_connect, oyna_session_request_clipboard, oyna_session_request_keyframe,
-    oyna_session_select_display, oyna_session_send_clipboard, oyna_session_send_files,
-    oyna_session_send_key, oyna_session_send_pen, oyna_session_send_pointer,
+    OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaModeCallback,
+    OynaNoticeCallback, OynaRumbleCallback, OynaSession, OynaSessionCallbacks, OynaStateCallback,
+    OynaStreamInfo, OynaVideoCallback, oyna_session_activate, oyna_session_attach_pad,
+    oyna_session_cancel_files, oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin,
+    oyna_session_connect, oyna_session_detach_pad, oyna_session_disconnect,
+    oyna_session_file_detail, oyna_session_file_progress, oyna_session_free,
+    oyna_session_game_capability, oyna_session_is_paused, oyna_session_is_preconnected,
+    oyna_session_media_path_stats, oyna_session_metrics, oyna_session_mode,
+    oyna_session_pad_capability, oyna_session_pointer_sensitivity, oyna_session_pre_connect,
+    oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
+    oyna_session_send_clipboard, oyna_session_send_files, oyna_session_send_key,
+    oyna_session_send_pen, oyna_session_send_pointer, oyna_session_send_relative,
     oyna_session_send_touch, oyna_session_set_audio, oyna_session_set_bitrate,
-    oyna_session_set_paused, oyna_session_state, oyna_session_trigger_tcp_fallback,
+    oyna_session_set_mode, oyna_session_set_paused, oyna_session_set_pointer_sensitivity,
+    oyna_session_state, oyna_session_trigger_tcp_fallback, oyna_session_update_pad,
+    oyna_session_update_pad_raw,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
@@ -113,7 +119,10 @@ pub use session::{
 /// Version 8 added the shell's own prompts (`oyna_host_set_prompt_callbacks`,
 /// `oyna_host_answer_prompt`), a real host-wide pause (`oyna_host_set_paused`), and `paused` and
 /// `controlling` in `OynaHostStatus` for the sharing banner.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 8;
+/// Version 9 added the game input surface (Phase 3 plans 02, 03 and 07): pad
+/// attach/update/detach, relative motion, pointer sensitivity, the Desk/Game
+/// mode, and the `on_rumble` and `on_mode` callbacks.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 11;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
@@ -163,12 +172,40 @@ pub const OYNA_MOUSE_SCROLL: u8 = 3;
 /// Pointer-locked relative motion; `x`/`y` are signed deltas.
 pub const OYNA_MOUSE_RELATIVE: u8 = 4;
 
+/// An Xbox-layout pad (`OynaPadKind`).
+pub const OYNA_PAD_KIND_XBOX: u8 = 0;
+/// A PlayStation-layout pad.
+pub const OYNA_PAD_KIND_PLAYSTATION: u8 = 1;
+/// A Switch-layout pad.
+pub const OYNA_PAD_KIND_SWITCH: u8 = 2;
+/// Anything else.
+pub const OYNA_PAD_KIND_GENERIC: u8 = 3;
+/// The on-screen gamepad (Phase 3 plan 06).
+pub const OYNA_PAD_KIND_TOUCH: u8 = 4;
+
+/// Ordinary desktop streaming (`OynaSessionMode`).
+pub const OYNA_MODE_DESK: i32 = 0;
+/// Game mode: latency-first settings, relative input, pads.
+pub const OYNA_MODE_GAME: i32 = 1;
+
+/// A person chose the mode; this pins it for the session.
+pub const OYNA_MODE_SOURCE_MANUAL: i32 = 0;
+/// The viewer's first pad attached, or its last one went away.
+pub const OYNA_MODE_SOURCE_CONTROLLER: i32 = 1;
+/// A full-screen game is in front on the host.
+pub const OYNA_MODE_SOURCE_FULLSCREEN: i32 = 2;
+/// The ten-second rule decided, or the person pressed "Auto".
+pub const OYNA_MODE_SOURCE_AUTO: i32 = 3;
+
 /// The host added this device to its trust store.
 pub const OYNA_PAIRING_PAIRED: i32 = 0;
 /// Pairing failed; the result callback carries the reason.
 pub const OYNA_PAIRING_FAILED: i32 = 1;
 /// The comparison was rejected on one of the two screens.
 pub const OYNA_PAIRING_DECLINED: i32 = 2;
+/// Paired "Just this once": the host is trusted for this visit only and is
+/// not stored. Connect now; do not add it to the device list.
+pub const OYNA_PAIRING_PAIRED_ONCE: i32 = 3;
 
 /// The person confirmed the codes match.
 pub const OYNA_PAIR_ACCEPT: i32 = 0;
@@ -176,6 +213,8 @@ pub const OYNA_PAIR_ACCEPT: i32 = 0;
 pub const OYNA_PAIR_REJECT: i32 = 1;
 /// The other screen shows the code; this one typed it.
 pub const OYNA_PAIR_ENTER_CODE: i32 = 2;
+/// The person confirmed the codes match, for this visit only.
+pub const OYNA_PAIR_ACCEPT_ONCE: i32 = 3;
 
 /// H.264 (Annex-B).
 pub const OYNA_CODEC_H264: u8 = 1;

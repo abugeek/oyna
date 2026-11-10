@@ -57,6 +57,7 @@ pub(super) fn sender_loop(
                     pts_us,
                     keyframe,
                     data,
+                    input_seq,
                 } => {
                     let boosted = keyframe && parity < KEYFRAME_MIN_PARITY;
                     if boosted && fragmenter.set_parity_shards(KEYFRAME_MIN_PARITY).is_err() {
@@ -67,6 +68,7 @@ pub(super) fn sender_loop(
                         pts_us,
                         keyframe,
                         data: data.as_slice(),
+                        input_seq,
                     });
                     if boosted && fragmenter.set_parity_shards(parity).is_err() {
                         stats.send_errors.fetch_add(1, Ordering::Relaxed);
@@ -142,9 +144,44 @@ pub(super) fn sender_loop(
                         payload_len: 4,
                         frame_checksum: frame_checksum(&payload),
                         send_time_us: None,
+                        input_seq: None,
                     };
                     if let Ok(packet) = header.encode(&payload) {
                         stats.input_acks_sent.fetch_add(1, Ordering::Relaxed);
+                        send_once(
+                            socket,
+                            &packet,
+                            stats,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    } else {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                Command::Rumble(payload) => {
+                    let header = PacketHeader {
+                        packet_type: PacketType::Rumble,
+                        flags: 0,
+                        session_id,
+                        sequence: 0,
+                        frame_id: 0,
+                        pts_us: 0,
+                        frame_size: 0,
+                        fragment_index: 0,
+                        fragment_count: 0,
+                        fec_group_id: 0,
+                        fec_index: 0,
+                        fec_data_count: 0,
+                        fec_parity_count: 0,
+                        payload_len: u16::try_from(payload.len()).unwrap_or(u16::MAX),
+                        frame_checksum: frame_checksum(&payload),
+                        send_time_us: None,
+                        input_seq: None,
+                    };
+                    if let Ok(packet) = header.encode(&payload) {
+                        stats.rumble_sent.fetch_add(1, Ordering::Relaxed);
                         send_once(
                             socket,
                             &packet,
@@ -266,6 +303,7 @@ fn heartbeat_packet(session_id: u32, sequence: u32, elapsed_us: u64) -> Vec<u8> 
         payload_len: u16::try_from(HEARTBEAT_PAYLOAD_SIZE).unwrap_or(0),
         frame_checksum: frame_checksum(&payload),
         send_time_us: None,
+        input_seq: None,
     };
     header.encode(&payload).unwrap_or_default()
 }

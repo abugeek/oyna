@@ -114,6 +114,10 @@ pub struct ConnectRequest {
     pub preconnect: bool,
     /// Reverse dial-out path where the host dials out to this viewer/panel (Phase 2 D1).
     pub role_reverse: bool,
+    /// Join as a controller-only guest (Phase 3 plan 03, P3): the host injects
+    /// this viewer's pads and refuses its pointer, keyboard, clipboard and
+    /// files, so a second person can play without driving the desktop.
+    pub controller_only: bool,
 }
 
 impl ConnectRequest {
@@ -137,6 +141,7 @@ impl ConnectRequest {
             resume_token: None,
             preconnect: false,
             role_reverse: false,
+            controller_only: false,
         }
     }
 
@@ -159,6 +164,7 @@ impl ConnectRequest {
             resume_token: None,
             preconnect: false,
             role_reverse: true,
+            controller_only: false,
         }
     }
 }
@@ -568,6 +574,10 @@ impl ViewerRuntime {
             HELLO_FLAG_ROLE_REVERSE
         } else {
             0
+        }) | (if request.controller_only {
+            oyna_protocol::HELLO_FLAG_CONTROLLER_ONLY
+        } else {
+            0
         });
 
         if let Some(token) = request.resume_token {
@@ -734,8 +744,9 @@ impl ViewerRuntime {
                 if let Some(target) = uplink_target {
                     tracing::info!(%target, "OYN2 NACKs use the authenticated UDP uplink");
                 }
-                // Plan 10: the host seals InputAck with the same session key.
-                let ack_opener = crate::input_udp::AckOpener::new(
+                // Plan 10 and Phase 3 plan 03: the host seals InputAck and
+                // Rumble with the same session key.
+                let control_opener = crate::input_udp::ControlOpener::new(
                     session_id,
                     connected.media_token.as_ref(),
                     session_nonce.as_ref(),
@@ -755,8 +766,12 @@ impl ViewerRuntime {
                     socket,
                     receiver,
                     uplink_target,
-                    ack_opener,
+                    control_opener,
                     _qos_guard: qos_guard,
+                    // At 120 fps and above the whole NACK window has to fit
+                    // inside one frame (Phase 3 plan 02 M2).
+                    frame_interval: (ack.fps > 0)
+                        .then(|| Duration::from_micros(1_000_000 / u64::from(ack.fps))),
                 })
             }
             _ => None,

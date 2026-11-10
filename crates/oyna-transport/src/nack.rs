@@ -52,6 +52,10 @@ impl NackRequest {
     }
 }
 
+/// The frame interval at or below which a repair must fit inside one frame:
+/// 120 fps, or 8.33 ms.
+pub const HIGH_REFRESH_INTERVAL: Duration = Duration::from_micros(8_400);
+
 /// Timing and retry bounds for NACK generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NackPolicy {
@@ -96,6 +100,34 @@ impl NackPolicy {
         }
     }
 
+    /// Shortens the whole retry window to one frame interval at high refresh.
+    ///
+    /// At 120 fps a frame is on screen for 8.3 ms. A repair that arrives after
+    /// the frame's slot is useless, so the window — the reorder grace plus
+    /// every retry — is capped at one frame interval and the retry budget
+    /// shrinks to fit. Below 120 fps the policy is returned unchanged: a 60 fps
+    /// frame is on screen twice as long, and the tuned four-attempt budget is
+    /// what keeps a Wi-Fi burst from costing a frame.
+    #[must_use]
+    pub fn within_frame(mut self, frame_interval: Option<Duration>) -> Self {
+        let Some(frame) = frame_interval else {
+            return self;
+        };
+        if frame.is_zero() || frame > HIGH_REFRESH_INTERVAL {
+            return self;
+        }
+        // Detection has to leave room for at least one request.
+        let grace = self.reorder_grace.min(frame / 4);
+        self.reorder_grace = grace;
+        self.tail_grace = self.tail_grace.min(grace);
+        let mut requests = self.max_requests;
+        while requests > 1 && grace + self.min_interval * u32::from(requests - 1) > frame {
+            requests -= 1;
+        }
+        self.max_requests = requests;
+        self
+    }
+
     /// Creates a policy and rejects a zero retry budget.
     ///
     /// # Errors
@@ -129,6 +161,45 @@ pub enum NackPolicyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sixty_hertz_frame_keeps_the_tuned_budget() {
+        let policy = NackPolicy::adaptive(Some(Duration::from_millis(20)))
+            .within_frame(Some(Duration::from_micros(16_667)));
+        assert_eq!(
+            policy,
+            NackPolicy::adaptive(Some(Duration::from_millis(20)))
+        );
+    }
+
+    #[test]
+    fn a_hundred_and_twenty_hertz_frame_fits_the_whole_window() {
+        let frame = Duration::from_micros(8_333);
+        let policy =
+            NackPolicy::adaptive(Some(Duration::from_millis(20))).within_frame(Some(frame));
+        // The last request still lands inside the frame.
+        let window =
+            policy.reorder_grace + policy.min_interval * u32::from(policy.max_requests - 1);
+        assert!(window <= frame, "{window:?} does not fit in {frame:?}");
+        assert!(policy.max_requests >= 1, "a frame must still be asked for");
+        assert!(policy.reorder_grace < Duration::from_millis(4));
+    }
+
+    #[test]
+    fn a_very_short_frame_still_asks_once() {
+        // 240 fps: 4.2 ms. One request, and detection as fast as it can be.
+        let policy = NackPolicy::adaptive(Some(Duration::from_millis(20)))
+            .within_frame(Some(Duration::from_micros(4_167)));
+        assert_eq!(policy.max_requests, 1);
+        assert!(policy.reorder_grace <= Duration::from_micros(1_042));
+    }
+
+    #[test]
+    fn an_unknown_frame_interval_changes_nothing() {
+        let base = NackPolicy::adaptive(Some(Duration::from_millis(20)));
+        assert_eq!(base.within_frame(None), base);
+        assert_eq!(base.within_frame(Some(Duration::ZERO)), base);
+    }
 
     #[test]
     fn adaptive_retry_tracks_rtt_within_bounds() {

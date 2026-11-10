@@ -38,3 +38,25 @@
 "Clipboard" = "Буфер обмена";
 "Send device" = "Отправить";
 "Fetch host" = "Получить с хоста";
+
+/* The on-screen gamepad's controls, for VoiceOver (plan 06 M6). */
+"Left stick" = "Левый стик";
+"Right stick" = "Правый стик";
+"Look area" = "Зона обзора";
+"Directional pad" = "Крестовина";
+"A button" = "Кнопка A";
+"B button" = "Кнопка B";
+"X button" = "Кнопка X";
+"Y button" = "Кнопка Y";
+"Left bumper" = "Левый бампер";
+"Right bumper" = "Правый бампер";
+"Left trigger" = "Левый триггер";
+"Right trigger" = "Правый триггер";
+"View button" = "Кнопка View";
+"Menu button" = "Кнопка Menu";
+"Guide button" = "Кнопка Guide";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Изменить раскладку";
+"Done editing" = "Готово";
+"Reset layout" = "Сбросить раскладку";

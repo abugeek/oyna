@@ -60,6 +60,8 @@ pub fn mac_backends_with_audio(
     Backends {
         display,
         input,
+        // G1: game mode is Windows-only, so this host never advertises a pad.
+        gamepads: oyna_host_engine::no_gamepads(),
         audio,
         audio_mute: Some(Arc::new(crate::audio_output::MacAudioOutputMute::new())),
         clipboard: Arc::new(MacClipboard),
@@ -82,6 +84,14 @@ pub fn mac_backends_with_audio(
         // Plan 09 M4: preflight probes for Screen Recording and Accessibility.
         // A missing grant is a warning, never a reason to refuse to start.
         permissions: Some(Arc::new(MacPermissions)),
+        // Plan 02 M5: the Mac host has no full-screen detector yet, so the
+        // session never enters game mode on its own.
+        fullscreen: None,
+        // Plan 11: matching the viewer's screen needs a virtual display, which
+        // is Windows-only for now.
+        display_selector: None,
+        // Plan 07 M6: the Mac host cannot read its own cursor yet.
+        cursor: None,
     }
 }
 

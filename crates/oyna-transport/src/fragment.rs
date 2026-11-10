@@ -25,6 +25,9 @@ pub struct FrameRef<'a> {
     pub keyframe: bool,
     /// Encoded Annex-B access unit.
     pub data: &'a [u8],
+    /// The highest input sequence the host had applied when this frame was
+    /// captured, or `None` when the host is not tagging (Phase 3 plan 14 M7).
+    pub input_seq: Option<u32>,
 }
 
 /// Produces OYN2 datagrams for one sender session.
@@ -130,7 +133,19 @@ impl Fragmenter {
             return Err(FragmentError::FrameTooLarge(frame.data.len()));
         }
 
-        let fragment_count = frame.data.len().div_ceil(self.payload_size);
+        // A tagged frame carries four more header bytes, so its payload budget
+        // is four bytes smaller. Shrinking per frame rather than reserving the
+        // space always keeps the untagged path at the full datagram size.
+        let payload_size = if frame.input_seq.is_some() {
+            self.payload_size.saturating_sub(4)
+        } else {
+            self.payload_size
+        };
+        if payload_size == 0 {
+            return Err(FragmentError::DatagramTooSmall(self.payload_size));
+        }
+
+        let fragment_count = frame.data.len().div_ceil(payload_size);
         let fragment_count =
             u16::try_from(fragment_count).map_err(|_| FragmentError::TooManyFragments)?;
         let frame_size = u32::try_from(frame.data.len())
@@ -139,17 +154,17 @@ impl Fragmenter {
 
         let mut packets = Vec::new();
         let mut fragment_base: u16 = 0;
-        let group_data_size = self.payload_size * usize::from(self.config.data_shards);
+        let group_data_size = payload_size * usize::from(self.config.data_shards);
         if group_data_size == 0 {
-            return Err(FragmentError::DatagramTooSmall(self.payload_size));
+            return Err(FragmentError::DatagramTooSmall(payload_size));
         }
 
         for group in frame.data.chunks(group_data_size) {
-            let data_count = u8::try_from(group.len().div_ceil(self.payload_size))
+            let data_count = u8::try_from(group.len().div_ceil(payload_size))
                 .map_err(|_| FragmentError::TooManyFragments)?;
             let parity_count = self.config.parity_shards;
             let total_shards = usize::from(data_count) + usize::from(parity_count);
-            let shard_len = group.len().min(self.payload_size);
+            let shard_len = group.len().min(payload_size);
             if self.shard_buffers.len() < total_shards {
                 self.shard_buffers.resize_with(total_shards, Vec::new);
             }
@@ -159,7 +174,7 @@ impl Fragmenter {
                     shard.resize(shard_len, 0);
                 }
             }
-            for (index, chunk) in group.chunks(self.payload_size).enumerate() {
+            for (index, chunk) in group.chunks(payload_size).enumerate() {
                 if let Some(dst) = self
                     .shard_buffers
                     .get_mut(index)
@@ -184,7 +199,7 @@ impl Fragmenter {
             let group_id = self.next_group_id;
             self.next_group_id = self.next_group_id.wrapping_add(1);
 
-            for (index, shard) in group.chunks(self.payload_size).enumerate() {
+            for (index, shard) in group.chunks(payload_size).enumerate() {
                 let fragment_index = fragment_base
                     .checked_add(u16::try_from(index).map_err(|_| FragmentError::TooManyFragments)?)
                     .ok_or(FragmentError::TooManyFragments)?;
@@ -215,6 +230,7 @@ impl Fragmenter {
                     payload_len,
                     frame_checksum: checksum,
                     send_time_us: if self.enable_send_time { Some(0) } else { None },
+                    input_seq: frame.input_seq,
                 };
                 packets.push(header.encode(shard)?);
                 self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -253,6 +269,7 @@ impl Fragmenter {
                     payload_len,
                     frame_checksum: checksum,
                     send_time_us: if self.enable_send_time { Some(0) } else { None },
+                    input_seq: frame.input_seq,
                 };
                 packets.push(header.encode(shard)?);
                 self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -296,6 +313,49 @@ mod tests {
     }
 
     #[test]
+    fn a_tagged_frame_stays_within_the_datagram_budget() {
+        let mut fragmenter = fragmenter();
+        let data = vec![0x5A; 37];
+        let packets = fragmenter
+            .fragment(FrameRef {
+                frame_id: 1,
+                pts_us: 0,
+                keyframe: true,
+                data: &data,
+                input_seq: Some(4242),
+            })
+            .unwrap();
+
+        assert_ne!(packets.len(), 0, "a tagged frame still fragments");
+        for packet in &packets {
+            // The tag costs four header bytes, so the payload budget shrinks by
+            // four rather than the datagram growing past the MTU.
+            assert!(packet.len() <= HEADER_SIZE + 8);
+            let (header, _) = PacketHeader::parse(packet).unwrap();
+            assert_eq!(header.input_seq, Some(4242));
+        }
+    }
+
+    #[test]
+    fn an_untagged_frame_carries_no_tag() {
+        let mut fragmenter = fragmenter();
+        let data = vec![0x5A; 37];
+        let packets = fragmenter
+            .fragment(FrameRef {
+                frame_id: 1,
+                pts_us: 0,
+                keyframe: true,
+                data: &data,
+                input_seq: None,
+            })
+            .unwrap();
+        for packet in &packets {
+            let (header, _) = PacketHeader::parse(packet).unwrap();
+            assert_eq!(header.input_seq, None);
+        }
+    }
+
+    #[test]
     fn fragments_with_per_frame_groups_and_parity() {
         let mut fragmenter = fragmenter();
         let data = vec![0x5A; 37];
@@ -305,6 +365,7 @@ mod tests {
                 pts_us: 900,
                 keyframe: true,
                 data: &data,
+                input_seq: None,
             })
             .unwrap();
 
@@ -346,6 +407,7 @@ mod tests {
                 pts_us: 0,
                 keyframe: false,
                 data: &data,
+                input_seq: None,
             })
             .unwrap();
 
@@ -386,6 +448,7 @@ mod tests {
                     pts_us: frame_id * 1000,
                     keyframe: true,
                     data,
+                    input_seq: None,
                 })
                 .unwrap();
             for packet in packets {
@@ -407,6 +470,7 @@ mod tests {
                 pts_us: 0,
                 keyframe: false,
                 data: &[],
+                input_seq: None,
             }),
             Err(FragmentError::EmptyFrame)
         ));

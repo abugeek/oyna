@@ -27,6 +27,9 @@ pub struct CompletedFrame {
     pub keyframe: bool,
     /// Annex-B access unit, exactly `frame_size` bytes.
     pub data: Vec<u8>,
+    /// The highest input sequence the host had applied when this frame was
+    /// captured, or `None` when the host is not tagging (Phase 3 plan 14 M7).
+    pub input_seq: Option<u32>,
 }
 
 /// Result of ingesting one datagram.
@@ -62,6 +65,7 @@ struct FrameState {
     pts_us: u32,
     keyframe: bool,
     checksum: u32,
+    input_seq: Option<u32>,
     fragment_count: u16,
     data: BTreeMap<u16, Vec<u8>>,
     groups: HashMap<u16, GroupState>,
@@ -97,6 +101,7 @@ pub struct FrameAssembler {
     missing: BTreeMap<u32, MissingFrame>,
     srtt: Option<Duration>,
     fec_recovered: u32,
+    newly_missing: u32,
 }
 
 impl FrameAssembler {
@@ -123,6 +128,7 @@ impl FrameAssembler {
             missing: BTreeMap::new(),
             srtt: None,
             fec_recovered: 0,
+            newly_missing: 0,
         }
     }
 
@@ -130,6 +136,19 @@ impl FrameAssembler {
     pub fn take_fec_recovered(&mut self) -> u32 {
         let count = self.fec_recovered;
         self.fec_recovered = 0;
+        count
+    }
+
+    /// Drain the count of packets that went missing since the last call.
+    ///
+    /// Each lost packet is counted once, when it is first noticed. A NACK is
+    /// retried up to `NackPolicy::max_requests` times, and counting every retry
+    /// would report the same loss four times over: measured on the rig, a link
+    /// losing ~4 % of packets reported `loss_per_mille=146`, which drove the
+    /// ABR to cut 1080p down to 540p.
+    pub fn take_newly_missing(&mut self) -> u32 {
+        let count = self.newly_missing;
+        self.newly_missing = 0;
         count
     }
 
@@ -256,6 +275,7 @@ impl FrameAssembler {
                 pts_us: header.pts_us,
                 keyframe: header.is_keyframe(),
                 checksum: header.frame_checksum,
+                input_seq: header.input_seq,
                 fragment_count: header.fragment_count,
                 data: BTreeMap::new(),
                 groups: HashMap::new(),
@@ -273,6 +293,12 @@ impl FrameAssembler {
             return Err(ReassemblyError::MetadataMismatch(header.frame_id));
         }
         frame.updated_at = now;
+        // A retransmitted packet is re-fragmented from the sender's cache and
+        // carries no tag, so adopt the first one that arrives rather than
+        // treating a later `None` as a disagreement.
+        if frame.input_seq.is_none() {
+            frame.input_seq = header.input_seq;
+        }
         let mut rtt_sample = None;
         if header.is_retransmit()
             && let Some(asked) = frame.last_nack_at
@@ -398,6 +424,7 @@ impl FrameAssembler {
     /// frame's playout deadline.
     pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
         let mut requests = Vec::new();
+        let mut newly = 0u32;
         self.missing.retain(|_, missing| {
             now.saturating_duration_since(missing.noticed_at) < MISSING_FRAME_TTL
         });
@@ -409,6 +436,11 @@ impl FrameAssembler {
                     .is_some_and(|last| now.saturating_duration_since(last) < policy.min_interval)
             {
                 continue;
+            }
+            if missing.requests == 0 {
+                // A frame that never produced a datagram has no known shard
+                // count, so it counts as one loss rather than a guess.
+                newly = newly.saturating_add(1);
             }
             missing.requests = missing.requests.saturating_add(1);
             missing.last_nack_at = Some(now);
@@ -432,6 +464,9 @@ impl FrameAssembler {
                         now.saturating_duration_since(last) >= policy.min_interval
                     })
                 {
+                    if frame.nack_requests == 0 {
+                        newly = newly.saturating_add(1);
+                    }
                     frame.nack_requests = frame.nack_requests.saturating_add(1);
                     frame.last_nack_at = Some(now);
                     requests.push(NackRequest::whole_frame(frame_id, pts_us));
@@ -480,6 +515,9 @@ impl FrameAssembler {
                     continue;
                 }
                 let indices: Vec<u8> = missing.into_iter().take(needed).collect();
+                if group.nack_requests == 0 {
+                    newly = newly.saturating_add(u32::try_from(indices.len()).unwrap_or(u32::MAX));
+                }
                 group.nack_requests = group.nack_requests.saturating_add(1);
                 group.last_nack_at = Some(now);
                 requests.push(NackRequest {
@@ -490,6 +528,7 @@ impl FrameAssembler {
                 });
             }
         }
+        self.newly_missing = self.newly_missing.saturating_add(newly);
         requests
     }
 }
@@ -587,6 +626,7 @@ fn assemble(frame: &FrameState) -> Result<CompletedFrame, ReassemblyError> {
         pts_us: frame.pts_us,
         keyframe: frame.keyframe,
         data,
+        input_seq: frame.input_seq,
     })
 }
 
@@ -637,6 +677,10 @@ mod tests {
     const SESSION: u32 = 42;
 
     fn make_packets(data: &[u8]) -> Vec<Vec<u8>> {
+        make_tagged_packets(data, None)
+    }
+
+    fn make_tagged_packets(data: &[u8], input_seq: Option<u32>) -> Vec<Vec<u8>> {
         let mut fragmenter =
             Fragmenter::new(SESSION, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
         fragmenter
@@ -645,6 +689,7 @@ mod tests {
                 pts_us: 1234,
                 keyframe: true,
                 data,
+                input_seq,
             })
             .unwrap()
     }
@@ -671,6 +716,7 @@ mod tests {
                 pts_us: frame_id * 1000,
                 keyframe: frame_id == 1,
                 data: &vec![u8::try_from(frame_id % 251).unwrap(); len],
+                input_seq: None,
             })
             .unwrap()
     }
@@ -777,6 +823,28 @@ mod tests {
                 assert!(frame.keyframe);
                 assert_eq!(frame.data, data);
             }
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn carries_the_input_tag_through_to_the_completed_frame() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_tagged_packets(&data, Some(9001));
+        let mut assembler = FrameAssembler::new(SESSION);
+        match feed_all(&mut assembler, &packets) {
+            Ingest::Frame(frame) => assert_eq!(frame.input_seq, Some(9001)),
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_untagged_frame_reports_no_input_tag() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let mut assembler = FrameAssembler::new(SESSION);
+        match feed_all(&mut assembler, &packets) {
+            Ingest::Frame(frame) => assert_eq!(frame.input_seq, None),
             other => panic!("expected frame, got {other:?}"),
         }
     }

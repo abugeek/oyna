@@ -458,7 +458,7 @@ pub enum NVencBitDepth {
     Depth10 = 10,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub enum NVencTuningInfo {
     Undefined = 0,

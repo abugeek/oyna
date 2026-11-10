@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/AnnexB.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AnnexB.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AnnexB.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AnnexB.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AnnexB.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AnnexB.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/AsyncCoreTls.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AsyncCoreTls.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AsyncCoreTls.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AsyncCoreTls.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AsyncCoreTls.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AsyncCoreTls.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/AudioCodec.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioCodec.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioCodec.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioCodec.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioCodec.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioCodec.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/AudioPacket.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/apple-client-core/build/OynaStreamCore.build/Debug/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.swiftdeps"
+  }
+}

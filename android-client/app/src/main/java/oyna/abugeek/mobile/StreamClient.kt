@@ -44,6 +44,8 @@ import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.CoreException
 import uniffi.oyna_core_ffi.Permissions
 import uniffi.oyna_core_ffi.TlsSession
+import uniffi.oyna_viewer_ffi.ModeSourceFfi
+import uniffi.oyna_viewer_ffi.SessionModeFfi
 
 /**
  * OYN1 TCP client for the OynaStream host.
@@ -102,6 +104,13 @@ class StreamClient(
         val heartbeat: Boolean = false,
         /** Encodings the host can send; empty means PCM only. */
         val audioCodecs: List<String> = emptyList(),
+        /**
+         * Whether the host offers Desk/Game mode (Phase 3 plan 02).
+         *
+         * Without it the switch is hidden and no `SET_MODE` is sent: a command
+         * nothing would answer is worse than no command.
+         */
+        val game: Boolean = false,
     )
 
     data class AudioPacket(
@@ -115,7 +124,7 @@ class StreamClient(
         val lostBefore: Int = 0,
     )
 
-    private data class Packet(val kind: Int, val payload: ByteArray)
+    private data class Packet(val kind: Int, val payload: ByteArray, val raw: ByteArray? = null)
 
     /**
      * Input/control queue that keeps a TCP stall from replaying stale motion.
@@ -457,10 +466,10 @@ class StreamClient(
 
     /**
      * Pairs this device with the host by comparing a code. The host must have an
-     * offer open (its person pressed "Add a device"). Returns false when the
-     * person declined.
+     * offer open (its person pressed "Add a device"). Says whether the person
+     * declined, trusted the host, or let it in just this once.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): Boolean =
+    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairResult =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)
@@ -470,10 +479,12 @@ class StreamClient(
                 soTimeout = 20_000
             }
             try {
-                val pairedNow = CoreTls.pair(core, raw, host, confirm)
-                if (pairedNow) {
+                val pairedNow = // No name here: the address is not a name. The sheet falls back to the
+                // card the person tapped ("Mac · F7WE") when the host sends none.
+                CoreTls.pair(core, raw, "", confirm)
+                if (pairedNow != PairResult.DECLINED) {
                     _status.value = "paired with $host"
-                    Log.i(TAG, "device paired with $host")
+                    Log.i(TAG, "device paired with $host (${pairedNow.name.lowercase()})")
                 }
                 pairedNow
             } finally {
@@ -528,6 +539,41 @@ class StreamClient(
         outgoing.add(packet)
         outgoingSignal.trySend(Unit)
     }
+
+    /**
+     * Writes one complete OYN1 frame the shared Rust viewer built.
+     *
+     * Pad attach, detach and snapshot frames are assembled in Rust so the
+     * mapping and the keep-alive live in one place; this only puts the bytes on
+     * the wire, which is why the frame is not re-framed here.
+     */
+    fun sendFrame(frame: ByteArray) {
+        if (!connected || frame.isEmpty()) {
+            return
+        }
+        enqueue(Packet(0, EMPTY_PAYLOAD, raw = frame))
+    }
+
+    /**
+     * Where the host's rumble commands go, if a pad layer is listening.
+     *
+     * Called on the reader coroutine; the pad layer marshals to the main
+     * thread itself.
+     */
+    @Volatile
+    var onRumble: ((pad: Int, low: Int, high: Int, ttlMs: Int) -> Unit)? = null
+
+    /** Where the host's player-slot assignments go, if a pad layer is listening. */
+    @Volatile
+    var onPadAssign: ((pad: Int, slot: Int, reason: Int) -> Unit)? = null
+
+    /**
+     * Where the host's `SET_MODE` confirmations go.
+     *
+     * Called on the reader coroutine; the session marshals to the main thread.
+     */
+    @Volatile
+    var onMode: ((mode: SessionModeFfi, source: ModeSourceFfi) -> Unit)? = null
 
     fun sendKey(down: Boolean, keysym: Int) {
         if (!connected) {
@@ -638,6 +684,21 @@ class StreamClient(
         outgoingSignal.trySend(Unit)
     }
 
+    /**
+     * Sends one `SET_MODE` (control 28).
+     *
+     * The mode and the source ride the ordinary control payload packed into its
+     * value, so no new control shape was needed. Only sent when the host
+     * advertised the capability.
+     */
+    fun sendMode(mode: SessionModeFfi, source: ModeSourceFfi) {
+        if (!connected || !_features.value.game) {
+            return
+        }
+        sendControl(CONTROL_SET_MODE, SessionModeWire.value(mode, source))
+        Log.i(TAG, "session mode ${mode.name.lowercase()} from ${source.name.lowercase()}")
+    }
+
     private fun sendControl(command: Int, value: Int? = null) {
         if (!connected) {
             return
@@ -684,8 +745,9 @@ class StreamClient(
             }
             val stream = synchronized(lock) { output } ?: continue
             try {
+                val bytes = packet.raw ?: packet(packet.kind, packet.payload)
                 synchronized(lock) {
-                    stream.write(packet(packet.kind, packet.payload))
+                    stream.write(bytes)
                     stream.flush()
                 }
             } catch (error: IOException) {
@@ -746,6 +808,20 @@ class StreamClient(
                 }
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
+                // With TLS 1.3 a host that refuses this device's certificate says
+                // so after the handshake, on the first read, as an alert such as
+                // `AccessDenied`. Reconnecting would meet the same refusal forever;
+                // the only way forward is to add the device (rig, 2026-11-09).
+                val refused = generateSequence<Throwable>(error) { it.cause }.any { cause ->
+                    REFUSED_ALERTS.any { alert -> cause.message?.contains(alert) == true }
+                }
+                if (refused) {
+                    if (currentCoroutineContext().isActive) {
+                        _phase.value = Phase.NEEDS_ADD
+                        _status.value = "the host does not know this device yet"
+                    }
+                    break
+                }
                 unreachable = error.message?.contains("ENETUNREACH") == true
                 if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.RECONNECTING
@@ -875,7 +951,15 @@ class StreamClient(
                     is CoreException.Trust,
                     is CoreException.Pairing,
                     is CoreException.Offer -> true
-                    else -> error.message?.contains("invalid peer certificate") == true
+                    // Our own check of the host's certificate failed, or the host
+                    // refused this device with a TLS alert. A Windows host answers
+                    // an unknown phone with `AccessDenied` (found on the rig,
+                    // 2026-11-09); without this the phone retried forever and never
+                    // offered to add the device.
+                    else -> error.message?.let { text ->
+                        text.contains("invalid peer certificate") ||
+                            REFUSED_ALERTS.any { alert -> text.contains(alert) }
+                    } == true
                 }
                 if (unpaired) {
                     throw PairingRequiredException(
@@ -1085,6 +1169,36 @@ class StreamClient(
                         Charsets.UTF_8,
                     )
                 }
+                TYPE_RUMBLE -> {
+                    if (packet.payload.size >= 7) {
+                        val bytes = ByteBuffer.wrap(packet.payload).order(ByteOrder.BIG_ENDIAN)
+                        onRumble?.invoke(
+                            bytes.get(0).toInt() and 0xFF,
+                            bytes.getShort(1).toInt() and 0xFFFF,
+                            bytes.getShort(3).toInt() and 0xFFFF,
+                            bytes.getShort(5).toInt() and 0xFFFF,
+                        )
+                    }
+                }
+                TYPE_CONTROL -> {
+                    if (packet.payload.size >= 5 && (packet.payload[0].toInt() and 0xFF) == CONTROL_SET_MODE) {
+                        val value = ByteBuffer.wrap(packet.payload, 1, 4).order(ByteOrder.BIG_ENDIAN).int
+                        val mode = SessionModeWire.mode(value)
+                        val source = SessionModeWire.source(value)
+                        if (mode != null && source != null) {
+                            onMode?.invoke(mode, source)
+                        }
+                    }
+                }
+                TYPE_PAD_ASSIGN -> {
+                    if (packet.payload.size >= 3) {
+                        onPadAssign?.invoke(
+                            packet.payload[0].toInt() and 0xFF,
+                            packet.payload[1].toInt() and 0xFF,
+                            packet.payload[2].toInt() and 0xFF,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1214,6 +1328,7 @@ class StreamClient(
             displays = displays,
             frameRateControl = json.optBoolean("frameRateControl", false),
             heartbeat = json.optBoolean("heartbeat", false),
+            game = json.optJSONObject("game")?.optInt("version", 0) == 1,
             audioCodecs = buildList {
                 val array = json.optJSONArray("audioCodecs") ?: return@buildList
                 for (index in 0 until minOf(8, array.length())) {
@@ -1224,7 +1339,7 @@ class StreamClient(
         Log.i(
             TAG,
             "capabilities audio=${updated.audio} clipboard=${updated.clipboard} " +
-                "displays=${displays.size} heartbeat=${updated.heartbeat} " +
+                "displays=${displays.size} heartbeat=${updated.heartbeat} game=${updated.game} " +
                 "audioCodecs=${updated.audioCodecs} opusDecoder=${opusDecoder != null}",
         )
         _features.value = updated
@@ -1769,6 +1884,8 @@ class StreamClient(
 
     companion object {
         private const val TAG = "Oyna"
+        /** TLS alerts a host sends to a device it does not trust yet. */
+        private val REFUSED_ALERTS = listOf("AccessDenied", "BadCertificate", "CertificateUnknown", "UnknownCA")
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
@@ -1803,6 +1920,10 @@ class StreamClient(
         private const val TYPE_TRUST = 17
         private const val TYPE_APPROVAL_REQUEST = 18
         private const val TYPE_APPROVAL = 19
+        private const val TYPE_PAD_ATTACH = 38
+        private const val TYPE_PAD_DETACH = 39
+        private const val TYPE_PAD_ASSIGN = 40
+        private const val TYPE_RUMBLE = 41
         private const val CONTROL_REQUEST_KEYFRAME = 1
         private const val CONTROL_SET_BITRATE = 2
         private const val CONTROL_FRAME_RATE = 3
@@ -1810,11 +1931,13 @@ class StreamClient(
         private const val CONTROL_AUDIO = 21
         private const val CONTROL_SELECT_DISPLAY = 22
         private const val CONTROL_CLIPBOARD_READ = 23
+        private const val CONTROL_SET_MODE = 28
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048
         private const val ACTION_MOVE = 0
         private const val ACTION_RELATIVE = 4
         private const val MAX_OUTBOUND_PACKETS = 256
+        private val EMPTY_PAYLOAD = ByteArray(0)
         private const val FEEDBACK_SIZE = 28
         private const val UDP_SILENCE_TIMEOUT_NS = 3_000_000_000L
         /** Startup probe: a path that never delivered a datagram is blocked. */

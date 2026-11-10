@@ -56,6 +56,8 @@ unsafe extern "C" {
         fps: i32,
     );
     fn oyna_native_video_win_reset(handle: *mut c_void);
+    fn oyna_native_video_win_set_tearing(handle: *mut c_void, enabled: i32);
+    fn oyna_native_video_win_tearing_active(handle: *mut c_void) -> i32;
     fn oyna_native_video_win_reproject(handle: *mut c_void, dx: i32, dy: i32);
     fn oyna_native_video_win_push(
         handle: *mut c_void,
@@ -198,6 +200,29 @@ impl Presenter {
     pub fn set_visible(&self, visible: bool) {
         // SAFETY: `self.handle` came from `create` and is alive until drop.
         unsafe { oyna_native_video_win_set_visible(self.handle.as_ptr(), i32::from(visible)) };
+    }
+
+    /// Ask for tearing presents, which is what lets a VRR panel follow our
+    /// frames instead of the other way round (plan 08 M3).
+    ///
+    /// The swap chain is rebuilt on the render thread, so this is safe to call
+    /// from the UI thread at any time. Whether the machine can actually tear is
+    /// [`Presenter::tearing_active`], not this.
+    pub fn set_tearing(&self, enabled: bool) {
+        // SAFETY: `self.handle` came from create and is alive until drop.
+        unsafe {
+            oyna_native_video_win_set_tearing(self.handle.as_ptr(), i32::from(enabled));
+        }
+    }
+
+    /// Whether the live swap chain actually carries the tearing flag.
+    ///
+    /// False when the adapter or the OS refused it, so a shell can say "this
+    /// machine cannot tear" instead of claiming a feature that is not running.
+    #[must_use]
+    pub fn tearing_active(&self) -> bool {
+        // SAFETY: `self.handle` came from create and is alive until drop.
+        unsafe { oyna_native_video_win_tearing_active(self.handle.as_ptr()) != 0 }
     }
 
     /// Change the codec or stream geometry after a display switch.

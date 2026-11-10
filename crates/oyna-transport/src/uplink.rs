@@ -144,6 +144,7 @@ impl UplinkSealer {
                 .map_err(|_| PacketError::PayloadTooLarge(payload.len()))?,
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         };
         let plain = header.encode(&payload)?;
         let sealed = self.cipher.seal(
@@ -181,6 +182,7 @@ impl UplinkSealer {
                 .map_err(|_| PacketError::PayloadTooLarge(payload.len()))?,
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         };
         let plain = header.encode(payload)?;
         let sealed = self.cipher.seal(
@@ -431,6 +433,7 @@ mod tests {
             payload_len: u16::try_from(payload.len()).unwrap(),
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         }
         .encode(&payload)
         .unwrap();

@@ -651,23 +651,19 @@ impl AudioStream {
         // thread until the stream retains it; every setter accepts its
         // documented value range.
         let configuration = unsafe { SCStreamConfiguration::new() };
-        // SAFETY: `display` is a live SCDisplay from the array above.
-        let (width, height) = unsafe { (display.width(), display.height()) };
-        let width = usize::try_from(width).unwrap_or(2).max(2);
-        let height = usize::try_from(height).unwrap_or(2).max(2);
-        // An audio-only stream stopped delivering after ~1.3 s on macOS 27
-        // (62 buffers for a 15 s tone, 2026-11-03). ScreenCaptureKit wants a
-        // video consumer, so the screen output is registered below and the
-        // delegate discards it. Keep the frames at the display's size and a
-        // normal interval, matching the Swift host's combined stream.
+        // The screen output registered below is only a consumer the delegate
+        // discards, so it asks for the smallest picture at 1 fps. It used to
+        // capture the whole display at 60 fps, a second full-size capture
+        // beside the video stream; the audio stall that seemed to need it was
+        // a leaked block buffer in `ffi_audio` (fixed 2026-11-09).
         // SAFETY: Every setter operates on the live configuration object above,
         // accepts its documented value range, and runs on the thread that owns
         // it.
         unsafe {
-            configuration.setWidth(width);
-            configuration.setHeight(height);
+            configuration.setWidth(2);
+            configuration.setHeight(2);
             configuration.setScalesToFit(true);
-            configuration.setMinimumFrameInterval(CMTime::new(1, 60));
+            configuration.setMinimumFrameInterval(CMTime::new(1, 1));
             configuration.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             configuration.setShowsCursor(false);
             configuration.setCapturesAudio(true);

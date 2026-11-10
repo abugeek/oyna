@@ -111,8 +111,12 @@
     <string name="add_title">Add %1$s?</string>
     <string name="add_message">Check that both screens show the same code.</string>
     <string name="add_same">Same on both screens?</string>
-    <string name="add_yes">Yes, they match</string>
+    <string name="add_yes">Yes, trust it</string>
     <string name="add_no">No</string>
+    <string name="add_once">Just this once</string>
+    <string name="add_once_hint">Just this once: it is not saved, and next time it needs a new code.</string>
+    <string name="pair_once_done">Connected to %1$s just this once</string>
+    <string name="pair_once_done_unknown">Connected just this once</string>
     <string name="add_type_title">Type the code</string>
     <string name="add_type_message">Enter the six digits shown on %1$s.</string>
     <string name="add_type_confirm">Add</string>

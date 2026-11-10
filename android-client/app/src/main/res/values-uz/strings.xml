@@ -85,8 +85,12 @@
     <string name="add_title">%1$s qo‘shilsinmi?</string>
     <string name="add_message">Ikkala ekranda bir xil kod ko‘rsatilganini tekshiring.</string>
     <string name="add_same">Ikkala ekranda bir xilmi?</string>
-    <string name="add_yes">Ha, mos keladi</string>
+    <string name="add_yes">Ha, ishonaman</string>
     <string name="add_no">Yo‘q</string>
+    <string name="add_once">Faqat shu safar</string>
+    <string name="add_once_hint">Faqat shu safar: saqlanmaydi, keyingi safar yangi kod kerak bo‘ladi.</string>
+    <string name="pair_once_done">%1$s faqat shu safar ulandi</string>
+    <string name="pair_once_done_unknown">Faqat shu safar ulandi</string>
     <string name="add_type_title">Kodni kiriting</string>
     <string name="add_type_message">%1$s ko‘rsatayotgan olti raqamni kiriting.</string>
     <string name="add_type_confirm">Qo‘shish</string>

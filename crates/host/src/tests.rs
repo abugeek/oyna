@@ -27,9 +27,10 @@ use crate::admission::{
     self, AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot, authorize_viewer,
 };
 use crate::backend::{
-    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
-    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource, PermissionSource,
-    WakeSource,
+    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, CursorSource, CursorState,
+    DisplayInfo, DisplayLease, DisplaySelector, DisplaySource, EncodedFrame, FileSinkSource,
+    FrameSink, GamepadSink, GamepadSource, HostClock, InputSink, InputSource, PermissionSource,
+    RumbleCallback, ViewerScreen, WakeSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -208,6 +209,38 @@ impl InputSink for FakeInputSink {
     fn release_all(&mut self) {
         self.0.released.store(true, Ordering::Relaxed);
     }
+}
+
+/// A virtual-pad sink that records the snapshots it was given.
+#[derive(Debug, Default)]
+struct RecordingPads {
+    updates: Arc<Mutex<Vec<(u8, u32)>>>,
+}
+
+impl GamepadSource for RecordingPads {
+    fn open(&self, _rumble: RumbleCallback) -> Box<dyn GamepadSink> {
+        Box::new(RecordingPadSink {
+            updates: Arc::clone(&self.updates),
+        })
+    }
+}
+
+struct RecordingPadSink {
+    updates: Arc<Mutex<Vec<(u8, u32)>>>,
+}
+
+impl GamepadSink for RecordingPadSink {
+    fn attach(&mut self, _slot: u8, _kind: oyna_protocol::PadKind, _name: &str) -> bool {
+        true
+    }
+
+    fn update(&mut self, slot: u8, state: &oyna_protocol::GamepadState) {
+        if let Ok(mut updates) = self.updates.lock() {
+            updates.push((slot, state.buttons));
+        }
+    }
+
+    fn detach(&mut self, _slot: u8) {}
 }
 
 struct FakeClipboard(Arc<FakeState>);
@@ -393,6 +426,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
     Backends {
         display: Arc::new(FakeDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::clone(state))),
+        gamepads: crate::no_gamepads(),
         audio: None,
         audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
@@ -404,6 +438,9 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         power: None,
         wake: None,
         permissions: None,
+        fullscreen: None,
+        display_selector: None,
+        cursor: None,
     }
 }
 
@@ -416,6 +453,7 @@ fn test_backends_with_files(
     Backends {
         display: Arc::new(FakeDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::clone(state))),
+        gamepads: crate::no_gamepads(),
         audio: None,
         audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
@@ -427,6 +465,9 @@ fn test_backends_with_files(
         power: None,
         wake: None,
         permissions: None,
+        fullscreen: None,
+        display_selector: None,
+        cursor: None,
     }
 }
 
@@ -563,6 +604,7 @@ async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         Arc::new(AtomicU64::new(0)),
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
+        Arc::new(crate::input_tag::InputTag::new()),
     );
     send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
     sink.on_encoded(EncodedFrame {
@@ -748,12 +790,96 @@ fn capabilities_offer_udp_input_only_when_a_sealed_sender_exists() {
 
     let sealed = plain.with_udp_input(Some(UdpInputCapability::current()));
     let json: serde_json::Value = serde_json::from_slice(&sealed.payload()).expect("JSON");
-    assert_eq!(json["udpInput"], serde_json::json!({"version": 1}));
+    assert_eq!(json["udpInput"], serde_json::json!({"version": 2}));
     let baseline: serde_json::Value =
         serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
     let mut without = json;
     without.as_object_mut().expect("object").remove("udpInput");
     assert_eq!(without, baseline);
+}
+
+/// Phase 3 plan 03: `gamepad` is additive and only appears when this host can
+/// inject a pad.
+#[test]
+fn capabilities_offer_gamepads_only_when_a_sink_exists() {
+    use oyna_protocol::GamepadCapability;
+
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let with_pads = plain.with_gamepad(Some(GamepadCapability::current()));
+    let json: serde_json::Value = serde_json::from_slice(&with_pads.payload()).expect("JSON");
+    assert_eq!(
+        json["gamepad"],
+        serde_json::json!({"version": 1, "maxPads": 4, "kinds": ["xbox360"]})
+    );
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("gamepad");
+    assert_eq!(without, baseline);
+}
+
+/// Phase 3 plan 02: `game` is additive and only appears where game mode exists.
+#[test]
+fn capabilities_offer_game_mode_only_when_it_exists() {
+    use oyna_protocol::GameCapability;
+
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let with_game = plain.with_game(Some(GameCapability::current()));
+    let json: serde_json::Value = serde_json::from_slice(&with_game.payload()).expect("JSON");
+    assert_eq!(json["game"], serde_json::json!({"version": 1}));
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("game");
+    assert_eq!(without, baseline);
+}
+
+/// Phase 3 plan 08 M1: `maxFps` is additive, and a zero is not a ceiling.
+#[test]
+fn capabilities_advertise_the_host_frame_rate_ceiling() {
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let capped = plain.clone().with_max_fps(Some(144));
+    let json: serde_json::Value = serde_json::from_slice(&capped.payload()).expect("JSON");
+    assert_eq!(json["maxFps"], 144);
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json;
+    without.as_object_mut().expect("object").remove("maxFps");
+    assert_eq!(without, baseline);
+
+    // A host that cannot say, or says zero, advertises nothing: a viewer that
+    // read zero as a ceiling would ask for no frames at all.
+    for absent in [None, Some(0)] {
+        let json: serde_json::Value =
+            serde_json::from_slice(&plain.clone().with_max_fps(absent).payload()).expect("JSON");
+        assert!(
+            json.get("maxFps").is_none(),
+            "{absent:?} must not be advertised"
+        );
+    }
+}
+
+/// A host with no virtual pad never advertises one, so a viewer never attaches
+/// a pad that nothing would inject.
+#[test]
+fn a_host_without_a_sink_advertises_no_gamepad() {
+    let pads = crate::no_gamepads();
+    assert!(!pads.lock().expect("lock").available());
 }
 
 #[test]
@@ -2000,9 +2126,25 @@ fn spawn_display_session(
     tokio::task::JoinHandle<Result<(), String>>,
     Arc<PipelineState>,
 ) {
+    spawn_display_session_with(state, access, config, None, None)
+}
+
+/// Like [`spawn_display_session`], with a display selector the test supplies.
+fn spawn_display_session_with(
+    state: &Arc<PipelineState>,
+    access: ViewerAccess,
+    config: EngineConfig,
+    display_selector: Option<Arc<dyn crate::backend::DisplaySelector>>,
+    cursor: Option<Arc<dyn CursorSource>>,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+    Arc<PipelineState>,
+) {
     let backends = Arc::new(Backends {
         display: Arc::new(PipelineDisplay(Arc::clone(state))),
         input: Arc::new(FakeInput(Arc::new(FakeState::default()))),
+        gamepads: crate::no_gamepads(),
         audio: None,
         audio_mute: None,
         clipboard: Arc::new(FakeClipboard(Arc::new(FakeState::default()))),
@@ -2014,6 +2156,9 @@ fn spawn_display_session(
         power: None,
         wake: None,
         permissions: None,
+        fullscreen: None,
+        display_selector,
+        cursor,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);
@@ -2034,6 +2179,68 @@ fn spawn_display_session(
         .await
     });
     (client, server, Arc::clone(state))
+}
+
+/// A selector that hands out one fixed monitor and records what it was asked.
+#[derive(Debug, Default)]
+struct FakeSelector {
+    monitor: usize,
+    asked: Mutex<Vec<ViewerScreen>>,
+    fail: bool,
+}
+
+impl FakeSelector {
+    fn asked(&self) -> Vec<ViewerScreen> {
+        self.asked
+            .lock()
+            .map(|asked| asked.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl DisplaySelector for FakeSelector {
+    fn select(&self, viewer: ViewerScreen) -> Result<Box<dyn DisplayLease>, String> {
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.push(viewer);
+        }
+        if self.fail {
+            return Err("no room for another display".to_string());
+        }
+        Ok(Box::new(FakeLease {
+            monitor: self.monitor,
+        }))
+    }
+}
+
+/// The lease a [`FakeSelector`] hands out. Dropping it is the whole restore.
+struct FakeLease {
+    monitor: usize,
+}
+
+impl DisplayLease for FakeLease {
+    fn monitor(&self) -> usize {
+        self.monitor
+    }
+}
+
+/// A cursor source the test can flip, for the auto-relative rule.
+#[derive(Debug, Default)]
+struct FakeCursor {
+    state: Mutex<CursorState>,
+}
+
+impl FakeCursor {
+    fn set(&self, visible: bool, clipped: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            *state = CursorState { visible, clipped };
+        }
+    }
+}
+
+impl CursorSource for FakeCursor {
+    fn cursor(&self) -> Option<CursorState> {
+        self.state.lock().ok().map(|state| *state)
+    }
 }
 
 /// A hello for a 1280x720@60 session at 8 Mbps.
@@ -2288,6 +2495,254 @@ async fn stream_refusals_name_the_requested_stream_and_status() {
     let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
     assert_eq!(ack.stream_id, 1);
     assert_eq!(ack.status, oyna_protocol::StreamStatus::Busy as u8);
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_game_that_takes_the_mouse_is_reported_to_the_viewer() {
+    let state = PipelineState::with_displays(1);
+    let cursor = Arc::new(FakeCursor::default());
+    let (mut client, server, _state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        None,
+        Some(Arc::clone(&cursor) as Arc<dyn CursorSource>),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    // The host advertises the capability, so a viewer knows to wait for it.
+    let capabilities = read_kind(&mut client, TYPE_CAPABILITIES).await;
+    let json: serde_json::Value = serde_json::from_slice(&capabilities).expect("JSON");
+    assert!(
+        json.get("cursor").is_some(),
+        "a host that can read its own cursor says so"
+    );
+
+    // The game takes the mouse: hidden and confined.
+    cursor.set(false, true);
+    let update = oyna_protocol::CursorUpdate::decode(&read_kind(&mut client, 26).await)
+        .expect("cursorUpdate");
+    assert!(
+        update.captured(),
+        "the viewer is told the game has the mouse"
+    );
+
+    // And gives it back.
+    cursor.set(true, false);
+    let update = oyna_protocol::CursorUpdate::decode(&read_kind(&mut client, 26).await)
+        .expect("cursorUpdate");
+    assert!(!update.captured(), "the viewer is told the mouse is back");
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_host_without_a_cursor_source_advertises_nothing() {
+    let state = PipelineState::with_displays(1);
+    let (mut client, server, _state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    let capabilities = read_kind(&mut client, TYPE_CAPABILITIES).await;
+    let json: serde_json::Value = serde_json::from_slice(&capabilities).expect("JSON");
+    assert!(
+        json.get("cursor").is_none(),
+        "a viewer must not wait for a cursorUpdate that will not come"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn the_viewers_screen_caps_the_frame_rate() {
+    let state = PipelineState::with_displays(1);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    assert_eq!(
+        state.last_fps(0),
+        Some(60),
+        "the session starts at the rate the hello asked for"
+    );
+
+    // The viewer says the screen showing the session is 30 Hz.
+    let set_display = oyna_protocol::SetDisplay {
+        display: oyna_protocol::DisplayCapability::fixed(30),
+    };
+    client
+        .write_all(&set_display.packet())
+        .await
+        .expect("set display");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert_eq!(
+        state.last_fps(0),
+        Some(30),
+        "a frame the screen cannot show is wasted, so the encoder follows it down"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_screen_faster_than_the_policy_cap_changes_nothing() {
+    let state = PipelineState::with_displays(1);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    // 240 Hz, against a policy cap of 60: the cap is what the person set.
+    let set_display = oyna_protocol::SetDisplay {
+        display: oyna_protocol::DisplayCapability::variable(240, 48),
+    };
+    client
+        .write_all(&set_display.packet())
+        .await
+        .expect("set display");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert_eq!(
+        state.last_fps(0),
+        Some(60),
+        "the encoder is not retargeted when the cap did not change"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_matched_display_is_what_the_session_captures() {
+    let state = PipelineState::with_displays(4);
+    let selector = Arc::new(FakeSelector {
+        monitor: 2,
+        ..FakeSelector::default()
+    });
+    let (mut client, server, state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+        None,
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+
+    assert_eq!(
+        selector.asked(),
+        [ViewerScreen {
+            width: 1280,
+            height: 720,
+            refresh_millihz: 60_000,
+        }],
+        "the selector is asked for the screen the hello names"
+    );
+    assert_eq!(
+        state.opened_displays(),
+        vec![2],
+        "the session captures the display the selector made, not the configured one"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_selector_that_cannot_match_falls_back_to_the_configured_display() {
+    let state = PipelineState::with_displays(4);
+    let selector = Arc::new(FakeSelector {
+        monitor: 2,
+        fail: true,
+        ..FakeSelector::default()
+    });
+    let (mut client, server, state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+        None,
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(
+        read_kind(&mut client, TYPE_ACK).await[0],
+        0,
+        "a host that cannot match must still serve"
+    );
+
+    assert_eq!(selector.asked().len(), 1, "the selector was tried");
+    assert_eq!(
+        state.opened_displays(),
+        vec![0],
+        "the session falls back to the monitor it was configured with"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_hello_that_names_no_screen_is_not_matched() {
+    let state = PipelineState::with_displays(4);
+    let selector = Arc::new(FakeSelector {
+        monitor: 2,
+        ..FakeSelector::default()
+    });
+    let (mut client, server, state) = spawn_display_session_with(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+        Some(Arc::clone(&selector) as Arc<dyn DisplaySelector>),
+        None,
+    );
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 0,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello");
+
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    assert!(
+        selector.asked().is_empty(),
+        "a viewer that did not say what rate it is watching at is not matched"
+    );
+    assert_eq!(
+        state.opened_displays(),
+        vec![0],
+        "the session still serves, on the configured display"
+    );
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
@@ -3025,6 +3480,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             Some(&c_tokens),
             Some(info),
             Some(&c_active),
+            None,
         )
         .await
     });
@@ -3077,6 +3533,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             Some(&c_tokens),
             Some(info),
             Some(&c_active),
+            None,
         )
         .await
     });
@@ -3120,6 +3577,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             Some(&c_tokens),
             Some(info),
             Some(&c_active),
+            None,
         )
         .await
     });
@@ -3430,4 +3888,156 @@ async fn session_preconnect_times_out_if_not_activated() {
     // The host should have timed out and terminated the pre-connect session
     let res = server.await.expect("server join");
     assert!(res.is_ok(), "server completed pre-connect timeout cleanly");
+}
+
+/// Phase 3 plan 03 (P3): a controller-only guest may send the batches its pad
+/// snapshots travel in, and nothing else inside them is applied.
+#[test]
+fn a_controller_only_guest_injects_its_pad_and_not_its_click() {
+    use oyna_protocol::gamepad::{GamepadState, PAD_A};
+    use oyna_protocol::input_udp::InputEvent;
+
+    let state = Arc::new(FakeState::default());
+    let input: crate::input_udp::SharedInput = Mutex::new((
+        Box::new(FakeInputSink(Arc::clone(&state))) as Box<dyn InputSink>,
+        crate::input_udp::InputPipeline::new(),
+    ));
+    let source = RecordingPads::default();
+    let updates = Arc::clone(&source.updates);
+    let pads = Arc::new(Mutex::new(crate::gamepad::PadSlots::open(&source)));
+    let now = Instant::now();
+    pads.lock()
+        .expect("pads")
+        .attach(7, 0, oyna_protocol::PadKind::Xbox, "pad", now);
+
+    let mut access = ViewerAccess::new(false, now);
+    access.mark_controller_only();
+    let snapshot = GamepadState {
+        buttons: PAD_A,
+        ..GamepadState::neutral(0)
+    };
+    let events = vec![
+        (
+            0,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 10,
+                y: 10,
+                buttons: 1,
+            },
+        ),
+        (1, InputEvent::Gamepad { state: snapshot }),
+        (
+            2,
+            InputEvent::Key {
+                keysym: 0x61,
+                hid_usage: 0,
+                down: true,
+            },
+        ),
+        (
+            3,
+            InputEvent::Relative {
+                stream_id: 0,
+                total_dx: 40,
+                total_dy: 0,
+                buttons: 0,
+            },
+        ),
+    ];
+    crate::session::feed_input_batch(
+        &input,
+        &pads,
+        &crate::input_tag::InputTag::new(),
+        7,
+        access,
+        &events,
+        now,
+    );
+
+    assert!(
+        state.pointers.lock().expect("pointers").is_empty(),
+        "a guest's click never reaches the desktop"
+    );
+    assert!(
+        state.keys.lock().expect("keys").is_empty(),
+        "a guest's key never reaches the desktop"
+    );
+    assert!(
+        state.relative.lock().expect("relative").is_empty(),
+        "a guest cannot move the pointer"
+    );
+    assert_eq!(
+        *updates.lock().expect("updates"),
+        vec![(0, PAD_A)],
+        "the pad snapshot is applied on the player slot"
+    );
+}
+
+/// The same batch from a viewer with control applies everything, so the filter
+/// is the guest's profile and not a change to the input path.
+#[test]
+fn a_viewer_with_control_still_applies_every_event_in_a_batch() {
+    use oyna_protocol::gamepad::{GamepadState, PAD_B};
+    use oyna_protocol::input_udp::InputEvent;
+
+    let state = Arc::new(FakeState::default());
+    let input: crate::input_udp::SharedInput = Mutex::new((
+        Box::new(FakeInputSink(Arc::clone(&state))) as Box<dyn InputSink>,
+        crate::input_udp::InputPipeline::new(),
+    ));
+    let source = RecordingPads::default();
+    let updates = Arc::clone(&source.updates);
+    let pads = Arc::new(Mutex::new(crate::gamepad::PadSlots::open(&source)));
+    let now = Instant::now();
+    pads.lock()
+        .expect("pads")
+        .attach(7, 0, oyna_protocol::PadKind::Xbox, "pad", now);
+
+    let access = ViewerAccess::new(false, now);
+    let snapshot = GamepadState {
+        buttons: PAD_B,
+        ..GamepadState::neutral(0)
+    };
+    let events = vec![
+        (
+            0,
+            InputEvent::Pointer {
+                stream_id: 0,
+                x: 10,
+                y: 10,
+                buttons: 1,
+            },
+        ),
+        (1, InputEvent::Gamepad { state: snapshot }),
+        (
+            2,
+            InputEvent::Key {
+                keysym: 0x61,
+                hid_usage: 0,
+                down: true,
+            },
+        ),
+    ];
+    crate::session::feed_input_batch(
+        &input,
+        &pads,
+        &crate::input_tag::InputTag::new(),
+        7,
+        access,
+        &events,
+        now,
+    );
+
+    assert_eq!(
+        *state.pointers.lock().expect("pointers"),
+        vec![(1, 10, 10)],
+        "a viewer with control still clicks"
+    );
+    assert_eq!(
+        *state.keys.lock().expect("keys"),
+        vec![(true, 0x61)],
+        "and still types"
+    );
+    assert_eq!(*updates.lock().expect("updates"), vec![(0, PAD_B)]);
 }

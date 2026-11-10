@@ -42,6 +42,7 @@ pub const CODE_DIGITS: usize = 6;
 const COMMIT_LABEL: &[u8] = b"oyna-pairing-commit-v1";
 const TRANSCRIPT_LABEL: &[u8] = b"oyna-pairing-transcript-v1";
 const CONFIRM_LABEL: &[u8] = b"oyna-pairing-confirm-v1";
+const ONCE_LABEL: &[u8] = b"once";
 
 /// What both screens show.
 #[derive(Clone, PartialEq, Eq)]
@@ -134,10 +135,19 @@ pub(super) fn transcript_hash(
 }
 
 /// The bytes a device signs to say "my person accepted".
-pub(super) fn confirm_message(signer_is_initiator: bool, transcript: &[u8; 32]) -> Vec<u8> {
+pub(super) fn confirm_message(
+    signer_is_initiator: bool,
+    transcript: &[u8; 32],
+    once: bool,
+) -> Vec<u8> {
     let mut out = CONFIRM_LABEL.to_vec();
     out.push(u8::from(signer_is_initiator));
     out.extend_from_slice(transcript);
+    // A one-time confirm signs one more byte, so the choice cannot be stripped
+    // or added in transit. A normal confirm signs exactly what it always did.
+    if once {
+        out.extend_from_slice(ONCE_LABEL);
+    }
     out
 }
 

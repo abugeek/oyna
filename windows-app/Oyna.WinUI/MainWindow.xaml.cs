@@ -38,13 +38,27 @@ public sealed partial class MainWindow : Window
     private bool _shareBusy;
     private uint _lastFilesPending;
     private int _lastHostState = -1;
+    /// Pads refused as of the last status read, so the driver prompt fires once
+    /// per refusal rather than on every tick (Phase 3 plan 04 M4).
+    private uint _lastPadsRefused;
+    /// Whether the driver prompt has been shown this run. One ask, not a nag.
+    private bool _driverPromptShown;
     private readonly RoomSettings _roomSettings = RoomSettings.Load();
+    /// The persistent "Match this screen" setting (Phase 3 plan 11 M2). The
+    /// same file the Rust host reads, so the setting and the first-time
+    /// confirmation cannot disagree.
+    private readonly MatchScreenSettings _matchScreen = MatchScreenSettings.Load();
+    /// Keeps a programmatic `IsOn` from looking like a person's click.
+    private bool _matchScreenUpdating;
+    /// The same, for the per-session override in the sharing panel.
+    private bool _matchSessionUpdating;
 
     public MainWindow()
     {
         _memory = DeviceMemory.Load();
         InitializeComponent();
         Title = "Oyna";
+        WindowIcon.Apply(AppWindow);
         AppWindow.Resize(new SizeInt32(960, 680));
         YoursGrid.ItemsSource = _yours;
         NearbyGrid.ItemsSource = _nearby;
@@ -52,6 +66,11 @@ public sealed partial class MainWindow : Window
         DeviceNameText.Text = Environment.MachineName;
         VersionText.Text = $"Oyna {AppVersion()}";
         DetailsToggle.IsOn = _memory.ShowDetails;
+        _matchScreenUpdating = true;
+        MatchScreenToggle.IsOn = _matchScreen.IsOn;
+        _matchScreenUpdating = false;
+        UpdateMatchScreenText();
+        UpdateMatchSession();
         Nav.SelectedItem = DevicesNav;
         ShowPlace(DevicesNav);
         Rebuild();
@@ -303,6 +322,40 @@ public sealed partial class MainWindow : Window
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         ShowPlace(args.SelectedItem as NavigationViewItem);
+    }
+
+    /// "Help someone": pick a nearby device that is not yours and ask for
+    /// one-time, view-only access. With nothing nearby, offer the address form.
+    private void HelpSomeone_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout();
+        foreach (var card in _nearby.Where(card => !card.IsKnown && !card.NeedsUpdate).ToList())
+        {
+            var item = new MenuFlyoutItem { Text = card.Name };
+            item.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0)
+        {
+            menu.Items.Add(new MenuFlyoutItem { Text = "No one nearby yet", IsEnabled = false });
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var byAddress = new MenuFlyoutItem { Text = "Someone else…" };
+        byAddress.Click += (_, _) => ShowAddressForm(oneTimeHelp: true);
+        menu.Items.Add(byAddress);
+        menu.ShowAt((FrameworkElement)sender);
+    }
+
+    private void OpenByAddress_Click(object sender, RoutedEventArgs e) => ShowAddressForm(oneTimeHelp: false);
+
+    /// Takes the person to the address form and fills in how they want to open it.
+    private void ShowAddressForm(bool oneTimeHelp)
+    {
+        Nav.SelectedItem = SettingsNav;
+        ShowPlace(SettingsNav);
+        AdvancedPanel.IsExpanded = true;
+        AuthBox.SelectedIndex = oneTimeHelp ? 2 : 0;
+        HostBox.Focus(FocusState.Programmatic);
     }
 
     private void ShowPlace(NavigationViewItem? item)
@@ -648,8 +701,14 @@ public sealed partial class MainWindow : Window
         var name = card.Name;
         var host = card.Host;
         var port = card.Port;
-        _ = AddDeviceAsync(host, port, name, _ =>
+        _ = AddDeviceAsync(host, port, name, (_, once) =>
         {
+            if (once)
+            {
+                // Just this once: open it now, keep nothing.
+                OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
+                return;
+            }
             _memory.Remember(name, host, port);
             Rebuild();
             BloomCard(name);
@@ -747,6 +806,7 @@ public sealed partial class MainWindow : Window
             _hostTimer.Start();
             Autostart.Enable();
             Log.Write("host", "sharing started");
+            UpdateMatchSession();
             RefreshShareStatus();
         }
         catch (Exception exception)
@@ -795,8 +855,65 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// The per-session override (Phase 3 plan 11 M2).
+    /// </summary>
+    /// <remarks>
+    /// The host reads this when sharing starts, so it is a choice for the next
+    /// session rather than a live switch. It is cleared when sharing stops, so
+    /// the next session follows the persistent setting again — which is what
+    /// "per session" means, and why the card says so.
+    /// </remarks>
+    private void MatchSessionToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_matchSessionUpdating)
+        {
+            return;
+        }
+        _matchScreen.Session = MatchSessionToggle.IsOn;
+        _matchScreen.Save();
+        UpdateMatchSession();
+    }
+
+    /// <summary>
+    /// What the per-session switch will do, and whether it can be changed now.
+    /// </summary>
+    private void UpdateMatchSession()
+    {
+        _matchSessionUpdating = true;
+        MatchSessionToggle.IsOn = _matchScreen.IsOn;
+        _matchSessionUpdating = false;
+
+        if (Native.oyna_virtual_display_available() == 0)
+        {
+            MatchSessionPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        MatchSessionPanel.Visibility = Visibility.Visible;
+
+        var sharing = _host != IntPtr.Zero;
+        MatchSessionToggle.IsEnabled = !sharing;
+        if (sharing)
+        {
+            MatchSessionText.Text = _matchScreen.IsOn
+                ? "On for this session. This PC's own screen goes dark while someone is watching."
+                : "Off for this session. This PC's own screen is used as it is.";
+            return;
+        }
+        MatchSessionText.Text = _matchScreen.IsOn
+            ? "On for the next session. This PC's own screen will go dark while someone is watching."
+            : "Off for the next session. This PC's own screen is used as it is.";
+    }
+
     private void ShowSharingOff()
     {
+        // A session ended, so the per-session choice goes with it.
+        if (_matchScreen.Session is not null)
+        {
+            _matchScreen.Session = null;
+            _matchScreen.Save();
+        }
+        UpdateMatchSession();
         ShareStatusText.Text = "Off. Your other devices can't see this PC.";
         TrustedText.Text = "Turn on sharing to see the devices that can open this PC.";
         AllowPairingButton.IsEnabled = false;
@@ -815,8 +932,92 @@ public sealed partial class MainWindow : Window
             AllowPairing = 0,
             DeviceDir = IntPtr.Zero,
             InstanceName = IntPtr.Zero,
+            MatchScreen = _matchScreen.IsOn
+                ? Native.MatchScreenViewer
+                : Native.MatchScreenOff,
+            MatchConfirmed = _matchScreen.Confirmed ? (byte)1 : (byte)0,
         };
         return Native.oyna_host_start(&config, out error);
+    }
+
+    /// Offers the controller driver the first time a viewer's pad is refused
+    /// because it is missing (Phase 3 plan 04 M4).
+    ///
+    /// The trigger is the refusal, not the driver state: a person who never
+    /// uses a controller is never asked, and a person who does is asked at the
+    /// moment it matters. A probe that failed is not offered an install — the
+    /// driver may well be there — so that case only logs.
+    private void MaybeOfferControllerDriver(HostStatus status)
+    {
+        var refused = status.PadsRefused;
+        var increased = refused > _lastPadsRefused;
+        _lastPadsRefused = refused;
+        if (!increased || _driverPromptShown)
+        {
+            return;
+        }
+        switch (status.ControllerDriver)
+        {
+            case ControllerDriver.Missing:
+                _driverPromptShown = true;
+                _ = OfferControllerDriverAsync();
+                break;
+            case ControllerDriver.Failed:
+                Log.Write("host", $"controller driver probe failed: {ReadControllerDriverDetail()}");
+                break;
+            default:
+                break;
+        }
+    }
+
+    private async Task OfferControllerDriverAsync()
+    {
+        var root = await EnsureShownAsync(toFront: true);
+        if (root is null)
+        {
+            return;
+        }
+        var dialog = new ContentDialog
+        {
+            Title = "Controllers need a small driver",
+            Content = new TextBlock
+            {
+                Text = "Oyna shows your controllers to games through ViGEmBus, a free "
+                    + "open-source driver. Install it now? Windows will ask for permission "
+                    + "once, and controllers work from then on.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Install",
+            CloseButtonText = "Not now",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = root,
+        };
+        var answer = await _dialogs.ShowAsync(dialog);
+        if (answer != ContentDialogResult.Primary)
+        {
+            Log.Write("host", "controller driver install declined");
+            return;
+        }
+        if (!await ControllerDriver.InstallAsync())
+        {
+            Log.Write("host", "controller driver install could not start");
+        }
+    }
+
+    /// The driver's version when ready, or why the probe failed.
+    private string ReadControllerDriverDetail()
+    {
+        if (_host == IntPtr.Zero)
+        {
+            return string.Empty;
+        }
+        var buffer = new byte[256];
+        if (Native.oyna_host_controller_driver_detail(_host, buffer, (UIntPtr)buffer.Length) != 0)
+        {
+            return string.Empty;
+        }
+        var end = Array.IndexOf(buffer, (byte)0);
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, end < 0 ? buffer.Length : end);
     }
 
     private void RefreshShareStatus()
@@ -838,6 +1039,7 @@ public sealed partial class MainWindow : Window
             FilesInfo.IsOpen = true;
             Log.Write("host", $"received {status.FilesPending} files");
         }
+        MaybeOfferControllerDriver(status);
         var stateChanged = status.State != _lastHostState;
         _lastHostState = status.State;
         switch (status.State)
@@ -956,6 +1158,87 @@ public sealed partial class MainWindow : Window
         Rebuild();
     }
 
+    /// <summary>
+    /// The persistent "Match this screen" setting (Phase 3 plan 11 M2).
+    /// </summary>
+    /// <remarks>
+    /// Turning it on does not blank anything by itself: the host decides per
+    /// session, and only when the viewer's screen is faster than this PC's. The
+    /// first session that would blank the screen asks first.
+    /// </remarks>
+    private async void MatchScreenToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_matchScreenUpdating)
+        {
+            return;
+        }
+        if (MatchScreenToggle.IsOn && !_matchScreen.Confirmed)
+        {
+            // Told before it happens, and asked once. Declining puts the switch
+            // back rather than leaving it on and doing nothing.
+            var root = await EnsureShownAsync(toFront: true);
+            if (root is null)
+            {
+                RevertMatchScreenToggle();
+                return;
+            }
+            var sheet = new MatchScreenSheet { XamlRoot = root };
+            var answer = await _dialogs.ShowAsync(sheet);
+            if (answer != ContentDialogResult.Primary)
+            {
+                Log.Write("match", "screen matching declined");
+                RevertMatchScreenToggle();
+                return;
+            }
+            _matchScreen.Confirmed = true;
+        }
+        _matchScreen.Enabled = MatchScreenToggle.IsOn;
+        // A person who just chose is not a person who has not chosen, so the
+        // per-session override from an earlier session no longer applies.
+        _matchScreen.Session = null;
+        _matchScreen.Save();
+        UpdateMatchScreenText();
+    }
+
+    /// <summary>Puts the switch back without looking like a person's click.</summary>
+    private void RevertMatchScreenToggle()
+    {
+        _matchScreenUpdating = true;
+        MatchScreenToggle.IsOn = false;
+        _matchScreenUpdating = false;
+        UpdateMatchScreenText();
+        UpdateMatchSession();
+    }
+
+    /// <summary>
+    /// What the switch will do, in the person's words, including why it cannot
+    /// do it when the driver is missing.
+    /// </summary>
+    private void UpdateMatchScreenText()
+    {
+        if (Native.oyna_virtual_display_available() == 0)
+        {
+            // The plan's failure mode: the option is hidden rather than offered
+            // and failing, and the card says why.
+            MatchScreenToggle.IsEnabled = false;
+            MatchScreenText.Text = "Not available yet.";
+            MatchScreenDetailText.Text =
+                "This needs the Oyna virtual display driver, which isn't installed on this PC.";
+            return;
+        }
+        MatchScreenToggle.IsEnabled = true;
+        if (!MatchScreenToggle.IsOn)
+        {
+            MatchScreenText.Text = "Off. This PC's own screen is used as it is.";
+            MatchScreenDetailText.Text =
+                "Turn this on to use a display shaped like the viewer's when theirs is faster than this PC's.";
+            return;
+        }
+        MatchScreenText.Text = "On. Used when the other device's screen is faster than this PC's.";
+        MatchScreenDetailText.Text =
+            "Oyna adds a display shaped like the viewer's and uses only that one, so the game is on the screen being sent. This PC's own screen goes dark until the session ends, then comes back.";
+    }
+
     /// Pilot report: version, OS, state, log paths and the last few error
     /// lines. Copied to the clipboard; nothing is uploaded.
     private void Diagnostics_Click(object sender, RoutedEventArgs e)
@@ -1052,9 +1335,14 @@ public sealed partial class MainWindow : Window
         }
         var known = FoundAt(address);
         var (host, port) = ParseAddress(address, known?.Value.Port ?? 5901);
-        _ = AddDeviceAsync(host, port, known?.Key ?? host, peer =>
+        _ = AddDeviceAsync(host, port, known?.Key ?? host, (peer, once) =>
         {
             var name = known?.Key ?? (string.IsNullOrWhiteSpace(peer) ? host : peer);
+            if (once)
+            {
+                OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
+                return;
+            }
             _memory.Remember(name, host, port);
             Rebuild();
             AdvancedStatusText.Text = $"{name} is added. It is on the Devices page.";

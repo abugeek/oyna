@@ -27,7 +27,7 @@ impl PairingPrompt for WindowsPairingPrompt {
     ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
         Box::pin(async move {
             let emblem = Emblem::from_seed(&request.emblem_seed);
-            let accepted = tokio::task::spawn_blocking(move || {
+            let reply = tokio::task::spawn_blocking(move || {
                 consent::ask_pairing(
                     &request.peer_name,
                     &request.digits,
@@ -38,16 +38,13 @@ impl PairingPrompt for WindowsPairingPrompt {
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, "pairing prompt task failed; declining");
-                false
+                consent::PairingReply::Reject
             });
-            if accepted {
-                if self.show_only {
-                    PairingAnswer::ShowOnly
-                } else {
-                    PairingAnswer::Accept
-                }
-            } else {
-                PairingAnswer::Reject
+            match reply {
+                consent::PairingReply::Reject => PairingAnswer::Reject,
+                _ if self.show_only => PairingAnswer::ShowOnly,
+                consent::PairingReply::Trust => PairingAnswer::Accept,
+                consent::PairingReply::Once => PairingAnswer::AcceptOnce,
             }
         })
     }

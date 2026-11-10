@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Oyna.WinUI.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage;
@@ -31,6 +32,12 @@ public sealed partial class SessionWindow : Window
     private readonly DispatcherTimer _fileTimer;
     private GCHandle _self;
     private IntPtr _session;
+    /// The machine's pads, forwarded to this session (Phase 3 plan 05 M4).
+    private ControllerInput? _controllers;
+    /// The Desk/Game/Auto switch (Phase 3 plan 02 M3). `_modeUpdating` keeps a
+    /// programmatic `IsChecked` from looking like a person's click.
+    private readonly DispatcherTimer _modeChipTimer;
+    private bool _modeUpdating;
     private IntPtr _presenter;
     private StreamInfo _info;
     private bool _hasInfo;
@@ -39,6 +46,12 @@ public sealed partial class SessionWindow : Window
     private int _stopped;
     private ulong _lastPresented;
     private bool _composition;
+    /// Full screen, which is what lets a VRR panel follow our frames
+    /// (Phase 3 plan 08 M3).
+    private bool _fullscreen;
+    /// The person's switch. On by default: a game-mode full-screen session is
+    /// exactly the case tearing exists for, and the plan lets them turn it off.
+    private bool _tearingEnabled = true;
     private ISwapChainPanelNative? _panelNative;
     private readonly Stopwatch _inputClock = Stopwatch.StartNew();
     private readonly DispatcherTimer _moveTimer;
@@ -49,6 +62,11 @@ public sealed partial class SessionWindow : Window
     private ushort _pendingMoveY;
     private byte _pendingMoveButtons;
     private byte _pointerButtons;
+    /// Raw mouse capture (Phase 3 plan 07 M2). The accumulator lives in
+    /// `RawMouseInput`; this window only decides when to lock and how to send.
+    private readonly DispatcherTimer _rawMouseTimer;
+    private RawMouseInput? _rawMouseInput;
+    private bool _mouseLocked;
 
 
     // WinUI 3's SwapChainPanel uses the Microsoft.UI.Xaml.Media IID, not the
@@ -79,12 +97,23 @@ public sealed partial class SessionWindow : Window
         Title = options.DisplayName.Length > 0
             ? $"Oyna — {options.DisplayName}"
             : $"Oyna — {options.Host}:{options.Port}";
+        WindowIcon.Apply(AppWindow);
         AppWindow.Resize(new SizeInt32(1280, 800));
         AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;
 
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _metricsTimer.Tick += (_, _) => UpdateMetrics();
+
+        // The "Game mode" chip is shown for three seconds on an automatic
+        // switch, which is long enough to notice and short enough not to sit
+        // over the picture (Phase 3 plan 02 M3).
+        _modeChipTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _modeChipTimer.Tick += (_, _) =>
+        {
+            _modeChipTimer.Stop();
+            ModeChip.Visibility = Visibility.Collapsed;
+        };
 
         // File drops poll for progress instead of crossing the ABI with a
         // callback: the transfer is short, and the top bar can update four
@@ -109,6 +138,13 @@ public sealed partial class SessionWindow : Window
             _moveScheduled = false;
             FlushPointerMove();
         };
+
+        // Raw reports arrive at the device's rate — up to 1000 a second — and a
+        // datagram each would be a thousand datagrams. One flush per millisecond
+        // is 250 Hz at worst, well above any display, and the accumulator means
+        // a coarse timer batches the motion instead of losing it.
+        _rawMouseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) };
+        _rawMouseTimer.Tick += (_, _) => FlushRawMouse();
     }
 
     internal unsafe void Start()
@@ -148,20 +184,30 @@ public sealed partial class SessionWindow : Window
                 OnAudio = (delegate* unmanaged[Cdecl]<void*, AudioPacket*, void>)&OnAudio,
                 OnClipboard = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnClipboard,
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
+                OnRumble = (delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void>)&OnRumble,
+                OnMode = (delegate* unmanaged[Cdecl]<void*, int, int, void>)&OnMode,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
             };
             _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out var error);
             if (_session == IntPtr.Zero)
             {
                 var message = Native.LastError();
-                MetricsText.Text = $"Could not connect: {message}";
-                HintText.Text = message;
+                var friendly = FriendlyConnectError(message);
+                MetricsText.Text = friendly;
+                HintText.Text = friendly;
                 HintText.Visibility = Visibility.Visible;
+                // The technical text stays in the log, where a report picks it up.
                 Log.Write("session", $"connect to {_options.Host}:{_options.Port} failed ({error}): {message}");
                 FreeHandle();
                 return;
             }
             _ = _audio.StartAsync();
+            _controllers = new ControllerInput(() => _session, message => Log.Write("controller", message));
+            _controllers.Start();
+            _rawMouseInput = new RawMouseInput(
+                WinRT.Interop.WindowNative.GetWindowHandle(this),
+                ScheduleRawFlush,
+                OnMouseLockLost);
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -336,6 +382,9 @@ public sealed partial class SessionWindow : Window
                 // Ask for Opus; the C# player decodes it to the same 48 kHz
                 // stereo 16-bit frames and still accepts PCM from an older host.
                 _ = Native.oyna_session_set_audio(_session, 1, 1);
+                // The host's capabilities arrive before the first frame, so by
+                // now the switch knows whether to show itself (02 M3).
+                UpdateModeUi();
                 break;
             case Native.StateResuming:
                 // Plan 18 A: keep the last frame and say what is happening.
@@ -374,6 +423,7 @@ public sealed partial class SessionWindow : Window
             $"transport={info.Transport} encrypted={info.Encrypted} input_space={info.InputSpace}");
         ResizeToStream(info);
         EnsurePresenter();
+        UpdateModeUi();
     }
 
     private void ResizeToStream(StreamInfo info)
@@ -436,7 +486,11 @@ public sealed partial class SessionWindow : Window
                 return;
             }
 
-            if (TryCreateCompositionPresenter())
+            // A SwapChainPanel is composed by DWM, so a swap chain handed to it
+            // can never be scanned out directly and tearing does nothing there.
+            // Full screen therefore uses the popup overlay, which is the only
+            // surface that can tear (Phase 3 plan 08 M3).
+            if (!_fullscreen && TryCreateCompositionPresenter())
             {
                 HintText.Visibility = Visibility.Collapsed;
                 return;
@@ -618,6 +672,12 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
+        if (_mouseLocked)
+        {
+            // The cursor is clipped and hidden, so its position says nothing;
+            // the motion comes from raw reports instead.
+            return;
+        }
         var point = e.GetCurrentPoint(VideoPanel);
         var (x, y) = MapPointer(point.Position);
         QueuePointerMove(x, y, _pointerButtons);
@@ -626,6 +686,12 @@ public sealed partial class SessionWindow : Window
     private void InputLayer_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         _ = KeySink.Focus(FocusState.Pointer);
+        if (!_mouseLocked && ShouldCaptureOnClick())
+        {
+            // The click both captures and acts: a person aiming at a game does
+            // not expect their first shot to be swallowed by the capture.
+            LockMouse();
+        }
         var properties = e.GetCurrentPoint(VideoPanel).Properties;
         var bit = ButtonBit(properties.PointerUpdateKind);
         _pointerButtons = bit == 0 ? PointerButtons(properties) : (byte)(_pointerButtons | bit);
@@ -661,6 +727,14 @@ public sealed partial class SessionWindow : Window
     {
         if (_session == IntPtr.Zero || !_hasInfo)
         {
+            return;
+        }
+        if (_mouseLocked)
+        {
+            // While captured the host is in relative mode: a button or wheel
+            // change is a relative event with no motion, and an absolute one
+            // would move the game's cursor to wherever the clipped cursor sits.
+            SendRelative(0, 0, _pointerButtons);
             return;
         }
         var point = e.GetCurrentPoint(VideoPanel);
@@ -840,6 +914,11 @@ public sealed partial class SessionWindow : Window
 
     private void InputLayer_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (TryReleaseChord(e))
+        {
+            e.Handled = true;
+            return;
+        }
         SendKey(e, true);
     }
 
@@ -1047,8 +1126,13 @@ public sealed partial class SessionWindow : Window
         _metricsTimer.Stop();
         _fileTimer.Stop();
         _decodeWatchTimer.Stop();
+        _modeChipTimer.Stop();
         _moveTimer.Stop();
+        _rawMouseTimer.Stop();
         _moveScheduled = false;
+        ReleaseMouse();
+        _rawMouseInput?.Dispose();
+        _rawMouseInput = null;
         if (_session != IntPtr.Zero)
         {
             Native.oyna_session_free(_session);
@@ -1069,7 +1153,27 @@ public sealed partial class SessionWindow : Window
             _composition = false;
         }
         _audio.Dispose();
+        _controllers?.Dispose();
+        _controllers = null;
         FreeHandle();
+    }
+
+    /// Says what probably happened. A device that accepted the connection and
+    /// never answered is awake and reachable: it is waiting for a person (a
+    /// consent or Windows Hello prompt), so "could not connect" and the raw
+    /// protocol text sent people looking in the wrong place.
+    private static string FriendlyConnectError(string technical)
+    {
+        var text = technical.ToLowerInvariant();
+        if (text.Contains("did not answer the handshake"))
+        {
+            return "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.";
+        }
+        if (text.Contains("refused") || text.Contains("not trusted"))
+        {
+            return "The other device didn't accept this connection. Add it again from its Devices page.";
+        }
+        return "Couldn't open it. It may be asleep or on another network.";
     }
 
     private void FreeHandle()
@@ -1086,8 +1190,13 @@ public sealed partial class SessionWindow : Window
         _metricsTimer.Stop();
         _fileTimer.Stop();
         _decodeWatchTimer.Stop();
+        _modeChipTimer.Stop();
         _moveTimer.Stop();
+        _rawMouseTimer.Stop();
         _moveScheduled = false;
+        ReleaseMouse();
+        _rawMouseInput?.Dispose();
+        _rawMouseInput = null;
         if (_session != IntPtr.Zero)
         {
             _ = Native.oyna_session_disconnect(_session);
@@ -1146,6 +1255,383 @@ public sealed partial class SessionWindow : Window
         {
             Log.Write("clipboard", error.Message);
         }
+    }
+
+    /// Reads the session's mode and shows it (Phase 3 plan 02 M3).
+    ///
+    /// The switch is hidden until the host advertises the `game` capability: a
+    /// host that cannot apply the settings must not be asked to.
+    private void UpdateModeUi()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            ModeSwitch.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (Native.oyna_session_game_capability(_session) == 0)
+        {
+            ModeSwitch.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (Native.oyna_session_mode(_session, out var mode, out var pinned) != Native.Ok)
+        {
+            ModeSwitch.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ModeSwitch.Visibility = Visibility.Visible;
+        _modeUpdating = true;
+        try
+        {
+            // "Auto" is not a mode: it is the absence of a pin. The three
+            // buttons are therefore (pinned desk, pinned game, unpinned).
+            DeskModeButton.IsChecked = pinned != 0 && mode == Native.ModeDesk;
+            GameModeButton.IsChecked = pinned != 0 && mode == Native.ModeGame;
+            AutoModeButton.IsChecked = pinned == 0;
+        }
+        finally
+        {
+            _modeUpdating = false;
+        }
+    }
+
+    /// Shows the chip for an automatic switch, and updates the switch itself.
+    private void ShowModeChange(int mode, int source)
+    {
+        UpdateModeUi();
+        ApplyTearing();
+        // A person's own choice needs no chip: they just pressed the button.
+        if (source == Native.ModeSourceManual)
+        {
+            return;
+        }
+        ModeChipText.Text = mode == Native.ModeGame ? "Game mode" : "Desk mode";
+        ModeChip.Visibility = Visibility.Visible;
+        _modeChipTimer.Stop();
+        _modeChipTimer.Start();
+    }
+
+    private void FullScreen_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_fullscreen);
+
+    private void FullScreenAccelerator_Invoked(KeyboardAccelerator sender,
+                                               KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        SetFullscreen(!_fullscreen);
+    }
+
+    private void ExitFullScreenAccelerator_Invoked(KeyboardAccelerator sender,
+                                                   KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!_fullscreen)
+        {
+            return;
+        }
+        args.Handled = true;
+        SetFullscreen(false);
+    }
+
+    /// <summary>
+    /// Enters or leaves full screen, and rebuilds the surface for it.
+    ///
+    /// The surface changes because the two are not interchangeable: a
+    /// SwapChainPanel is composed by DWM, so a swap chain handed to it can never
+    /// be scanned out directly and tearing does nothing. The popup overlay is a
+    /// child window whose flip-model chain can be, which is what lets G-Sync and
+    /// FreeSync follow our presents (Phase 3 plan 08 M3).
+    /// </summary>
+    private void SetFullscreen(bool on)
+    {
+        if (_fullscreen == on)
+        {
+            return;
+        }
+        _fullscreen = on;
+        try
+        {
+            AppWindow.SetPresenter(on
+                ? AppWindowPresenterKind.FullScreen
+                : AppWindowPresenterKind.Default);
+        }
+        catch (Exception error)
+        {
+            Log.Write("session", $"full screen failed: {error.Message}");
+            _fullscreen = false;
+        }
+        FullScreenButton.Content = _fullscreen ? "Windowed" : "Full screen";
+        RebuildPresenterForSurface();
+        ApplyTearing();
+    }
+
+    /// <summary>
+    /// Destroys the presenter and lets <see cref="EnsurePresenter"/> build the
+    /// one this window state needs. Safe against the video callback: the push
+    /// path holds the same gate and re-reads the handle every frame.
+    /// </summary>
+    private void RebuildPresenterForSurface()
+    {
+        if (!_hasInfo || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        lock (_presenterGate)
+        {
+            if (_presenter == IntPtr.Zero)
+            {
+                return;
+            }
+            if (_composition && _panelNative is not null)
+            {
+                _ = _panelNative.SetSwapChain(IntPtr.Zero);
+                _panelNative = null;
+            }
+            Native.oyna_presenter_destroy(_presenter);
+            _presenter = IntPtr.Zero;
+            _composition = false;
+        }
+        EnsurePresenter();
+    }
+
+    /// <summary>
+    /// Asks the shared rule whether this session may tear, and tells the
+    /// presenter. The rule is Rust, so the Tauri and WinUI shells cannot
+    /// disagree about when tearing is allowed.
+    /// </summary>
+    private void ApplyTearing()
+    {
+        if (_presenter == IntPtr.Zero)
+        {
+            return;
+        }
+        var game = 0;
+        if (_session != IntPtr.Zero &&
+            Native.oyna_session_mode(_session, out var mode, out _) == Native.Ok)
+        {
+            game = mode == Native.ModeGame ? 1 : 0;
+        }
+        var decision = Native.oyna_presenter_tearing_decision(
+            game, _fullscreen ? 1 : 0, _tearingEnabled ? 1 : 0);
+        _ = Native.oyna_presenter_set_tearing(_presenter, decision == 0 ? 1 : 0);
+        var active = Native.oyna_presenter_tearing_active(_presenter) != 0;
+        Log.Write("presenter",
+            $"tearing: decision {decision}, active {active}, full screen {_fullscreen}, game {game}");
+        // The note is only worth the pixels when the person is in full screen:
+        // that is the only place the answer can surprise them.
+        if (!_fullscreen)
+        {
+            TearingNote.Visibility = Visibility.Collapsed;
+            return;
+        }
+        TearingNote.Text = decision switch
+        {
+            0 when active => "Tearing on",
+            0 => "This display cannot tear",
+            1 => "Tearing off",
+            2 => "Tearing needs full screen",
+            _ => "Tearing is a game-mode setting",
+        };
+        TearingNote.Visibility = Visibility.Visible;
+    }
+
+    private void DeskMode_Checked(object sender, RoutedEventArgs e) => ChooseMode(Native.ModeDesk);
+
+    private void GameMode_Checked(object sender, RoutedEventArgs e) => ChooseMode(Native.ModeGame);
+
+    private void AutoMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_modeUpdating || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_session_clear_mode_pin(_session) != Native.Ok)
+        {
+            // Nothing was pinned, or the host stopped offering game mode: put
+            // the switch back where the session actually is.
+            UpdateModeUi();
+            return;
+        }
+        Log.Write("session", "mode handed back to the automatic sources");
+    }
+
+    private void ChooseMode(int mode)
+    {
+        if (_modeUpdating || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_session_set_mode(_session, mode) != Native.Ok)
+        {
+            // The host refused, or the request changed nothing: show the truth
+            // rather than the button the person pressed.
+            UpdateModeUi();
+            return;
+        }
+        Log.Write("session", mode == Native.ModeGame ? "game mode pinned" : "desk mode pinned");
+    }
+
+    private void ModeChipUndo_Click(object sender, RoutedEventArgs e)
+    {
+        _modeChipTimer.Stop();
+        ModeChip.Visibility = Visibility.Collapsed;
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        // Undo pins desk mode, which is what stops the same automatic source
+        // from switching again a second later.
+        if (Native.oyna_session_set_mode(_session, Native.ModeDesk) != Native.Ok)
+        {
+            UpdateModeUi();
+            return;
+        }
+        Log.Write("session", "automatic mode change undone");
+    }
+
+    // ---- Mouse capture (plan 07 M2) ---------------------------------------
+
+    /// True when a click into the picture should capture the mouse.
+    ///
+    /// Only in game mode: a desk session is a desktop, and a desktop whose
+    /// cursor vanishes on every click is unusable. The manual button overrides
+    /// this in either direction.
+    private bool ShouldCaptureOnClick()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (Native.oyna_session_mode(_session, out var mode, out _) != Native.Ok)
+        {
+            return false;
+        }
+        return mode == Native.ModeGame;
+    }
+
+    private void MouseLock_Click(object sender, RoutedEventArgs e)
+    {
+        if (_mouseLocked)
+        {
+            ReleaseMouse();
+        }
+        else
+        {
+            LockMouse();
+        }
+    }
+
+    private void LockMouse()
+    {
+        if (_mouseLocked || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (_rawMouseInput is null || !_rawMouseInput.Lock())
+        {
+            ShowNotice("The mouse could not be captured on this window.");
+            return;
+        }
+        _mouseLocked = true;
+        MouseLockHint.Visibility = Visibility.Visible;
+        UpdateMouseLockButton();
+    }
+
+    private void ReleaseMouse()
+    {
+        if (!_mouseLocked)
+        {
+            return;
+        }
+        _mouseLocked = false;
+        _rawMouseTimer.Stop();
+        _rawMouseInput?.Release();
+        MouseLockHint.Visibility = Visibility.Collapsed;
+        UpdateMouseLockButton();
+    }
+
+    /// The capture ended without this window asking: focus loss, or the window
+    /// going away. The clip is already released, so only the UI catches up.
+    private void OnMouseLockLost()
+    {
+        _mouseLocked = false;
+        _rawMouseTimer.Stop();
+        MouseLockHint.Visibility = Visibility.Collapsed;
+        UpdateMouseLockButton();
+    }
+
+    private void UpdateMouseLockButton()
+    {
+        MouseLockButton.Content = _mouseLocked ? "Unlock mouse" : "Lock mouse";
+        AutomationProperties.SetName(
+            MouseLockButton,
+            _mouseLocked
+                ? "Release the captured mouse"
+                : "Capture the mouse for aiming in a game");
+    }
+
+    private void ScheduleRawFlush()
+    {
+        if (!_rawMouseTimer.IsEnabled)
+        {
+            _rawMouseTimer.Start();
+        }
+    }
+
+    private void FlushRawMouse()
+    {
+        _rawMouseTimer.Stop();
+        if (_session == IntPtr.Zero || _rawMouseInput is null)
+        {
+            return;
+        }
+        if (!_rawMouseInput.TryTake(out var dx, out var dy))
+        {
+            return;
+        }
+        if (!SendRelative(dx, dy, _pointerButtons))
+        {
+            return;
+        }
+        if (_rawMouseInput.HasPending)
+        {
+            _rawMouseTimer.Start();
+        }
+    }
+
+    private bool SendRelative(short dx, short dy, byte buttons)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return false;
+        }
+        var result = Native.oyna_session_send_relative(_session, dx, dy, buttons);
+        if (result != Native.Ok)
+        {
+            Log.Write("input", $"relative send failed: {result} {Native.LastError()}");
+            return false;
+        }
+        return true;
+    }
+
+    /// Ctrl+Alt is the plan's release chord. Esc alone is left to the game.
+    private bool TryReleaseChord(KeyRoutedEventArgs e)
+    {
+        if (!_mouseLocked)
+        {
+            return false;
+        }
+        var control = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control);
+        var menu = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Menu);
+        var controlDown = control.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var menuDown = menu.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var chord = (e.Key == VirtualKey.Menu && controlDown) ||
+            (e.Key == VirtualKey.Control && menuDown);
+        if (!chord)
+        {
+            return false;
+        }
+        ReleaseMouse();
+        return true;
     }
 
     private void ShowNotice(string text)
@@ -1222,6 +1708,26 @@ public sealed partial class SessionWindow : Window
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
         window.DispatcherQueue.TryEnqueue(() => window.ShowClipboard(copy));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnMode(void* userData, int mode, int source)
+    {
+        var window = WindowFor(userData);
+        if (window is null)
+        {
+            return;
+        }
+        window.DispatcherQueue.TryEnqueue(() => window.ShowModeChange(mode, source));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnRumble(void* userData, byte pad, ushort low, ushort high)
+    {
+        // The pad's motors are driven from the polling thread, not the UI
+        // thread: `Gamepad.Vibration` is safe to set from any thread and a
+        // rumble that waited for the dispatcher would arrive late.
+        WindowFor(userData)?._controllers?.Rumble(pad, low, high);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

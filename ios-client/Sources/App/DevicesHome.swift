@@ -360,12 +360,26 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var developer = DeveloperMode.isOn
     @State private var versionTaps = 0
+    @State private var touchPadOn = TouchPadSetting.isOn
+    @State private var rightSide = TouchPadLayoutStore.rightSide
+    @State private var largerControls = TouchPadLayoutStore.scale > 100
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("How touch works") {
                     Text("Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Controllers") {
+                    Toggle("On-screen gamepad", isOn: $touchPadOn)
+                    Picker("Right side", selection: $rightSide) {
+                        Text("Right stick").tag(RightSideModeFfi.rightStick)
+                        Text("Mouse look").tag(RightSideModeFfi.relativeMouse)
+                    }
+                    Toggle("Larger controls", isOn: $largerControls)
+                    Text("The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -396,6 +410,12 @@ struct SettingsSheet: View {
                             .onChange(of: developer) { DeveloperMode.isOn = developer }
                     }
                 }
+            }
+            .onChange(of: touchPadOn) { TouchPadSetting.isOn = touchPadOn }
+            .onChange(of: rightSide) { TouchPadLayoutStore.rightSide = rightSide }
+            .onChange(of: largerControls) {
+                TouchPadLayoutStore.scale = largerControls ? 150 : 100
+                session.applyTouchScale()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -486,10 +506,17 @@ struct PairingSheet: View {
                 Button("No") { finish(.reject) }
                     .buttonStyle(.glass)
                     .controlSize(.large)
-                Button("Yes, They Match") { finish(.accept) }
+                Button("Yes, Trust It") { finish(.accept) }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
             }
+            Button("Just This Once") { finish(.acceptOnce) }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+            Text("Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             Button("Can't see the other screen?") { finish(.showOnly) }
                 .font(.callout)
         }
@@ -500,7 +527,10 @@ struct PairingSheet: View {
     }
 
     private func finish(_ choice: CorePairingChoice) {
-        if case .accept = choice { answered = true }
+        switch choice {
+        case .accept, .acceptOnce: answered = true
+        default: break
+        }
         answer(choice)
     }
 }

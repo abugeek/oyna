@@ -79,7 +79,7 @@ public sealed partial class MainWindow
     // F2, this PC's half: add a device
     // ------------------------------------------------------------------
 
-    private async Task AddDeviceAsync(string host, ushort port, string name, Action<string> onPaired)
+    private async Task AddDeviceAsync(string host, ushort port, string name, Action<string, bool> onPaired)
     {
         var root = await EnsureShownAsync(toFront: false);
         if (root is null)
@@ -300,7 +300,12 @@ public sealed partial class MainWindow
         var dismissed = false;
         sheet.Answered += (choice, _) =>
         {
-            var answer = choice == Native.PairAccept ? Native.PromptYes : Native.PromptNo;
+            var answer = choice switch
+            {
+                Native.PairAccept => Native.PromptYes,
+                Native.PairAcceptOnce => Native.PromptOnce,
+                _ => Native.PromptNo,
+            };
             Log.Write("host", $"pairing {id}: answer {answer}");
             AnswerHostPrompt(id, answer);
         };

@@ -40,6 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var onboardingWindow: NSWindow?
     private let banner = SessionBanner()
 
+    /// Opening Oyna again (Finder, Spotlight, the Dock) is how a person looks for
+    /// the app. A menu-bar app with no window answered that with nothing at all,
+    /// so the Devices window opens, or setup does while it is unfinished.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if probe.hasOnboarded {
+            showDevices()
+        } else {
+            showOnboarding()
+        }
+        return true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
 
@@ -364,7 +376,12 @@ final class HostModel: ObservableObject {
     func pairDevice() {
         do {
             let expiry = try engine.openPairingOffer()
-            PairingWindowController.shared.show(expiresAt: expiry)
+            // The same offer, drawn as a code a phone can scan. A host that
+            // cannot make one still pairs by comparing the six digits.
+            PairingWindowController.shared.show(
+                expiresAt: expiry,
+                qr: engine.scanOfferQr()
+            )
             // Close by itself when the two minutes run out, so the window never
             // outlives the offer it describes.
             let delay = max(0, expiry.timeIntervalSinceNow)
@@ -555,10 +572,16 @@ final class HostModel: ObservableObject {
     }
 
     func openScreenRecordingSettings() {
+        SettingsDragHelper.shared.start(title: L("onboarding.screen_recording", "Screen Recording")) {
+            CGPreflightScreenCaptureAccess()
+        }
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
     }
 
     func openAccessibilitySettings() {
+        SettingsDragHelper.shared.start(title: L("onboarding.accessibility", "Accessibility")) {
+            AXIsProcessTrusted()
+        }
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 

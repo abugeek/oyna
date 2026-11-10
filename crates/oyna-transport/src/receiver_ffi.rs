@@ -41,6 +41,9 @@ struct ReceiverHandle {
     audio: AudioJitter,
     audio_ready: VecDeque<AudioOutput>,
     current_audio: Option<AudioOutput>,
+    /// One frame's duration, once the viewer knows the stream's rate. The NACK
+    /// window is capped to it at 120 fps and above (Phase 3 plan 02 M2).
+    frame_interval: Option<Duration>,
 }
 
 /// A released audio frame plus the format of the datagram that carried it.
@@ -65,6 +68,7 @@ impl ReceiverHandle {
             audio: AudioJitter::default(),
             audio_ready: VecDeque::new(),
             current_audio: None,
+            frame_interval: None,
         }
     }
 
@@ -383,10 +387,10 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
     let output = receiver.reorderer.flush(now);
     receiver.frames.extend(output.frames);
     receiver.keyframe |= output.needs_keyframe;
-    for nack in receiver
-        .receiver
-        .nack_candidates(now, NackPolicy::adaptive(rtt))
-    {
+    for nack in receiver.receiver.nack_candidates(
+        now,
+        NackPolicy::adaptive(rtt).within_frame(receiver.frame_interval),
+    ) {
         if receiver.controls.len() < 64
             && let Ok(encoded) = encode_nack(&nack)
         {
@@ -436,6 +440,29 @@ pub unsafe extern "C" fn opv2_receiver_control(
         *len = control.len();
     }
     1
+}
+
+/// Tells the receiver how long one frame is on screen, in microseconds.
+///
+/// The viewer learns the stream's frame rate from the hello ACK. At 120 fps and
+/// above the whole NACK window is capped to one frame interval, because a
+/// repair that arrives after the frame's slot is useless (Phase 3 plan 02 M2).
+/// Zero clears it, which restores the tuned policy.
+///
+/// # Safety
+/// Handle must be live and exclusively accessed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_receiver_set_frame_interval_us(
+    handle: *mut c_void,
+    interval_us: u32,
+) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: The caller owns the live handle exclusively.
+    let receiver = unsafe { &mut *handle.cast::<ReceiverHandle>() };
+    receiver.frame_interval =
+        (interval_us > 0).then(|| Duration::from_micros(u64::from(interval_us)));
 }
 
 /// Smoothed NACK-to-repair round-trip time in microseconds, or 0 before the
@@ -556,6 +583,7 @@ mod tests {
                     pts_us: id * 1000,
                     keyframe,
                     data: &payload,
+                    input_seq: None,
                 })
                 .unwrap();
             // Lose one data shard; the existing Reed-Solomon receiver repairs it.

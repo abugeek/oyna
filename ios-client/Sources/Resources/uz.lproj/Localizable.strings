@@ -38,3 +38,25 @@
 "Clipboard" = "Almashish buferi";
 "Send device" = "Qurilmadan yuborish";
 "Fetch host" = "Xostdan olish";
+
+/* The on-screen gamepad's controls, for VoiceOver (plan 06 M6). */
+"Left stick" = "Chap tayoqcha";
+"Right stick" = "O‘ng tayoqcha";
+"Look area" = "Qarash maydoni";
+"Directional pad" = "Yo‘nalish tugmalari";
+"A button" = "A tugmasi";
+"B button" = "B tugmasi";
+"X button" = "X tugmasi";
+"Y button" = "Y tugmasi";
+"Left bumper" = "Chap bamper";
+"Right bumper" = "O‘ng bamper";
+"Left trigger" = "Chap trigger";
+"Right trigger" = "O‘ng trigger";
+"View button" = "View tugmasi";
+"Menu button" = "Menu tugmasi";
+"Guide button" = "Guide tugmasi";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Joylashuvni tahrirlash";
+"Done editing" = "Tayyor";
+"Reset layout" = "Joylashuvni tiklash";

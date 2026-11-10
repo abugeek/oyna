@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-latest
-            args: ""
+          # Windows ships only through Velopack (windows-app/scripts/release-windows.ps1);
+          # a second Tauri installer would put two "Oyna" entries in Programs and Features.
           - platform: macos-latest
             args: "--target aarch64-apple-darwin"
     runs-on: ${{ matrix.platform }}

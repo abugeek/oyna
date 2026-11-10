@@ -71,6 +71,32 @@ actor StreamEngine {
         }
     }
 
+    /// Tells the policy which mode the session is in (Phase 3 plan 02 M2).
+    ///
+    /// Game mode asks for `Latency`: frame rate over resolution, and the
+    /// smallest bitrate that keeps the picture. Desk mode goes back to the
+    /// person's own choice. The decision is applied the same way a measurement
+    /// is, so the switch costs no reconnect.
+    func setMode(_ mode: SessionModeFfi) async throws {
+        guard let policy else { return }
+        let intent: StreamIntent = mode == .game ? .latency : settings.intent
+        guard let decision = policy.setIntent(intent) else { return }
+        metrics.policyMode = decision.mode.summary
+        metrics.policyReason = decision.reason
+        policyLogger.info(
+            "policy intent \(String(describing: intent), privacy: .public) for \(mode == .game ? "game" : "desk", privacy: .public) mode")
+        guard policyActive else { return }
+        if decision.mode.fps != policyTargetFPS {
+            policyTargetFPS = decision.mode.fps
+            await applyFrameRateConstraint()
+        }
+        let kbps = decision.mode.bitrateCapBPS / 1_000
+        if kbps < policyTargetBitrateKbps {
+            policyTargetBitrateKbps = kbps
+            try await transport.send([.control(2, value: UInt32(kbps))])
+        }
+    }
+
     func run(callbacks: StreamCallbacks) async throws {
         DebugLog.write("engine run start")
         do {
@@ -221,7 +247,9 @@ actor StreamEngine {
             }
             streamDescription = stream
             metrics.displayID = stream.displayID
-            decoder = VideoDecoder(stream: stream)
+            let decoder = VideoDecoder(stream: stream)
+            decoder.onWarmUp = callbacks.onWarmUp
+            self.decoder = decoder
             metrics.transport = if settings.paired && stream.transport == 1 {
                 "TLS 1.3 + AES-GCM UDP"
             } else if settings.paired {
@@ -285,6 +313,17 @@ actor StreamEngine {
             } catch {
                 await callbacks.onNotice("Could not approve one-off access.")
             }
+        case 6:
+            // A control command. `SET_MODE` is the only one the viewer acts on
+            // here; the rest are the host's answers to things it asked for.
+            if let command = packet.setMode { await callbacks.onMode(command) }
+        case 40:
+            // Which player slot a pad got. A refused pad keeps no number, so a
+            // person can see that the fifth controller did not get in.
+            if let assign = packet.padAssign { await callbacks.onPadAssign(assign) }
+        case 41:
+            // Rumble on the TCP path, for a viewer whose UDP input is blocked.
+            if let rumble = packet.rumble { await callbacks.onRumble(rumble) }
         default: break
         }
     }
@@ -302,7 +341,12 @@ actor StreamEngine {
             if decodeSamples.count > 120 { decodeSamples.removeFirst() }
             lastVideo = ProcessInfo.processInfo.systemUptime
             metrics.frameCount += 1
-            try await callbacks.onFrame(DecodedFrame(image: image, ptsMicroseconds: frame.ptsMicroseconds, count: metrics.frameCount))
+            try await callbacks.onFrame(DecodedFrame(
+                image: image,
+                ptsMicroseconds: frame.ptsMicroseconds,
+                count: metrics.frameCount,
+                matrix: decoder.colourMatrix
+            ))
             consecutiveErrors = 0
         } catch {
             metrics.droppedFrames += 1

@@ -16,6 +16,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
+import uniffi.oyna_viewer_ffi.decodeWarmUpFps
 
 /**
  * H.264/HEVC Annex-B or AV1 low-overhead OBU -> MediaCodec -> Surface decoder.
@@ -35,6 +36,15 @@ class VideoDecoder(
     private val onKeyframeNeeded: () -> Unit = {},
     /** Called once when this device cannot instantiate the negotiated decoder. */
     private val onDecoderUnsupported: () -> Unit = {},
+    /**
+     * Called once, about a second into a session, with the rate this decoder
+     * actually sustained (plan 08 M6).
+     *
+     * A decoder's advertised frame rate is a capability range, not a
+     * measurement. The caller records this so the policy never asks for frames
+     * the decoder cannot keep up with.
+     */
+    private val onWarmUp: ((codec: VideoCodec, width: Int, height: Int, fps: Int) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -46,6 +56,28 @@ class VideoDecoder(
 
     @Volatile
     private var decoded = 0L
+
+    /** The warm-up's first frame, in nanoseconds, or `0` before it starts. */
+    @Volatile
+    private var warmUpStartNs = 0L
+
+    /** Frames decoded since the warm-up started. */
+    @Volatile
+    private var warmUpFrames = 0
+
+    /** Whether the warm-up has already been reported for this session. */
+    @Volatile
+    private var warmUpDone = false
+
+    /** What the warm-up is measuring, so the report names the right decoder. */
+    @Volatile
+    private var warmUpCodec: VideoCodec? = null
+
+    @Volatile
+    private var warmUpWidth = 0
+
+    @Volatile
+    private var warmUpHeight = 0
 
     /**
      * Frames handed to MediaCodec but not yet returned for display. This is
@@ -72,6 +104,14 @@ class VideoDecoder(
         frames: ReceiveChannel<StreamClient.Frame>,
     ) {
         stop()
+        // A new session is a new warm-up: the decoder may be a different one,
+        // and the phone may be warmer than it was.
+        warmUpStartNs = 0L
+        warmUpFrames = 0
+        warmUpDone = false
+        warmUpCodec = codec
+        warmUpWidth = width
+        warmUpHeight = height
         job = scope.launch {
             var configured = false
             var configureFailures = 0
@@ -307,6 +347,7 @@ class VideoDecoder(
                         if (decoded % 600L == 0L) {
                             Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs} jitterBuffer=${clock.currentDelayMs}ms")
                         }
+                        measureWarmUp(readyNs)
                     }
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val format = decoder.outputFormat
@@ -325,6 +366,29 @@ class VideoDecoder(
                 Log.w(TAG, "decoder output failed", error)
             }
         }
+    }
+
+    /**
+     * Counts frames for the first second of a session, then reports the rate.
+     *
+     * The first frame starts the clock rather than the session: a decoder that
+     * waited two seconds for a keyframe did not spend them decoding, and
+     * counting them would report a rate a third of the truth.
+     */
+    private fun measureWarmUp(nowNs: Long) {
+        if (warmUpDone) return
+        if (warmUpStartNs == 0L) {
+            warmUpStartNs = nowNs
+            return
+        }
+        warmUpFrames += 1
+        val elapsedMs = (nowNs - warmUpStartNs) / 1_000_000
+        if (elapsedMs < WARM_UP_MS) return
+        warmUpDone = true
+        val codec = warmUpCodec ?: return
+        val fps = decodeWarmUpFps(warmUpFrames.toUInt(), elapsedMs.toULong())?.toInt() ?: return
+        Log.i(TAG, "warm-up: ${codec.label} ${warmUpWidth}x${warmUpHeight} sustained $fps fps")
+        onWarmUp?.invoke(codec, warmUpWidth, warmUpHeight, fps)
     }
 
     @Synchronized
@@ -402,5 +466,13 @@ class VideoDecoder(
         private const val INPUT_TIMEOUT_US = 150_000L
         private const val OUTPUT_TIMEOUT_US = 20_000L
         private const val OUTPUT_JOIN_MS = 200L
+
+        /**
+         * How long the warm-up counts frames for.
+         *
+         * A second is long enough to average out a keyframe and short enough
+         * that a person does not notice the measurement happening.
+         */
+        private const val WARM_UP_MS = 1_000L
     }
 }

@@ -227,12 +227,17 @@ public final class AsyncCoreTls: @unchecked Sendable {
             shapes: [UInt8](confirmation.emblemShapes),
             colors: [UInt8](confirmation.emblemColors)
         )
-        switch await prompt(shown) {
+        let choice = await prompt(shown)
+        switch choice {
         case .reject:
             try await writeFrame(try start.session.reject())
             return
-        case .accept:
-            try await writeFrame(try start.session.accept())
+        case .accept, .acceptOnce:
+            if case .acceptOnce = choice {
+                try await writeFrame(try start.session.acceptOnce())
+            } else {
+                try await writeFrame(try start.session.accept())
+            }
             let peerConfirm = try await readFrame()
             _ = try start.session.handleMessage(message: peerConfirm)
         case .enterCode(let digits):

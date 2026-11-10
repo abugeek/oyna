@@ -24,7 +24,12 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 8u
+#define OYNA_WIN_FFI_ABI_VERSION 10u
+
+/* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
+#define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
+#define OYNA_DRIVER_READY 1   /* installed and usable */
+#define OYNA_DRIVER_FAILED 2  /* the probe failed: say why, do not offer */
 
 /* Error codes. */
 #define OYNA_OK 0
@@ -67,9 +72,11 @@ extern "C" {
 #define OYNA_PAIRING_PAIRED 0
 #define OYNA_PAIRING_FAILED 1
 #define OYNA_PAIRING_DECLINED 2
+#define OYNA_PAIRING_PAIRED_ONCE 3 /* trusted for this visit only; not stored */
 #define OYNA_PAIR_ACCEPT 0
 #define OYNA_PAIR_REJECT 1
 #define OYNA_PAIR_ENTER_CODE 2
+#define OYNA_PAIR_ACCEPT_ONCE 3 /* codes match; this visit only */
 
 uint32_t oyna_win_ffi_abi_version(void);
 
@@ -224,6 +231,14 @@ typedef void (*OynaVideoCallback)(void *user_data, const OynaAccessUnit *unit);
 typedef void (*OynaAudioCallback)(void *user_data, const OynaAudioPacket *packet);
 typedef void (*OynaClipboardCallback)(void *user_data, const char *text);
 typedef void (*OynaNoticeCallback)(void *user_data, const char *text);
+/* The host asked a pad's motors to run (Phase 3 plan 03). `low` is the large
+ * motor and `high` the small one, both 0..=65535; (0, 0) is a stop, sent when
+ * the host says so or when its ttl passed without a refresh. */
+typedef void (*OynaRumbleCallback)(void *user_data, uint8_t pad, uint16_t low,
+                                   uint16_t high);
+/* The session mode changed and the host confirmed it (Phase 3 plan 02).
+ * `source` is one of the OYNA_MODE_SOURCE_* values. */
+typedef void (*OynaModeCallback)(void *user_data, int32_t mode, int32_t source);
 
 typedef struct OynaSessionCallbacks {
     OynaStateCallback on_state; /* required */
@@ -232,6 +247,8 @@ typedef struct OynaSessionCallbacks {
     OynaAudioCallback on_audio;
     OynaClipboardCallback on_clipboard;
     OynaNoticeCallback on_notice;
+    OynaRumbleCallback on_rumble; /* optional */
+    OynaModeCallback on_mode;     /* optional */
     void *user_data;
 } OynaSessionCallbacks;
 
@@ -283,6 +300,58 @@ int32_t oyna_session_send_pen(void *session, uint16_t x, uint16_t y,
                               uint16_t pressure, int8_t tilt_x, int8_t tilt_y,
                               uint8_t buttons, uint8_t action);
 
+/* Game input (Phase 3 plans 02, 03 and 07). */
+
+/* Pad kinds, matching the wire. */
+#define OYNA_PAD_KIND_XBOX 0
+#define OYNA_PAD_KIND_PLAYSTATION 1
+#define OYNA_PAD_KIND_SWITCH 2
+#define OYNA_PAD_KIND_GENERIC 3
+#define OYNA_PAD_KIND_TOUCH 4
+
+/* Session modes. */
+#define OYNA_MODE_DESK 0
+#define OYNA_MODE_GAME 1
+
+/* Why the mode is what it is. */
+#define OYNA_MODE_SOURCE_MANUAL 0
+#define OYNA_MODE_SOURCE_CONTROLLER 1
+#define OYNA_MODE_SOURCE_FULLSCREEN 2
+#define OYNA_MODE_SOURCE_AUTO 3
+
+/* How many pads the host accepts, or 0 when it injects none. */
+int32_t oyna_session_pad_capability(const void *session, uint8_t *out_max_pads);
+/* `name` is NUL-terminated UTF-8, truncated to the wire limit. */
+int32_t oyna_session_attach_pad(void *session, uint8_t pad, uint8_t kind,
+                                const char *name);
+/* Sticks are -32768..=32767 with up positive, triggers 0..=65535. */
+int32_t oyna_session_update_pad(void *session, uint8_t pad, uint32_t buttons,
+                                uint16_t left_trigger, uint16_t right_trigger,
+                                int16_t left_stick_x, int16_t left_stick_y,
+                                int16_t right_stick_x, int16_t right_stick_y);
+/* One raw report: sticks -1..=1 with Y up, triggers 0..=1, buttons in the
+ * protocol's bit layout. The DLL applies the shared mapping, so every platform
+ * feels the same. */
+int32_t oyna_session_update_pad_raw(void *session, uint8_t pad, uint8_t kind,
+                                    uint32_t buttons, float left_trigger,
+                                    float right_trigger, float left_stick_x,
+                                    float left_stick_y, float right_stick_x,
+                                    float right_stick_y);
+int32_t oyna_session_detach_pad(void *session, uint8_t pad);
+/* Pointer-locked motion. The DLL owns the running total, so send deltas. */
+int32_t oyna_session_send_relative(void *session, int16_t dx, int16_t dy,
+                                   uint8_t buttons);
+/* Clamped to 0.1..=10.0; the sub-pixel remainder is carried. */
+int32_t oyna_session_set_pointer_sensitivity(void *session, float sensitivity);
+int32_t oyna_session_pointer_sensitivity(const void *session,
+                                         float *out_sensitivity);
+/* 1 when the host offers Desk/Game mode, 0 when it does not. */
+int32_t oyna_session_game_capability(const void *session);
+int32_t oyna_session_mode(const void *session, int32_t *out_mode,
+                          int32_t *out_pinned);
+int32_t oyna_session_set_mode(void *session, int32_t mode);
+int32_t oyna_session_clear_mode_pin(void *session);
+
 /* Pause control (Phase 2 D5). */
 int32_t oyna_session_set_paused(void *session, int32_t paused);
 int32_t oyna_session_is_paused(const void *session, int32_t *out_paused);
@@ -333,6 +402,30 @@ int32_t oyna_presenter_reset(void *presenter);
 int32_t oyna_presenter_push(void *presenter, const uint8_t *data, uintptr_t len,
                             uint64_t pts_us, int32_t keyframe);
 int32_t oyna_presenter_set_relative(void *presenter, int32_t enabled);
+
+/**
+ * Asks for tearing presents, which is what lets a VRR panel follow our frames
+ * instead of the other way round (plan 08 M3). The swap chain is rebuilt on the
+ * render thread, so this is safe to call from the UI thread at any time.
+ *
+ * Whether the machine can actually tear is oyna_presenter_tearing_active, not
+ * this: an adapter or an OS that refuses the flag leaves it at 0.
+ */
+int32_t oyna_presenter_set_tearing(void *presenter, int32_t enabled);
+
+/**
+ * Whether tearing is allowed, and why not when it is not (plan 08 M3).
+ *
+ * Returns 0 when the presenter should tear, or a refusal code the shell can
+ * turn into a sentence: 1 the person turned it off, 2 the window is not full
+ * screen, 3 the session is in desk mode. The rule is Rust so the Tauri and
+ * WinUI shells cannot disagree about it.
+ */
+int32_t oyna_presenter_tearing_decision(int32_t game, int32_t fullscreen,
+                                        int32_t person_enabled);
+
+/** Whether the live swap chain actually carries the tearing flag. */
+int32_t oyna_presenter_tearing_active(const void *presenter);
 /* Route this presenter's pointer/key events to session; null unbinds. */
 void oyna_presenter_bind_session(void *presenter, void *session);
 void oyna_presenter_set_log_callback(void (*callback)(const char *message));
@@ -373,6 +466,13 @@ typedef struct OynaHostConfig {
     uint8_t reserved[2];
     const char *device_dir;   /* null = %LOCALAPPDATA%\Oyna\device */
     const char *instance_name;/* null = COMPUTERNAME */
+    /* ABI 11: match the viewer's screen. 0 = off, 1 = match whatever the
+     * viewer's screen turns out to be, 2 = never touched (the default). The
+     * mode itself comes from the viewer, which is the only side that knows its
+     * own screen. */
+    uint8_t match_screen;
+    uint8_t match_confirmed;  /* the person has been told the screen goes dark */
+    uint8_t reserved2[2];
 } OynaHostConfig;
 
 typedef struct OynaHostStatus {
@@ -385,12 +485,22 @@ typedef struct OynaHostStatus {
     uint32_t files_received;  /* files saved since the host started */
     uint32_t files_pending;   /* last transfer's count, until acked */
     uint32_t controlling;     /* ABI 6: viewers that may also control */
+    int32_t controller_driver; /* ABI 10: OYNA_DRIVER_* */
+    uint32_t pads_refused;    /* ABI 10: pads a viewer attached and we refused */
 } OynaHostStatus;
+
+/* ABI 11: 1 when the virtual display driver is installed and reachable, 0 when
+ * it is not. */
+int32_t oyna_virtual_display_available(void);
 
 void *oyna_host_start(const OynaHostConfig *config, int32_t *out_error);
 void oyna_host_stop(void *host);
 void oyna_host_free(void *host);
 int32_t oyna_host_status(const void *host, OynaHostStatus *out_status);
+/* The controller driver's version when ready, or why it failed; empty when it
+ * is missing. NUL-terminated, at most capacity-1 bytes plus the terminator. */
+int32_t oyna_host_controller_driver_detail(const void *host, char *buffer,
+                                           uintptr_t capacity);
 int32_t oyna_host_allow_pairing(const void *host);
 int32_t oyna_host_close_pairing(const void *host);
 int32_t oyna_host_trusted(const void *host, uint32_t *out_count);
@@ -431,6 +541,7 @@ int32_t oyna_host_set_paused(const void *host, int32_t paused);
 #define OYNA_PROMPT_CONTROL 2
 #define OYNA_PROMPT_NO 0        /* pairing answers */
 #define OYNA_PROMPT_YES 1
+#define OYNA_PROMPT_ONCE 2      /* codes match; this visit only */
 
 typedef void (*OynaHostPromptCallback)(void *user_data, uint32_t id, int32_t kind,
                                        const char *peer, const char *digits,

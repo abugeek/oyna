@@ -8,4 +8,15 @@ struct StreamCallbacks: Sendable {
     let onMetrics: @MainActor @Sendable (StreamMetrics) -> Void
     let onClipboard: @MainActor @Sendable (String) -> Void
     let onNotice: @MainActor @Sendable (String) -> Void
+    /// The host spun a pad's motors (Phase 3 plan 05 M2).
+    let onRumble: @MainActor @Sendable (RumbleCommand) -> Void
+    /// The host said which player slot a pad got.
+    let onPadAssign: @MainActor @Sendable (PadAssignCommand) -> Void
+    /// The host confirmed a Desk/Game mode (Phase 3 plan 02).
+    let onMode: @MainActor @Sendable (ModeCommand) -> Void
+    /// What the decoder sustained in its first second (Phase 3 plan 08 M6).
+    ///
+    /// Not main-actor: it fires from the decode loop, and the receiver hops to
+    /// the main actor itself.
+    let onWarmUp: @Sendable (VideoCodec, Int, Int, Int) -> Void
 }

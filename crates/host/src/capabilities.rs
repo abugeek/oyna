@@ -6,8 +6,8 @@
 //! value the viewers parse.
 
 use oyna_protocol::{
-    CapabilityExtras, FilesCapability, MultiDisplayCapability, UdpInputCapability, WakeInterface,
-    capabilities_packet_with_extras,
+    CapabilityExtras, FilesCapability, GameCapability, GamepadCapability, MultiDisplayCapability,
+    UdpInputCapability, WakeInterface, capabilities_packet_with_extras,
 };
 
 /// Display name the Windows host advertises; the JSON key viewers read.
@@ -40,9 +40,24 @@ pub struct Capabilities {
     /// The `udpInput` object (plan 10). `None` keeps every input event on the
     /// reliable path.
     pub udp_input: Option<UdpInputCapability>,
+    /// The `gamepad` object (Phase 3 plan 03). `None` means this host injects
+    /// no virtual pads, so a viewer must not attach one.
+    pub gamepad: Option<GamepadCapability>,
+    /// The `game` object (Phase 3 plan 02). `None` means this host offers no
+    /// game mode, so a viewer hides the Desk/Game switch.
+    pub game: Option<GameCapability>,
+    /// The `maxFps` number (Phase 3 plan 08). The highest frame rate this host
+    /// can produce: the lower of its capture output's refresh and what the
+    /// encoder keeps up with. `None` means "no limit known", which is what an
+    /// older host says and what a viewer must read as no ceiling.
+    pub max_fps: Option<u16>,
     /// Plan 14 PR2: this session will receive the host's advertising key.
     /// Only a mutually authenticated device session sets it.
     pub adv_key: bool,
+    /// The `cursor` object (Phase 3 plan 07 M6). Set only when the platform can
+    /// read its own cursor, so a viewer never waits for a `cursorUpdate` that
+    /// will not come.
+    pub cursor: Option<oyna_protocol::CursorCapability>,
 }
 
 impl Capabilities {
@@ -65,7 +80,11 @@ impl Capabilities {
             multi_display: None,
             wake: None,
             udp_input: None,
+            gamepad: None,
+            game: None,
+            max_fps: None,
             adv_key: false,
+            cursor: None,
         }
     }
 
@@ -109,6 +128,52 @@ impl Capabilities {
         self
     }
 
+    /// Adds (or removes) the `gamepad` object.
+    ///
+    /// The engine sets this only when a working [`crate::GamepadSink`] exists:
+    /// advertising pads without one would make a viewer attach a pad that
+    /// nothing injects.
+    #[must_use]
+    pub const fn with_gamepad(mut self, gamepad: Option<GamepadCapability>) -> Self {
+        self.gamepad = gamepad;
+        self
+    }
+
+    /// Adds (or removes) the `game` object.
+    ///
+    /// The engine sets this only on a host that can offer game mode (the
+    /// Windows host, G1).
+    #[must_use]
+    pub const fn with_game(mut self, game: Option<GameCapability>) -> Self {
+        self.game = game;
+        self
+    }
+
+    /// Sets the `maxFps` number.
+    ///
+    /// The engine passes the capture output's refresh, capped by what the
+    /// encoder can keep up with. A zero is dropped rather than advertised: a
+    /// viewer that read it as a ceiling would ask for no frames at all.
+    #[must_use]
+    pub const fn with_max_fps(mut self, max_fps: Option<u16>) -> Self {
+        self.max_fps = match max_fps {
+            Some(fps) if fps > 0 => Some(fps),
+            _ => None,
+        };
+        self
+    }
+
+    /// Adds (or removes) the `cursor` object.
+    ///
+    /// The engine sets this only when the platform can read its own cursor:
+    /// advertising it without a source would make a viewer wait for a
+    /// `cursorUpdate` that never comes.
+    #[must_use]
+    pub const fn with_cursor(mut self, cursor: Option<oyna_protocol::CursorCapability>) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
     /// Says this session will receive the advertising key (type 29).
     ///
     /// The engine sets this only for a trusted device session; a one-off,
@@ -133,7 +198,11 @@ impl Capabilities {
                 multi_display: self.multi_display,
                 wake: self.wake.as_deref(),
                 udp_input: self.udp_input,
+                gamepad: self.gamepad,
+                game: self.game,
+                max_fps: self.max_fps,
                 adv_key: self.adv_key,
+                cursor: self.cursor,
                 ..CapabilityExtras::default()
             },
         )

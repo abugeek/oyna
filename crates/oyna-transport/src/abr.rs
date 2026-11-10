@@ -46,6 +46,15 @@ const RESOLUTION_LEVELS: [u8; 3] = [100, 75, 50];
 /// Sustained stress needed before dropping a rung. One bad report should only
 /// move bitrate/parity; two in a row indicate a genuinely weak path.
 const RESOLUTION_STRESS_REPORTS: u8 = 4;
+/// Arrival-gap tail that counts as a stall, and the bound below which the same
+/// report is called clean. One constant, so a report can never be both.
+///
+/// A healthy link shows a p95 gap of about one frame interval, because a frame
+/// leaves as a burst: ~17 ms at 60 fps and ~33 ms at 30 fps. The old 20 ms
+/// bound therefore fired on every report of a healthy 30 fps session, and since
+/// two consecutive severe reports lower the bitrate, a 1080p30 session walked
+/// down to 540p on a link that was losing 1 % of packets.
+const ARRIVAL_GAP_STRESS_MS: u32 = 50;
 /// Pre-repair loss that lowers the bitrate from a single report. Below this a
 /// severe report must be followed by another one: a lone Wi-Fi blip (one burst
 /// of a few packets, or one slow ping while the phone radio dozes) is repaired
@@ -264,7 +273,7 @@ impl AbrController {
             Some(AbrTrigger::Nack)
         } else if rtt_floor_ms > 40 {
             Some(AbrTrigger::Rtt)
-        } else if has_media && report.arrival_gap_p95_ms > 20 {
+        } else if has_media && report.arrival_gap_p95_ms > ARRIVAL_GAP_STRESS_MS {
             Some(AbrTrigger::ArrivalGap)
         } else if has_media && report.decode_queue >= DECODE_QUEUE_STRESS_MIN {
             Some(AbrTrigger::DecodeQueue)
@@ -288,7 +297,7 @@ impl AbrController {
             && loss_per_mille < 2
             && nack_per_mille < 5
             && report.rtt_ms < 30
-            && report.arrival_gap_p95_ms < 50
+            && report.arrival_gap_p95_ms < ARRIVAL_GAP_STRESS_MS
             && report.decode_queue <= DECODE_QUEUE_CLEAN_MAX
             && report.playout_queue <= 4
             && report.delay_gradient_us <= 5_000;
@@ -627,6 +636,29 @@ mod tests {
         let fourth = controller.update(report, start + Duration::from_millis(300));
         assert_eq!(fourth.resolution_percent, 75);
         assert_eq!(fourth.trigger, Some(AbrTrigger::ArrivalGap));
+    }
+
+    #[test]
+    fn a_healthy_thirty_fps_gap_does_not_lower_the_bitrate() {
+        // A frame leaves as a burst, so a healthy 30 fps link reports a p95
+        // packet gap of about one frame interval (~33 ms). The old 20 ms bound
+        // called that a stall on every report, and two consecutive severe
+        // reports lower the bitrate, so a 1080p30 session walked down to 540p
+        // while losing 1 % of packets (rig, 2026-11-08).
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            received_packets: 990,
+            lost_packets: 10,
+            arrival_gap_p95_ms: 33,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        for index in 0..10 {
+            let decision = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(decision.trigger, None, "report {index}");
+            assert_eq!(decision.target_bitrate_bps, 40_000_000, "report {index}");
+            assert_eq!(decision.resolution_percent, 100, "report {index}");
+        }
     }
 
     #[test]

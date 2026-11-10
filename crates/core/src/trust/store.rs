@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -11,6 +12,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 use super::approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
+use super::once::OnceList;
 use super::record::{RecordBody, SignedRecord};
 use super::{
     DeviceEvent, DeviceKind, Permissions, Platform, TrustError, TrustedDevice, WakeDetails,
@@ -65,6 +67,8 @@ pub struct TrustStore {
     /// been upgraded. It is persisted so an explicit later downgrade is not
     /// undone on the next launch.
     files_version: u8,
+    /// Devices paired "Just this once"; memory only, never persisted.
+    once: OnceList,
 }
 
 impl std::fmt::Debug for TrustStore {
@@ -191,6 +195,7 @@ impl TrustStore {
             sent: BTreeMap::new(),
             pending: Vec::new(),
             files_version: 1,
+            once: OnceList::default(),
         };
         if store.path.exists() {
             store.read_file()?;
@@ -359,18 +364,139 @@ impl TrustStore {
         self.devices.values().cloned().collect()
     }
 
+    /// A stored device, or a device paired "Just this once" whose one-time
+    /// trust has not run out.
     #[must_use]
     pub fn device(&self, public_key: &Key) -> Option<&TrustedDevice> {
-        self.devices.get(public_key)
+        self.devices
+            .get(public_key)
+            .or_else(|| self.once.get(public_key, Instant::now()))
     }
 
     /// Whether `public_key` is trusted and holds every bit of `permission`.
     /// This is what a session checks before serving a peer.
     #[must_use]
     pub fn allows(&self, public_key: &Key, permission: Permissions) -> bool {
-        self.devices
-            .get(public_key)
+        self.device(public_key)
             .is_some_and(|d| d.permissions.contains(permission))
+    }
+
+    /// Whether a connection from `public_key` may be accepted: a stored device
+    /// that was not revoked, or a live one-time device.
+    #[must_use]
+    pub fn is_trusted_peer(&self, public_key: &Key) -> bool {
+        if self.devices.contains_key(public_key) {
+            return !self.is_revoked(public_key);
+        }
+        self.once.get(public_key, Instant::now()).is_some()
+    }
+
+    // ---- one-time devices ----
+
+    /// Trusts a device paired "Just this once", in memory only. No unlock is
+    /// asked and nothing is written: see the `once` module.
+    ///
+    /// `window` is how long the device has to start a session: the host gives
+    /// [`ONCE_START_WINDOW`](super::ONCE_START_WINDOW) and extends it while the
+    /// session runs; a viewer, which does not track its sessions here, gives
+    /// [`ONCE_LIFETIME`](super::ONCE_LIFETIME). A device that is already
+    /// stored keeps its stored trust.
+    ///
+    /// # Errors
+    ///
+    /// [`TrustError::SelfReference`] for this device's own key.
+    pub fn add_once(
+        &mut self,
+        peer: &PairedPeer,
+        platform: Platform,
+        now: u64,
+        window: std::time::Duration,
+    ) -> Result<DeviceEvent, TrustError> {
+        self.add_once_at(peer, platform, now, window, Instant::now())
+    }
+
+    pub(super) fn add_once_at(
+        &mut self,
+        peer: &PairedPeer,
+        platform: Platform,
+        now: u64,
+        window: std::time::Duration,
+        clock: Instant,
+    ) -> Result<DeviceEvent, TrustError> {
+        if peer.public_key == self.own_key {
+            return Err(TrustError::SelfReference);
+        }
+        if self.devices.contains_key(&peer.public_key) && !self.is_revoked(&peer.public_key) {
+            tracing::info!(
+                device = %peer.device_id,
+                "one-time pairing with a device already trusted; keeping its stored trust"
+            );
+            return Ok(DeviceEvent::Paired {
+                device: peer.device_id,
+            });
+        }
+        let platform = if peer.platform == Platform::Unknown {
+            platform
+        } else {
+            peer.platform
+        };
+        self.once.prune(clock);
+        self.once.insert(
+            TrustedDevice {
+                public_key: peer.public_key,
+                name: peer.name.clone(),
+                platform,
+                kind: DeviceKind::Personal,
+                // Look and control, like a remembered visitor; never clipboard
+                // or files. The host still delays control as for any visitor.
+                permissions: Permissions::VIEW.union(Permissions::CONTROL),
+                added_at: now,
+                introduced_by: None,
+                wake: None,
+                adv_key: None,
+            },
+            clock,
+            window,
+        );
+        tracing::info!(device = %peer.device_id, "device paired just this once; not stored");
+        Ok(DeviceEvent::Paired {
+            device: peer.device_id,
+        })
+    }
+
+    /// Whether `public_key` is trusted only "Just this once" right now.
+    #[must_use]
+    pub fn is_once(&self, public_key: &Key) -> bool {
+        !self.devices.contains_key(public_key)
+            && self.once.get(public_key, Instant::now()).is_some()
+    }
+
+    /// The live one-time devices. [`devices`](Self::devices) never lists them.
+    #[must_use]
+    pub fn once_devices(&self) -> Vec<TrustedDevice> {
+        self.once.devices(Instant::now())
+    }
+
+    /// A session with a one-time device started. Returns how long it may run
+    /// before the one-time trust ends, or `None` if it already has (or the
+    /// device is stored, so the session is not a one-time one).
+    pub fn begin_once(&mut self, public_key: &Key) -> Option<std::time::Duration> {
+        if self.devices.contains_key(public_key) {
+            return None;
+        }
+        self.once.begin(public_key, Instant::now())
+    }
+
+    /// A session with a one-time device ended. After the last one, the device
+    /// may reconnect for [`ONCE_RECONNECT_GRACE`](super::ONCE_RECONNECT_GRACE)
+    /// and is then forgotten.
+    pub fn end_once(&mut self, public_key: &Key) {
+        self.once.end(public_key, Instant::now());
+    }
+
+    /// Forgets a one-time device now. Returns whether there was one.
+    pub fn forget_once(&mut self, public_key: &Key) -> bool {
+        self.once.remove(public_key)
     }
 
     #[must_use]
@@ -826,6 +952,7 @@ impl TrustStore {
             RecordBody::Revocation { subject: *subject },
         );
         self.devices.remove(subject);
+        self.once.remove(subject);
         self.revoked.insert(*subject);
         self.keep_revocation(record.clone());
         self.persist()?;

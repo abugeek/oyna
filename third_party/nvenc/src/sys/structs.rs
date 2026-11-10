@@ -548,13 +548,67 @@ pub struct NVencInitializeParams {
 
 pub const NV_ENC_INITIALIZE_PARAMS_VER: u32 = struct_version(7) | (1 << 31);
 
+/// What `nvEncReconfigureEncoder` reads (Phase 3 plan 02 M2).
+///
+/// The C struct ends with one bitfield word — `resetEncoder:1, forceIDR:1,
+/// reserved1:6, reserved2:24` — so there is exactly one `u32` after the
+/// initialise block. An earlier shape here had two, which made the struct four
+/// bytes too long: harmless for the call, because the driver reads only the
+/// fields it knows, but wrong, and the kind of wrong that hides a real
+/// misalignment later.
 #[repr(C)]
 pub struct NVencReconfigureParams {
     version: u32,
     rsvd: u32,
     re_init_encode_params: NVencInitializeParams,
-    bitflags: u32,
-    rsvd2: u32,
+    flags: u32,
+}
+
+impl NVencReconfigureParams {
+    /// A reconfigure carrying a new initialise block.
+    ///
+    /// `reset_encoder` drops the reference frames, which costs a keyframe;
+    /// `force_idr` asks for one on the next frame. Both are off for a
+    /// rate-control change, which is the whole point: the stream continues and
+    /// the next frame is a P frame.
+    #[must_use]
+    pub fn new(
+        re_init_encode_params: NVencInitializeParams,
+        reset_encoder: bool,
+        force_idr: bool,
+    ) -> Self {
+        let mut flags = 0u32;
+        if reset_encoder {
+            flags |= 1;
+        }
+        if force_idr {
+            flags |= 1 << 1;
+        }
+        Self {
+            version: NV_ENC_RECONFIGURE_PARAMS_VER,
+            rsvd: 0,
+            re_init_encode_params,
+            flags,
+        }
+    }
+
+    /// The initialise block this reconfigure carries.
+    #[must_use]
+    pub const fn re_init_encode_params(&self) -> &NVencInitializeParams {
+        &self.re_init_encode_params
+    }
+
+    /// Whether the encoder state is reset.
+    #[must_use]
+    pub const fn resets_encoder(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    /// Whether the next frame is forced to be an IDR.
+    #[must_use]
+    pub const fn forces_idr(&self) -> bool {
+        self.flags & (1 << 1) != 0
+    }
 }
 
 pub const NV_ENC_RECONFIGURE_PARAMS_VER: u32 = struct_version(2) | (1 << 31);

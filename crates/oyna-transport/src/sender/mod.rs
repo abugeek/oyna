@@ -154,6 +154,8 @@ pub struct SenderStatsSnapshot {
     pub uplink_inputs: u64,
     /// Input acknowledgements sent to the client (plan 10).
     pub input_acks_sent: u64,
+    /// Rumble datagrams sent to the client (Phase 3 plan 03).
+    pub rumble_sent: u64,
     /// Datagrams on the sender socket that were rejected (unauthenticated,
     /// replayed, malformed, or over the rate limit). The client's one-byte
     /// UDP punch lands here too.
@@ -177,6 +179,7 @@ struct SenderStats {
     uplink_inputs: AtomicU64,
     uplink_rejected: AtomicU64,
     input_acks_sent: AtomicU64,
+    rumble_sent: AtomicU64,
 }
 
 impl SenderStats {
@@ -196,6 +199,7 @@ impl SenderStats {
             uplink_nacks: self.uplink_nacks.load(Ordering::Relaxed),
             uplink_inputs: self.uplink_inputs.load(Ordering::Relaxed),
             input_acks_sent: self.input_acks_sent.load(Ordering::Relaxed),
+            rumble_sent: self.rumble_sent.load(Ordering::Relaxed),
             uplink_rejected: self.uplink_rejected.load(Ordering::Relaxed),
         }
     }
@@ -448,6 +452,26 @@ impl ThreadedSender {
     /// [`SenderError::EmptyFrame`] for an empty access unit. A full queue
     /// evicts an older frame instead of blocking the encoder.
     pub fn send_frame(&self, data: &[u8], pts_us: u32, keyframe: bool) -> Result<u32, SenderError> {
+        self.send_frame_tagged(data, pts_us, keyframe, None)
+    }
+
+    /// Queues one encoded access unit, stamped with the highest input sequence
+    /// the host had applied when it was captured.
+    ///
+    /// The viewer knows when it sent that input, so the difference is the whole
+    /// input-to-photon path (Phase 3 plan 14 M7). `None` sends an untagged frame,
+    /// which is what desk mode does.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::send_frame`].
+    pub fn send_frame_tagged(
+        &self,
+        data: &[u8],
+        pts_us: u32,
+        keyframe: bool,
+        input_seq: Option<u32>,
+    ) -> Result<u32, SenderError> {
         if data.is_empty() {
             return Err(SenderError::EmptyFrame);
         }
@@ -457,6 +481,7 @@ impl ThreadedSender {
             pts_us,
             keyframe,
             data: FrameData::Owned(data.to_vec()),
+            input_seq,
         };
         match self.queue.as_ref() {
             Some(queue) => {
@@ -498,6 +523,7 @@ impl ThreadedSender {
                 context,
                 release,
             }),
+            input_seq: None,
         };
         match self.queue.as_ref() {
             Some(queue) => {
@@ -618,6 +644,21 @@ impl ThreadedSender {
     pub fn input_ack(&self, highest_contiguous_seq: u32) -> Result<(), SenderError> {
         let queue = self.queue.as_ref().ok_or(SenderError::Closed)?;
         queue.push_control(Command::InputAck(highest_contiguous_seq), &self.stats)
+    }
+
+    /// Sends one rumble command to the client (Phase 3 plan 03).
+    ///
+    /// `payload` is the 7-byte body from `oyna_protocol::gamepad::Rumble`; the
+    /// transport seals it like every other datagram and does not interpret it.
+    /// The host repeats a non-zero command every 100 ms with a fresh ttl, so a
+    /// lost datagram costs at most one repeat.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SenderError::Closed`] after shutdown.
+    pub fn rumble(&self, payload: &[u8]) -> Result<(), SenderError> {
+        let queue = self.queue.as_ref().ok_or(SenderError::Closed)?;
+        queue.push_control(Command::Rumble(payload.to_vec()), &self.stats)
     }
 
     /// Takes one authenticated input datagram from the viewer, if any arrived

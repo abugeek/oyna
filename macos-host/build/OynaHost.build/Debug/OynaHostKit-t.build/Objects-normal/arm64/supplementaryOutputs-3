@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/EncodeGate.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EncodeGate.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EncodeGate.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EncodeGate.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EncodeGate.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EncodeGate.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Encoder.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/Encoder.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/Encoder.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/Encoder.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/Encoder.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/Encoder.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/EnergySettings.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EnergySettings.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EnergySettings.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EnergySettings.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EnergySettings.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/EnergySettings.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/FramePacer.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/FramePacer.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/FramePacer.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/FramePacer.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/FramePacer.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/arm64/FramePacer.swiftdeps"
+  }
+}

@@ -201,6 +201,17 @@ pub trait DisplaySource: Send + Sync {
         None
     }
 
+    /// The refresh rate of one display, in hertz.
+    ///
+    /// This is what the host advertises as `maxFps` (Phase 3 plan 08 M1): the
+    /// highest frame rate it can produce is the rate its output scans out at.
+    /// The default is `None`, which a viewer reads as "no ceiling known" — the
+    /// safe answer for a backend that cannot say, because a wrong ceiling would
+    /// cap a session that could have run faster.
+    fn output_refresh_hz(&self, _index: usize) -> Option<u16> {
+        None
+    }
+
     /// Whether this backend can run one capture pipeline per display.
     ///
     /// Only this flag makes the host advertise `multiDisplay` (plan 16 MD2).
@@ -268,6 +279,186 @@ pub trait InputSource: Send + Sync {
     fn open(&self, width: u32, height: u32) -> Box<dyn InputSink>;
 }
 
+/// Virtual gamepad injection (Phase 3 plan 03 / 04).
+///
+/// One sink serves the whole host, not one session: player slots are a host
+/// resource, so two viewers on one PC get slots 0 and 1 rather than both
+/// getting 0. [`crate::PadSlots`] owns the slot map and calls this; the sink
+/// only knows how to make a slot behave like a pad.
+///
+/// Every method is called from the session that owns the pad, under the slot
+/// map's lock, so an implementation must not block.
+pub trait GamepadSink: Send {
+    /// Makes `slot` a pad of `kind` with a human-readable `name`.
+    ///
+    /// Returns `false` when the platform cannot provide the pad (no driver, no
+    /// free device); the host then answers the viewer with a refusal instead of
+    /// pretending the pad exists.
+    fn attach(&mut self, slot: u8, kind: oyna_protocol::PadKind, name: &str) -> bool;
+
+    /// Applies one complete snapshot to `slot`.
+    ///
+    /// Snapshots are idempotent, so a repeated or reordered one is harmless.
+    /// A slot that was never attached is ignored.
+    fn update(&mut self, slot: u8, state: &oyna_protocol::GamepadState);
+
+    /// Unplugs `slot`. Called on detach, on session end and on keep-alive
+    /// timeout, so a viewer that vanishes never leaves a button held.
+    fn detach(&mut self, slot: u8);
+}
+
+/// Where a [`GamepadSink`] reports rumble the game asked for.
+///
+/// The arguments are `(slot, low, high)`; the host maps the slot back to the
+/// viewer that owns it and sends the command there.
+pub type RumbleCallback = Arc<dyn Fn(u8, u16, u16) + Send + Sync>;
+
+/// Creates the host's one [`GamepadSink`].
+pub trait GamepadSource: Send + Sync {
+    /// Whether this platform can inject virtual pads at all.
+    ///
+    /// The engine advertises the `gamepad` capability only when this is true,
+    /// so a viewer never attaches a pad that nothing would inject.
+    fn available(&self) -> bool {
+        true
+    }
+
+    /// Opens the sink. `rumble` is called whenever the game changes a motor.
+    fn open(&self, rumble: RumbleCallback) -> Box<dyn GamepadSink>;
+
+    /// What the platform's controller driver looks like right now.
+    ///
+    /// The default is [`ControllerDriver::Missing`], which is right for a
+    /// platform with no driver to install; a platform that has one overrides
+    /// this with a fresh probe.
+    fn driver(&self) -> ControllerDriver {
+        ControllerDriver::Missing
+    }
+}
+
+/// What the host's controller driver looks like right now (plan 04 M4).
+///
+/// The shell shows this so a person can tell "controllers do not work here"
+/// from "controllers need a small driver". It is asked fresh each time rather
+/// than cached at start-up: the driver can be installed mid-session, and the
+/// next cast must see it without an app restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControllerDriver {
+    /// The driver is not installed. A viewer's pad is refused, and the shell
+    /// offers to install it.
+    Missing,
+    /// The driver is installed and usable. `version` is what the driver
+    /// reports, or empty when it could not be read — a driver that opens is
+    /// usable whether or not its version string is legible.
+    Ready {
+        /// The driver's own version, for the shell's status line.
+        version: String,
+    },
+    /// The probe itself failed, which is not the same as "not installed": the
+    /// shell says so rather than offering an install that would not help.
+    Failed {
+        /// What went wrong, for the log and the status line.
+        reason: String,
+    },
+}
+
+impl ControllerDriver {
+    /// Whether a pad can be injected right now.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    /// The wire value the shell reads: 0 missing, 1 ready, 2 failed.
+    #[must_use]
+    pub const fn wire_id(&self) -> i32 {
+        match self {
+            Self::Missing => 0,
+            Self::Ready { .. } => 1,
+            Self::Failed { .. } => 2,
+        }
+    }
+
+    /// The version when ready, the reason when failed, and empty when missing.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Missing => "",
+            Self::Ready { version } => version,
+            Self::Failed { reason } => reason,
+        }
+    }
+}
+
+/// What a platform's driver probe found, before it is interpreted.
+///
+/// The split exists so the decision is testable without a driver: a platform
+/// fills this from whatever its API gives it, and [`DriverProbe::classify`]
+/// turns it into the status the shell shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DriverProbe {
+    /// Whether the driver's device interface is present and openable.
+    pub device_present: bool,
+    /// The driver's file version, when it could be read.
+    pub version: Option<String>,
+    /// Why the probe failed, when it did. A probe that failed says nothing
+    /// about whether the driver is installed.
+    pub error: Option<String>,
+}
+
+impl DriverProbe {
+    /// Interprets the probe.
+    ///
+    /// A probe error wins over everything: "we could not look" must not be
+    /// reported as "it is not there", because the shell would then offer an
+    /// install that cannot help.
+    #[must_use]
+    pub fn classify(&self) -> ControllerDriver {
+        if let Some(reason) = &self.error {
+            return ControllerDriver::Failed {
+                reason: reason.clone(),
+            };
+        }
+        if !self.device_present {
+            return ControllerDriver::Missing;
+        }
+        ControllerDriver::Ready {
+            version: self.version.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// The sink for a platform with no virtual gamepad (the Mac host, G1).
+///
+/// It refuses every attach, so the host never advertises the capability and a
+/// viewer never sends a pad message.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoGamepads;
+
+impl GamepadSource for NoGamepads {
+    fn available(&self) -> bool {
+        false
+    }
+
+    fn open(&self, _rumble: RumbleCallback) -> Box<dyn GamepadSink> {
+        Box::new(NoGamepadSink)
+    }
+}
+
+/// The [`GamepadSink`] [`NoGamepads`] hands out.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoGamepadSink;
+
+impl GamepadSink for NoGamepadSink {
+    fn attach(&mut self, _slot: u8, _kind: oyna_protocol::PadKind, _name: &str) -> bool {
+        false
+    }
+
+    fn update(&mut self, _slot: u8, _state: &oyna_protocol::GamepadState) {}
+
+    fn detach(&mut self, _slot: u8) {}
+}
+
 /// Text clipboard on the host.
 pub trait Clipboard: Send + Sync {
     /// Current clipboard text, or `None` when it holds no text.
@@ -326,6 +517,9 @@ pub struct AudioConfig {
     pub output: AudioOutput,
     /// Negotiated audio mode, as [`oyna_protocol::AudioMode`] `as u8`.
     pub mode: Arc<std::sync::atomic::AtomicU8>,
+    /// Whether the session is in game mode, which halves the audio frame to
+    /// 10 ms (Phase 3 plan 12 M1).
+    pub game: Arc<AtomicBool>,
     /// Set to stop the audio thread.
     pub stop: Arc<AtomicBool>,
     /// Shared session epoch.
@@ -480,6 +674,96 @@ pub trait PermissionSource: Send + Sync {
     fn missing(&self) -> Vec<String>;
 }
 
+/// The screen a viewer is watching, as the host understands it.
+///
+/// The viewer's hello carries the size and rate it asked to stream at, which is
+/// the shape the host has to produce. A host that can make a display of that
+/// shape — the Windows virtual display — makes one and captures it, so the
+/// game is on the display being captured without anything having to be moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewerScreen {
+    /// The width the viewer asked for, in pixels.
+    pub width: u32,
+    /// The height the viewer asked for, in pixels.
+    pub height: u32,
+    /// The rate the viewer asked for, in millihertz.
+    pub refresh_millihz: u32,
+}
+
+impl ViewerScreen {
+    /// The screen a hello asks for.
+    ///
+    /// A hello with no size or no rate names no screen: the viewer did not say
+    /// what it is watching, so there is nothing to match.
+    #[must_use]
+    pub fn from_hello(hello: &oyna_protocol::Hello) -> Option<Self> {
+        if hello.width == 0 || hello.height == 0 || hello.fps == 0 {
+            return None;
+        }
+        Some(Self {
+            width: u32::from(hello.width),
+            height: u32::from(hello.height),
+            refresh_millihz: u32::from(hello.fps) * 1_000,
+        })
+    }
+}
+
+/// A display a session is running on, held for as long as the session runs.
+///
+/// Dropping it puts the machine back the way it was found: the physical screen
+/// comes back and the display the session added goes away.
+pub trait DisplayLease: Send {
+    /// The monitor index the capture pipeline should read.
+    fn monitor(&self) -> usize;
+}
+
+/// Makes a display shaped like the viewer's, when the platform can.
+///
+/// The engine asks once per session, before capture starts, and keeps the lease
+/// until the session ends. A selector that cannot make one returns an error and
+/// the session uses the display it was configured with — a host that cannot
+/// match must still serve.
+pub trait DisplaySelector: Send + Sync {
+    /// Prepares a display for this viewer and returns the lease that holds it.
+    ///
+    /// # Errors
+    ///
+    /// A human-readable reason the display could not be made. The session logs
+    /// it and carries on with the configured monitor.
+    fn select(&self, viewer: ViewerScreen) -> Result<Box<dyn DisplayLease>, String>;
+}
+
+/// What this PC's own cursor is doing.
+///
+/// A first-person game hides the cursor and confines it to a region smaller
+/// than the display when it takes the mouse for aiming. Both together are the
+/// signal the viewer needs to lock the pointer without the person having to
+/// find a toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CursorState {
+    /// Whether the cursor is drawn at all.
+    pub visible: bool,
+    /// Whether it is confined to a region smaller than the display.
+    pub clipped: bool,
+}
+
+impl CursorState {
+    /// Whether the game has taken the mouse: hidden and confined.
+    #[must_use]
+    pub fn captured(&self) -> bool {
+        oyna_protocol::cursor_captured(self.visible, self.clipped)
+    }
+}
+
+/// Reads this PC's own cursor, for the viewer's auto-relative rule.
+///
+/// `None` on a platform that cannot tell, which is also what a host without the
+/// `cursor` capability uses: the source is then never consulted.
+pub trait CursorSource: Send + Sync {
+    /// The cursor as it is now, or `None` when it cannot be read.
+    fn cursor(&self) -> Option<CursorState>;
+}
+
 /// Everything the engine needs from the platform.
 ///
 /// One value per host process; the engine never replaces a backend after
@@ -489,6 +773,12 @@ pub struct Backends {
     pub display: Arc<dyn DisplaySource>,
     /// Pointer and keyboard injection.
     pub input: Arc<dyn InputSource>,
+    /// Virtual gamepad injection and the host's player slots (Phase 3 plan 03).
+    ///
+    /// One map for the whole host, not one per session: player slots are a host
+    /// resource, so two viewers get slots 0 and 1. [`NoGamepads`] behind it on a
+    /// platform that cannot provide a pad.
+    pub gamepads: crate::gamepad::SharedPads,
     /// System audio, when the platform has it.
     pub audio: Option<Arc<dyn AudioSource>>,
     /// Host speaker / audio output muting during casting/streaming.
@@ -511,6 +801,21 @@ pub struct Backends {
     pub wake: Option<Arc<dyn WakeSource>>,
     /// Preflight probes for the platform's privacy grants, when it has any.
     pub permissions: Option<Arc<dyn PermissionSource>>,
+    /// Whether a full-screen game is in front (Phase 3 plan 02 M5).
+    ///
+    /// `None` on a platform that cannot tell, which is also what a host without
+    /// the `game` capability uses: the source is then never consulted.
+    pub fullscreen: Option<Arc<dyn crate::game_detect::FullscreenSource>>,
+    /// Makes a display shaped like the viewer's, when the platform can.
+    ///
+    /// `None` on a platform that cannot, and on a host where the person turned
+    /// matching off: the session then captures the configured monitor.
+    pub display_selector: Option<Arc<dyn DisplaySelector>>,
+    /// This PC's own cursor, for the viewer's auto-relative rule (plan 07 M6).
+    ///
+    /// `None` on a platform that cannot tell, and on a host that does not
+    /// advertise the `cursor` capability.
+    pub cursor: Option<Arc<dyn CursorSource>>,
 }
 
 impl fmt::Debug for Backends {
@@ -520,10 +825,114 @@ impl fmt::Debug for Backends {
             .field("audio", &self.audio.is_some())
             .field("audio_mute", &self.audio_mute.is_some())
             .field("files", &self.files.is_some())
+            .field(
+                "gamepads",
+                &self.gamepads.lock().is_ok_and(|pads| pads.available()),
+            )
             .field("advertiser", &self.advertiser.is_some())
             .field("power", &self.power.is_some())
             .field("wake", &self.wake.is_some())
             .field("permissions", &self.permissions.is_some())
+            .field("fullscreen", &self.fullscreen.is_some())
+            .field("display_selector", &self.display_selector.is_some())
+            .field("cursor", &self.cursor.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::{ControllerDriver, DriverProbe};
+
+    #[test]
+    fn a_present_driver_with_a_version_is_ready() {
+        let probe = DriverProbe {
+            device_present: true,
+            version: Some(String::from("1.22.0")),
+            error: None,
+        };
+        let driver = probe.classify();
+        assert_eq!(
+            driver,
+            ControllerDriver::Ready {
+                version: String::from("1.22.0")
+            }
+        );
+        assert!(driver.is_ready());
+        assert_eq!(driver.wire_id(), 1);
+        assert_eq!(driver.detail(), "1.22.0");
+    }
+
+    #[test]
+    fn a_present_driver_without_a_version_is_still_ready() {
+        // The version is for the status line. A driver that opens is usable
+        // whether or not its file version is legible, so an unreadable version
+        // must not turn a working driver into a broken one.
+        let probe = DriverProbe {
+            device_present: true,
+            version: None,
+            error: None,
+        };
+        let driver = probe.classify();
+        assert!(driver.is_ready());
+        assert_eq!(driver.detail(), "");
+    }
+
+    #[test]
+    fn an_absent_driver_is_missing() {
+        let driver = DriverProbe::default().classify();
+        assert_eq!(driver, ControllerDriver::Missing);
+        assert!(!driver.is_ready());
+        assert_eq!(driver.wire_id(), 0);
+        assert_eq!(driver.detail(), "");
+    }
+
+    #[test]
+    fn a_failed_probe_is_not_reported_as_missing() {
+        // "We could not look" and "it is not there" lead to different things:
+        // the second offers an install, and offering one for a probe failure
+        // would send a person through a UAC prompt that cannot help.
+        let probe = DriverProbe {
+            device_present: false,
+            version: None,
+            error: Some(String::from("the device list could not be read")),
+        };
+        let driver = probe.classify();
+        assert_eq!(
+            driver,
+            ControllerDriver::Failed {
+                reason: String::from("the device list could not be read")
+            }
+        );
+        assert!(!driver.is_ready());
+        assert_eq!(driver.wire_id(), 2);
+        assert_eq!(driver.detail(), "the device list could not be read");
+    }
+
+    #[test]
+    fn a_probe_error_wins_over_a_present_device() {
+        // A device that is there but could not be opened is a failure, not a
+        // working driver: the pad would be refused either way, and the shell
+        // should say why.
+        let probe = DriverProbe {
+            device_present: true,
+            version: Some(String::from("1.22.0")),
+            error: Some(String::from("access denied")),
+        };
+        assert_eq!(
+            probe.classify(),
+            ControllerDriver::Failed {
+                reason: String::from("access denied")
+            }
+        );
+    }
+
+    #[test]
+    fn a_platform_with_no_driver_reports_missing() {
+        // The Mac host has no driver to install, so the default is the honest
+        // answer and the shell shows no install prompt.
+        use super::{GamepadSource, NoGamepads};
+        assert_eq!(NoGamepads.driver(), ControllerDriver::Missing);
     }
 }

@@ -151,6 +151,7 @@ pub fn run_audio_test(options: &AudioTestOptions) -> Result<AudioTestReport, Str
         } else {
             AudioMode::Pcm as u8
         })),
+        game: Arc::new(AtomicBool::new(false)),
         stop: Arc::clone(&stop),
         epoch_us: Arc::new(AtomicU64::new(0)),
         bitrate_bps: options.bitrate_bps,

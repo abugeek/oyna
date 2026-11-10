@@ -272,6 +272,12 @@ public final class StreamServer {
     private var coreListener: CoreListener?
     private let deviceLock = NSLock()
     private var device: CoreDevice?
+    /// The scan offer behind the QR code on the pairing window.
+    ///
+    /// Held, not created per draw: the offer's secret is what the host verifies
+    /// a scanning phone's proof against, so dropping it would make every code
+    /// already on screen useless.
+    private var scanOffer: ScanOfferHandle?
     private var approvals: ApprovalRelay?
     private let listenerLock = NSLock()
     private var listenerFD: Int32 = -1
@@ -352,6 +358,67 @@ public final class StreamServer {
         let expiry = try device.openPairingOffer()
         log("device pairing offer open until \(expiry)")
         return expiry
+    }
+
+    /// The QR code for a scan offer, or `nil` when the host cannot make one.
+    ///
+    /// The code is a second way to pair, beside the six digits: a phone that
+    /// scans it proves it holds the offer's secret, so nobody has to compare
+    /// anything by eye. A host that cannot draw one still pairs by comparison.
+    public func scanOfferQr() -> QrMatrixInfo? {
+        deviceLock.lock()
+        let opened = device
+        deviceLock.unlock()
+        guard let opened else { return nil }
+        do {
+            let offer: ScanOfferHandle
+            if let existing = scanOffer {
+                offer = existing
+            } else {
+                offer = try opened.createScanOffer(
+                    addresses: localAddresses(port: options.port),
+                    baseUrl: nil
+                )
+                scanOffer = offer
+            }
+            // The offer rotates every 30 s; a code that has rotated is a code a
+            // phone would refuse, so redraw from the current one.
+            _ = try? offer.rotateIfDue()
+            return try offer.currentQrMatrix()
+        } catch {
+            log("could not draw a pairing code: \(error)")
+            return nil
+        }
+    }
+
+    /// The addresses a phone could reach this Mac on, as `ip:port`.
+    ///
+    /// Loopback is dropped: a phone that scanned the code cannot reach it.
+    private func localAddresses(port: UInt16) -> [String] {
+        var addresses: [String] = []
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return addresses }
+        defer { freeifaddrs(head) }
+        for interface in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let address = interface.pointee.ifa_addr,
+                  address.pointee.sa_family == UInt8(AF_INET)
+            else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let result = getnameinfo(
+                address,
+                socklen_t(address.pointee.sa_len),
+                &host,
+                socklen_t(host.count),
+                nil,
+                0,
+                NI_NUMERICHOST
+            )
+            guard result == 0 else { continue }
+            let ip = String(cString: host)
+            guard !ip.hasPrefix("127.") else { continue }
+            addresses.append("\(ip):\(port)")
+        }
+        return addresses.sorted()
     }
 
     public func run() throws {

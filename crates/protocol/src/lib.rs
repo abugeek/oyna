@@ -25,11 +25,14 @@ pub mod audio;
 pub mod capabilities;
 pub mod clipboard;
 pub mod control;
+pub mod display;
 pub mod files;
+pub mod gamepad;
 pub mod header;
 pub mod hello;
 pub mod input;
 pub mod input_udp;
+pub mod mode;
 pub mod resume;
 pub mod streams;
 pub mod timing;
@@ -41,6 +44,16 @@ use thiserror::Error;
 pub use input_udp::{
     CURSOR_FLAG_POSITION_ONLY, CURSOR_FLAG_VISIBLE, CursorCapability, CursorShape, CursorUpdate,
     InputAck, InputBatch, InputEvent, MAX_CURSOR_SIDE, MAX_INPUT_BATCH, UdpInputCapability,
+    cursor_captured,
+};
+
+pub use gamepad::{
+    GamepadCapability, GamepadState, MAX_PAD_NAME, MAX_PADS, PAD_A, PAD_B, PAD_BACK,
+    PAD_BUTTONS_KNOWN, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_GUIDE,
+    PAD_LEFT_SHOULDER, PAD_LEFT_THUMB, PAD_PADDLE_1, PAD_PADDLE_2, PAD_PADDLE_3, PAD_PADDLE_4,
+    PAD_RIGHT_SHOULDER, PAD_RIGHT_THUMB, PAD_SHARE, PAD_SLOT_REFUSED, PAD_START, PAD_X, PAD_Y,
+    PadAssign, PadAssignReason, PadAttach, PadDetach, PadKind, RUMBLE_TTL_MS, Rumble,
+    ViewerGamepadCapability,
 };
 
 pub use streams::{
@@ -54,21 +67,23 @@ pub use audio::{
     AudioMode, audio_packet, opus_audio_packet, opus_frames,
 };
 pub use capabilities::{
-    AckUplinkFlags, CapabilityExtras, FilesCapability, HELLO_FLAG_DELAY_GRADIENT,
-    HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT, HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER,
-    HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags, MouseButtons, SESSION_KEYS,
-    UPLINK_DELAY_GRADIENT, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags, WakeInterface,
-    capabilities_packet, capabilities_packet_with_display_name, capabilities_packet_with_extras,
-    capabilities_packet_with_files, capabilities_packet_with_files_and_wake,
-    capabilities_packet_with_options,
+    AckUplinkFlags, CapabilityExtras, FilesCapability, HELLO_FLAG_CONTROLLER_ONLY,
+    HELLO_FLAG_DELAY_GRADIENT, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT,
+    HELLO_FLAG_ROLE_REVERSE, HELLO_FLAG_TAKEOVER, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags,
+    MouseButtons, SESSION_KEYS, UPLINK_DELAY_GRADIENT, UPLINK_NACK, VIDEO_FLAG_KEYFRAME,
+    VideoFlags, WakeInterface, capabilities_packet, capabilities_packet_with_display_name,
+    capabilities_packet_with_extras, capabilities_packet_with_files,
+    capabilities_packet_with_files_and_wake, capabilities_packet_with_options,
 };
 pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
 pub use control::{
     AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
     CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
-    CONTROL_SET_BITRATE, CONTROL_SET_FPS, CONTROL_SPEAKER_MUTE, ControlCommand, ControlEvent,
-    FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
+    CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY, CONTROL_SET_FPS, CONTROL_SET_MODE,
+    CONTROL_SPEAKER_MUTE, ControlCommand, ControlEvent, FeedbackEvent, NackEvent, control_packet,
+    feedback_packet, nack_packet, nack_payload,
 };
+pub use display::{DisplayCapability, SetDisplay};
 pub use files::{
     CancelReason, DEFAULT_CHUNK_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES,
     DEFAULT_MAX_TRANSFER_BYTES, DEFAULT_WINDOW_BYTES, DoneStatus, FileData, FileDone, FileLimits,
@@ -80,10 +95,10 @@ pub use header::{
     TYPE_APPROVAL, TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD,
     TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA,
     TYPE_FILE_DONE, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME,
-    TYPE_RESUME_TOKEN, TYPE_TIMING, TYPE_TOUCH, TYPE_TRUST, TYPE_VIDEO, decode_frame,
-    decode_frame_exact, decode_header, encode_frame, encode_frame_raw, encode_frame_with_header,
-    encode_into, packet,
+    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PAD_ASSIGN, TYPE_PAD_ATTACH,
+    TYPE_PAD_DETACH, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME, TYPE_RESUME_TOKEN, TYPE_RUMBLE,
+    TYPE_TIMING, TYPE_TOUCH, TYPE_TRUST, TYPE_VIDEO, decode_frame, decode_frame_exact,
+    decode_header, encode_frame, encode_frame_raw, encode_frame_with_header, encode_into, packet,
 };
 pub use hello::{
     ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_IN_USE, ACK_STATUS_UNSUPPORTED,
@@ -95,6 +110,8 @@ pub use input::{
     PenAction, PenEvent, TouchAction, TouchEvent, gamepad_packet, key_packet, key_payload,
     mouse_packet, mouse_payload, pen_packet, pen_payload, ping_packet, touch_packet, touch_payload,
 };
+pub use mode::{AUTO_OFF_AFTER_MS, GameCapability, ModePolicy, ModeSource, SessionMode, SetMode};
+
 pub use resume::{
     RESUME_TOKEN_LEN, ResumeRequest, decode_resume_token, resume_packet, resume_token_packet,
 };

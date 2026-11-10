@@ -411,6 +411,19 @@ public final class CoreDevice: @unchecked Sendable {
         return Date(timeIntervalSince1970: TimeInterval(expiry))
     }
 
+    /// Creates a scan offer for this host with its LAN addresses.
+    ///
+    /// The handle owns the offer's secret, which is what the host verifies a
+    /// scanning phone's proof against, so the caller keeps it for as long as the
+    /// code is on screen.
+    public func createScanOffer(addresses: [String], baseUrl: String?) throws -> ScanOfferHandle {
+        do {
+            return try core.createScanOffer(addresses: addresses, baseUrl: baseUrl)
+        } catch {
+            throw CoreDeviceError.pairing("\(error)")
+        }
+    }
+
     public func beginPairingInitiator(channelBinding: Data) throws -> PairingStart {
         do {
             return try core.beginPairingInitiator(channelBinding: channelBinding)

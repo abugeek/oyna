@@ -16,6 +16,7 @@ import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.checkbox.MaterialCheckBox
+import uniffi.oyna_viewer_ffi.RightSideModeFfi
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import kotlin.math.roundToInt
@@ -70,6 +71,76 @@ class SettingsSheet(
             dialog.dismiss()
             activity.startActivity(Intent(activity, RoomPanelActivity::class.java))
         })
+
+        section(column, R.string.settings_controllers)
+        column.addView(
+            row(
+                activity.getString(R.string.settings_touch_pad),
+                activity.getString(R.string.settings_touch_pad_detail),
+            ) {
+                TouchPadSetting.set(activity, !TouchPadSetting.isOn(activity))
+                render()
+            }.apply {
+                if (TouchPadSetting.isOn(activity)) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
+        column.addView(
+            row(
+                activity.getString(R.string.settings_touch_right_side),
+                activity.getString(
+                    if (TouchPadLayoutStore.rightSide(activity) == RightSideModeFfi.RELATIVE_MOUSE) {
+                        R.string.settings_touch_right_side_mouse
+                    } else {
+                        R.string.settings_touch_right_side_stick
+                    },
+                ),
+            ) {
+                val next = if (TouchPadLayoutStore.rightSide(activity) == RightSideModeFfi.RELATIVE_MOUSE) {
+                    RightSideModeFfi.RIGHT_STICK
+                } else {
+                    RightSideModeFfi.RELATIVE_MOUSE
+                }
+                TouchPadLayoutStore.setRightSide(activity, next)
+                render()
+            },
+        )
+        column.addView(
+            row(
+                activity.getString(R.string.settings_touch_larger),
+                activity.getString(
+                    if (TouchPadLayoutStore.scale(activity) > 100) {
+                        R.string.settings_touch_larger_on
+                    } else {
+                        R.string.settings_touch_larger_off
+                    },
+                ),
+            ) {
+                TouchPadLayoutStore.setScale(
+                    activity,
+                    if (TouchPadLayoutStore.scale(activity) > 100) 100 else 150,
+                )
+                render()
+            }.apply {
+                if (TouchPadLayoutStore.scale(activity) > 100) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
+        column.addView(
+            row(
+                activity.getString(R.string.settings_controller_mouse),
+                activity.getString(R.string.settings_controller_mouse_detail),
+            ) {
+                ControllerMouseMode.set(activity, !ControllerMouseMode.isOn(activity))
+                render()
+            }.apply {
+                if (ControllerMouseMode.isOn(activity)) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
 
         section(column, R.string.settings_help)
         column.addView(row(activity.getString(R.string.settings_touch_help), null))

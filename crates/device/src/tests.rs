@@ -144,6 +144,82 @@ fn trusts(a: &Dev, b: &Dev) -> bool {
         .any(|d| d.public_key.as_slice() == key)
 }
 
+/// Either person choosing "Just this once" makes both ends keep the other in
+/// memory only, without an unlock, and a session still opens with no code.
+#[tokio::test]
+async fn a_once_pairing_opens_a_session_but_stores_nothing() {
+    for host_chooses_once in [true, false] {
+        let (host_dev, viewer) = (dev("Classroom panel"), dev("Student laptop"));
+        let (host_answer, viewer_answer) = if host_chooses_once {
+            (PairingAnswer::AcceptOnce, PairingAnswer::Accept)
+        } else {
+            (PairingAnswer::Accept, PairingAnswer::AcceptOnce)
+        };
+        let host_person = Person::with_answer(host_answer);
+        let viewer_person = Person::with_answer(viewer_answer);
+        let host = host_of(&host_dev, &host_person);
+
+        pair(&host, &host_dev, &viewer, &viewer_person).await;
+        assert!(!trusts(&host_dev, &viewer), "host stored a once device");
+        assert!(!trusts(&viewer, &host_dev), "viewer stored a once host");
+        let viewer_key: [u8; 32] = viewer.runtime.identity().public_key().try_into().unwrap();
+        let host_key: [u8; 32] = host_dev.runtime.identity().public_key().try_into().unwrap();
+        assert!(host_dev.runtime.is_once(&viewer_key));
+        assert!(viewer.runtime.is_once(&host_key));
+
+        // The session opens like a trusted one.
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let (_tls, secrets) =
+            connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+                .await
+                .unwrap();
+        assert_eq!(secrets.host_key, host_key);
+        match served.await.unwrap().unwrap() {
+            Accepted::Session(session) => {
+                assert_eq!(session.peer.public_key, viewer_key);
+                assert!(!session.peer.permissions.contains(Permissions::FILES));
+            }
+            other => panic!("expected a session, got {other:?}"),
+        }
+
+        // Once the host forgets it, the next connection is refused.
+        assert!(host_dev.runtime.forget_once(&viewer_key));
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let viewer_side =
+            connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime).await;
+        let host_side = served.await.unwrap();
+        assert!(viewer_side.is_err() || host_side.is_err());
+        assert!(host_side.is_err(), "a forgotten once device got back in");
+    }
+}
+
+/// Two devices that already trust each other pair "Just this once": both keep
+/// their stored trust, and the viewer still learns the visit was one-time, so
+/// the app does not file the host as newly added.
+#[tokio::test]
+async fn a_once_pairing_between_stored_devices_reports_once_and_keeps_trust() {
+    let (host_dev, viewer) = (dev("Phone"), dev("Mac"));
+    let host = host_of(&host_dev, &Person::new(true));
+    pair(&host, &host_dev, &viewer, &Person::new(true)).await;
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+
+    host.open_pairing_offer();
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let (_, once) = pair_with_choice(
+        TcpStream::connect(address).await.unwrap(),
+        &viewer.runtime,
+        &*Person::with_answer(PairingAnswer::AcceptOnce),
+    )
+    .await
+    .unwrap();
+    served.await.unwrap().unwrap();
+    assert!(once, "the choice must be reported even for a stored host");
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+}
+
 #[tokio::test]
 async fn two_devices_pair_by_comparing_then_open_sessions() {
     let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
@@ -778,4 +854,97 @@ fn a_local_sibling_is_trusted_without_a_handshake_and_a_revoked_one_stays_out() 
         error,
         DeviceError::Trust(oyna_core::TrustError::Revoked)
     ));
+}
+
+#[test]
+fn a_remembered_visitor_can_look_and_control_but_not_share_clipboard_or_files() {
+    let host = dev("Teacher laptop");
+    let visitor_key = [7u8; 32];
+    host.runtime
+        .remember_one_off(visitor_key, "Guest", Platform::Unknown)
+        .unwrap();
+    let trust = host.runtime.trust().lock().unwrap();
+    assert!(trust.allows(&visitor_key, Permissions::VIEW));
+    assert!(trust.allows(&visitor_key, Permissions::CONTROL));
+    assert!(!trust.allows(&visitor_key, Permissions::CLIPBOARD));
+    assert!(!trust.allows(&visitor_key, Permissions::FILES));
+}
+
+/// A keystore whose unlock blocks until the test releases it, standing in for
+/// Windows Hello or Touch ID: the person may take as long as they like.
+#[derive(Debug)]
+struct SlowKeyStore {
+    inner: MemoryKeyStore,
+    entered: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl oyna_core::KeyStore for SlowKeyStore {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+        self.inner.seal(plaintext)
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+        self.inner.unseal(sealed)
+    }
+
+    fn authenticate(&self, _reason: &str) -> Result<(), oyna_core::KeyStoreError> {
+        let _ = self.entered.send(());
+        self.release
+            .lock()
+            .unwrap()
+            .recv()
+            .map_err(|_| oyna_core::KeyStoreError::Denied)
+    }
+}
+
+/// Regression, Mac to Windows rig 2026-11-09: adding a device unlocked while
+/// holding the trust lock, so while the person looked at the Windows Hello
+/// prompt every other connection hung in its handshake ("the host did not
+/// answer the handshake").
+#[test]
+fn an_unlock_prompt_does_not_hold_the_trust_lock() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let runtime = Arc::new(
+        DeviceRuntime::open(
+            dir.path(),
+            Arc::new(SlowKeyStore {
+                inner: MemoryKeyStore::new(),
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+            StoreMode::Personal,
+            "Host",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    let worker = {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || runtime.remember_one_off([9u8; 32], "Guest", Platform::Unknown))
+    };
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the unlock should have started");
+    // The prompt is still open. Another session's handshake must still get the
+    // trust store.
+    let (tx, rx) = mpsc::channel();
+    {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || {
+            let _ = runtime.trust().lock().map(|_| tx.send(()));
+        });
+    }
+    let got_lock = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+    release_tx.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert!(
+        got_lock,
+        "the trust store stayed locked while the prompt was open"
+    );
 }

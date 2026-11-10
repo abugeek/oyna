@@ -1,3 +1,4 @@
+import OynaStreamCore
 import SwiftUI
 import UIKit
 
@@ -11,7 +12,9 @@ struct StreamSettingsView: View {
         if maximum >= 90 { rates.append(90) }
         rates.append(maximum)
         if session.settings.fps <= maximum { rates.append(session.settings.fps) }
-        return Array(Set(rates)).sorted()
+        // The policy never asks for frames the decoder cannot keep up with
+        // (plan 08 M6). An unmeasured decoder is offered everything.
+        return DecodeRate.offered(Array(Set(rates)).sorted(), ceiling: session.decodeCeiling)
     }
 
     var body: some View {
@@ -63,6 +66,13 @@ struct StreamSettingsView: View {
             let maximum = max(30, UIScreen.main.maximumFramesPerSecond)
             if session.settings.fps > maximum {
                 session.settings.fps = maximum
+            }
+            // A rate the decoder was measured below is not offered, so a
+            // selection left over from another device would show nothing
+            // selected. Step down to the best rate it can do.
+            if let best = DecodeRate.best(frameRates, ceiling: session.decodeCeiling),
+               session.settings.fps > best {
+                session.settings.fps = best
             }
         }
     }

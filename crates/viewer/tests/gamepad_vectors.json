@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "note": "The one controller mapping (Phase 3 plan 05 M1). Every platform's unit tests run these vectors: Swift (apple-client-core), Kotlin (android-client) and C# (windows-app) read the same file, so the three of them cannot drift apart. Sticks are compared with `stickTolerance` and triggers with `triggerTolerance` because a 1-unit difference is float rounding, not a rule; buttons are exact.",
+  "stickTolerance": 2,
+  "triggerTolerance": 1,
+  "cases": [
+    {
+      "name": "a neutral Xbox pad is a neutral snapshot",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a stick inside the 8 % deadzone reads as centred",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.05, 0.05],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a stick exactly at the deadzone edge is still centred",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.08, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a stick past the deadzone is rescaled from zero at the edge",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.54, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 16384,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "full deflection is the wire's maximum, and Y is up",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [1.0, 1.0],
+        "rightStick": [-1.0, -1.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 23170,
+        "leftStickY": 23170,
+        "rightStickX": -23170,
+        "rightStickY": -23170
+      }
+    },
+    {
+      "name": "a diagonal stick keeps its direction",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.6, 0.6],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 19356,
+        "leftStickY": 19356,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a trigger below the resting threshold is released",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.01,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a half trigger is half the wire range, a full one is all of it",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 0,
+        "leftTrigger": 0.5,
+        "rightTrigger": 1.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 32100,
+        "rightTrigger": 65535,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "an Xbox pad keeps its own button layout",
+      "kind": "xbox",
+      "raw": {
+        "pad": 0,
+        "buttons": 4096,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 4096,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a Switch pad's bottom button becomes A",
+      "kind": "switch",
+      "raw": {
+        "pad": 0,
+        "buttons": 8192,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 4096,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a Switch pad's right button becomes B",
+      "kind": "switch",
+      "raw": {
+        "pad": 0,
+        "buttons": 4096,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 8192,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a Switch pad's X and Y swap too, and Guide and Share do not",
+      "kind": "switch",
+      "raw": {
+        "pad": 0,
+        "buttons": 196608,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 196608,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "a PlayStation pad keeps its own layout",
+      "kind": "playstation",
+      "raw": {
+        "pad": 0,
+        "buttons": 8192,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 8192,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    },
+    {
+      "name": "the pad index travels with the snapshot",
+      "kind": "generic",
+      "raw": {
+        "pad": 3,
+        "buttons": 0,
+        "leftTrigger": 0.0,
+        "rightTrigger": 0.0,
+        "leftStick": [0.0, 0.0],
+        "rightStick": [0.0, 0.0]
+      },
+      "expected": {
+        "buttons": 0,
+        "leftTrigger": 0,
+        "rightTrigger": 0,
+        "leftStickX": 0,
+        "leftStickY": 0,
+        "rightStickX": 0,
+        "rightStickY": 0
+      }
+    }
+  ]
+}

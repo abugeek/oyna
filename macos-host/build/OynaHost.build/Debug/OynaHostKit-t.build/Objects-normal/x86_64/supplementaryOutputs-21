@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/Advertiser.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/Advertiser.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/ApprovalRelay.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/ApprovalRelay.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/AudioCapture.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/AudioCapture.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/macos-host/Sources/OynaHostKit/CallerCheck.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/macos-host/build/OynaHost.build/Debug/OynaHostKit-t.build/Objects-normal/x86_64/CallerCheck.swiftdeps"
+  }
+}

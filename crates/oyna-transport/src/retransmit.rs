@@ -204,6 +204,7 @@ mod tests {
                 pts_us: 77,
                 keyframe: true,
                 data: &(0..37).collect::<Vec<u8>>(),
+                input_seq: None,
             })
             .unwrap()
     }
@@ -279,6 +280,7 @@ mod tests {
                 pts_us: 88,
                 keyframe: false,
                 data: &[1, 2, 3],
+                input_seq: None,
             })
             .unwrap();
         cache.insert_batch(&newer).unwrap();
@@ -329,6 +331,7 @@ mod tests {
             payload_len: 0,
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         };
         let datagram = header.encode(&[]).unwrap();
         assert!(matches!(

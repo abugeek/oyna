@@ -30,24 +30,32 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use oyna_device::DeviceRuntime;
+use oyna_protocol::gamepad::{GamepadState, PadAttach, PadDetach, PadKind, Rumble};
 use oyna_protocol::{
     CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
-    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, MouseAction, TYPE_CLIPBOARD, packet,
-    ping_packet,
+    CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, ControlEvent, DisplayCapability, ModePolicy,
+    ModeSource, MouseAction, SessionMode, SetDisplay, SetMode, TYPE_CLIPBOARD, packet, ping_packet,
 };
 use oyna_transport::Receiver;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::UdpSocket;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::MissedTickBehavior;
 
 use crate::audio::{AudioNegotiation, UdpAudio};
 use crate::error::ViewerError;
 use crate::files::{FileLink, FileSendOptions, FileTransfer, FileTransferListener, Outgoing};
-use crate::input::{InputRequest, InputStats, PointerEvent, key_packet};
+use crate::gamepad::{
+    GyroConfig, GyroSample, PadMapper, PadScheduler, RawPad, RumbleIn, truncate_pad_name,
+};
+use crate::input::{InputRequest, InputStats, PointerEvent, RelativeTotals, key_packet};
 use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
+use crate::latency::{InputToPhoton, InputToPhotonSample};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
-use crate::sink::{CloseReason, HostFeatures, HostFiles, MediaTransport, SessionSink, StreamInfo};
+use crate::sink::{
+    CloseReason, HostFeatures, HostFiles, HostGame, HostGamepad, MediaTransport, SessionSink,
+    StreamInfo,
+};
 
 /// How many outgoing packets may wait for the socket before input is dropped.
 const WRITE_QUEUE: usize = 64;
@@ -68,6 +76,22 @@ const PING_INTERVAL: Duration = Duration::from_millis(250);
 const STALL_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How often the stall watchdog looks at the clock.
 const STALL_TICK: Duration = Duration::from_millis(50);
+/// How often the pad task looks at the schedule while a pad is attached.
+///
+/// One millisecond is the plan's coalescing window for a 1 kHz controller; the
+/// task sleeps on [`SessionShared::pads_notify`] instead when no pad is
+/// attached and no motor is running.
+const PAD_TICK: Duration = Duration::from_millis(1);
+/// How long the idle pad task waits before it looks again.
+///
+/// A resume re-attaches every pad from the new link's task, so this only has to
+/// notice a pad the shell attached while the task was asleep.
+const PAD_IDLE: Duration = Duration::from_millis(250);
+/// How often the mode task checks the ten-second rule (Phase 3 plan 02 M4).
+///
+/// The rule is ten seconds long, so a second of granularity is a tenth of the
+/// answer; anything finer would be a wake-up per frame for no benefit.
+const MODE_TICK: Duration = Duration::from_secs(1);
 
 /// The control stream of a session, before it is split into tasks.
 pub(crate) trait LinkStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -83,9 +107,13 @@ pub(crate) struct UdpSession {
     pub(crate) receiver: Receiver,
     /// The host sender's address when it accepts sealed uplink NACKs.
     pub(crate) uplink_target: Option<SocketAddr>,
-    /// Authenticates the host's sealed `InputAck` datagrams (plan 10).
-    pub(crate) ack_opener: Option<crate::input_udp::AckOpener>,
+    /// Authenticates the host's sealed `InputAck` and `Rumble` datagrams
+    /// (plan 10, Phase 3 plan 03).
+    pub(crate) control_opener: Option<crate::input_udp::ControlOpener>,
     pub(crate) _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
+    /// One frame's duration, from the hello ACK. The NACK window is capped to
+    /// it at 120 fps and above (Phase 3 plan 02 M2).
+    pub(crate) frame_interval: Option<Duration>,
 }
 
 /// A negotiated session that has not started its tasks yet.
@@ -128,8 +156,19 @@ pub(crate) struct SessionLink {
     /// Live counters for [`SessionHandle::input_stats`]; always present so a
     /// TCP-only link reports a sensible zero snapshot.
     input_counters: Arc<InputCounters>,
+    /// Running totals for pointer-locked motion (Phase 3 plan 03).
+    ///
+    /// Per link, because the host's per-stream total starts at zero with its
+    /// session: a resume is a new host session, so the viewer's counter starts
+    /// again too and no motion is applied twice.
+    relative_totals: Mutex<RelativeTotals>,
     /// Fallback to TCP video (Phase 2 D7).
     tcp_fallback: AtomicBool,
+    /// Whether the game on the host has taken the mouse (Phase 3 plan 07 M6).
+    ///
+    /// Per link, like the relative totals: a resume is a new host session, and
+    /// the host re-reports the state when it changes.
+    cursor_captured: AtomicBool,
     /// Windows WLAN background scan suppression during session (Plan 10 N1 / M4).
     _wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
 }
@@ -151,7 +190,9 @@ impl SessionLink {
             reported: AtomicBool::new(true),
             input_tx: None,
             input_counters: Arc::new(InputCounters::default()),
+            relative_totals: Mutex::new(RelativeTotals::default()),
             tcp_fallback: AtomicBool::new(false),
+            cursor_captured: AtomicBool::new(false),
             _wifi_guard: None,
         }
     }
@@ -166,6 +207,17 @@ impl SessionLink {
 
     fn close(&self) {
         self.close.send_replace(true);
+    }
+
+    /// Records whether the game on the host has taken the mouse, reporting
+    /// whether it changed (Phase 3 plan 07 M6).
+    pub(crate) fn set_cursor_captured(&self, captured: bool) -> bool {
+        self.cursor_captured.swap(captured, Ordering::AcqRel) != captured
+    }
+
+    /// Whether the game on the host has taken the mouse.
+    pub(crate) fn cursor_captured(&self) -> bool {
+        self.cursor_captured.load(Ordering::Acquire)
     }
 
     /// Queue one prepared OYN1 frame. A full queue drops it: input must never
@@ -229,6 +281,27 @@ impl SessionLink {
     #[must_use]
     pub(crate) fn input_stats(&self) -> InputStats {
         self.input_counters.snapshot()
+    }
+
+    /// Adds one pointer-locked delta to this link's running total.
+    ///
+    /// Returns the new totals and the motion this report contributed, which is
+    /// what the legacy path sends as a signed delta. The counter advances even
+    /// when the queue is full, so the next event carries the motion instead of
+    /// losing it.
+    pub(crate) fn add_relative(&self, dx: i16, dy: i16) -> ((i32, i32), (i16, i16)) {
+        self.relative_totals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(dx, dy)
+    }
+
+    /// Applies a sensitivity to this link's totals (Phase 3 plan 07 M1).
+    pub(crate) fn set_relative_sensitivity(&self, sensitivity: f32) {
+        self.relative_totals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_sensitivity(sensitivity);
     }
 
     /// The counters the OYN2 task updates and the handle reads.
@@ -307,6 +380,24 @@ impl SessionLink {
 }
 
 /// State shared by every task and the handle, and kept across a resume.
+/// A copy of the input-to-photon measurement, for the shell's indicator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputToPhotonSnapshot {
+    /// The most recent measurement.
+    pub last: Option<InputToPhotonSample>,
+    /// How many measurements the percentiles are over.
+    pub samples: usize,
+    /// The median of the window.
+    pub p50: Option<Duration>,
+    /// The 95th percentile of the window.
+    pub p95: Option<Duration>,
+}
+
+/// How many input send times are remembered for the input-to-photon
+/// measurement. At a thousand events per second this is a quarter of a second,
+/// far longer than any plausible latency.
+const INPUT_SENT_HISTORY: usize = 256;
+
 pub(crate) struct SessionShared {
     /// The live connection. Swapped by the resumer; every other task reads it.
     link: RwLock<Arc<SessionLink>>,
@@ -334,12 +425,94 @@ pub(crate) struct SessionShared {
     preconnected: AtomicBool,
     /// Whether the session is currently paused on the host (Phase 2 D5).
     paused: AtomicBool,
+    /// The pads this viewer holds (Phase 3 plan 03).
+    ///
+    /// Kept across a resume: a new link re-attaches the same pads so the host
+    /// rebuilds the same player slots.
+    pads: Mutex<PadScheduler>,
+    /// The rumble the host asked for, with the ttl that ends it.
+    rumble: Mutex<RumbleIn>,
+    /// One mapper per attached pad (Phase 3 plan 05 M1): the platform adapter
+    /// hands over raw values and this produces the wire snapshot.
+    mappers: Mutex<std::collections::BTreeMap<u8, PadMapper>>,
+    /// Wakes the pad task when a pad is attached, updated or detached.
+    pads_notify: Notify,
+    /// The Desk/Game state (Phase 3 plan 02 M4).
+    mode: Mutex<ModeState>,
+    /// The pointer sensitivity the shell set (Phase 3 plan 07 M1).
+    ///
+    /// Per session, not per link: a resume keeps the person's setting, and the
+    /// new link's totals pick it up when they are created.
+    pointer_sensitivity: AtomicU32,
+    /// When each recent input sequence left this machine, oldest first.
+    ///
+    /// Kept past the acknowledgement: a frame tagged with a sequence arrives
+    /// after the host has already acked it, and the input-to-photon measurement
+    /// needs the send time then (Phase 3 plan 14 M7).
+    input_sent: Mutex<std::collections::VecDeque<(u32, Instant)>>,
+    /// The rolling input-to-photon measurement.
+    input_to_photon: Mutex<InputToPhoton>,
 }
 
 impl SessionShared {
     /// The live link.
     pub(crate) fn link(&self) -> Arc<SessionLink> {
         Arc::clone(&self.link.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Records that input `seq` left this machine at `at`.
+    ///
+    /// Called for every sequenced input event, whether or not the host ever
+    /// acknowledges it: an unacknowledged input still produced a frame.
+    pub(crate) fn note_input_sent(&self, seq: u32, at: Instant) {
+        let mut sent = self
+            .input_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if sent.len() >= INPUT_SENT_HISTORY {
+            sent.pop_front();
+        }
+        sent.push_back((seq, at));
+    }
+
+    /// Records that a frame tagged with `input_seq` is ready to be shown.
+    ///
+    /// Returns the measurement, or `None` when the frame carried no tag (desk
+    /// mode, or a host that does not tag) or when the send time has already
+    /// fallen out of the history.
+    pub(crate) fn note_frame_ready(
+        &self,
+        input_seq: Option<u32>,
+        at: Instant,
+    ) -> Option<InputToPhotonSample> {
+        let seq = input_seq?;
+        let sent_at = self
+            .input_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(candidate, _)| *candidate == seq)
+            .map(|(_, at)| *at)?;
+        let latency = at.saturating_duration_since(sent_at);
+        Some(
+            self.input_to_photon
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record(seq, latency),
+        )
+    }
+
+    /// The rolling input-to-photon measurement.
+    pub(crate) fn input_to_photon(&self) -> MutexGuard<'_, InputToPhoton> {
+        self.input_to_photon
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records whether the game on the host has taken the mouse, reporting
+    /// whether it changed (Phase 3 plan 07 M6).
+    pub(crate) fn set_cursor_captured(&self, captured: bool) -> bool {
+        self.link().set_cursor_captured(captured)
     }
 
     fn install(&self, link: Arc<SessionLink>) {
@@ -361,6 +534,48 @@ impl SessionShared {
     /// Queue one prepared OYN1 frame on the live link.
     pub(crate) fn enqueue(&self, packet: Vec<u8>) {
         self.link().enqueue(packet);
+    }
+
+    /// The Desk/Game state.
+    pub(crate) fn mode(&self) -> MutexGuard<'_, ModeState> {
+        self.mode.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the host offers game mode at all.
+    ///
+    /// Without the capability the viewer hides the switch and never sends
+    /// `SET_MODE`, so a host that cannot apply the settings is never asked to.
+    pub(crate) fn game_offered(&self) -> bool {
+        self.features()
+            .and_then(|features| features.game)
+            .is_some_and(crate::sink::HostGame::is_usable)
+    }
+
+    /// Applies one `SET_MODE` from the host and tells the shell when it moved.
+    ///
+    /// The host is the authority: it runs the same table and confirms with the
+    /// same command, so the viewer applies the confirmation rather than
+    /// guessing. Returns the confirmed mode when it changed.
+    pub(crate) fn apply_host_mode(&self, command: SetMode, now_ms: u64) -> Option<SessionMode> {
+        self.mode().confirm(command.mode, command.source, now_ms)
+    }
+
+    /// The pointer sensitivity in force.
+    pub(crate) fn pointer_sensitivity(&self) -> f32 {
+        f32::from_bits(self.pointer_sensitivity.load(Ordering::Relaxed))
+    }
+
+    /// Sets the pointer sensitivity, on this session and on the live link.
+    pub(crate) fn set_pointer_sensitivity(&self, sensitivity: f32) {
+        let clamped = crate::input::clamp_pointer_sensitivity(sensitivity);
+        self.pointer_sensitivity
+            .store(clamped.to_bits(), Ordering::Relaxed);
+        self.link().set_relative_sensitivity(clamped);
+    }
+
+    /// Milliseconds since this session started, the clock the rule table uses.
+    pub(crate) fn session_ms(&self) -> u64 {
+        self.clock.now_us() / 1_000
     }
 
     /// The control queue, for the file sender's offer.
@@ -471,6 +686,140 @@ impl SessionShared {
     pub(crate) fn close(&self) {
         self.finish(&CloseReason::Closed);
     }
+
+    /// The pads this viewer holds.
+    pub(crate) fn pads(&self) -> MutexGuard<'_, PadScheduler> {
+        self.pads.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the pad task has anything to do: a pad to schedule or a motor to
+    /// stop when its ttl passes.
+    pub(crate) fn pads_active(&self) -> bool {
+        !self.pads().is_empty() || self.rumble().is_active()
+    }
+
+    /// The rumble state.
+    pub(crate) fn rumble(&self) -> MutexGuard<'_, RumbleIn> {
+        self.rumble.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies one rumble command and tells the shell what to drive.
+    ///
+    /// The lock is released before the sink is called: a shell may call back
+    /// into the session from a callback.
+    pub(crate) fn apply_rumble(&self, command: Rumble, now: Instant) {
+        let drive = self.rumble().apply(command, now);
+        if let Some((pad, low, high)) = drive {
+            self.sink.on_rumble(pad, low, high);
+        }
+    }
+
+    /// Stops every motor whose ttl has passed, and returns the stops to drive.
+    pub(crate) fn expire_rumble(&self, now: Instant) -> Vec<(u8, u16, u16)> {
+        self.rumble().expire(now)
+    }
+
+    /// Stops one pad's motors, for a detach.
+    pub(crate) fn stop_rumble(&self, pad: u8) -> Option<(u8, u16, u16)> {
+        self.rumble().stop(pad)
+    }
+
+    /// The mappers of the attached pads.
+    pub(crate) fn mappers(&self) -> MutexGuard<'_, std::collections::BTreeMap<u8, PadMapper>> {
+        self.mappers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The viewer's Desk/Game state (Phase 3 plan 02 M4).
+///
+/// Two things, deliberately: the shared rule table, which records what this
+/// viewer asked for and why, and the mode the host confirmed. The shell's
+/// settings follow the confirmed mode, so a host that cannot apply a change
+/// never leaves the viewer ahead of it.
+pub(crate) struct ModeState {
+    policy: ModePolicy,
+    confirmed: SessionMode,
+}
+
+impl ModeState {
+    /// Desk mode, nothing asked for, nothing confirmed.
+    pub(crate) fn new() -> Self {
+        Self {
+            policy: ModePolicy::new(),
+            confirmed: SessionMode::Desk,
+        }
+    }
+
+    /// The mode the host confirmed; this is what the shell applies.
+    pub(crate) const fn mode(&self) -> SessionMode {
+        self.confirmed
+    }
+
+    /// Whether a person pinned the mode.
+    pub(crate) const fn pinned(&self) -> bool {
+        self.policy.pinned()
+    }
+
+    /// Records a request and returns the mode to send, if it moved the table.
+    ///
+    /// The confirmed mode does not move here: the host answers with the same
+    /// command and [`ModeState::confirm`] is what the shell hears about.
+    pub(crate) fn request(
+        &mut self,
+        mode: SessionMode,
+        source: ModeSource,
+        now_ms: u64,
+    ) -> Option<SessionMode> {
+        self.policy.apply(mode, source, now_ms)
+    }
+
+    /// Applies the host's confirmation. Returns the confirmed mode when it
+    /// changed, which is when the shell's settings have to move.
+    pub(crate) fn confirm(
+        &mut self,
+        mode: SessionMode,
+        source: ModeSource,
+        now_ms: u64,
+    ) -> Option<SessionMode> {
+        self.policy.apply(mode, source, now_ms);
+        let agreed = self.policy.mode();
+        if agreed == self.confirmed {
+            return None;
+        }
+        self.confirmed = agreed;
+        Some(agreed)
+    }
+
+    /// Advances the ten-second rule. Returns the mode to send when it fired.
+    pub(crate) fn tick(&mut self, now_ms: u64) -> Option<SessionMode> {
+        self.policy.tick(now_ms)
+    }
+
+    /// The command that re-announces this viewer's sources on a new link.
+    ///
+    /// A resume is a new host session with a fresh table, so the viewer repeats
+    /// what it knows: a person's pin, or a pad that is still attached.
+    pub(crate) fn resync(&self) -> Option<SetMode> {
+        if self.policy.pinned() {
+            return Some(SetMode {
+                mode: self.policy.mode(),
+                source: ModeSource::Manual,
+            });
+        }
+        self.policy.controller_connected().then_some(SetMode {
+            mode: SessionMode::Game,
+            source: ModeSource::ControllerConnected,
+        })
+    }
+
+    /// Clears a pin ("Auto"). Returns the mode to send, if there was a pin.
+    pub(crate) fn clear_pin(&mut self, now_ms: u64) -> Option<SessionMode> {
+        if !self.policy.pinned() {
+            return None;
+        }
+        self.policy.clear_pin(now_ms);
+        Some(self.policy.mode())
+    }
 }
 
 /// The shell's control over one running session.
@@ -525,9 +874,12 @@ impl SessionHandle {
     ///
     /// When the host offered `udpInput` this travels as a sequenced `InputBatch`
     /// on the OYN2 socket, with a TCP mirror for anything the host does not
-    /// acknowledge; otherwise it is the legacy OYN1 type 4 packet. Relative
-    /// motion (pointer lock) always stays on the legacy path because the
-    /// sequenced codec has no relative kind.
+    /// acknowledge; otherwise it is the legacy OYN1 type 4 packet.
+    ///
+    /// Relative motion (pointer lock) is a running total on the sequenced path
+    /// (kind 4), so a lost datagram loses no motion, and the legacy signed
+    /// delta on the OYN1 path. The two counters are independent, so a link that
+    /// switches paths never applies the same motion twice.
     pub fn send_pointer(&self, event: PointerEvent) {
         if self.shared.is_closed() {
             return;
@@ -536,7 +888,27 @@ impl SessionHandle {
             tracing::debug!(action = ?event.action, buttons = event.buttons, "viewer: sending a pointer event");
         }
         let link = self.shared.link();
-        let sequenced = event.action != MouseAction::Relative && link.udp_input_ready();
+        if event.action == MouseAction::Relative {
+            let (dx, dy) = event.relative_delta();
+            // The sensitivity and its sub-pixel remainder live with the totals,
+            // so both paths scale the same way (Phase 3 plan 07 M1).
+            let ((total_x, total_y), (step_x, step_y)) = link.add_relative(dx, dy);
+            if link.udp_input_ready() {
+                // A full queue drops this event, not the motion: the total has
+                // already advanced, so the next one carries it.
+                if !link.try_send_input(InputRequest::Relative {
+                    total_dx: total_x,
+                    total_dy: total_y,
+                    buttons: event.buttons,
+                }) {
+                    tracing::debug!("input queue full; the next relative event carries the motion");
+                }
+                return;
+            }
+            link.enqueue(PointerEvent::relative(step_x, step_y, event.buttons).packet());
+            return;
+        }
+        let sequenced = link.udp_input_ready();
         if sequenced && link.try_send_input(InputRequest::Pointer(event)) {
             return;
         }
@@ -546,6 +918,24 @@ impl SessionHandle {
             return;
         }
         link.enqueue(event.packet());
+    }
+
+    /// The pointer sensitivity applied to pointer-locked motion (Phase 3 plan
+    /// 07 M1). Defaults to 1.0.
+    #[must_use]
+    pub fn pointer_sensitivity(&self) -> f32 {
+        self.shared.pointer_sensitivity()
+    }
+
+    /// Sets the pointer sensitivity for pointer-locked motion.
+    ///
+    /// A multiplier on every relative report, clamped to
+    /// [`crate::MIN_POINTER_SENSITIVITY`]..=[`crate::MAX_POINTER_SENSITIVITY`].
+    /// The sub-pixel remainder is carried, so a slow drag at a sensitivity below
+    /// 1.0 still moves the cursor. It applies to both paths and survives a
+    /// resume.
+    pub fn set_pointer_sensitivity(&self, sensitivity: f32) {
+        self.shared.set_pointer_sensitivity(sensitivity);
     }
 
     /// Send a key press or release with an X11 keysym.
@@ -569,6 +959,306 @@ impl SessionHandle {
     #[must_use]
     pub fn input_stats(&self) -> InputStats {
         self.shared.link().input_stats()
+    }
+
+    /// The host's `gamepad` object, when it injects virtual pads.
+    ///
+    /// `None` means a pad this viewer attaches would go nowhere, so a shell
+    /// hides its controller UI. The document arrives after the handshake, so a
+    /// shell reads this from [`SessionSink::on_capabilities`].
+    #[must_use]
+    pub fn gamepad_capability(&self) -> Option<HostGamepad> {
+        self.shared
+            .features()
+            .and_then(|features| features.gamepad)
+            .filter(|gamepad| gamepad.is_usable())
+    }
+
+    /// The session mode the host confirmed (Phase 3 plan 02 M4).
+    ///
+    /// The shell applies its Desk/Game settings from this, and from
+    /// [`SessionSink::on_mode`] when it changes. It stays [`SessionMode::Desk`]
+    /// on a host without the `game` capability.
+    #[must_use]
+    pub fn mode(&self) -> SessionMode {
+        self.shared.mode().mode()
+    }
+
+    /// Whether a person pinned the mode, so automatic sources are ignored.
+    #[must_use]
+    pub fn mode_pinned(&self) -> bool {
+        self.shared.mode().pinned()
+    }
+
+    /// Whether the game on the host has taken the mouse (Phase 3 plan 07 M6).
+    ///
+    /// True when the host's cursor is hidden *and* confined to a region smaller
+    /// than its display. The shell locks the pointer on the next click into the
+    /// video while this is true, and gives it back when it turns false. A
+    /// manual toggle still wins; see [`auto_relative`].
+    #[must_use]
+    pub fn cursor_captured(&self) -> bool {
+        self.shared.link().cursor_captured()
+    }
+
+    /// Whether the host offers game mode at all.
+    ///
+    /// Without it the shell hides the Desk/Game switch: [`SessionHandle::set_mode`]
+    /// and [`SessionHandle::clear_mode_pin`] do nothing.
+    #[must_use]
+    pub fn game_capability(&self) -> Option<HostGame> {
+        self.shared
+            .features()
+            .and_then(|features| features.game)
+            .filter(|game| game.is_usable())
+    }
+
+    /// Asks the host for a mode, as a person's choice.
+    ///
+    /// This pins the mode for the session: automatic sources are recorded but
+    /// ignored until [`SessionHandle::clear_mode_pin`]. The shell's settings
+    /// move when the host confirms, through [`SessionSink::on_mode`].
+    ///
+    /// Returns `false` when the host does not offer game mode, when the session
+    /// is closed, and when the request changed nothing.
+    pub fn set_mode(&self, mode: SessionMode) -> bool {
+        self.request_mode(mode, ModeSource::Manual)
+    }
+
+    /// Hands the mode back to the automatic sources ("Auto").
+    ///
+    /// Returns `false` when nothing was pinned or the host does not offer game
+    /// mode.
+    pub fn clear_mode_pin(&self) -> bool {
+        if self.shared.is_closed() || !self.shared.game_offered() {
+            return false;
+        }
+        let now_ms = self.shared.session_ms();
+        let Some(mode) = self.shared.mode().clear_pin(now_ms) else {
+            return false;
+        };
+        self.shared.enqueue(
+            SetMode {
+                mode,
+                source: ModeSource::Auto,
+            }
+            .packet(),
+        );
+        true
+    }
+
+    /// Tells the host what the screen showing this session can do (plan 08 M1).
+    ///
+    /// The host is the only side that cannot see it, and it is what caps the
+    /// frame rate: a 60 Hz laptop must not be sent 120 fps. The platform layer
+    /// calls this once the session window knows which screen it is on, and
+    /// again when the window moves. Returns `false` for a closed session and
+    /// for a capability that names no rate, which the host would refuse anyway.
+    /// The rolling input-to-photon measurement (Phase 3 plan 14 M7).
+    ///
+    /// `None` until the host has tagged a frame with an input this viewer sent.
+    /// The number is send-to-frame-ready: it includes injection, the game's
+    /// render up to the moment of capture, capture, encode, network and decode.
+    /// A shell that presents the frame itself can call
+    /// [`SessionHandle::report_frame_ready`] to close the measurement at the
+    /// present instead.
+    #[must_use]
+    pub fn input_to_photon(&self) -> InputToPhotonSnapshot {
+        let meter = self.shared.input_to_photon();
+        InputToPhotonSnapshot {
+            last: meter.last(),
+            samples: meter.samples(),
+            p50: meter.p50(),
+            p95: meter.p95(),
+        }
+    }
+
+    /// Closes the input-to-photon measurement for a frame the shell has shown.
+    ///
+    /// The reader already measures to frame-ready; a shell that knows when the
+    /// picture actually reached the screen calls this with the same tag and
+    /// gets the honest number. Returns `None` when the frame carried no tag or
+    /// the send time is gone.
+    pub fn report_frame_ready(
+        &self,
+        input_seq: Option<u32>,
+        at: Instant,
+    ) -> Option<InputToPhotonSample> {
+        self.shared.note_frame_ready(input_seq, at)
+    }
+
+    pub fn report_display(&self, display: DisplayCapability) -> bool {
+        if self.shared.is_closed() || display.max_hz == 0 {
+            return false;
+        }
+        self.shared.enqueue(SetDisplay { display }.packet());
+        true
+    }
+
+    /// Records a mode request and sends it, if the table moved.
+    fn request_mode(&self, mode: SessionMode, source: ModeSource) -> bool {
+        if self.shared.is_closed() || !self.shared.game_offered() {
+            return false;
+        }
+        let now_ms = self.shared.session_ms();
+        let Some(mode) = self.shared.mode().request(mode, source, now_ms) else {
+            return false;
+        };
+        self.shared.enqueue(SetMode { mode, source }.packet());
+        true
+    }
+
+    /// Attaches a pad the person is holding (Phase 3 plan 03).
+    ///
+    /// `pad` is this viewer's own index, 0-7; the host maps it to a player slot
+    /// and answers with `PAD_ASSIGN`. The name is for the host's device list and
+    /// is truncated to the wire limit. Returns `false` for an index at or above
+    /// [`crate::gamepad::MAX_VIEWER_PADS`], for a pad that is already attached,
+    /// and for a closed session.
+    ///
+    /// Snapshots follow through [`SessionHandle::update_pad`]; the engine sends
+    /// one on every change and repeats it every 50 ms so a lost release heals.
+    pub fn attach_pad(&self, pad: u8, kind: PadKind, name: &str) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        let name = truncate_pad_name(name);
+        if !self.shared.pads().attach(pad, kind, &name) {
+            return false;
+        }
+        self.shared.mappers().insert(pad, PadMapper::new(kind));
+        match (PadAttach { pad, kind, name }).packet() {
+            Ok(packet) => self.shared.link().enqueue(packet),
+            Err(error) => {
+                // The name is cosmetic; a pad that cannot be announced is not
+                // attached at all, so the shell is not told it worked.
+                tracing::warn!(?error, pad, "pad name refused");
+                self.shared.pads().detach(pad);
+                return false;
+            }
+        }
+        self.shared.pads_notify.notify_one();
+        // Phase 3 plan 02 M4: the first pad is the `ControllerConnected`
+        // source. A second pad changes nothing, so the mode does not flap when
+        // a person picks up a second controller.
+        if self.shared.pads().count() == 1 {
+            self.request_mode(SessionMode::Game, ModeSource::ControllerConnected);
+        }
+        true
+    }
+
+    /// Applies one complete pad snapshot.
+    ///
+    /// Returns `false` when the pad is not attached, which is a shell bug: the
+    /// snapshot is dropped rather than sent for a pad the host never heard of.
+    pub fn update_pad(&self, state: GamepadState) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        if !self.shared.pads().update(state) {
+            return false;
+        }
+        self.shared.pads_notify.notify_one();
+        true
+    }
+
+    /// Applies one raw controller report (Phase 3 plan 05 M1).
+    ///
+    /// The platform adapter normalises its own API to [`RawPad`] — sticks to
+    /// `-1..=1` with Y up, triggers to `0..=1`, buttons into the protocol's bit
+    /// layout — and this applies the shared rules: the radial deadzone, the
+    /// trigger threshold, the Nintendo A/B swap and the gyro contribution. The
+    /// snapshot then goes out like any other.
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn update_pad_raw(&self, raw: &RawPad) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        let state = {
+            let mappers = self.shared.mappers();
+            let Some(mapper) = mappers.get(&raw.pad) else {
+                return false;
+            };
+            mapper.map(raw)
+        };
+        self.update_pad(state)
+    }
+
+    /// Sets one pad's gyro aiming (Phase 3 plan 05 M5).
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn set_pad_gyro(&self, pad: u8, config: GyroConfig) -> bool {
+        let mut mappers = self.shared.mappers();
+        let Some(mapper) = mappers.get_mut(&pad) else {
+            return false;
+        };
+        mapper.set_gyro(config);
+        true
+    }
+
+    /// Records the rate a pad reads while it is held still, so the gyro does
+    /// not drift. The shell calls this after a second of stillness on attach.
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn calibrate_pad_gyro(&self, pad: u8, sample: GyroSample) -> bool {
+        let mut mappers = self.shared.mappers();
+        let Some(mapper) = mappers.get_mut(&pad) else {
+            return false;
+        };
+        mapper.calibrate(sample);
+        true
+    }
+
+    /// Feeds one gyro sample for a pad.
+    ///
+    /// `modifier_held` is the ratchet's gate (LT or L1). The contribution is
+    /// merged into the next [`SessionHandle::update_pad_raw`].
+    ///
+    /// Returns `false` when the pad is not attached.
+    pub fn pad_gyro(&self, pad: u8, sample: GyroSample, modifier_held: bool) -> bool {
+        let mut mappers = self.shared.mappers();
+        let Some(mapper) = mappers.get_mut(&pad) else {
+            return false;
+        };
+        mapper.gyro(sample, modifier_held);
+        true
+    }
+
+    /// Takes a pad's gyro contribution as relative mouse motion, in pixels.
+    ///
+    /// Only meaningful with [`crate::GyroOutput::RelativeMouse`]; the shell
+    /// sends it as pointer-locked motion.
+    pub fn take_pad_gyro_mouse(&self, pad: u8) -> (i16, i16) {
+        let mut mappers = self.shared.mappers();
+        mappers
+            .get_mut(&pad)
+            .map_or((0, 0), PadMapper::take_gyro_mouse)
+    }
+
+    /// Detaches a pad, and stops its motors.
+    ///
+    /// Returns `false` when the pad was not attached.
+    pub fn detach_pad(&self, pad: u8) -> bool {
+        if self.shared.is_closed() {
+            return false;
+        }
+        if !self.shared.pads().detach(pad) {
+            return false;
+        }
+        self.shared.mappers().remove(&pad);
+        self.shared.link().enqueue(PadDetach { pad }.packet());
+        if let Some((pad, low, high)) = self.shared.stop_rumble(pad) {
+            self.shared.sink().on_rumble(pad, low, high);
+        }
+        self.shared.pads_notify.notify_one();
+        // The last pad going away is the source leaving. The mode does not
+        // change here: the ten-second rule decides, so a controller that
+        // reconnects after a battery change does not flap the session.
+        if self.shared.pads().count() == 0 {
+            self.request_mode(SessionMode::Desk, ModeSource::ControllerConnected);
+        }
+        true
     }
 
     /// Replace the host's clipboard.
@@ -800,6 +1490,16 @@ pub(crate) fn start(
         resume_token: Mutex::new(None),
         preconnected: AtomicBool::new(request.preconnect),
         paused: AtomicBool::new(false),
+        pads: Mutex::new(PadScheduler::new()),
+        rumble: Mutex::new(RumbleIn::new()),
+        mappers: Mutex::new(std::collections::BTreeMap::new()),
+        pads_notify: Notify::new(),
+        mode: Mutex::new(ModeState::new()),
+        pointer_sensitivity: AtomicU32::new(1.0f32.to_bits()),
+        input_sent: Mutex::new(std::collections::VecDeque::with_capacity(
+            INPUT_SENT_HISTORY,
+        )),
+        input_to_photon: Mutex::new(InputToPhoton::new()),
     });
 
     attach(&shared, opened, false);
@@ -847,9 +1547,14 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         reported: AtomicBool::new(false),
         input_tx: input_capable.then_some(input_tx),
         input_counters: Arc::clone(&input_counters),
+        relative_totals: Mutex::new(RelativeTotals::default()),
         tcp_fallback: AtomicBool::new(false),
+        cursor_captured: AtomicBool::new(false),
         _wifi_guard: wifi_guard,
     });
+    // A new link's totals start at zero, so the session's sensitivity has to be
+    // applied to them here (Phase 3 plan 07 M1).
+    link.set_relative_sensitivity(shared.pointer_sensitivity());
     shared.install(Arc::clone(&link));
 
     {
@@ -874,6 +1579,16 @@ pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed
         close_rx.clone(),
     ));
     tokio::spawn(stall_task(Arc::clone(&link)));
+    tokio::spawn(pads_task(
+        Arc::clone(shared),
+        Arc::clone(&link),
+        close_rx.clone(),
+    ));
+    tokio::spawn(mode_task(
+        Arc::clone(shared),
+        Arc::clone(&link),
+        close_rx.clone(),
+    ));
     tokio::spawn(reader_task(
         Arc::clone(shared),
         Arc::clone(&link),
@@ -988,6 +1703,119 @@ async fn clock_task(
     }
 }
 
+/// Sends this link's pad snapshots and ends rumble whose ttl has passed.
+///
+/// One task per link, because a resume is a new host session: the first thing
+/// it does is repeat `PAD_ATTACH` for every pad the viewer still holds, so the
+/// host rebuilds the same player slots, and it forces one snapshot per pad so
+/// the host's state is right immediately.
+///
+/// While a pad is attached (or a motor is running) it ticks at [`PAD_TICK`],
+/// which is the plan's coalescing window for a 1 kHz controller. With nothing
+/// attached it sleeps on [`SessionShared::pads_notify`] instead, so an idle
+/// session costs no wake-ups.
+async fn pads_task(
+    shared: Arc<SessionShared>,
+    link: Arc<SessionLink>,
+    mut close: watch::Receiver<bool>,
+) {
+    for (pad, kind, name) in shared.pads().attached() {
+        match (PadAttach { pad, kind, name }).packet() {
+            Ok(packet) => link.enqueue(packet),
+            Err(error) => tracing::warn!(?error, pad, "could not re-attach a pad"),
+        }
+    }
+    shared.pads().reset_sent();
+
+    let mut tick = tokio::time::interval(PAD_TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        if *close.borrow() {
+            return;
+        }
+        let active = shared.pads_active();
+        tokio::select! {
+            biased;
+            changed = close.changed() => {
+                if changed.is_err() || *close.borrow() {
+                    return;
+                }
+            }
+            () = shared.pads_notify.notified(), if !active => {}
+            _ = tick.tick(), if active => {}
+            () = tokio::time::sleep(PAD_IDLE), if !active => {}
+        }
+        let now = Instant::now();
+        // Bound before sending so the pad lock is not held across the queue.
+        let due = shared.pads().due(now);
+        for state in due {
+            send_pad(&link, state);
+        }
+        for (pad, low, high) in shared.expire_rumble(now) {
+            shared.sink().on_rumble(pad, low, high);
+        }
+    }
+}
+
+/// Drives the viewer's half of the Desk/Game rule table (Phase 3 plan 02 M4).
+///
+/// One task per link. It re-announces this viewer's sources first, because a
+/// resume is a new host session with a fresh table, and then checks the
+/// ten-second rule once a second: leaving game mode is the only thing that
+/// needs a clock, and entering it is immediate.
+///
+/// The host runs the same table and confirms with the same command, so this
+/// task only ever sends what the viewer itself decided; the shell's settings
+/// move on the confirmation, not here.
+async fn mode_task(
+    shared: Arc<SessionShared>,
+    link: Arc<SessionLink>,
+    mut close: watch::Receiver<bool>,
+) {
+    if let Some(command) = shared.mode().resync() {
+        link.enqueue(command.packet());
+    }
+    let mut tick = tokio::time::interval(MODE_TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            changed = close.changed() => {
+                if changed.is_err() || *close.borrow() {
+                    return;
+                }
+            }
+            _ = tick.tick() => {}
+        }
+        let now_ms = shared.session_ms();
+        let left = shared.mode().tick(now_ms);
+        if let Some(mode) = left {
+            tracing::info!(?mode, "session mode after both sources left");
+            link.enqueue(
+                SetMode {
+                    mode,
+                    source: ModeSource::Auto,
+                }
+                .packet(),
+            );
+        }
+    }
+}
+
+/// Sends one pad snapshot on the best path this link has.
+///
+/// A snapshot is a full state, so sending it on both paths would be harmless;
+/// the sequenced one is preferred because it is the low-latency path and the
+/// legacy frame loses the Guide, Share and paddle bits.
+fn send_pad(link: &SessionLink, state: GamepadState) {
+    if link.udp_input_ready() && link.try_send_input(InputRequest::Gamepad(state)) {
+        return;
+    }
+    if let Some(packet) = InputRequest::Gamepad(state).legacy_packet() {
+        link.enqueue(packet);
+    }
+}
+
 /// Ends the link after [`STALL_TIMEOUT`] without a single packet.
 ///
 /// A network blip often leaves the socket open (a Wi-Fi hop, a NAT rebinding),
@@ -1063,5 +1891,114 @@ pub(crate) fn emit_audio(sink: &dyn SessionSink, audio: &mut UdpAudio, now: std:
             data: &released.frame.data,
             lost_before: released.lost_before,
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    const GAME: SessionMode = SessionMode::Game;
+    const DESK: SessionMode = SessionMode::Desk;
+
+    #[test]
+    fn a_request_does_not_move_the_confirmed_mode() {
+        let mut state = ModeState::new();
+        assert_eq!(state.mode(), DESK);
+        // The viewer asks for game mode; the shell's settings must not move
+        // until the host agrees.
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 0),
+            Some(GAME)
+        );
+        assert_eq!(state.mode(), DESK, "not confirmed yet");
+        // The host confirms with the same command.
+        assert_eq!(
+            state.confirm(GAME, ModeSource::ControllerConnected, 5),
+            Some(GAME)
+        );
+        assert_eq!(state.mode(), GAME);
+        // A repeat confirmation changes nothing.
+        assert_eq!(
+            state.confirm(GAME, ModeSource::ControllerConnected, 10),
+            None
+        );
+    }
+
+    #[test]
+    fn a_repeated_request_is_not_sent_twice() {
+        let mut state = ModeState::new();
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 0),
+            Some(GAME)
+        );
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 10),
+            None,
+            "the table did not move"
+        );
+    }
+
+    #[test]
+    fn a_pin_survives_an_automatic_source_and_clears_on_auto() {
+        let mut state = ModeState::new();
+        state.request(GAME, ModeSource::ControllerConnected, 0);
+        state.confirm(GAME, ModeSource::ControllerConnected, 0);
+        // A person pins desk mode while the pad is still attached.
+        assert_eq!(state.request(DESK, ModeSource::Manual, 100), Some(DESK));
+        assert!(state.pinned());
+        // The pad is still there, so the automatic source keeps saying game
+        // mode; the pin is what makes it a no-op.
+        assert_eq!(
+            state.request(GAME, ModeSource::ControllerConnected, 200),
+            None
+        );
+        assert_eq!(state.mode(), GAME, "the host has not confirmed the pin yet");
+        // "Auto" hands the mode back: the pad is still there, so game mode.
+        assert_eq!(state.clear_pin(300), Some(GAME));
+        assert!(!state.pinned());
+        // Clearing an already-clear pin sends nothing.
+        assert_eq!(state.clear_pin(400), None);
+    }
+
+    #[test]
+    fn the_ten_second_rule_fires_once_and_asks_for_auto() {
+        let mut state = ModeState::new();
+        state.request(GAME, ModeSource::ControllerConnected, 0);
+        state.confirm(GAME, ModeSource::ControllerConnected, 0);
+        state.request(DESK, ModeSource::ControllerConnected, 1_000);
+        assert_eq!(state.tick(10_999), None, "one millisecond short");
+        assert_eq!(state.tick(11_000), Some(DESK));
+        assert_eq!(state.tick(12_000), None, "already desk");
+        assert_eq!(state.mode(), GAME, "the host has not confirmed yet");
+    }
+
+    #[test]
+    fn a_new_link_re_announces_what_the_viewer_knows() {
+        // Nothing to say on a fresh session.
+        assert_eq!(ModeState::new().resync(), None);
+
+        // A pad is attached: the host's new table has to hear about it.
+        let mut state = ModeState::new();
+        state.request(GAME, ModeSource::ControllerConnected, 0);
+        assert_eq!(
+            state.resync(),
+            Some(SetMode {
+                mode: GAME,
+                source: ModeSource::ControllerConnected
+            })
+        );
+
+        // A pin outranks the source, because the host has to know not to
+        // follow its own automatic sources.
+        state.request(DESK, ModeSource::Manual, 100);
+        assert_eq!(
+            state.resync(),
+            Some(SetMode {
+                mode: DESK,
+                source: ModeSource::Manual
+            })
+        );
     }
 }

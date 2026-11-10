@@ -13,9 +13,12 @@ use oyna_win_ffi::{
     OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_AV1,
     OYNA_CODEC_H264, OYNA_CODEC_HEVC, OYNA_CODEC_MASK_ALL, OYNA_ERROR_INTERNAL,
     OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_ERROR_NOT_CONNECTED,
-    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OYNA_MOUSE_DOWN,
-    OYNA_MOUSE_MOVE, OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP, OYNA_OK,
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO,
+    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OYNA_MODE_DESK,
+    OYNA_MODE_GAME, OYNA_MODE_SOURCE_AUTO, OYNA_MODE_SOURCE_CONTROLLER,
+    OYNA_MODE_SOURCE_FULLSCREEN, OYNA_MODE_SOURCE_MANUAL, OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE,
+    OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP, OYNA_OK, OYNA_PAD_KIND_GENERIC,
+    OYNA_PAD_KIND_PLAYSTATION, OYNA_PAD_KIND_SWITCH, OYNA_PAD_KIND_TOUCH, OYNA_PAD_KIND_XBOX,
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE,
     OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OYNA_STATE_CLOSED,
     OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING, OYNA_TRANSPORT_TCP,
     OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit, OynaAudioPacket,
@@ -25,7 +28,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 8);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 11);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -58,6 +61,17 @@ fn error_and_state_values_match_the_header() {
     assert_eq!(OYNA_MOUSE_UP, 2);
     assert_eq!(OYNA_MOUSE_SCROLL, 3);
     assert_eq!(OYNA_MOUSE_RELATIVE, 4);
+    assert_eq!(OYNA_PAD_KIND_XBOX, 0);
+    assert_eq!(OYNA_PAD_KIND_PLAYSTATION, 1);
+    assert_eq!(OYNA_PAD_KIND_SWITCH, 2);
+    assert_eq!(OYNA_PAD_KIND_GENERIC, 3);
+    assert_eq!(OYNA_PAD_KIND_TOUCH, 4);
+    assert_eq!(OYNA_MODE_DESK, 0);
+    assert_eq!(OYNA_MODE_GAME, 1);
+    assert_eq!(OYNA_MODE_SOURCE_MANUAL, 0);
+    assert_eq!(OYNA_MODE_SOURCE_CONTROLLER, 1);
+    assert_eq!(OYNA_MODE_SOURCE_FULLSCREEN, 2);
+    assert_eq!(OYNA_MODE_SOURCE_AUTO, 3);
 }
 
 #[test]
@@ -203,7 +217,7 @@ fn file_progress_matches_the_header() {
 
 #[test]
 fn session_callbacks_match_the_header() {
-    assert_eq!(size_of::<OynaSessionCallbacks>(), 56);
+    assert_eq!(size_of::<OynaSessionCallbacks>(), 72);
     assert_eq!(align_of::<OynaSessionCallbacks>(), 8);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_state), 0);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_info), 8);
@@ -211,7 +225,9 @@ fn session_callbacks_match_the_header() {
     assert_eq!(offset_of!(OynaSessionCallbacks, on_audio), 24);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_clipboard), 32);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_notice), 40);
-    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 48);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_rumble), 48);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_mode), 56);
+    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 64);
 }
 
 #[test]
@@ -253,11 +269,12 @@ fn prompt_constants_match_the_header() {
     assert_eq!(OYNA_PROMPT_CONTROL, 2);
     assert_eq!(OYNA_PROMPT_NO, 0);
     assert_eq!(OYNA_PROMPT_YES, 1);
+    assert_eq!(OYNA_PROMPT_ONCE, 2);
 }
 
 #[test]
 fn host_config_matches_the_header() {
-    assert_eq!(size_of::<OynaHostConfig>(), 32);
+    assert_eq!(size_of::<OynaHostConfig>(), 40);
     assert_eq!(align_of::<OynaHostConfig>(), 8);
     assert_eq!(offset_of!(OynaHostConfig, port), 0);
     assert_eq!(offset_of!(OynaHostConfig, fps), 2);
@@ -267,11 +284,15 @@ fn host_config_matches_the_header() {
     assert_eq!(offset_of!(OynaHostConfig, reserved), 10);
     assert_eq!(offset_of!(OynaHostConfig, device_dir), 16);
     assert_eq!(offset_of!(OynaHostConfig, instance_name), 24);
+    // ABI 11: match the viewer's screen.
+    assert_eq!(offset_of!(OynaHostConfig, match_screen), 32);
+    assert_eq!(offset_of!(OynaHostConfig, match_confirmed), 33);
+    assert_eq!(offset_of!(OynaHostConfig, reserved2), 34);
 }
 
 #[test]
 fn host_status_matches_the_header() {
-    assert_eq!(size_of::<OynaHostStatus>(), 28);
+    assert_eq!(size_of::<OynaHostStatus>(), 36);
     assert_eq!(align_of::<OynaHostStatus>(), 4);
     assert_eq!(offset_of!(OynaHostStatus, state), 0);
     assert_eq!(offset_of!(OynaHostStatus, port), 4);
@@ -282,6 +303,8 @@ fn host_status_matches_the_header() {
     assert_eq!(offset_of!(OynaHostStatus, files_received), 16);
     assert_eq!(offset_of!(OynaHostStatus, files_pending), 20);
     assert_eq!(offset_of!(OynaHostStatus, controlling), 24);
+    assert_eq!(offset_of!(OynaHostStatus, controller_driver), 28);
+    assert_eq!(offset_of!(OynaHostStatus, pads_refused), 32);
 }
 
 #[test]

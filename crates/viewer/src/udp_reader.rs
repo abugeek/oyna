@@ -38,7 +38,8 @@ use tokio::time::MissedTickBehavior;
 use crate::audio::UdpAudio;
 use crate::input::InputRequest;
 use crate::input_udp::{
-    Accepted, AckOpener, InputChannel, InputCounters, InputQueue, UDP_GIVE_UP_AFTER, legacy_packet,
+    Accepted, ControlOpener, InputChannel, InputCounters, InputQueue, UDP_GIVE_UP_AFTER,
+    legacy_packet,
 };
 use crate::session::{SessionLink, SessionShared, UdpSession, emit_audio};
 use crate::sink::{AccessUnit, CloseReason, SessionSink};
@@ -153,6 +154,8 @@ impl UplinkNacks {
 struct InputSender {
     queue: InputQueue,
     target: SocketAddr,
+    /// Where the input-to-photon measurement keeps its send times.
+    shared: Arc<SessionShared>,
     counters: Arc<InputCounters>,
     /// When the first datagram left; the 300 ms give-up clock.
     first_send: Option<Instant>,
@@ -164,10 +167,11 @@ struct InputSender {
 }
 
 impl InputSender {
-    fn new(target: SocketAddr, counters: Arc<InputCounters>) -> Self {
+    fn new(target: SocketAddr, counters: Arc<InputCounters>, shared: Arc<SessionShared>) -> Self {
         Self {
             queue: InputQueue::new(),
             target,
+            shared,
             counters,
             first_send: None,
             got_ack: false,
@@ -184,7 +188,15 @@ impl InputSender {
         link: &SessionLink,
     ) {
         if self.fallback {
-            link.enqueue(legacy_packet(request));
+            // A relative request carries a running total and the legacy path
+            // carries deltas, so it cannot be converted here: the shell sends
+            // the delta itself once the sequenced path is gone. Anything still
+            // in the window was mirrored on OYN1 28 when the path was given up.
+            if let Some(packet) = legacy_packet(request) {
+                link.enqueue(packet);
+            } else {
+                tracing::debug!("dropping a relative total after the UDP fallback");
+            }
             return;
         }
         let now = Instant::now();
@@ -205,6 +217,11 @@ impl InputSender {
             u64::try_from(accepted.sequenced).unwrap_or(u64::MAX),
             std::sync::atomic::Ordering::Relaxed,
         );
+        // Every sequence handed out left at `now`; the frame tagged with it
+        // arrives later and closes the measurement (plan 14 M7).
+        for seq in accepted.seqs {
+            self.shared.note_input_sent(seq, now);
+        }
         for (seq, payload) in accepted.forced {
             if !self.mirror(&payload, link) {
                 self.queue.unmirror(seq);
@@ -354,7 +371,10 @@ pub(crate) async fn run(
     let mut unwrapper = PtsUnwrapper::default();
     let mut audio = UdpAudio::new();
     let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
-    let policy = NackPolicy::default();
+    // At 120 fps and above the whole NACK window has to fit inside one frame,
+    // because a repair that arrives after the frame's slot is useless
+    // (Phase 3 plan 02 M2). Below that the tuned policy is unchanged.
+    let policy = NackPolicy::default().within_frame(udp.frame_interval);
     let mut tick = tokio::time::interval(NACK_TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut feedback = tokio::time::interval(FEEDBACK_TICK);
@@ -368,9 +388,13 @@ pub(crate) async fn run(
     // Plan 10: the sequenced input sender shares this task's socket, receiver
     // (its uplink sealer and counter) and acknowledgement datagrams.
     let mut commands = input.map(|channel| channel.commands);
-    let mut sender = udp
-        .uplink_target
-        .map(|target| InputSender::new(target, Arc::clone(link.input_counters())));
+    let mut sender = udp.uplink_target.map(|target| {
+        InputSender::new(
+            target,
+            Arc::clone(link.input_counters()),
+            Arc::clone(&shared),
+        )
+    });
     if commands.is_some() && sender.is_none() {
         // Defensive: the queue is only installed with an uplink target.
         commands = None;
@@ -399,8 +423,8 @@ pub(crate) async fn run(
                             sender
                                 .accept(request, &udp.socket, &mut udp.receiver, &link)
                                 .await;
-                        } else {
-                            link.enqueue(legacy_packet(request));
+                        } else if let Some(packet) = legacy_packet(request) {
+                            link.enqueue(packet);
                         }
                     }
                     None => commands = None,
@@ -421,9 +445,9 @@ pub(crate) async fn run(
                 // Plan 10: an InputAck is not media. Its clear header names the
                 // type, so only acks are decrypted; a bad one is counted and
                 // dropped, never a session error.
-                if AckOpener::looks_like_ack(datagram) {
+                if ControlOpener::looks_like_ack(datagram) {
                     if let Some(ack) = udp
-                        .ack_opener
+                        .control_opener
                         .as_ref()
                         .and_then(|opener| opener.open(datagram))
                     {
@@ -438,6 +462,20 @@ pub(crate) async fn run(
                     }
                     continue;
                 }
+                // Phase 3 plan 03: rumble is a sealed control datagram too, and
+                // its ttl is what stops a motor whose "stop" was lost.
+                if ControlOpener::looks_like_rumble(datagram) {
+                    if let Some(command) = udp
+                        .control_opener
+                        .as_ref()
+                        .and_then(|opener| opener.open_rumble(datagram))
+                    {
+                        shared.apply_rumble(command, now);
+                    } else {
+                        tracing::debug!(length, "dropping an unauthenticated rumble");
+                    }
+                    continue;
+                }
                 let result = udp.receiver.ingest_datagram(datagram, now);
                 while let Some(datagram) = udp.receiver.take_audio() {
                     audio.push(&datagram, now);
@@ -449,7 +487,7 @@ pub(crate) async fn run(
                             .metrics()
                             .record_receipt(frame.pts_us, shared.clock.now_us());
                         let output = reorderer.push(frame, now);
-                        emit_frames(&*sink, &mut unwrapper, output.frames);
+                        emit_frames(&*sink, &shared, &mut unwrapper, output.frames);
                         if output.needs_keyframe {
                             request_keyframe(&shared, &mut last_keyframe_request, now);
                         }
@@ -508,7 +546,7 @@ pub(crate) async fn run(
                     }
                 }
                 let output = reorderer.flush(now);
-                emit_frames(&*sink, &mut unwrapper, output.frames);
+                emit_frames(&*sink, &shared, &mut unwrapper, output.frames);
                 if output.needs_keyframe {
                     request_keyframe(&shared, &mut last_keyframe_request, now);
                 }
@@ -551,13 +589,22 @@ pub(crate) async fn run(
     }
 }
 
-fn emit_frames(sink: &dyn SessionSink, unwrapper: &mut PtsUnwrapper, frames: Vec<CompletedFrame>) {
+fn emit_frames(
+    sink: &dyn SessionSink,
+    shared: &SessionShared,
+    unwrapper: &mut PtsUnwrapper,
+    frames: Vec<CompletedFrame>,
+) {
     for frame in frames {
         let pts_us = unwrapper.unwrap(frame.pts_us);
+        // The frame is ready for the decoder now. A shell that wants to measure
+        // to the actual present calls `report_frame_ready` itself instead.
+        shared.note_frame_ready(frame.input_seq, Instant::now());
         sink.on_video(AccessUnit {
             pts_us,
             keyframe: frame.keyframe,
             data: &frame.data,
+            input_seq: frame.input_seq,
         });
     }
 }

@@ -34,12 +34,14 @@ use crate::admission::ViewerAccess;
 use crate::audio_redundancy::AudioRedundancyTuner;
 use crate::backend::{
     AudioConfig, AudioOutput, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink, MuteGuard,
+    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink, MuteGuard, ViewerScreen,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+use crate::display_policy::DisplayPolicy;
 use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, decline, refusal};
+use crate::gamepad::{PadSlots, SharedPads};
 use crate::input_udp::{InputPipeline, SharedInput};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 use crate::permissions::HostAction;
@@ -54,8 +56,20 @@ use crate::takeover::{ActiveSessionInfo, SessionCoordinator};
 /// spellings cannot drift apart.
 const TYPE_STREAM_OPEN: u8 = protocol::PacketType::StreamOpen as u8;
 const TYPE_STREAM_CLOSE: u8 = protocol::PacketType::StreamClose as u8;
+const TYPE_PAD_ATTACH: u8 = protocol::PacketType::PadAttach as u8;
+const TYPE_PAD_DETACH: u8 = protocol::PacketType::PadDetach as u8;
 const TYPE_TOUCH: u8 = protocol::PacketType::Touch as u8;
 const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
+
+/// How often the host asks what its own cursor is doing (plan 07 M6).
+const CURSOR_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How often the host asks whether a full-screen game is in front (plan 02 M5).
+///
+/// The debounce is three seconds on and ten off, so a second of granularity is
+/// a third of the shortest answer; anything finer would be a wake-up per frame
+/// for no benefit.
+const GAME_DETECT_TICK: Duration = Duration::from_secs(1);
 
 /// The media keys one session may derive from.
 ///
@@ -130,9 +144,19 @@ pub(crate) struct MediaSink {
     fallback_tcp: Arc<AtomicBool>,
     /// Cached initial keyframe produced while encoder was warming during pre-connect (Phase 2 D8).
     warm_keyframe: Mutex<Option<(Vec<u8>, u32, u64)>>,
+    /// The highest input sequence applied, stamped on every frame so the viewer
+    /// can measure input-to-photon (Phase 3 plan 14 M7).
+    input_tag: Arc<crate::input_tag::InputTag>,
 }
 
 impl MediaSink {
+    // The session's shared flags are handed over individually because each is
+    // also held by the capture or writer task; bundling them would mean
+    // threading a struct through those too.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a distinct session-scoped handle"
+    )]
     pub(crate) fn new(
         sender: Option<Arc<ThreadedSender>>,
         write_tx: mpsc::Sender<Vec<u8>>,
@@ -141,6 +165,7 @@ impl MediaSink {
         last_encoded_us: Arc<AtomicU64>,
         paused: Arc<AtomicBool>,
         fallback_tcp: Arc<AtomicBool>,
+        input_tag: Arc<crate::input_tag::InputTag>,
     ) -> Self {
         Self {
             sender,
@@ -155,6 +180,7 @@ impl MediaSink {
             paused,
             fallback_tcp,
             warm_keyframe: Mutex::new(None),
+            input_tag,
         }
     }
 
@@ -233,7 +259,9 @@ impl FrameSink for MediaSink {
         if use_udp {
             if let Some(sender) = &self.sender {
                 self.note_sender_drops();
-                if let Err(error) = sender.send_frame(data, pts_u32, frame.keyframe) {
+                if let Err(error) =
+                    sender.send_frame_tagged(data, pts_u32, frame.keyframe, self.input_tag.get())
+                {
                     tracing::debug!(?error, "OYN2 sender queue rejected a frame");
                 }
                 self.note_sender_drops();
@@ -301,7 +329,7 @@ pub(crate) async fn serve_client_with_continuity<S>(
     peer: SocketAddr,
     config: &EngineConfig,
     backends: &Backends,
-    access: ViewerAccess,
+    mut access: ViewerAccess,
     keys: MediaKeys<'_>,
     trust: Option<&TrustSync>,
     coordinator: Option<&Arc<SessionCoordinator>>,
@@ -426,6 +454,12 @@ where
         is_resumed,
         "client session initialized"
     );
+    // Phase 3 plan 03 (P3): a viewer that asked to join as a controller-only
+    // guest gets pads and nothing else, whatever the rest of its access says.
+    if hello.is_controller_only() {
+        access.mark_controller_only();
+        tracing::info!(%peer, "controller-only guest: pads only, no desktop input");
+    }
     if hello.version != 1 {
         send_ack(
             &packet_tx,
@@ -496,7 +530,45 @@ where
     let codec = chosen.wire_id();
     tracing::info!(%peer, codec = chosen.name(), "session codec selected");
 
-    let display = backends.display.display(config.monitor)?;
+    // Plan 11-M3: a host that can make a display shaped like the viewer's makes
+    // one and captures it, so the game is on the display being captured without
+    // anything having to be moved. The lease is held for the whole session and
+    // puts the machine back when it drops.
+    let lease = match (
+        backends.display_selector.as_deref(),
+        ViewerScreen::from_hello(&hello),
+    ) {
+        (Some(selector), Some(viewer)) => match selector.select(viewer) {
+            Ok(lease) => {
+                tracing::info!(
+                    monitor = lease.monitor(),
+                    width = viewer.width,
+                    height = viewer.height,
+                    refresh_millihz = viewer.refresh_millihz,
+                    "capturing a display matched to the viewer's screen"
+                );
+                Some(lease)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "could not match the viewer's screen; using this PC's display"
+                );
+                None
+            }
+        },
+        _ => None,
+    };
+    let monitor = lease
+        .as_ref()
+        .map_or(config.monitor, |lease| lease.monitor());
+
+    // Plan 08 M1: the highest rate this host can produce, and the screen the
+    // viewer is watching once it says. The two together cap the frame rate.
+    let host_max_fps = backends.display.output_refresh_hz(monitor);
+    let mut display_policy = DisplayPolicy::new(host_max_fps, config.fps);
+
+    let display = backends.display.display(monitor)?;
     let width = display.width & !1;
     let height = display.height & !1;
     let target_width = u32::from(hello.width).clamp(320, width) & !1;
@@ -508,10 +580,7 @@ where
     // refresh rate to the frame rate it wants (hello flag bit 0). A panel that
     // cannot scan that fast caps the stream instead of duplicating frames.
     let fps = if hello.wants_match_refresh() {
-        match backends
-            .display
-            .match_refresh(config.monitor, width, height, fps)
-        {
+        match backends.display.match_refresh(monitor, width, height, fps) {
             Some(actual) if actual < fps => {
                 let actual = actual.clamp(1, 240);
                 tracing::info!(requested = fps, actual, "display refresh limits the stream");
@@ -629,6 +698,9 @@ where
     // The capture increments this for every frame whose content changed; the
     // still detector runs on its own timer (see below) and reads it.
     let motion_frames = Arc::new(AtomicU64::new(0));
+    // Phase 3 plan 14 M7: the highest input sequence applied, stamped on every
+    // captured frame so the viewer can measure input-to-photon without a camera.
+    let input_tag = Arc::new(crate::input_tag::InputTag::new());
     let sink = Arc::new(MediaSink::new(
         sender.clone(),
         packet_tx.clone(),
@@ -637,6 +709,7 @@ where
         Arc::clone(&last_encoded_us),
         Arc::clone(&paused),
         Arc::clone(&fallback_tcp),
+        Arc::clone(&input_tag),
     ));
     send_ack_with_nonce(
         &packet_tx,
@@ -670,20 +743,38 @@ where
     // video. Receiving never needs an unlock; sending does, which is why a
     // failure is non-fatal for the session.
     if let Some(trust) = trust {
-        match trust.runtime.records_for(&trust.peer_key) {
-            Ok(records) => {
-                tracing::info!(count = records.len(), %peer, "sending signed trust records");
-                for record in records {
-                    if packet_tx
-                        .send(protocol::packet(TYPE_TRUST, 0, &record))
-                        .await
-                        .is_err()
-                    {
-                        break;
+        // Off the session's path: the unlock can wait on a person (Windows
+        // Hello, Touch ID) for as long as they take, and the picture must not
+        // wait with it. The records follow whenever the unlock is answered;
+        // the viewer applies them whenever they arrive.
+        {
+            let runtime = Arc::clone(&trust.runtime);
+            let peer_key = trust.peer_key;
+            let tx = packet_tx.clone();
+            tokio::spawn(async move {
+                let built =
+                    tokio::task::spawn_blocking(move || runtime.records_for(&peer_key)).await;
+                match built {
+                    Ok(Ok(records)) => {
+                        tracing::info!(count = records.len(), %peer, "sending signed trust records");
+                        for record in records {
+                            if tx
+                                .send(protocol::packet(TYPE_TRUST, 0, &record))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, %peer, "could not build trust records");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, %peer, "the trust records task failed");
                     }
                 }
-            }
-            Err(error) => tracing::warn!(%error, %peer, "could not build trust records"),
+            });
         }
         // Plan 14 PR2: the advertising key goes right after the trust records,
         // and only on a session whose peer passed the trust check. It is the
@@ -733,6 +824,9 @@ where
     sink.arm();
     // Control 21 picks off / PCM / Opus; audio starts off.
     let audio_mode = Arc::new(AtomicU8::new(AudioMode::Off as u8));
+    // Game mode halves the audio frame to 10 ms (Phase 3 plan 12 M1). The
+    // capture thread reads this flag, so the switch costs no restart.
+    let audio_game = Arc::new(AtomicBool::new(false));
     let audio_stop = Arc::new(AtomicBool::new(false));
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
@@ -746,6 +840,7 @@ where
                 sender: sender.clone(),
             },
             mode: Arc::clone(&audio_mode),
+            game: Arc::clone(&audio_game),
             stop: Arc::clone(&audio_stop),
             epoch_us: Arc::clone(&epoch_us),
             bitrate_bps: audio_bitrate_bps,
@@ -792,6 +887,18 @@ where
     };
     let multi_offered =
         multi_display_offer(backends.display.as_ref(), keys.streams.is_some(), access);
+    // Phase 3 plan 03: advertise pads only when this host can inject one and
+    // the viewer may send gamepad input. A viewer that sees no `gamepad` object
+    // never attaches a pad.
+    let gamepad_offered = {
+        let pads = lock_pads(&backends.gamepads);
+        (pads.available() && access.allows(HostAction::GamepadInput, Instant::now()))
+            .then(oyna_protocol::GamepadCapability::current)
+    };
+    // Phase 3 plan 02: game mode is offered only where a virtual pad can exist
+    // (G1: the Windows host). A viewer that sees no `game` object hides the
+    // Desk/Game switch and never sends `SET_MODE`.
+    let game_offered = gamepad_offered.map(|_| oyna_protocol::GameCapability::current());
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
@@ -803,14 +910,27 @@ where
     .with_multi_display(multi_offered)
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
     .with_udp_input(udp_offered)
-    .with_adv_key(trust.is_some());
+    .with_gamepad(gamepad_offered)
+    .with_game(game_offered)
+    // Phase 3 plan 08 M1: the highest frame rate this host can produce. A
+    // viewer combines it with its own screen's refresh, so a 120 Hz tablet on a
+    // 60 Hz PC is not asked for frames that never arrive.
+    .with_max_fps(host_max_fps)
+    .with_adv_key(trust.is_some())
+    // Plan 07 M6: only a host that can read its own cursor advertises this.
+    .with_cursor(
+        backends
+            .cursor
+            .is_some()
+            .then(oyna_protocol::CursorCapability::current),
+    );
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
     }
 
     let mut capture: Option<Box<dyn CaptureHandle>> = match backends.display.open(
         CaptureConfig {
-            display_index: config.monitor,
+            display_index: monitor,
             display_width: width,
             display_height: height,
             width: target_width,
@@ -855,7 +975,7 @@ where
     // Plan 16 MD2: the extra pipelines. The manager owns them; this loop owns
     // the messages and stream 0, whose capture handle lives above.
     let mut display_streams =
-        SessionStreams::new(config.monitor, fps, target_bitrate_bps, config.fps.max(1));
+        SessionStreams::new(monitor, fps, target_bitrate_bps, config.fps.max(1));
     let mut last_display_check = Instant::now();
 
     let mut encoder_target =
@@ -868,6 +988,14 @@ where
         backends.input.open(width, height),
         InputPipeline::new(),
     )));
+    // Phase 3 plan 03: this session's identity in the host-wide pad slot map.
+    let viewer_id = crate::gamepad::next_viewer_id();
+    let pads = Arc::clone(&backends.gamepads);
+    // Phase 3 plan 02: the host's half of the Desk/Game rule table. The viewer
+    // keeps the same table, so both ends reach the same answer from the same
+    // events.
+    let mode_policy = Arc::new(Mutex::new(oyna_protocol::ModePolicy::new()));
+    let session_started = Instant::now();
     if access.view_only() {
         tracing::info!(%peer, "viewer is watch-only; input and clipboard are ignored");
     } else if access.control_after() > Instant::now() {
@@ -890,6 +1018,8 @@ where
         .filter(|_| udp_offered.is_some())
         .map(|sender| {
             let input = Arc::clone(&input);
+            let pads = Arc::clone(&pads);
+            let input_tag = Arc::clone(&input_tag);
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_millis(1));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -908,8 +1038,15 @@ where
                             }
                             continue;
                         };
-                        if let Some(ack) = feed_input_batch(&input, &batch.events, now)
-                            && sender.input_ack(ack).is_err()
+                        if let Some(ack) = feed_input_batch(
+                            &input,
+                            &pads,
+                            &input_tag,
+                            viewer_id,
+                            access,
+                            &batch.events,
+                            now,
+                        ) && sender.input_ack(ack).is_err()
                         {
                             return;
                         }
@@ -927,6 +1064,114 @@ where
             }
         })
     });
+    // Phase 3 plan 03: pad keep-alive expiry and rumble out.
+    //
+    // Its own task, not the packet loop: a viewer that vanished sends no
+    // packets, so a loop-driven expiry would never run and a held button would
+    // stay held. Rumble repeats on the same tick, which is what makes a lost
+    // datagram cost one repeat rather than a silent motor.
+    let pads_task = {
+        let pads = Arc::clone(&pads);
+        let mode_policy = Arc::clone(&mode_policy);
+        let audio_game = Arc::clone(&audio_game);
+        let packet_tx = packet_tx.clone();
+        let sender = sender.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(crate::gamepad::RUMBLE_REPEAT);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let now = Instant::now();
+                let (expired, rumble) = {
+                    let mut slots = lock_pads(&pads);
+                    let expired = slots.expire(now);
+                    let mut rumble = slots.drain_rumble(viewer_id, now);
+                    rumble.extend(slots.repeat_rumble(viewer_id, now));
+                    (expired, rumble)
+                };
+                for (_, pad, slot) in expired {
+                    tracing::info!(%peer, pad, slot, "pad expired without a keep-alive");
+                }
+                // Phase 3 plan 02: the ten-second rule. Leaving game mode is
+                // the only thing that needs a clock; entering it is immediate.
+                let now_ms =
+                    u64::try_from(session_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let left_game = lock_mode(&mode_policy).tick(now_ms);
+                if let Some(mode) = left_game {
+                    audio_game.store(mode == oyna_protocol::SessionMode::Game, Ordering::Relaxed);
+                    tracing::info!(%peer, ?mode, "session mode after both sources left");
+                    // `Auto`, not `Manual`: the ten-second rule names no
+                    // source, and a `Manual` echo would pin the mode on the
+                    // viewer so the next pad could not enter game mode.
+                    let confirm = oyna_protocol::SetMode {
+                        mode,
+                        source: oyna_protocol::ModeSource::Auto,
+                    };
+                    if packet_tx.send(confirm.packet()).await.is_err() {
+                        return;
+                    }
+                }
+                for command in rumble {
+                    // UDP first: rumble is realtime and a lost datagram is
+                    // repaired by the next repeat. TCP is the fallback for a
+                    // viewer whose UDP path is blocked.
+                    let sent = sender
+                        .as_ref()
+                        .is_some_and(|sender| sender.rumble(&command.encode()).is_ok());
+                    if !sent && packet_tx.send(command.packet()).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+    };
+
+    // Phase 3 plan 02 M5: the host's own reason to enter game mode.
+    //
+    // Its own task, not the packet loop: a full-screen game sends no packets of
+    // its own, and the answer has to arrive whether or not the viewer is doing
+    // anything. The debounce is what keeps a game that flickers out of full
+    // screen from flapping the session.
+    let game_detect_task = backends.fullscreen.as_ref().map(|source| {
+        let source = Arc::clone(source);
+        let mode_policy = Arc::clone(&mode_policy);
+        let audio_game = Arc::clone(&audio_game);
+        let packet_tx = packet_tx.clone();
+        tokio::spawn(async move {
+            let mut detector = crate::game_detect::FullscreenDetector::new();
+            let mut ticker = tokio::time::interval(GAME_DETECT_TICK);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let now_ms =
+                    u64::try_from(session_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let Some(fullscreen) = detector.sample(source.fullscreen(), now_ms) else {
+                    continue;
+                };
+                let mode = if fullscreen {
+                    oyna_protocol::SessionMode::Game
+                } else {
+                    oyna_protocol::SessionMode::Desk
+                };
+                let changed = lock_mode(&mode_policy).apply(
+                    mode,
+                    oyna_protocol::ModeSource::HostFullscreen,
+                    now_ms,
+                );
+                tracing::info!(fullscreen, ?mode, "host full-screen state changed");
+                if let Some(mode) = changed {
+                    audio_game.store(mode == oyna_protocol::SessionMode::Game, Ordering::Relaxed);
+                    let confirm = oyna_protocol::SetMode {
+                        mode,
+                        source: oyna_protocol::ModeSource::HostFullscreen,
+                    };
+                    if packet_tx.send(confirm.packet()).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+    });
 
     // Plan 07 M2: one sharp frame after the screen stops, then quiet again.
     //
@@ -941,12 +1186,20 @@ where
         let force = Arc::clone(&force_keyframe);
         let encoded = Arc::clone(&last_encoded_us);
         let motion = Arc::clone(&motion_frames);
+        let mode_policy = Arc::clone(&mode_policy);
         tokio::spawn(async move {
             let mut refiner = StillRefiner::default();
             let mut ticker = tokio::time::interval(Duration::from_millis(100));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 ticker.tick().await;
+                // Sharp-text refinement is a desk-mode trade: it spends a
+                // keyframe on a still screen so text stays crisp. In game mode a
+                // keyframe is a latency spike and a game is never still, so the
+                // plan turns it off (Phase 3 plan 02 M2).
+                refiner.set_enabled(
+                    lock_mode(&mode_policy).mode() == oyna_protocol::SessionMode::Desk,
+                );
                 match refiner.observe(
                     clock.now_us(),
                     encoded.load(Ordering::Relaxed),
@@ -964,6 +1217,14 @@ where
             }
         })
     };
+    // Plan 07 M6: the viewer locks the pointer when the game takes the mouse,
+    // and gives it back when the game does. The host is the only side that can
+    // see this, so it reports the change; 100 ms is fast enough to feel
+    // immediate and slow enough to cost nothing.
+    let mut cursor_tick = tokio::time::interval(CURSOR_CHECK_INTERVAL);
+    cursor_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut cursor_captured = false;
+
     let result = loop {
         let (kind, payload) = tokio::select! {
             () = async {
@@ -1002,6 +1263,43 @@ where
                     let packet = protocol::packet(protocol::TYPE_NOTICE, 0, msg.as_bytes());
                     if let Err(error) = packet_tx.send(packet).await {
                         tracing::debug!(?error, "failed to send session notice");
+                    }
+                }
+                continue;
+            }
+            _ = cursor_tick.tick() => {
+                // A viewer that stops sending mid-drag must not leave a button
+                // latched on the host: every later click would arrive as a drag.
+                {
+                    let mut guard = lock_input(&input);
+                    if guard.1.stuck_buttons(Instant::now()) {
+                        guard.1.clear_buttons();
+                        guard.0.release_all();
+                        tracing::warn!(%peer, "released buttons the viewer stopped sending");
+                    }
+                }
+                if let Some(source) = backends.cursor.as_deref()
+                    && let Some(state) = source.cursor()
+                {
+                    let captured = state.captured();
+                    if captured != cursor_captured {
+                        cursor_captured = captured;
+                        let update = oyna_protocol::CursorUpdate {
+                            stream_id: 0,
+                            shape_id: 0,
+                            x: 0,
+                            y: 0,
+                            visible: state.visible,
+                            clipped: state.clipped,
+                        };
+                        if let Err(error) = packet_tx.send(update.packet()).await {
+                            tracing::debug!(?error, "packet_tx.send failed");
+                        }
+                        if captured {
+                            tracing::info!(%peer, "the game took the mouse");
+                        } else {
+                            tracing::info!(%peer, "the game gave the mouse back");
+                        }
                     }
                 }
                 continue;
@@ -1085,9 +1383,9 @@ where
                     } else if access.allows(HostAction::PointerInput, Instant::now()) {
                         {
                             let mut guard = lock_input(&input);
-                            guard
-                                .0
-                                .pointer(rfb_buttons(event.buttons), event.x, event.y);
+                            let mask = rfb_buttons(event.buttons);
+                            guard.0.pointer(mask, event.x, event.y);
+                            guard.1.note_pointer_mask(mask, Instant::now());
                             if event.action == 3
                                 && access.allows(HostAction::ScrollInput, Instant::now())
                             {
@@ -1115,27 +1413,88 @@ where
                 // copy arrived first and acknowledges the contiguous run.
                 if access.allows(HostAction::InputBatch, Instant::now())
                     && let Ok(batch) = InputBatch::decode(&payload)
-                    && let Some(ack) = feed_input_batch(&input, &batch.events, Instant::now())
+                    && let Some(ack) = feed_input_batch(
+                        &input,
+                        &pads,
+                        &input_tag,
+                        viewer_id,
+                        access,
+                        &batch.events,
+                        Instant::now(),
+                    )
                     && let Some(sender) = sender.as_ref()
                 {
                     let _ = sender.input_ack(ack);
                 }
             }
             TYPE_GAMEPAD => {
+                // The legacy 13-byte message (8-bit triggers, 16-bit buttons).
+                // A viewer that speaks `udpInput` version 2 sends kind 5
+                // instead; this stays for an older viewer and for the TCP
+                // fallback.
                 if access.allows(HostAction::GamepadInput, Instant::now())
                     && let Some(event) = GamepadEvent::parse(&payload)
-                    && log_input
                 {
-                    tracing::debug!(
+                    if log_input {
+                        tracing::debug!(
+                            %peer,
+                            id = event.id,
+                            buttons = event.buttons,
+                            lt = event.left_trigger,
+                            rt = event.right_trigger,
+                            lx = event.left_stick_x,
+                            ly = event.left_stick_y,
+                            "input: gamepad"
+                        );
+                    }
+                    let state = oyna_protocol::GamepadState {
+                        pad: event.id,
+                        buttons: u32::from(event.buttons),
+                        left_trigger: u16::from(event.left_trigger) * 257,
+                        right_trigger: u16::from(event.right_trigger) * 257,
+                        left_stick_x: event.left_stick_x,
+                        left_stick_y: event.left_stick_y,
+                        right_stick_x: event.right_stick_x,
+                        right_stick_y: event.right_stick_y,
+                    };
+                    apply_pad_state(&backends.gamepads, viewer_id, &state, peer);
+                }
+            }
+            TYPE_PAD_ATTACH => {
+                if access.allows(HostAction::GamepadInput, Instant::now())
+                    && let Ok(attach) = oyna_protocol::PadAttach::decode(&payload)
+                {
+                    let assign = {
+                        let mut pads = lock_pads(&backends.gamepads);
+                        pads.attach(
+                            viewer_id,
+                            attach.pad,
+                            attach.kind,
+                            &attach.name,
+                            Instant::now(),
+                        )
+                    };
+                    tracing::info!(
                         %peer,
-                        id = event.id,
-                        buttons = event.buttons,
-                        lt = event.left_trigger,
-                        rt = event.right_trigger,
-                        lx = event.left_stick_x,
-                        ly = event.left_stick_y,
-                        "input: gamepad"
+                        pad = attach.pad,
+                        kind = ?attach.kind,
+                        name = %attach.name,
+                        slot = assign.slot,
+                        reason = ?assign.reason,
+                        "pad attached"
                     );
+                    if assign.slot == oyna_protocol::gamepad::PAD_SLOT_REFUSED {
+                        backends.observer.pad_refused(peer, assign.reason);
+                    }
+                    if let Err(error) = packet_tx.send(assign.packet()).await {
+                        tracing::debug!(?error, "packet_tx.send failed");
+                    }
+                }
+            }
+            TYPE_PAD_DETACH => {
+                if let Ok(detach) = oyna_protocol::PadDetach::decode(&payload) {
+                    let slot = lock_pads(&backends.gamepads).detach(viewer_id, detach.pad);
+                    tracing::info!(%peer, pad = detach.pad, ?slot, "pad detached");
                 }
             }
             TYPE_TRUST => {
@@ -1250,6 +1609,70 @@ where
                             force_keyframe.store(true, Ordering::Relaxed);
                             if let Some(c) = capture.as_deref_mut() {
                                 c.request_keyframe();
+                            }
+                        }
+                        oyna_protocol::CONTROL_SET_MODE => {
+                            // Phase 3 plan 02: either side may send this. The
+                            // host applies the same rule table as the viewer
+                            // and confirms with the same command, so both
+                            // switch on the same frame boundary.
+                            if let Some(command) = oyna_protocol::SetMode::from_control(&event) {
+                                let now_ms = u64::try_from(session_started.elapsed().as_millis())
+                                    .unwrap_or(u64::MAX);
+                                let (changed, pinned) = {
+                                    let mut policy = lock_mode(&mode_policy);
+                                    (
+                                        policy.apply(command.mode, command.source, now_ms),
+                                        policy.pinned(),
+                                    )
+                                };
+                                tracing::info!(
+                                    %peer,
+                                    mode = ?command.mode,
+                                    source = ?command.source,
+                                    pinned,
+                                    "session mode"
+                                );
+                                if let Some(mode) = changed {
+                                    audio_game.store(
+                                        mode == oyna_protocol::SessionMode::Game,
+                                        Ordering::Relaxed,
+                                    );
+                                    let confirm = oyna_protocol::SetMode {
+                                        mode,
+                                        source: command.source,
+                                    };
+                                    if let Err(error) = packet_tx.send(confirm.packet()).await {
+                                        tracing::debug!(?error, "packet_tx.send failed");
+                                    }
+                                }
+                            }
+                        }
+                        oyna_protocol::CONTROL_SET_DISPLAY => {
+                            // Plan 08 M1: the screen showing the session. The
+                            // viewer is the only side that knows it, and it
+                            // re-sends when the window moves screens.
+                            if let Some(command) = oyna_protocol::SetDisplay::from_control(&event) {
+                                let changed = display_policy.set_viewer(command.display);
+                                tracing::info!(
+                                    %peer,
+                                    max_hz = command.display.max_hz,
+                                    vrr = command.display.vrr,
+                                    vrr_min_hz = command.display.vrr_min_hz,
+                                    fps_cap = display_policy.fps_cap(),
+                                    "viewer screen"
+                                );
+                                if let Some(fps) = changed {
+                                    let fps = crate::control::set_fps(
+                                        fps,
+                                        capture.as_deref_mut(),
+                                        &mut encoder_target,
+                                    );
+                                    tracing::info!(
+                                        fps,
+                                        "the viewer's screen changed the frame rate; the encoder will reconfigure"
+                                    );
+                                }
                             }
                         }
                         oyna_protocol::CONTROL_SPEAKER_MUTE => {
@@ -1664,6 +2087,16 @@ where
     if let Some(task) = udp_input_task {
         task.abort();
     }
+    pads_task.abort();
+    if let Some(task) = game_detect_task {
+        task.abort();
+    }
+    // A viewer that leaves must not leave a pad plugged in: the game would see
+    // a controller that is no longer there.
+    let freed = lock_pads(&pads).detach_viewer(viewer_id);
+    if !freed.is_empty() {
+        tracing::info!(%peer, ?freed, "released this viewer's pads");
+    }
     lock_input(&input).0.release_all();
     writer.abort();
     result
@@ -1848,11 +2281,70 @@ fn lock_input(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Locks this session's Desk/Game rule table.
+fn lock_mode(
+    policy: &Arc<Mutex<oyna_protocol::ModePolicy>>,
+) -> std::sync::MutexGuard<'_, oyna_protocol::ModePolicy> {
+    policy
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Locks the host-wide pad slot map.
+///
+/// A poisoned lock means another session panicked while holding it; the pads
+/// are still worth releasing, so the guard is recovered rather than dropped.
+fn lock_pads(pads: &SharedPads) -> std::sync::MutexGuard<'_, PadSlots> {
+    pads.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The permission one sequenced event needs.
+///
+/// A batch is one message but many actions, so the table is consulted per
+/// event: that is what lets a controller-only guest send pad snapshots in a
+/// batch without also being able to send a click.
+const fn event_action(event: InputEvent) -> HostAction {
+    match event {
+        InputEvent::Pointer { .. } | InputEvent::Button { .. } => HostAction::PointerInput,
+        InputEvent::Relative { .. } => HostAction::RelativePointerInput,
+        InputEvent::Scroll { .. } => HostAction::ScrollInput,
+        InputEvent::Key { .. } => HostAction::KeyInput,
+        InputEvent::Gamepad { .. } => HostAction::GamepadInput,
+    }
+}
+
+/// Applies one pad snapshot, logging the first time a pad is unknown.
+///
+/// An unknown pad means the viewer sent a snapshot before its `PAD_ATTACH`
+/// arrived, or after the host expired it. The viewer re-attaches on its next
+/// keep-alive, so this is a debug line, not an error.
+fn apply_pad_state(
+    pads: &SharedPads,
+    viewer_id: u64,
+    state: &oyna_protocol::GamepadState,
+    peer: std::net::SocketAddr,
+) {
+    if !lock_pads(pads).update(viewer_id, state, Instant::now()) {
+        tracing::debug!(%peer, pad = state.pad, "gamepad snapshot for an unattached pad");
+    }
+}
+
 /// Feeds one decoded batch through the sequencer, applying what is ready.
 ///
 /// Returns the sequence to acknowledge when the 5 ms window allows it.
-fn feed_input_batch(
+///
+/// Every event is checked against the permission table as it is applied, not
+/// when the batch arrives: a controller-only guest may send batches (its pad
+/// snapshots travel in them) but a pointer or key event inside one is dropped.
+/// The sequencer still advances through the dropped event, so the sequence
+/// stays contiguous and the guest's pads keep working.
+pub(crate) fn feed_input_batch(
     input: &SharedInput,
+    pads: &SharedPads,
+    input_tag: &crate::input_tag::InputTag,
+    viewer_id: u64,
+    access: ViewerAccess,
     events: &[(u32, InputEvent)],
     now: Instant,
 ) -> Option<u32> {
@@ -1862,8 +2354,43 @@ fn feed_input_batch(
     if applied.released {
         sink.release_all();
     }
-    for event in applied.events {
-        pipeline.apply(&mut **sink, event);
+    // Only a pointer event can move or release a button, so only a pointer
+    // event keeps the stuck-button watchdog from firing.
+    if applied.events.iter().any(|event| {
+        matches!(
+            event,
+            InputEvent::Pointer { .. } | InputEvent::Button { .. } | InputEvent::Relative { .. }
+        )
+    }) {
+        pipeline.note_pointer(now);
     }
-    pipeline.ack_due(now)
+    // Pad snapshots are collected here and applied after the input lock is
+    // released: the slot map is host-wide and must never be taken inside a
+    // per-session lock.
+    // Tag before applying: a frame captured from here on contains this input,
+    // and the viewer measures from the moment it sent it.
+    if let Some(seq) = applied.highest_seq {
+        input_tag.note(seq);
+    }
+    let mut snapshots = Vec::new();
+    for event in applied.events {
+        if !access.allows(event_action(event), now) {
+            continue;
+        }
+
+        if let Some(state) = pipeline.apply(&mut **sink, event) {
+            snapshots.push(state);
+        }
+    }
+    let ack = pipeline.ack_due(now);
+    drop(guard);
+    if !snapshots.is_empty() {
+        let mut slots = lock_pads(pads);
+        for state in snapshots {
+            if !slots.update(viewer_id, &state, now) {
+                tracing::debug!(pad = state.pad, "gamepad snapshot for an unattached pad");
+            }
+        }
+    }
+    ack
 }

@@ -209,6 +209,7 @@ pub(crate) fn answer_device_pairing(
 ) -> Result<(), String> {
     let answer = match choice.as_str() {
         "accept" => PairingAnswer::Accept,
+        "once" => PairingAnswer::AcceptOnce,
         "show" => PairingAnswer::ShowOnly,
         "type" => PairingAnswer::EnterCode(digits.unwrap_or_default()),
         _ => PairingAnswer::Reject,

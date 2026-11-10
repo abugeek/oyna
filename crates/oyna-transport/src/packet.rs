@@ -60,6 +60,9 @@ pub enum PacketType {
     Cursor = 14,
     /// How the picture moved for the next frame (plan 12 R1). Latest wins.
     MotionHint = 15,
+    /// Host to viewer: rumble for one pad (Phase 3 plan 03). Latest wins; the
+    /// body is `pad u8, low u16, high u16, ttl_ms u16`.
+    Rumble = 16,
 }
 
 impl TryFrom<u8> for PacketType {
@@ -81,6 +84,7 @@ impl TryFrom<u8> for PacketType {
             13 => Ok(Self::InputAck),
             14 => Ok(Self::Cursor),
             15 => Ok(Self::MotionHint),
+            16 => Ok(Self::Rumble),
             other => Err(PacketError::UnknownType(other)),
         }
     }
@@ -109,6 +113,9 @@ impl PacketFlags {
     pub const FEC_PARITY: u8 = 0x08;
     /// This packet carries an extended departure timestamp (Phase 2 D7).
     pub const SEND_TIME: u8 = 0x20;
+    /// This packet carries the input sequence the host had applied when the
+    /// frame was captured (Phase 3 plan 14 M7). Game mode only.
+    pub const INPUT_SEQ: u8 = 0x40;
 }
 
 /// The fixed OYN2 header.
@@ -137,6 +144,15 @@ pub struct PacketHeader {
     pub frame_checksum: u32,
     /// Departure timestamp in microseconds for delay-gradient congestion control (Phase 2 D7).
     pub send_time_us: Option<u32>,
+    /// The highest input sequence the host had applied when this frame was
+    /// captured (Phase 3 plan 14 M7).
+    ///
+    /// The viewer knows when it sent that input, so the difference is the whole
+    /// input-to-photon path — injection, the game's own render, capture, encode,
+    /// network, decode and present — measured without a camera. The game's
+    /// render time is included only for the part between injection and capture,
+    /// which is why the label says so.
+    pub input_seq: Option<u32>,
 }
 
 /// Computes the OYN2 frame checksum used to reject corrupt FEC assemblies.
@@ -179,54 +195,49 @@ impl PacketHeader {
         self.packet_type == PacketType::Parity
     }
 
+    /// Returns the wire length of this header.
+    ///
+    /// The optional fields are appended in a fixed order — send time, then input
+    /// sequence — and the flags say which are present. `header_len` is the total,
+    /// so a reader that does not know a field exists still skips it correctly.
+    #[must_use]
+    pub const fn wire_len(&self) -> usize {
+        HEADER_SIZE
+            + if self.send_time_us.is_some() { 4 } else { 0 }
+            + if self.input_seq.is_some() { 4 } else { 0 }
+    }
+
     /// Serializes the header into `out`.
     ///
-    /// Writes 48 bytes if `send_time_us` is present, or 44 bytes otherwise.
+    /// Writes [`Self::wire_len`] bytes: 44, plus 4 for the departure timestamp,
+    /// plus 4 for the input sequence.
     ///
     /// # Errors
     ///
     /// Returns [`PacketError::TooShort`] when `out` cannot hold the header.
     pub fn write_into(&self, out: &mut [u8]) -> Result<(), PacketError> {
         let out_len = out.len();
+        let header_len = self.wire_len();
+
+        let mut flags = self.flags;
         if self.send_time_us.is_some() {
-            let header: &mut [u8; EXTENDED_HEADER_SIZE] = out
-                .get_mut(..EXTENDED_HEADER_SIZE)
-                .and_then(|slice| slice.try_into().ok())
-                .ok_or(PacketError::TooShort(out_len))?;
-            header[0..4].copy_from_slice(&MAGIC);
-            header[4] = self.packet_type as u8;
-            header[5] = self.flags | PacketFlags::SEND_TIME;
-            header[6..8].copy_from_slice(
-                &u16::try_from(EXTENDED_HEADER_SIZE)
-                    .unwrap_or(u16::MAX)
-                    .to_be_bytes(),
-            );
-            header[8..12].copy_from_slice(&self.session_id.to_be_bytes());
-            header[12..16].copy_from_slice(&self.sequence.to_be_bytes());
-            header[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
-            header[20..24].copy_from_slice(&self.pts_us.to_be_bytes());
-            header[24..28].copy_from_slice(&self.frame_size.to_be_bytes());
-            header[28..30].copy_from_slice(&self.fragment_index.to_be_bytes());
-            header[30..32].copy_from_slice(&self.fragment_count.to_be_bytes());
-            header[32..34].copy_from_slice(&self.fec_group_id.to_be_bytes());
-            header[34] = self.fec_index;
-            header[35] = self.fec_data_count;
-            header[36] = self.fec_parity_count;
-            header[37] = 0; // reserved / alignment
-            header[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
-            header[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
-            let send_time = self.send_time_us.unwrap_or(0);
-            header[44..48].copy_from_slice(&send_time.to_be_bytes());
-        } else {
+            flags |= PacketFlags::SEND_TIME;
+        }
+        if self.input_seq.is_some() {
+            flags |= PacketFlags::INPUT_SEQ;
+        }
+
+        {
+            // A fixed-size array, so every index below is provably in range.
             let header: &mut [u8; HEADER_SIZE] = out
                 .get_mut(..HEADER_SIZE)
                 .and_then(|slice| slice.try_into().ok())
                 .ok_or(PacketError::TooShort(out_len))?;
             header[0..4].copy_from_slice(&MAGIC);
             header[4] = self.packet_type as u8;
-            header[5] = self.flags;
+            header[5] = flags;
             header[6..8]
-                .copy_from_slice(&u16::try_from(HEADER_SIZE).unwrap_or(u16::MAX).to_be_bytes());
+                .copy_from_slice(&u16::try_from(header_len).unwrap_or(u16::MAX).to_be_bytes());
             header[8..12].copy_from_slice(&self.session_id.to_be_bytes());
             header[12..16].copy_from_slice(&self.sequence.to_be_bytes());
             header[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
@@ -241,6 +252,15 @@ impl PacketHeader {
             header[37] = 0; // reserved / alignment
             header[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
             header[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
+        }
+
+        let mut offset = HEADER_SIZE;
+        for value in [self.send_time_us, self.input_seq].into_iter().flatten() {
+            let field = out
+                .get_mut(offset..offset + 4)
+                .ok_or(PacketError::TooShort(out_len))?;
+            field.copy_from_slice(&value.to_be_bytes());
+            offset += 4;
         }
         Ok(())
     }
@@ -261,11 +281,7 @@ impl PacketHeader {
             });
         }
 
-        let header_len = if self.send_time_us.is_some() {
-            EXTENDED_HEADER_SIZE
-        } else {
-            HEADER_SIZE
-        };
+        let header_len = self.wire_len();
         let mut out = vec![0u8; header_len + payload.len()];
         self.write_into(&mut out)?;
         if let Some(dst) = out.get_mut(header_len..) {
@@ -337,10 +353,37 @@ impl PacketHeader {
             });
         }
 
-        let send_time_us = if usize::from(header_len) >= EXTENDED_HEADER_SIZE {
-            datagram
-                .get(44..48)
-                .map(|slice| u32::from_be_bytes(slice.try_into().unwrap_or_default()))
+        // The flags say which optional fields are present, and `header_len` must
+        // cover them. Reading the length instead would make a header that
+        // carries only the input sequence indistinguishable from one that
+        // carries only the send time.
+        let mut optional_len = HEADER_SIZE;
+        if flags & PacketFlags::SEND_TIME != 0 {
+            optional_len += 4;
+        }
+        if flags & PacketFlags::INPUT_SEQ != 0 {
+            optional_len += 4;
+        }
+        if usize::from(header_len) < optional_len {
+            return Err(PacketError::InvalidHeaderLength(header_len));
+        }
+
+        let mut offset = HEADER_SIZE;
+        let mut read_optional = || -> Option<u32> {
+            let value = datagram
+                .get(offset..offset + 4)
+                .and_then(|slice| slice.try_into().ok())
+                .map(u32::from_be_bytes);
+            offset += 4;
+            value
+        };
+        let send_time_us = if flags & PacketFlags::SEND_TIME != 0 {
+            read_optional()
+        } else {
+            None
+        };
+        let input_seq = if flags & PacketFlags::INPUT_SEQ != 0 {
+            read_optional()
         } else {
             None
         };
@@ -362,6 +405,7 @@ impl PacketHeader {
             payload_len,
             frame_checksum,
             send_time_us,
+            input_seq,
         };
         header.validate_media()?;
 
@@ -477,6 +521,7 @@ mod tests {
             payload_len: 1150,
             frame_checksum: 0xdead_beef,
             send_time_us: None,
+            input_seq: None,
         }
     }
 
@@ -494,6 +539,76 @@ mod tests {
         assert_eq!(parsed.send_time_us, Some(987_654_321));
         assert!(parsed.flags & PacketFlags::SEND_TIME != 0);
         assert_eq!(parsed_payload, payload);
+    }
+
+    #[test]
+    fn roundtrip_with_input_seq_preserves_the_tag() {
+        let mut header = header();
+        header.input_seq = Some(0x0000_2a01);
+        let payload = vec![0xB2; usize::from(header.payload_len)];
+        let datagram = header.encode(&payload).unwrap();
+        assert_eq!(datagram.len(), HEADER_SIZE + 4 + payload.len());
+        assert!(datagram[5] & PacketFlags::INPUT_SEQ != 0);
+        assert_eq!(datagram[5] & PacketFlags::SEND_TIME, 0);
+        // The tag sits directly after the fixed header when there is no send
+        // time, so a reader that only knows the flags still finds it.
+        assert_eq!(
+            &datagram[HEADER_SIZE..HEADER_SIZE + 4],
+            &[0x00, 0x00, 0x2a, 0x01]
+        );
+
+        let (parsed, parsed_payload) = PacketHeader::parse(&datagram).unwrap();
+        // `write_into` derives the flag from the field, so the in-memory
+        // `flags` is not the thing to compare; every other field is.
+        assert_eq!(parsed.flags, header.flags | PacketFlags::INPUT_SEQ);
+        assert_eq!(parsed.input_seq, Some(0x0000_2a01));
+        assert_eq!(parsed.send_time_us, None);
+        assert_eq!(parsed.frame_id, header.frame_id);
+        assert_eq!(parsed.frame_checksum, header.frame_checksum);
+        assert_eq!(parsed_payload, payload);
+    }
+
+    #[test]
+    fn roundtrip_with_both_optional_fields_keeps_them_apart() {
+        let mut header = header();
+        header.send_time_us = Some(0x1111_2222);
+        header.input_seq = Some(0x3333_4444);
+        let payload = vec![0xB2; usize::from(header.payload_len)];
+        let datagram = header.encode(&payload).unwrap();
+        assert_eq!(datagram.len(), HEADER_SIZE + 8 + payload.len());
+        assert_eq!(&datagram[44..48], &[0x11, 0x11, 0x22, 0x22]);
+        assert_eq!(&datagram[48..52], &[0x33, 0x33, 0x44, 0x44]);
+
+        let (parsed, _) = PacketHeader::parse(&datagram).unwrap();
+        assert_eq!(parsed.send_time_us, Some(0x1111_2222));
+        assert_eq!(parsed.input_seq, Some(0x3333_4444));
+    }
+
+    #[test]
+    fn a_tagged_header_that_is_too_short_is_rejected() {
+        let mut header = header();
+        header.input_seq = Some(7);
+        let payload = vec![0xB2; usize::from(header.payload_len)];
+        let mut datagram = header.encode(&payload).unwrap();
+        // Claim the base length while the flag still promises a tag.
+        datagram[6..8].copy_from_slice(&u16::try_from(HEADER_SIZE).unwrap().to_be_bytes());
+        assert_eq!(
+            PacketHeader::parse(&datagram),
+            Err(PacketError::InvalidHeaderLength(
+                u16::try_from(HEADER_SIZE).unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn an_untagged_header_is_still_forty_four_bytes() {
+        let header = header();
+        let payload = vec![0xB2; usize::from(header.payload_len)];
+        let datagram = header.encode(&payload).unwrap();
+        assert_eq!(datagram.len(), HEADER_SIZE + payload.len());
+        assert_eq!(datagram[5] & PacketFlags::INPUT_SEQ, 0);
+        let (parsed, _) = PacketHeader::parse(&datagram).unwrap();
+        assert_eq!(parsed.input_seq, None);
     }
 
     #[test]

@@ -67,6 +67,9 @@ pub(super) enum Command {
         pts_us: u32,
         keyframe: bool,
         data: FrameData,
+        /// Highest input sequence the host had applied at capture time
+        /// (Phase 3 plan 14 M7). `None` when the host is not tagging.
+        input_seq: Option<u32>,
     },
     Audio {
         pts_us: u64,
@@ -79,4 +82,6 @@ pub(super) enum Command {
     SetAudioRedundancy(u8),
     /// Highest contiguous input sequence the host has applied (plan 10 M2).
     InputAck(u32),
+    /// Rumble for one pad, already encoded by the host (Phase 3 plan 03).
+    Rumble(Vec<u8>),
 }

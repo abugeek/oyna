@@ -163,9 +163,15 @@ final class AudioPlayback {
     }
 
     private func schedule(_ buffer: AVAudioPCMBuffer, ptsMicroseconds: UInt64, format: AVAudioFormat) throws {
-        let target = clock.targetLocalSeconds(ptsMicroseconds)
         let now = CACurrentMediaTime()
         let duration = Double(buffer.frameLength) / format.sampleRate
+        // The packet's own duration is the frame duration the host is sending:
+        // 20 ms in desk mode, 10 ms in game mode (plan 12 M2).
+        clock.observeAudio(
+            ptsUs: ptsMicroseconds,
+            received: now,
+            frameDurationUs: UInt32(max(duration * 1_000_000, 1)))
+        let target = clock.targetLocalSeconds(ptsMicroseconds)
 
         if target < now - 0.080 {
             droppedLate += 1

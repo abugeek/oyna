@@ -6,7 +6,7 @@
 //! return. A callback that panics takes the session down with it and
 //! `on_closed` is then not called.
 
-use oyna_protocol::AudioEncoding;
+use oyna_protocol::{AudioEncoding, ModeSource, SessionMode};
 use oyna_transport::codec::Codec;
 use serde::Deserialize;
 
@@ -110,6 +110,13 @@ pub struct AccessUnit<'a> {
     pub keyframe: bool,
     /// Annex-B (H.264/HEVC) or OBU (AV1) bytes for one access unit.
     pub data: &'a [u8],
+    /// The highest input sequence the host had applied when this frame was
+    /// captured, or `None` when the host is not tagging (Phase 3 plan 14 M7).
+    ///
+    /// The session turns this into an input-to-photon measurement; a shell that
+    /// wants to measure to the actual present can call
+    /// [`crate::SessionHandle::report_frame_ready`] itself instead.
+    pub input_seq: Option<u32>,
 }
 
 /// One audio packet, borrowed from the reader's buffer.
@@ -206,6 +213,49 @@ pub struct HostFeatures {
     /// The host accepts input over OYN2 UDP (plan 10); `None` means input stays
     /// on OYN1 types 4 and 5.
     pub udp_input: Option<HostUdpInput>,
+    /// The host offers Desk/Game session mode (Phase 3 plan 02); `None` means
+    /// the viewer hides the switch and never sends `SET_MODE`.
+    pub game: Option<HostGame>,
+    /// The host injects virtual pads (Phase 3 plan 03); `None` means a pad this
+    /// viewer attaches would go nowhere, so the shell hides its controller UI.
+    pub gamepad: Option<HostGamepad>,
+}
+
+/// The host's `gamepad` object (Phase 3 plan 03).
+///
+/// Present only on a host with a working virtual-pad sink, so a viewer that
+/// sees it can attach pads and expect rumble back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostGamepad {
+    /// Protocol version; currently 1.
+    pub version: u8,
+    /// Pads the host accepts across all viewers.
+    pub max_pads: u8,
+}
+
+impl HostGamepad {
+    /// Whether this build speaks the advertised version.
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        self.version == 1 && self.max_pads > 0
+    }
+}
+
+/// The host's `game` object (Phase 3 plan 02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostGame {
+    /// Protocol version; currently 1.
+    pub version: u8,
+}
+
+impl HostGame {
+    /// Whether this build speaks the advertised version.
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        self.version == 1
+    }
 }
 
 /// The host's `udpInput` object (plan 10).
@@ -216,15 +266,25 @@ pub struct HostFeatures {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HostUdpInput {
-    /// Protocol version; currently 1.
+    /// Protocol version; 1 for kinds 0-3, 2 adds relative motion and gamepad
+    /// snapshots (Phase 3 plan 03).
     pub version: u8,
 }
 
 impl HostUdpInput {
     /// Whether this build speaks the advertised version.
+    ///
+    /// Version 2 only adds kinds 4 and 5, so a viewer that sends kinds 0-3
+    /// works against either.
     #[must_use]
     pub const fn is_usable(&self) -> bool {
-        self.version == 1
+        self.version >= 1 && self.version <= 2
+    }
+
+    /// Whether the host accepts the game input kinds (4 and 5).
+    #[must_use]
+    pub const fn has_game_input(&self) -> bool {
+        self.version >= 2
     }
 }
 
@@ -401,6 +461,38 @@ pub trait SessionSink: Send + Sync {
 
     /// The host's capabilities document, once per request and once at connect.
     fn on_capabilities(&self, _features: &HostFeatures) {}
+
+    /// The host asked a pad's motors to run (Phase 3 plan 03).
+    ///
+    /// `low` is the large motor and `high` the small one, both `0..=65535`.
+    /// `(0, 0)` is a stop: the host sent one, or its ttl passed without a
+    /// refresh, so a lost "stop" never leaves a pad buzzing. Called from the
+    /// session's tasks, so it must not block.
+    fn on_rumble(&self, _pad: u8, _low: u16, _high: u16) {}
+
+    /// The session mode changed, and the host confirmed it (Phase 3 plan 02).
+    ///
+    /// The shell applies its Desk/Game settings from here, not from its own
+    /// request: the host runs the same rule table and answers with the same
+    /// command, so both ends switch on the same frame boundary. `source` says
+    /// why, which is what the "Game mode" chip and its Undo action need.
+    ///
+    /// Never called on a host without the `game` capability, and never for a
+    /// mode the host did not confirm.
+    fn on_mode(&self, _mode: SessionMode, _source: ModeSource) {}
+
+    /// The game on the host took the mouse, or gave it back (Phase 3 plan 07
+    /// M6).
+    ///
+    /// `captured` is true when the host's cursor is hidden *and* confined to a
+    /// region smaller than its display, which is what a first-person game does
+    /// when it takes the mouse for aiming. In game mode the shell locks the
+    /// pointer on the next click into the video and gives it back when this
+    /// turns false. A manual toggle still wins.
+    ///
+    /// Never called on a host without the `cursor` capability, and only when the
+    /// state changes.
+    fn on_cursor_captured(&self, _captured: bool) {}
 
     /// The automatic resume made progress after a network blip.
     ///

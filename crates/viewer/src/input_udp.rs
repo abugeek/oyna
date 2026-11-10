@@ -26,9 +26,14 @@
 //!   (their masks are kept), so the sequence stays contiguous while no stale
 //!   position is ever sent. Filling each outstanding move with the newest
 //!   position is what "old positions are dropped" means for a strict in-order
-//!   receiver.
+//!   receiver. Game input follows the same rule with its own granularity: an
+//!   outstanding relative total is replaced by the newest total for its stream,
+//!   and an outstanding pad snapshot by the newest snapshot for its pad, because
+//!   both are idempotent snapshots rather than deltas.
 //! - **No batching delay.** A button, key or scroll goes out in a datagram as
 //!   soon as it arrives. Moves are coalesced to at most one per millisecond.
+//!   Pad snapshots are coalesced by [`crate::gamepad::PadScheduler`] before they
+//!   reach this queue.
 //! - **Mirror.** An event still unacknowledged 40 ms after its first send is
 //!   sent once on OYN1 type 28 with the same sequence. TCP is reliable, so one
 //!   copy is enough; an acknowledgement that covers it stops any further work.
@@ -37,14 +42,16 @@
 //!   legacy OYN1 path. Input never waits on UDP.
 //!
 //! The host acknowledges the highest contiguous sequence with a sealed OYN2
-//! **InputAck (13)**; [`AckOpener`] authenticates and decodes it. A malformed or
-//! unauthenticated ack is counted and dropped, never surfaced as an error.
+//! **InputAck (13)**; [`ControlOpener`] authenticates and decodes it. A
+//! malformed or unauthenticated ack is counted and dropped, never surfaced as
+//! an error.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use oyna_protocol::MouseAction;
+use oyna_protocol::gamepad::{GamepadState, Rumble};
 use oyna_protocol::input_udp::{InputAck, InputBatch, InputEvent, MAX_INPUT_BATCH};
 use oyna_transport::{MediaCipher, PacketHeader, PacketType};
 use tokio::sync::mpsc;
@@ -61,12 +68,29 @@ pub(crate) const UDP_GIVE_UP_AFTER: Duration = Duration::from_millis(300);
 /// Commands that may wait for the session task before a shell's send drops.
 pub(crate) const INPUT_QUEUE: usize = 256;
 
+/// What may replace an outstanding event in the redundancy window.
+///
+/// Only idempotent events are replaced: a click, a key or a scroll must arrive
+/// exactly once, while a position, a running total and a pad snapshot describe
+/// a state the newest copy already carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Replace {
+    /// Never replaced.
+    No,
+    /// A bare move: the newest pointer position replaces its coordinates.
+    Pointer,
+    /// A relative total: the newest totals for its stream replace it.
+    Relative(u8),
+    /// A pad snapshot: the newest snapshot for its pad replaces it.
+    Gamepad(u8),
+}
+
 /// One unacknowledged sequence.
 #[derive(Debug, Clone)]
 struct Pending {
     event: InputEvent,
-    /// A bare move whose coordinates the newest position may replace.
-    replaceable: bool,
+    /// What the newest copy of this event may replace it with.
+    replace: Replace,
     /// When the sequence first left the machine.
     first_sent: Instant,
     /// Its TCP mirror has been queued (or is being queued) and it no longer
@@ -85,6 +109,8 @@ pub(crate) struct Accepted {
     pub(crate) forced: Vec<(u32, Vec<u8>)>,
     /// How many wire events got a sequence.
     pub(crate) sequenced: usize,
+    /// The sequences handed out, in order. Filled by [`InputQueue::accept`].
+    pub(crate) seqs: Vec<u32>,
 }
 
 /// The sender's pure state: sequence numbers, the redundancy window, pointer
@@ -98,9 +124,18 @@ pub(crate) struct InputQueue {
     unacked: BTreeMap<u32, Pending>,
     /// The newest pointer position seen, used for older outstanding moves.
     newest_position: Option<(u16, u16)>,
+    /// The newest running total per stream, used for older outstanding
+    /// relative events. The button mask is not part of it: each event keeps its
+    /// own, so a click is never replayed early by a later move.
+    newest_relative: BTreeMap<u8, (i32, i32)>,
+    /// The newest snapshot per pad, used for older outstanding pad events.
+    newest_pad: BTreeMap<u8, GamepadState>,
     /// What the host has last been told about the pointer, to skip a redundant
     /// position (the scroll path and repeated moves).
     last_pointer: Option<(u16, u16, u8)>,
+    /// What the host has last been told about relative motion, to skip a
+    /// repeated total (a pointer-locked mouse that reports no movement).
+    last_relative: Option<(i32, i32, u8)>,
     /// A move waiting out the one-millisecond coalescing window.
     pending_move: Option<(u16, u16, u8)>,
     /// When the last move was sequenced; `None` before the first.
@@ -124,7 +159,10 @@ impl InputQueue {
             next_seq: 0,
             unacked: BTreeMap::new(),
             newest_position: None,
+            newest_relative: BTreeMap::new(),
+            newest_pad: BTreeMap::new(),
             last_pointer: None,
+            last_relative: None,
             pending_move: None,
             last_move_at: None,
             acked: None,
@@ -139,11 +177,29 @@ impl InputQueue {
     /// the window is the unacknowledged set, and events leave it when the host
     /// acknowledges them or when the mirror takes them.
     pub(crate) fn accept(&mut self, request: InputRequest, now: Instant) -> Accepted {
-        if let InputRequest::Pointer(event) = request
-            && event.action == MouseAction::Move
-        {
-            return self.accept_move(event.x, event.y, event.buttons, now);
-        }
+        let before = self.next_seq;
+        let mut accepted = self.accept_inner(request, now);
+        // Every sequence handed out in this call left at `now`, which is what
+        // the input-to-photon measurement needs (plan 14 M7). A wrap past
+        // `u32::MAX` makes the range empty, losing one measurement in four
+        // billion rather than mis-recording one.
+        accepted.seqs = (before..self.next_seq).collect();
+        accepted
+    }
+
+    fn accept_inner(&mut self, request: InputRequest, now: Instant) -> Accepted {
+        match request {
+            InputRequest::Pointer(event) if event.action == MouseAction::Move => {
+                return self.accept_move(event.x, event.y, event.buttons, now);
+            }
+            InputRequest::Relative {
+                total_dx,
+                total_dy,
+                buttons,
+            } => return self.accept_relative(total_dx, total_dy, buttons, now),
+            InputRequest::Gamepad(state) => return self.accept_gamepad(state, now),
+            other => other,
+        };
         // Any other event is ordered after a waiting move.
         let mut out = Accepted::default();
         let before = self.next_seq;
@@ -158,9 +214,83 @@ impl InputQueue {
                 }
                 self.newest_position = Some((x, y));
             }
-            self.push(event, replaceable, now);
+            let replace = if replaceable {
+                Replace::Pointer
+            } else {
+                Replace::No
+            };
+            self.push(event, replace, now);
         }
         out.sequenced = usize::try_from(self.next_seq.wrapping_sub(before)).unwrap_or(0);
+        self.finish(&mut out);
+        out
+    }
+
+    /// Sequences one running total for pointer-locked motion.
+    ///
+    /// A total that repeats the last one sent is skipped: the host would inject
+    /// nothing, so the sequence would only cost a slot. A newer total replaces
+    /// every outstanding one for its stream, which is what makes a lost
+    /// datagram cost nothing.
+    ///
+    /// A change in the button mask is never replaceable, because a click at an
+    /// unchanged total would otherwise be replaced away by the next move and
+    /// never injected. The host injects the mask change with a zero delta, so
+    /// the click lands without moving the cursor.
+    fn accept_relative(
+        &mut self,
+        total_x: i32,
+        total_y: i32,
+        buttons: u8,
+        now: Instant,
+    ) -> Accepted {
+        let mut out = Accepted::default();
+        let previous = self.last_relative;
+        if previous == Some((total_x, total_y, buttons)) {
+            return out;
+        }
+        self.flush_pending_move(now);
+        let stream_id = crate::input::INPUT_STREAM;
+        let before = self.next_seq;
+        // The host's mask starts at zero, so the first event only counts as a
+        // change when it presses something.
+        let mask_changed = previous.map_or(0, |(_, _, mask)| mask) != buttons;
+        self.newest_relative.insert(stream_id, (total_x, total_y));
+        self.last_relative = Some((total_x, total_y, buttons));
+        self.push(
+            InputEvent::Relative {
+                stream_id,
+                total_dx: total_x,
+                total_dy: total_y,
+                buttons,
+            },
+            if mask_changed {
+                Replace::No
+            } else {
+                Replace::Relative(stream_id)
+            },
+            now,
+        );
+        out.sequenced = usize::try_from(self.next_seq.wrapping_sub(before)).unwrap_or(0);
+        self.finish(&mut out);
+        out
+    }
+
+    /// Sequences one complete pad snapshot.
+    ///
+    /// A snapshot is a full state, so the newest one for a pad replaces every
+    /// outstanding one: a lost datagram is repaired by the next keep-alive and
+    /// a duplicate injects nothing.
+    fn accept_gamepad(&mut self, state: GamepadState, now: Instant) -> Accepted {
+        let mut out = Accepted::default();
+        self.flush_pending_move(now);
+        self.newest_pad.insert(state.pad, state);
+        self.push(
+            InputEvent::Gamepad { state },
+            Replace::Gamepad(state.pad),
+            now,
+        );
+        out.sequenced = 1;
         self.finish(&mut out);
         out
     }
@@ -179,7 +309,7 @@ impl InputQueue {
         }
         let before = self.next_seq;
         self.flush_pending_move(now);
-        self.push(pointer(x, y, buttons), true, now);
+        self.push(pointer(x, y, buttons), Replace::Pointer, now);
         self.last_move_at = Some(now);
         self.newest_position = Some((x, y));
         self.last_pointer = Some((x, y, buttons));
@@ -209,21 +339,21 @@ impl InputQueue {
 
     fn flush_pending_move(&mut self, now: Instant) {
         if let Some((x, y, buttons)) = self.pending_move.take() {
-            self.push(pointer(x, y, buttons), true, now);
+            self.push(pointer(x, y, buttons), Replace::Pointer, now);
             self.last_move_at = Some(now);
             self.newest_position = Some((x, y));
             self.last_pointer = Some((x, y, buttons));
         }
     }
 
-    fn push(&mut self, event: InputEvent, replaceable: bool, now: Instant) {
+    fn push(&mut self, event: InputEvent, replace: Replace, now: Instant) {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         self.unacked.insert(
             seq,
             Pending {
                 event,
-                replaceable,
+                replace,
                 first_sent: now,
                 mirrored: false,
             },
@@ -274,13 +404,17 @@ impl InputQueue {
         }
     }
 
-    /// One event as it goes on the wire: a move may borrow the newest position,
-    /// its own button mask is kept so a drag or a click is never replayed early.
+    /// One event as it goes on the wire: an idempotent event may borrow the
+    /// newest copy of itself, its own button mask is kept so a drag or a click
+    /// is never replayed early.
     fn encode(&self, pending: &Pending) -> InputEvent {
-        match pending.event {
-            InputEvent::Pointer {
-                stream_id, buttons, ..
-            } if pending.replaceable => match self.newest_position {
+        match (pending.replace, pending.event) {
+            (
+                Replace::Pointer,
+                InputEvent::Pointer {
+                    stream_id, buttons, ..
+                },
+            ) => match self.newest_position {
                 Some((x, y)) => InputEvent::Pointer {
                     stream_id,
                     x,
@@ -289,7 +423,26 @@ impl InputQueue {
                 },
                 None => pending.event,
             },
-            other => other,
+            (Replace::Relative(stream_id), InputEvent::Relative { buttons, .. }) => {
+                match self.newest_relative.get(&stream_id) {
+                    Some(&(total_x, total_y)) => InputEvent::Relative {
+                        stream_id,
+                        total_dx: total_x,
+                        total_dy: total_y,
+                        // Its own mask: a click that arrived later must not be
+                        // replayed before its sequence.
+                        buttons,
+                    },
+                    None => pending.event,
+                }
+            }
+            (Replace::Gamepad(pad), InputEvent::Gamepad { .. }) => {
+                match self.newest_pad.get(&pad) {
+                    Some(&state) => InputEvent::Gamepad { state },
+                    None => pending.event,
+                }
+            }
+            _ => pending.event,
         }
     }
 
@@ -449,21 +602,23 @@ impl InputCounters {
     }
 }
 
-/// Authenticates the host's sealed OYN2 `InputAck` datagrams.
+/// Authenticates the host's sealed OYN2 control datagrams: `InputAck` and
+/// `Rumble`.
 ///
-/// Acks are not media, so the media receiver never sees them; this opener uses
+/// Neither is media, so the media receiver never sees them; this opener uses
 /// the same session key and a stateless open. No replay window is needed: an
 /// ack only says "the contiguous run reaches this sequence", and
-/// [`InputQueue::acknowledge`] never moves backwards.
+/// [`InputQueue::acknowledge`] never moves backwards, while a rumble command
+/// carries its own ttl and a duplicate only refreshes it.
 #[derive(Debug)]
-pub(crate) struct AckOpener {
+pub(crate) struct ControlOpener {
     cipher: MediaCipher,
     session_id: u32,
 }
 
-impl AckOpener {
+impl ControlOpener {
     /// Builds the opener when the session has media keys (only a sealed host
-    /// sends acks). `None` for a plain or legacy-pinned session.
+    /// sends acks or rumble). `None` for a plain or legacy-pinned session.
     #[must_use]
     pub(crate) fn new(
         session_id: u32,
@@ -479,32 +634,62 @@ impl AckOpener {
         Some(Self { cipher, session_id })
     }
 
-    /// Whether this clear header looks like an ack at all; only such datagrams
-    /// are decrypted.
+    /// The packet type of a sealed datagram, from its clear header.
+    ///
+    /// Only a datagram this names is decrypted, so media never pays for a
+    /// second authentication.
+    #[must_use]
+    pub(crate) fn packet_type(datagram: &[u8]) -> Option<PacketType> {
+        PacketHeader::parse(datagram)
+            .ok()
+            .map(|(header, _)| header.packet_type)
+    }
+
+    /// Whether this clear header looks like an ack at all.
     #[must_use]
     pub(crate) fn looks_like_ack(datagram: &[u8]) -> bool {
-        matches!(
-            PacketHeader::parse(datagram),
-            Ok((header, _)) if header.packet_type == PacketType::InputAck
-        )
+        Self::packet_type(datagram) == Some(PacketType::InputAck)
+    }
+
+    /// Whether this clear header looks like a rumble command.
+    #[must_use]
+    pub(crate) fn looks_like_rumble(datagram: &[u8]) -> bool {
+        Self::packet_type(datagram) == Some(PacketType::Rumble)
     }
 
     /// Authenticates and decodes one datagram. `None` for a tampered,
     /// unauthenticated or malformed ack.
     #[must_use]
     pub(crate) fn open(&self, datagram: &[u8]) -> Option<InputAck> {
-        let (_, plain) = self.cipher.open(self.session_id, datagram).ok()?;
-        let (header, payload) = PacketHeader::parse(&plain).ok()?;
-        if header.packet_type != PacketType::InputAck {
+        let (header, payload) = self.open_any(datagram)?;
+        if header != PacketType::InputAck {
             return None;
         }
-        InputAck::decode(payload).ok()
+        InputAck::decode(&payload).ok()
+    }
+
+    /// Authenticates and decodes one rumble command. `None` for a tampered,
+    /// unauthenticated or malformed command.
+    #[must_use]
+    pub(crate) fn open_rumble(&self, datagram: &[u8]) -> Option<Rumble> {
+        let (header, payload) = self.open_any(datagram)?;
+        if header != PacketType::Rumble {
+            return None;
+        }
+        Rumble::decode(&payload).ok()
+    }
+
+    /// Authenticates one datagram and returns its type and payload.
+    fn open_any(&self, datagram: &[u8]) -> Option<(PacketType, Vec<u8>)> {
+        let (_, plain) = self.cipher.open(self.session_id, datagram).ok()?;
+        let (header, payload) = PacketHeader::parse(&plain).ok()?;
+        Some((header.packet_type, payload.to_vec()))
     }
 }
 
 /// The legacy packet for a request, for a fallback or a host without
-/// `udpInput`.
-pub(crate) fn legacy_packet(request: InputRequest) -> Vec<u8> {
+/// `udpInput`. `None` for a request the legacy path cannot carry.
+pub(crate) fn legacy_packet(request: InputRequest) -> Option<Vec<u8>> {
     request.legacy_packet()
 }
 
@@ -788,12 +973,12 @@ mod tests {
     }
 
     #[test]
-    fn an_ack_opener_rejects_tampered_and_plaintext_datagrams() {
+    fn a_control_opener_rejects_tampered_and_plaintext_datagrams() {
         use oyna_transport::{MediaCipher, PacketHeader, PacketType, SESSION_NONCE_LEN};
         let token = [7u8; 32];
         let nonce = [3u8; SESSION_NONCE_LEN];
         let session_id = 41u32;
-        let opener = AckOpener::new(session_id, Some(&token), Some(&nonce)).expect("opener");
+        let opener = ControlOpener::new(session_id, Some(&token), Some(&nonce)).expect("opener");
         let host = MediaCipher::from_session(&token, &nonce).expect("host cipher");
         let header = PacketHeader {
             packet_type: PacketType::InputAck,
@@ -812,10 +997,11 @@ mod tests {
             payload_len: 4,
             frame_checksum: 0,
             send_time_us: None,
+            input_seq: None,
         };
         let plain = header.encode(&999u32.to_be_bytes()).expect("header");
         let sealed = host.seal(session_id, 7, &plain).expect("seal");
-        assert!(AckOpener::looks_like_ack(&sealed));
+        assert!(ControlOpener::looks_like_ack(&sealed));
         let ack = opener.open(&sealed).expect("authentic ack");
         assert_eq!(ack.highest_contiguous_seq, 999);
 
@@ -831,7 +1017,234 @@ mod tests {
         let sealed_video = host
             .seal(session_id, 8, &video.encode(&[1, 2, 3, 4]).expect("header"))
             .expect("seal");
-        assert!(!AckOpener::looks_like_ack(&sealed_video));
+        assert!(!ControlOpener::looks_like_ack(&sealed_video));
         assert!(opener.open(&sealed_video).is_none());
+    }
+
+    #[test]
+    fn a_control_opener_opens_a_sealed_rumble_command() {
+        use oyna_protocol::gamepad::RUMBLE_TTL_MS;
+        use oyna_transport::{MediaCipher, PacketHeader, PacketType, SESSION_NONCE_LEN};
+        let token = [9u8; 32];
+        let nonce = [4u8; SESSION_NONCE_LEN];
+        let session_id = 12u32;
+        let opener = ControlOpener::new(session_id, Some(&token), Some(&nonce)).expect("opener");
+        let host = MediaCipher::from_session(&token, &nonce).expect("host cipher");
+        let command = Rumble {
+            pad: 2,
+            low: 40_000,
+            high: 1_000,
+            ttl_ms: RUMBLE_TTL_MS,
+        };
+        let payload = command.encode();
+        let header = PacketHeader {
+            packet_type: PacketType::Rumble,
+            flags: 0,
+            session_id,
+            sequence: 0,
+            frame_id: 0,
+            pts_us: 0,
+            frame_size: 0,
+            fragment_index: 0,
+            fragment_count: 0,
+            fec_group_id: 0,
+            fec_index: 0,
+            fec_data_count: 0,
+            fec_parity_count: 0,
+            payload_len: u16::try_from(payload.len()).unwrap(),
+            frame_checksum: 0,
+            send_time_us: None,
+            input_seq: None,
+        };
+        let plain = header.encode(&payload).expect("header");
+        let sealed = host.seal(session_id, 3, &plain).expect("seal");
+        assert!(ControlOpener::looks_like_rumble(&sealed));
+        assert!(!ControlOpener::looks_like_ack(&sealed));
+        assert_eq!(opener.open_rumble(&sealed), Some(command));
+        // A rumble datagram is not an ack, and a tampered one is neither.
+        assert!(opener.open(&sealed).is_none());
+        let mut tampered = sealed.clone();
+        tampered[20] ^= 1;
+        assert!(opener.open_rumble(&tampered).is_none());
+    }
+
+    #[test]
+    fn a_relative_total_replaces_every_outstanding_one() {
+        let mut queue = InputQueue::new();
+        let now = Instant::now();
+        queue.accept(
+            InputRequest::Relative {
+                total_dx: 10,
+                total_dy: 0,
+                buttons: 0,
+            },
+            now,
+        );
+        queue.accept(
+            InputRequest::Relative {
+                total_dx: 25,
+                total_dy: -4,
+                buttons: 0,
+            },
+            now,
+        );
+        let payload = queue
+            .accept(
+                InputRequest::Relative {
+                    total_dx: 40,
+                    total_dy: -4,
+                    buttons: 0,
+                },
+                now,
+            )
+            .datagram
+            .expect("datagram");
+        let events = decode(&payload);
+        assert_eq!(events.len(), 3, "the sequence stays contiguous");
+        for (_, event) in &events {
+            assert_eq!(
+                *event,
+                InputEvent::Relative {
+                    stream_id: 0,
+                    total_dx: 40,
+                    total_dy: -4,
+                    buttons: 0
+                },
+                "only the newest total is ever sent"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_relative_total_costs_no_sequence() {
+        let mut queue = InputQueue::new();
+        let now = Instant::now();
+        let accepted = queue.accept(
+            InputRequest::Relative {
+                total_dx: 5,
+                total_dy: 5,
+                buttons: 0,
+            },
+            now,
+        );
+        assert_eq!(accepted.sequenced, 1);
+        let repeated = queue.accept(
+            InputRequest::Relative {
+                total_dx: 5,
+                total_dy: 5,
+                buttons: 0,
+            },
+            now,
+        );
+        assert_eq!(repeated.sequenced, 0);
+        assert!(repeated.datagram.is_none());
+    }
+
+    #[test]
+    fn a_click_at_an_unchanged_total_is_still_injected() {
+        let mut queue = InputQueue::new();
+        let now = Instant::now();
+        queue.accept(
+            InputRequest::Relative {
+                total_dx: 7,
+                total_dy: 7,
+                buttons: 0,
+            },
+            now,
+        );
+        let accepted = queue.accept(
+            InputRequest::Relative {
+                total_dx: 7,
+                total_dy: 7,
+                buttons: 1,
+            },
+            now,
+        );
+        let events = decode(accepted.datagram.as_ref().expect("datagram"));
+        assert_eq!(
+            events.last().map(|(_, event)| *event),
+            Some(InputEvent::Relative {
+                stream_id: 0,
+                total_dx: 7,
+                total_dy: 7,
+                buttons: 1
+            }),
+            "the press carries the new mask at the unchanged total"
+        );
+        // The release is the next event, and the totals did not move.
+        let released = queue.accept(
+            InputRequest::Relative {
+                total_dx: 7,
+                total_dy: 7,
+                buttons: 0,
+            },
+            now,
+        );
+        let events = decode(released.datagram.as_ref().expect("datagram"));
+        assert_eq!(
+            events.last().map(|(_, event)| *event),
+            Some(InputEvent::Relative {
+                stream_id: 0,
+                total_dx: 7,
+                total_dy: 7,
+                buttons: 0
+            }),
+            "the release is its own event too"
+        );
+        // A press and a release inside one window both survive: neither is
+        // replaceable, so the click is never replaced away.
+        assert_eq!(events.len(), 3, "the move, the press and the release");
+    }
+
+    #[test]
+    fn a_pad_snapshot_replaces_the_older_one_for_that_pad_only() {
+        use oyna_protocol::gamepad::{PAD_A, PAD_B};
+        let mut queue = InputQueue::new();
+        let now = Instant::now();
+        let first = GamepadState {
+            buttons: PAD_A,
+            ..GamepadState::neutral(0)
+        };
+        let second = GamepadState {
+            buttons: PAD_B,
+            ..GamepadState::neutral(0)
+        };
+        let other = GamepadState {
+            buttons: PAD_A,
+            ..GamepadState::neutral(1)
+        };
+        queue.accept(InputRequest::Gamepad(first), now);
+        queue.accept(InputRequest::Gamepad(other), now);
+        let payload = queue
+            .accept(InputRequest::Gamepad(second), now)
+            .datagram
+            .expect("datagram");
+        let events = decode(&payload);
+        assert_eq!(events.len(), 3);
+        assert_eq!(
+            events[0].1,
+            InputEvent::Gamepad { state: second },
+            "the newest snapshot for pad 0"
+        );
+        assert_eq!(
+            events[1].1,
+            InputEvent::Gamepad { state: other },
+            "pad 1 keeps its own snapshot"
+        );
+        assert_eq!(events[2].1, InputEvent::Gamepad { state: second });
+    }
+
+    #[test]
+    fn a_pad_snapshot_is_mirrored_on_tcp_like_any_other_event() {
+        let mut queue = InputQueue::new();
+        let now = Instant::now();
+        let state = GamepadState {
+            buttons: oyna_protocol::gamepad::PAD_A,
+            ..GamepadState::neutral(0)
+        };
+        queue.accept(InputRequest::Gamepad(state), now);
+        assert_eq!(queue.mirrors_due(now + MIRROR_AFTER), vec![0]);
+        let payload = queue.mark_mirrored(0).expect("one-event batch");
+        assert_eq!(decode(&payload), vec![(0, InputEvent::Gamepad { state })]);
     }
 }

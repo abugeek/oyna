@@ -96,7 +96,14 @@ impl HostAdvertiser {
             advertisement.port,
             Some(props),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        // The address is left empty above, so the daemon must fill it in from the
+        // machine's interfaces. Without this, the service is registered with no
+        // address at all: the daemon answers every `_oyna._tcp` query with "No
+        // addrs on LAN", and a phone never sees the PC (found on the Mac to
+        // Windows to Android rig, 2026-11-09; the Mac only found the PC by its
+        // address probe).
+        .enable_addr_auto();
         let fullname = service.get_fullname().to_string();
         daemon.register(service).map_err(|e| e.to_string())?;
 

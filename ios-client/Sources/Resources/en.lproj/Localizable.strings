@@ -38,3 +38,25 @@
 "Clipboard" = "Clipboard";
 "Send device" = "Send device";
 "Fetch host" = "Fetch host";
+
+/* The on-screen gamepad's controls, for VoiceOver (plan 06 M6). */
+"Left stick" = "Left stick";
+"Right stick" = "Right stick";
+"Look area" = "Look area";
+"Directional pad" = "Directional pad";
+"A button" = "A button";
+"B button" = "B button";
+"X button" = "X button";
+"Y button" = "Y button";
+"Left bumper" = "Left bumper";
+"Right bumper" = "Right bumper";
+"Left trigger" = "Left trigger";
+"Right trigger" = "Right trigger";
+"View button" = "View button";
+"Menu button" = "Menu button";
+"Guide button" = "Guide button";
+
+/* The on-screen gamepad's editor (plan 06 M4). */
+"Edit layout" = "Edit layout";
+"Done editing" = "Done editing";
+"Reset layout" = "Reset layout";

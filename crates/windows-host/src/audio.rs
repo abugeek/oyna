@@ -46,9 +46,15 @@ use crate::protocol;
 
 const OUTPUT_RATE: u32 = 48_000;
 const OUTPUT_CHANNELS: u16 = 2;
-const CHUNK_FRAMES: usize = 960; // 20 ms
+/// Desk mode's chunk: 20 ms at 48 kHz.
+const CHUNK_FRAMES: usize = 960;
+/// Game mode's chunk: 10 ms (Phase 3 plan 12 M1).
+///
+/// Half the audio in flight is half the delay, which is what makes a gunshot
+/// and its muzzle flash feel simultaneous. It costs twice the packets for the
+/// same bitrate, so it is only worth it in game mode.
+const GAME_CHUNK_FRAMES: usize = 480;
 const CHUNK_BYTES: usize = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
-const CHUNK_DURATION_US: u64 = CHUNK_FRAMES as u64 * 1_000_000 / OUTPUT_RATE as u64;
 /// If the capture thread wakes after a long stall, re-anchor instead of
 /// emitting a burst of stale timestamps that the client would drop. The
 /// anchor is the endpoint's render time now, so this also bounds how far a
@@ -98,12 +104,16 @@ impl AudioPtsClock {
 pub use oyna_host_engine::AudioOutput;
 
 /// Sends one Opus frame. Returns false when it was dropped.
-fn send_opus(output: &AudioOutput, pts_us: u64, packet: &[u8]) -> bool {
+///
+/// `frame_samples` is the encoder's own frame size, so a game-mode 10 ms frame
+/// is announced as 10 ms on the wire and the viewer learns it per packet.
+fn send_opus(output: &AudioOutput, pts_us: u64, packet: &[u8], frame_samples: usize) -> bool {
+    let frame_duration_us = (frame_samples as u32) * 1_000_000 / opus::SAMPLE_RATE;
     if let Some(sender) = &output.sender {
         let format = AudioFormat {
             sample_rate: opus::SAMPLE_RATE,
             channels: opus::CHANNELS,
-            frame_duration_us: opus::FRAME_DURATION_US,
+            frame_duration_us,
         };
         return sender.send_audio(packet, pts_us, format).is_ok();
     }
@@ -113,7 +123,7 @@ fn send_opus(output: &AudioOutput, pts_us: u64, packet: &[u8]) -> bool {
             pts_us,
             opus::SAMPLE_RATE,
             opus::CHANNELS,
-            u16::try_from(opus::FRAME_SAMPLES).unwrap_or(960),
+            u16::try_from(frame_samples).unwrap_or(960),
             &[packet],
         ))
         .is_ok()
@@ -130,6 +140,7 @@ impl AudioCapture {
     pub fn start(
         output: AudioOutput,
         mode: Arc<AtomicU8>,
+        game: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
         epoch_us: Arc<AtomicU64>,
         bitrate_bps: i32,
@@ -146,7 +157,15 @@ impl AudioCapture {
         let join = thread::Builder::new()
             .name("oyna-audio".to_string())
             .spawn(move || {
-                capture_thread(output, mode, thread_stop, epoch_us, bitrate_bps, ready_tx);
+                capture_thread(
+                    output,
+                    mode,
+                    game,
+                    thread_stop,
+                    epoch_us,
+                    bitrate_bps,
+                    ready_tx,
+                );
             })
             .map_err(|error| format!("start audio thread: {error}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
@@ -196,6 +215,7 @@ impl Drop for AudioCapture {
 fn capture_thread(
     output: AudioOutput,
     mode: Arc<AtomicU8>,
+    game: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     epoch_us: Arc<AtomicU64>,
     bitrate_bps: i32,
@@ -211,7 +231,7 @@ fn capture_thread(
             if let Err(error) = ready.send(Ok(())) {
                 tracing::debug!(?error, "ready.send failed");
             }
-            run_capture(pipelines, &output, &mode, &stop, &epoch_us);
+            run_capture(pipelines, &output, &mode, &game, &stop, &epoch_us);
         }
         Err(error) => {
             if let Err(error) = ready.send(Err(error)) {
@@ -328,6 +348,8 @@ struct OpusStream {
     failed: bool,
     samples: Vec<i16>,
     bitrate_bps: i32,
+    /// Samples per channel in one frame: 960 in desk mode, 480 in game mode.
+    frame_samples: usize,
 }
 
 impl OpusStream {
@@ -337,16 +359,31 @@ impl OpusStream {
             failed: false,
             samples: Vec::new(),
             bitrate_bps,
+            frame_samples: opus::FRAME_SAMPLES,
         }
     }
 
-    /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
+    /// Changes the frame size, which starts a new stream.
+    ///
+    /// A new encoder, not a reconfigured one: the predictor state of a 20 ms
+    /// stream says nothing about a 10 ms one, and reusing it would smear the
+    /// first frames of the new size.
+    fn set_frame_samples(&mut self, frame_samples: usize) {
+        if self.frame_samples == frame_samples {
+            return;
+        }
+        self.frame_samples = frame_samples;
+        self.encoder = None;
+        self.failed = false;
+    }
+
+    /// Encodes one chunk of PCM16 LE bytes; None means "send PCM".
     fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
         if self.failed {
             return None;
         }
         if self.encoder.is_none() {
-            match OpusFrameEncoder::new(self.bitrate_bps) {
+            match OpusFrameEncoder::with_frame_samples(self.bitrate_bps, self.frame_samples) {
                 Ok(encoder) => self.encoder = Some(encoder),
                 Err(error) => {
                     tracing::error!(%error, "Opus encoder failed; sending PCM");
@@ -413,6 +450,10 @@ struct CapturePipeline {
     last_log_us: u64,
     streak: u32,
     owns_audio: bool,
+    /// Samples per channel in one chunk: 960 in desk mode, 480 in game mode.
+    chunk_frames: usize,
+    /// Whether the session is in game mode, as the last poll saw it.
+    game: bool,
 }
 
 impl CapturePipeline {
@@ -483,6 +524,8 @@ impl CapturePipeline {
                 last_log_us: 0,
                 streak: 0,
                 owns_audio: false,
+                chunk_frames: CHUNK_FRAMES,
+                game: false,
             })
         }
     }
@@ -494,6 +537,7 @@ impl CapturePipeline {
         &mut self,
         output: &AudioOutput,
         mode: &AtomicU8,
+        game: &AtomicBool,
         stop: &AtomicBool,
         epoch_us: &AtomicU64,
         claim: &AtomicBool,
@@ -538,6 +582,28 @@ impl CapturePipeline {
                 self.resampler.reset();
                 self.last_mode = current;
             }
+            // Game mode halves the chunk, which halves the audio in flight
+            // (Phase 3 plan 12 M1). The switch happens between chunks, so no
+            // frame is ever half of one size and half of the other.
+            let game_now = game.load(Ordering::Relaxed);
+            if game_now != self.game {
+                self.game = game_now;
+                self.chunk_frames = if game_now {
+                    GAME_CHUNK_FRAMES
+                } else {
+                    CHUNK_FRAMES
+                };
+                self.opus.set_frame_samples(self.chunk_frames);
+                // The pending buffer holds whole chunks of the old size; drop
+                // it rather than emit a short one.
+                self.pending.clear();
+                self.pending_anchor_us = None;
+                tracing::info!(
+                    endpoint = %self.name,
+                    chunk_frames = self.chunk_frames,
+                    "audio: chunk size follows the session mode"
+                );
+            }
             if current == AudioMode::Off {
                 self.clock.reset();
                 self.pending.clear();
@@ -567,8 +633,11 @@ impl CapturePipeline {
                     let epoch = epoch_us.load(Ordering::Relaxed);
                     self.pending_anchor_us = Some(anchor_abs.saturating_sub(epoch));
                 }
-                while self.pending.len() >= CHUNK_BYTES {
-                    let pcm: Vec<u8> = self.pending.drain(..CHUNK_BYTES).collect();
+                let chunk_bytes = self.chunk_frames * OUTPUT_CHANNELS as usize * 2;
+                let chunk_duration_us =
+                    self.chunk_frames as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
+                while self.pending.len() >= chunk_bytes {
+                    let pcm: Vec<u8> = self.pending.drain(..chunk_bytes).collect();
                     if !self.owns_audio {
                         if claim.load(Ordering::Relaxed) {
                             self.streak = 0;
@@ -591,8 +660,8 @@ impl CapturePipeline {
                     let epoch = epoch_us.load(Ordering::Relaxed);
                     let now = host_monotonic_us().saturating_sub(epoch);
                     let anchor = self.pending_anchor_us.unwrap_or(now);
-                    let pts = self.clock.stamp(anchor, CHUNK_FRAMES);
-                    self.pending_anchor_us = Some(anchor.saturating_add(CHUNK_DURATION_US));
+                    let pts = self.clock.stamp(anchor, self.chunk_frames);
+                    self.pending_anchor_us = Some(anchor.saturating_add(chunk_duration_us));
                     // Paused: keep the clock running, send nothing.
                     if crate::pause::is_paused() {
                         continue;
@@ -603,7 +672,7 @@ impl CapturePipeline {
                         None
                     };
                     let sent = match encoded {
-                        Some(Ok(packet)) => send_opus(output, pts, &packet),
+                        Some(Ok(packet)) => send_opus(output, pts, &packet, self.chunk_frames),
                         Some(Err(error)) => {
                             self.opus_errors = self.opus_errors.saturating_add(1);
                             if self.opus_errors == 1 || self.opus_errors.is_multiple_of(100) {
@@ -664,6 +733,7 @@ fn run_capture(
     mut pipelines: Vec<CapturePipeline>,
     output: &AudioOutput,
     mode: &AtomicU8,
+    game: &AtomicBool,
     stop: &AtomicBool,
     epoch_us: &AtomicU64,
 ) {
@@ -671,7 +741,7 @@ fn run_capture(
     while !stop.load(Ordering::Relaxed) {
         let mut saw = false;
         for pipeline in &mut pipelines {
-            saw |= pipeline.poll(output, mode, stop, epoch_us, &claim);
+            saw |= pipeline.poll(output, mode, game, stop, epoch_us, &claim);
         }
         if !saw {
             thread::sleep(Duration::from_millis(5));
@@ -889,6 +959,74 @@ fn read_sample(data: &[u8], frame: usize, channel: usize, mix: MixFormat) -> f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One chunk of silence at `frames` per channel, as PCM16 LE bytes.
+    fn silence(frames: usize) -> Vec<u8> {
+        vec![0; frames * OUTPUT_CHANNELS as usize * 2]
+    }
+
+    #[test]
+    fn the_opus_stream_switches_frame_size_and_starts_a_new_encoder() {
+        let mut stream = OpusStream::new(128_000);
+        assert_eq!(stream.frame_samples, opus::FRAME_SAMPLES);
+        // A 20 ms chunk encodes as a 20 ms packet.
+        let packet = stream
+            .encode(&silence(CHUNK_FRAMES))
+            .expect("opus")
+            .unwrap();
+        assert_eq!(packet[0] & 0xF8, 0xFC & 0xF8, "20 ms CELT fullband");
+
+        // Game mode halves it. The old encoder is dropped, so a 20 ms chunk is
+        // now refused rather than silently mis-sized.
+        stream.set_frame_samples(GAME_CHUNK_FRAMES);
+        assert_eq!(stream.frame_samples, GAME_CHUNK_FRAMES);
+        assert!(
+            stream
+                .encode(&silence(CHUNK_FRAMES))
+                .expect("opus")
+                .is_err()
+        );
+        let packet = stream
+            .encode(&silence(GAME_CHUNK_FRAMES))
+            .expect("opus")
+            .unwrap();
+        assert_eq!(packet[0] & 0xF8, 0xF4 & 0xF8, "10 ms CELT fullband");
+
+        // And back, which is the desk-mode switch.
+        stream.set_frame_samples(CHUNK_FRAMES);
+        let packet = stream
+            .encode(&silence(CHUNK_FRAMES))
+            .expect("opus")
+            .unwrap();
+        assert_eq!(packet[0] & 0xF8, 0xFC & 0xF8, "20 ms CELT fullband again");
+    }
+
+    #[test]
+    fn setting_the_same_frame_size_keeps_the_encoder() {
+        let mut stream = OpusStream::new(128_000);
+        let _ = stream
+            .encode(&silence(CHUNK_FRAMES))
+            .expect("opus")
+            .unwrap();
+        let before = stream.encoder.as_ref().map(OpusFrameEncoder::frame_samples);
+        stream.set_frame_samples(CHUNK_FRAMES);
+        let after = stream.encoder.as_ref().map(OpusFrameEncoder::frame_samples);
+        assert_eq!(
+            before, after,
+            "an unchanged size must not restart the stream"
+        );
+    }
+
+    #[test]
+    fn a_game_chunk_is_half_the_bytes_and_half_the_duration() {
+        let desk_bytes = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
+        let game_bytes = GAME_CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
+        assert_eq!(game_bytes * 2, desk_bytes);
+        let desk_us = CHUNK_FRAMES as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
+        let game_us = GAME_CHUNK_FRAMES as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
+        assert_eq!(desk_us, 20_000);
+        assert_eq!(game_us, 10_000);
+    }
 
     #[test]
     fn resampler_preserves_continuous_phase_across_chunks() {

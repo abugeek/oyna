@@ -347,6 +347,88 @@ fn per_stream_secrets(
     Some(StreamSecrets::new(secret, nonce))
 }
 
+/// Releases a one-time device's session hold when the session ends, however it
+/// ends, so its reconnect grace starts and it is then forgotten.
+struct OnceHold {
+    runtime: Arc<oyna_device::DeviceRuntime>,
+    key: [u8; 32],
+}
+
+impl Drop for OnceHold {
+    fn drop(&mut self) {
+        self.runtime.end_once(&self.key);
+        tracing::info!(device = %device_tag(&self.key), "one-time session ended");
+    }
+}
+
+/// Serves a device paired "Just this once".
+///
+/// Both people compared the code, so there is no further prompt, but the visit
+/// follows the one-off visitor rules: control only after the ten-second wait,
+/// no files or clipboard grant, no introductions or approvals, and an end when
+/// the one-time trust runs out (at most an hour from the pairing).
+#[allow(clippy::too_many_arguments)]
+async fn serve_once_session(
+    session: oyna_device::SessionAccepted,
+    peer: SocketAddr,
+    config: &Arc<EngineConfig>,
+    backends: &Arc<Backends>,
+    has_slot: bool,
+    runtime: &Arc<oyna_device::DeviceRuntime>,
+    coordinator: &Arc<SessionCoordinator>,
+    resume_tokens: &Arc<ResumeTokenStore>,
+    active_viewers: &Arc<AtomicUsize>,
+) -> Result<(), String> {
+    let key = session.peer.public_key;
+    let Some(remaining) = runtime.begin_once(&key) else {
+        return Err("the one-time pairing has ended".to_string());
+    };
+    let _hold = OnceHold {
+        runtime: Arc::clone(runtime),
+        key,
+    };
+    tracing::info!(
+        %peer,
+        device = %device_tag(&key),
+        remaining_secs = remaining.as_secs(),
+        "one-time device authenticated"
+    );
+    let session_info = ActiveSessionInfo {
+        peer_name: session.peer.name.clone(),
+        peer_key: key,
+        is_owner: false,
+        is_room: false,
+    };
+    let stream_secrets = per_stream_secrets(|stream_id| session.stream_keys(stream_id));
+    tokio::time::timeout(
+        remaining,
+        admit_and_serve_with_continuity(
+            session.stream,
+            peer,
+            config,
+            backends,
+            has_slot,
+            MediaKeys {
+                token: Some(&session.media_secret),
+                nonce: Some(&session.media_nonce),
+                streams: stream_secrets.as_ref(),
+            },
+            false,
+            false,
+            Some(ONE_OFF_CONTROL_DELAY),
+            None,
+            true,
+            Some(coordinator),
+            Some(resume_tokens),
+            Some(session_info),
+            Some(active_viewers),
+            None,
+        ),
+    )
+    .await
+    .map_err(|_| "the one-time session reached its time limit".to_string())?
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     stream: TcpStream,
@@ -374,6 +456,21 @@ async fn handle_connection(
                 {
                     tracing::warn!(%peer, device = %device_tag(&session.peer.public_key), "trusted device may not view this screen");
                     return Err("the device lacks the view permission".to_string());
+                }
+                let peer_key = session.peer.public_key;
+                if device.runtime().is_once(&peer_key) {
+                    return serve_once_session(
+                        session,
+                        peer,
+                        config,
+                        backends,
+                        slot.is_some(),
+                        device.runtime(),
+                        &coordinator,
+                        &resume_tokens,
+                        &active_viewers,
+                    )
+                    .await;
                 }
                 tracing::info!(
                     %peer,
@@ -422,6 +519,7 @@ async fn handle_connection(
                     Some(&resume_tokens),
                     Some(session_info),
                     Some(&active_viewers),
+                    None,
                 )
                 .await
             }
@@ -477,6 +575,7 @@ async fn handle_connection(
                     Some(&resume_tokens),
                     session_info,
                     Some(&active_viewers),
+                    None,
                 )
                 .await
             }
@@ -496,6 +595,20 @@ async fn handle_connection(
                 // extra streams can be sealed the same way. It still needs
                 // control to open one, and that is checked per request.
                 let one_stream_secrets = per_stream_secrets(|stream_id| one.stream_keys(stream_id));
+                // Phase 3 plan 03 (P3): read the hello before asking, so the
+                // prompt can say what the visitor wants to do. The session then
+                // takes this hello instead of reading a second one.
+                let mut one = one;
+                let hello = match crate::session::read_packet(&mut one.stream).await {
+                    Ok((kind, payload)) if kind == oyna_protocol::TYPE_HELLO => {
+                        oyna_protocol::Hello::parse(&payload)
+                    }
+                    Ok((kind, _)) => {
+                        return Err(format!("expected hello, got packet type {kind}"));
+                    }
+                    Err(error) => return Err(format!("read hello: {error}")),
+                };
+                let controller_only = hello.as_ref().is_some_and(|h| h.is_controller_only());
                 let mut allow_control = false;
                 let allowed = if config.headless {
                     let Some(hub) = config.approvals.clone() else {
@@ -503,15 +616,24 @@ async fn handle_connection(
                             "a headless host needs a device store to request approval".to_string()
                         );
                     };
-                    let request =
-                        hub.request(one.peer_key, "An unpaired device", Platform::Unknown)?;
+                    let description = if controller_only {
+                        "An unpaired device that wants to join with a controller"
+                    } else {
+                        "An unpaired device"
+                    };
+                    let request = hub.request(one.peer_key, description, Platform::Unknown)?;
                     tracing::info!(
                         %peer,
                         "waiting up to two minutes for a trusted device to approve"
                     );
                     hub.wait(&request).await
                 } else {
-                    match backends.prompter.ask_one_off(peer).await {
+                    let decision = if controller_only {
+                        backends.prompter.ask_controller_guest(peer).await
+                    } else {
+                        backends.prompter.ask_one_off(peer).await
+                    };
+                    match decision {
                         OneOffDecision::Deny => false,
                         OneOffDecision::ViewOnly => true,
                         OneOffDecision::Control => {
@@ -533,27 +655,9 @@ async fn handle_connection(
                         allow_control = trust.allows(&one.peer_key, Permissions::CONTROL);
                     }
                 }
-                if !config.headless && backends.prompter.ask_remember(peer).await {
-                    let name = format!("Guest at {}", peer.ip());
-                    if let Some(device) = config.device.as_ref() {
-                        match device.runtime().remember_one_off(
-                            one.peer_key,
-                            &name,
-                            Platform::Unknown,
-                        ) {
-                            Ok(event) => {
-                                tracing::info!(?event, "remembered a one-off visitor");
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, "could not remember the one-off visitor");
-                            }
-                        }
-                    } else {
-                        tracing::warn!("no device store to remember this visitor");
-                    }
-                }
+                let guest_key = one.peer_key;
                 let slot = ViewerSlot::acquire(&active_viewers, slots);
-                tokio::time::timeout(
+                let served = tokio::time::timeout(
                     Duration::from_secs(3_600),
                     admit_and_serve_with_continuity(
                         one.stream,
@@ -578,10 +682,33 @@ async fn handle_connection(
                         Some(&resume_tokens),
                         None,
                         Some(&active_viewers),
+                        hello,
                     ),
                 )
-                .await
-                .map_err(|_| "the one-off session reached its one-hour limit".to_string())?
+                .await;
+                // Ask once the visit is over, not before it: the host person
+                // has then seen what the visitor did, and a "no" costs nothing.
+                // The visitor is stored with view and control only, never
+                // clipboard or files (see `remember_one_off`).
+                if !config.headless && backends.prompter.ask_remember(peer).await {
+                    let name = format!("Guest at {}", peer.ip());
+                    if let Some(device) = config.device.as_ref() {
+                        match device
+                            .runtime()
+                            .remember_one_off(guest_key, &name, Platform::Unknown)
+                        {
+                            Ok(event) => {
+                                tracing::info!(?event, "remembered a one-off visitor");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "could not remember the one-off visitor");
+                            }
+                        }
+                    } else {
+                        tracing::warn!("no device store to remember this visitor");
+                    }
+                }
+                served.map_err(|_| "the one-off session reached its one-hour limit".to_string())?
             }
             Err(error) => Err(format!("device handshake: {error}")),
         };
@@ -625,6 +752,7 @@ async fn handle_connection(
             Some(&resume_tokens),
             None,
             Some(&active_viewers),
+            None,
         )
         .await
     } else {
@@ -644,6 +772,7 @@ async fn handle_connection(
             Some(&resume_tokens),
             None,
             Some(&active_viewers),
+            None,
         )
         .await
     }
