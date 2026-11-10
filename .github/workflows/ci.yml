@@ -17,14 +17,10 @@ jobs:
           components: rustfmt, clippy
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
-      # tauri.windows.conf.json bundles the NVENC host as a sidecar, and
-      # tauri-build refuses to run until that binary exists.
-      - name: Build the Windows host sidecar
-        run: node scripts/prepare-win-host.js
       - name: Run Clippy Static Analysis
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run Workspace Tests
-        run: cargo test --workspace --exclude oyna-tauri
+        run: cargo test --workspace
 
   msrv-check:
     name: Minimum Supported Rust Version (1.99.1)
@@ -32,44 +28,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
-      - name: Check workspace against MSRV (excluding Tauri)
-        run: cargo check --workspace --exclude oyna-tauri --all-targets
+        with:
+          components: clippy
+      - name: Check workspace against MSRV
+        run: cargo check --workspace --all-targets
 
-  frontend-checks:
-    name: Frontend TypeScript, ESLint & Build
+  security-and-data-checks:
+    name: Log Secrets & Redactor Verification
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./ui
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 20
-          cache: "npm"
-          cache-dependency-path: ./ui/package-lock.json
-      - name: Install UI Dependencies
-        run: npm ci
-      - name: Typecheck TypeScript
-        run: npm run typecheck
-      - name: Lint Frontend
-        run: npm run lint
-      - name: Check Frontend Formatting
-        run: npm run format:check
-      - name: Build UI Production Bundle
-        run: npm run build
-      # The UI's command table must match the #[tauri::command] signatures.
-      - name: Check IPC table against Rust commands
-        working-directory: .
-        run: node scripts/check-ipc.mjs
+          python-version: "3.11"
       # Plan 14 PR5: the redactor refuses keys/tokens, and the committed rig
       # data must still come out unchanged (already redacted on 2026-10-31).
       - name: Redactor self-test
-        working-directory: .
         run: |
           python3 scripts/redact-rig-data.py --selftest
           python3 scripts/redact-rig-data.py docs/verification/data > /dev/null
       # Plan 13 rule 8 / SEC8: no secret values in log calls.
       - name: Check logs for secret values
-        working-directory: .
         run: python3 scripts/check-log-secrets.py

@@ -22,7 +22,6 @@ members = [
     "crates/win-presenter",
     "crates/oyna-win-ffi",
     "crates/e2e-tests",
-    "src-tauri",
 ]
 # Vendored third-party code is built as a normal dependency, not linted as a member.
 exclude = ["third_party"]

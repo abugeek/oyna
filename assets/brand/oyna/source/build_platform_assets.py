@@ -347,15 +347,11 @@ def install():
     apple = os.path.join(BRAND, "platforms", "apple", "AppIcon.icon")
     targets = [
         (os.path.join(BRAND, "platforms", "windows", "icon.ico"),
-         os.path.join(REPO, "src-tauri", "icons", "icon.ico")),
+         os.path.join(REPO, "windows-app", "packaging", "Oyna.ico")),
         (apple, os.path.join(REPO, "docs", "ios-client", "Sources", "Resources", "AppIcon.icon")),
-        (apple, os.path.join(REPO, "src-tauri", "icons", "AppIcon.icon")),
         (os.path.join(BRAND, "platforms", "android", "ic_stat_oyna.xml"),
          os.path.join(REPO, "android-client", "app", "src", "main", "res", "drawable", "ic_stat_oyna.xml")),
     ]
-    icns = os.path.join(BRAND, "platforms", "apple", "AppIcon.icns")  # built on a Mac, see README
-    if os.path.isfile(icns):
-        targets.append((icns, os.path.join(REPO, "src-tauri", "icons", "icon.icns")))
     for src, dst in targets:
         if os.path.isdir(src):
             if os.path.isdir(dst):

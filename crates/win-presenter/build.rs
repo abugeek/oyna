@@ -7,9 +7,8 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         // The presenter is a pure Win32/D3D11/Media Foundation translation
-        // unit. Keeping it in its own crate lets both the Tauri adapter
-        // (`src-tauri`) and the WinUI shell (through `oyna-win-ffi`) link the
-        // same code and the same C ABI.
+        // unit. Keeping it in its own crate lets the WinUI shell
+        // (through `oyna-win-ffi`) link the C ABI.
         let mut build = cc::Build::new();
         build
             .file("native/OynaNativeVideoWindows.cpp")

@@ -79,7 +79,7 @@ public class NativeGuiRunner {
 }
 "@
 
-$exe = "D:\projects\rust\oyna\target\debug\oyna-tauri.exe"
+$exe = "D:\projects\rust\oyna\windows-app\Oyna.WinUI\bin\x64\Debug\net8.0-windows10.0.19041.0\Oyna.WinUI.exe"
 $dir = "D:\projects\rust\oyna"
 Write-Host "Starting Oyna GUI on WinSta0\default..."
 [NativeGuiRunner]::Run("`"$exe`"", $dir, "WinSta0\default")
