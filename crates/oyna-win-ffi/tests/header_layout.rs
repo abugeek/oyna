@@ -28,11 +28,38 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 11);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 12);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
     );
+}
+
+#[test]
+fn the_header_carries_the_same_abi_version_and_the_new_surface() {
+    // The header is hand-maintained, so the define and the declarations are
+    // compared with the crate here: a bump that forgets one side fails before
+    // the shell refuses to load the DLL.
+    let header = include_str!("../include/oyna_win_ffi.h");
+    let define = header
+        .lines()
+        .find(|line| line.starts_with("#define OYNA_WIN_FFI_ABI_VERSION"))
+        .expect("the header defines the ABI version");
+    assert_eq!(
+        define.trim(),
+        format!("#define OYNA_WIN_FFI_ABI_VERSION {OYNA_WIN_FFI_ABI_VERSION}u")
+    );
+    for declaration in [
+        "OynaCursorCapturedCallback",
+        "on_cursor_captured",
+        "oyna_session_cursor_captured",
+        "oyna_auto_relative",
+    ] {
+        assert!(
+            header.contains(declaration),
+            "the header is missing {declaration}"
+        );
+    }
 }
 
 #[test]
@@ -217,7 +244,7 @@ fn file_progress_matches_the_header() {
 
 #[test]
 fn session_callbacks_match_the_header() {
-    assert_eq!(size_of::<OynaSessionCallbacks>(), 72);
+    assert_eq!(size_of::<OynaSessionCallbacks>(), 80);
     assert_eq!(align_of::<OynaSessionCallbacks>(), 8);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_state), 0);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_info), 8);
@@ -227,7 +254,8 @@ fn session_callbacks_match_the_header() {
     assert_eq!(offset_of!(OynaSessionCallbacks, on_notice), 40);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_rumble), 48);
     assert_eq!(offset_of!(OynaSessionCallbacks, on_mode), 56);
-    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 64);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_cursor_captured), 64);
+    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 72);
 }
 
 #[test]
