@@ -15,11 +15,11 @@ use oyna_win_ffi::{
     OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_CONNECTED, OYNA_MODE_DESK, OYNA_MODE_GAME,
     OYNA_MODE_SOURCE_AUTO, OYNA_MODE_SOURCE_CONTROLLER, OYNA_MODE_SOURCE_FULLSCREEN,
     OYNA_MODE_SOURCE_MANUAL, OYNA_PAD_KIND_GENERIC, OYNA_PAD_KIND_PLAYSTATION,
-    OYNA_PAD_KIND_SWITCH, OYNA_PAD_KIND_TOUCH, OYNA_PAD_KIND_XBOX, oyna_session_attach_pad,
-    oyna_session_clear_mode_pin, oyna_session_detach_pad, oyna_session_game_capability,
-    oyna_session_mode, oyna_session_pad_capability, oyna_session_pointer_sensitivity,
-    oyna_session_send_relative, oyna_session_set_mode, oyna_session_set_pointer_sensitivity,
-    oyna_session_update_pad,
+    OYNA_PAD_KIND_SWITCH, OYNA_PAD_KIND_TOUCH, OYNA_PAD_KIND_XBOX, oyna_auto_relative,
+    oyna_session_attach_pad, oyna_session_clear_mode_pin, oyna_session_cursor_captured,
+    oyna_session_detach_pad, oyna_session_game_capability, oyna_session_mode,
+    oyna_session_pad_capability, oyna_session_pointer_sensitivity, oyna_session_send_relative,
+    oyna_session_set_mode, oyna_session_set_pointer_sensitivity, oyna_session_update_pad,
 };
 
 #[test]
@@ -97,6 +97,32 @@ fn an_unknown_mode_or_pad_kind_is_refused() {
     // SAFETY: a null session and a null name are allowed; the kind is the point.
     let attached = unsafe { oyna_session_attach_pad(ptr::null_mut(), 0, 99, ptr::null()) };
     assert_eq!(attached, OYNA_ERROR_INVALID_ARGUMENT);
+}
+
+#[test]
+fn a_null_session_has_no_cursor_state() {
+    // The shell asks once after STREAMING; -1 is also what a session that has
+    // not finished connecting answers, and it means "decide nothing yet".
+    // SAFETY: a null session is allowed.
+    let captured = unsafe { oyna_session_cursor_captured(ptr::null()) };
+    assert_eq!(captured, -1);
+}
+
+#[test]
+fn the_auto_relative_rule_is_the_shared_one() {
+    // Auto (manual -1): a captured cursor locks only in game mode.
+    assert_eq!(oyna_auto_relative(1, OYNA_MODE_GAME, -1), 1);
+    assert_eq!(oyna_auto_relative(1, OYNA_MODE_DESK, -1), 0);
+    assert_eq!(oyna_auto_relative(0, OYNA_MODE_GAME, -1), 0);
+    // A manual choice always wins, in either direction.
+    assert_eq!(oyna_auto_relative(0, OYNA_MODE_DESK, 1), 1);
+    assert_eq!(oyna_auto_relative(1, OYNA_MODE_GAME, 0), 0);
+    // Any non-zero "captured" is captured; an unknown mode is desk.
+    assert_eq!(oyna_auto_relative(7, OYNA_MODE_GAME, -1), 1);
+    assert_eq!(oyna_auto_relative(1, 99, -1), 0);
+    assert_eq!(oyna_auto_relative(1, 99, 1), 1);
+    // Anything that is not 0 or 1 means "the person has not chosen".
+    assert_eq!(oyna_auto_relative(1, OYNA_MODE_GAME, -7), 1);
 }
 
 #[test]

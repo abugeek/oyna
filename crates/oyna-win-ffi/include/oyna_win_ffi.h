@@ -8,6 +8,9 @@
  * field offset so a reorder cannot silently change it.
  *
  * Version 2 added input, clipboard/notice callbacks and the native presenter.
+ * Version 10 added the controller driver state, version 11 the host's
+ * match-screen fields and the virtual display probe, and version 12 the
+ * cursor-captured callback with the shared auto-relative rule.
  * The app refuses to load a DLL whose oyna_win_ffi_abi_version() differs.
  *
  * Threading: discovery and session callbacks run on Rust threads; a UI must
@@ -24,7 +27,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 10u
+#define OYNA_WIN_FFI_ABI_VERSION 12u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -239,6 +242,12 @@ typedef void (*OynaRumbleCallback)(void *user_data, uint8_t pad, uint16_t low,
 /* The session mode changed and the host confirmed it (Phase 3 plan 02).
  * `source` is one of the OYNA_MODE_SOURCE_* values. */
 typedef void (*OynaModeCallback)(void *user_data, int32_t mode, int32_t source);
+/* The host's game took the mouse, or gave it back (Phase 3 plan 07 M6).
+ * `captured` is 1 when the host's cursor is hidden *and* confined to less than
+ * its display, which is what a first-person game does when it takes the mouse
+ * for aiming. Ask oyna_auto_relative what to do; a manual toggle still wins.
+ * Called from a viewer thread, and only when the state changes. */
+typedef void (*OynaCursorCapturedCallback)(void *user_data, int32_t captured);
 
 typedef struct OynaSessionCallbacks {
     OynaStateCallback on_state; /* required */
@@ -247,8 +256,9 @@ typedef struct OynaSessionCallbacks {
     OynaAudioCallback on_audio;
     OynaClipboardCallback on_clipboard;
     OynaNoticeCallback on_notice;
-    OynaRumbleCallback on_rumble; /* optional */
-    OynaModeCallback on_mode;     /* optional */
+    OynaRumbleCallback on_rumble;                  /* optional */
+    OynaModeCallback on_mode;                      /* optional */
+    OynaCursorCapturedCallback on_cursor_captured; /* optional, ABI 12 */
     void *user_data;
 } OynaSessionCallbacks;
 
@@ -351,6 +361,19 @@ int32_t oyna_session_mode(const void *session, int32_t *out_mode,
                           int32_t *out_pinned);
 int32_t oyna_session_set_mode(void *session, int32_t mode);
 int32_t oyna_session_clear_mode_pin(void *session);
+
+/* Whether the host's game currently has the mouse (ABI 12, plan 07 M6): 1 when
+ * the host's cursor is hidden and confined, 0 when it is not, -1 before the
+ * session finished connecting. Read it once after OYNA_STATE_STREAMING; the
+ * callback only fires when the state changes. */
+int32_t oyna_session_cursor_captured(const void *session);
+
+/* The shared auto-relative rule (ABI 12, plan 07 M6). `captured` is non-zero
+ * while the host's game has the cursor; `mode` is OYNA_MODE_*; `manual` is 1
+ * for "the person turned relative mouse on", 0 for off, and -1 when they have
+ * not touched it. Returns 1 when the pointer should lock. A manual choice always
+ * wins, and desk mode never locks on its own; an unknown mode counts as desk. */
+int32_t oyna_auto_relative(int32_t captured, int32_t mode, int32_t manual);
 
 /* Pause control (Phase 2 D5). */
 int32_t oyna_session_set_paused(void *session, int32_t paused);

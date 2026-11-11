@@ -68,6 +68,22 @@ public sealed partial class SessionWindow : Window
     private RawMouseInput? _rawMouseInput;
     private bool _mouseLocked;
 
+    // Auto-relative (Phase 3 plan 07 M6): the host's cursor capture and the
+    // shared Rust rule decide when to lock, unless the person chose themselves.
+    /// The host's game currently has the mouse.
+    private bool _cursorCaptured;
+    /// Whether the host has ever reported its cursor. A host without the
+    /// `cursor` capability never does, and its click-to-lock game-mode
+    /// behaviour has to survive.
+    private bool _cursorReported;
+    /// null means the person has not touched it, so the rule decides.
+    /// Otherwise their choice wins until the mode changes or the session ends.
+    private bool? _manualRelativeOverride;
+    /// The mode as of the last successful read, which the rule needs.
+    private int _mode = Native.ModeDesk;
+    /// A window in the background must not trap the cursor: auto-lock waits for
+    /// the next activation (and still lets a click into the picture lock).
+    private bool _windowActive = true;
 
     // WinUI 3's SwapChainPanel uses the Microsoft.UI.Xaml.Media IID, not the
     // UWP Windows.UI.Xaml.Media one (F92F19D2…).
@@ -100,6 +116,7 @@ public sealed partial class SessionWindow : Window
         WindowIcon.Apply(AppWindow);
         AppWindow.Resize(new SizeInt32(1280, 800));
         AppWindow.Changed += OnAppWindowChanged;
+        Activated += OnActivated;
         Closed += OnClosed;
 
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -186,6 +203,7 @@ public sealed partial class SessionWindow : Window
                 OnNotice = (delegate* unmanaged[Cdecl]<void*, byte*, void>)&OnNotice,
                 OnRumble = (delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void>)&OnRumble,
                 OnMode = (delegate* unmanaged[Cdecl]<void*, int, int, void>)&OnMode,
+                OnCursorCaptured = (delegate* unmanaged[Cdecl]<void*, int, void>)&OnCursorCaptured,
                 UserData = (void*)GCHandle.ToIntPtr(_self),
             };
             _session = Native.oyna_session_connect(&request, App.Identity, &callbacks, out var error);
@@ -281,6 +299,20 @@ public sealed partial class SessionWindow : Window
         {
             UpdatePresenterRect();
         }
+    }
+
+    private void OnActivated(object sender, WindowActivatedEventArgs args)
+    {
+        _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        if (!_windowActive)
+        {
+            return;
+        }
+        // The capture is dropped when the foreground is lost (a cursor trapped
+        // in a window the person left is the worst failure here). Coming back
+        // with the host still holding the mouse is the normal case after an
+        // Alt+Tab, so ask the rule again.
+        ApplyAutoRelative();
     }
 
     private void UpdateMetrics()
@@ -421,6 +453,10 @@ public sealed partial class SessionWindow : Window
                 // The host's capabilities arrive before the first frame, so by
                 // now the switch knows whether to show itself (02 M3).
                 UpdateModeUi();
+                // The cursor callback only fires on a change, so a game that
+                // already took the mouse before this shell listened would be
+                // missed; read the state once.
+                RefreshCursorState();
                 break;
             case Native.StateResuming:
                 // Plan 18 A: keep the last frame and say what is happening.
@@ -1167,6 +1203,11 @@ public sealed partial class SessionWindow : Window
         _rawMouseTimer.Stop();
         _moveScheduled = false;
         ReleaseMouse();
+        // The session is over: the next one starts with the rule in charge and
+        // with nothing known about its host's cursor.
+        _cursorReported = false;
+        _cursorCaptured = false;
+        _manualRelativeOverride = null;
         _rawMouseInput?.Dispose();
         _rawMouseInput = null;
         if (_session != IntPtr.Zero)
@@ -1305,23 +1346,33 @@ public sealed partial class SessionWindow : Window
         }
     }
 
+    /// Reads the session's mode, remembering it for the auto-relative rule.
+    ///
+    /// The rule needs the mode even when the switch is hidden, and a failed read
+    /// must not leave a stale mode deciding whether to capture the mouse.
+    private bool TryReadMode(out int mode, out int pinned)
+    {
+        mode = Native.ModeDesk;
+        pinned = 0;
+        if (_session == IntPtr.Zero ||
+            Native.oyna_session_mode(_session, out mode, out pinned) != Native.Ok)
+        {
+            return false;
+        }
+        _mode = mode;
+        return true;
+    }
+
     /// Reads the session's mode and shows it (Phase 3 plan 02 M3).
     ///
     /// The switch is hidden until the host advertises the `game` capability: a
     /// host that cannot apply the settings must not be asked to.
     private void UpdateModeUi()
     {
-        if (_session == IntPtr.Zero)
-        {
-            ModeSwitch.Visibility = Visibility.Collapsed;
-            return;
-        }
-        if (Native.oyna_session_game_capability(_session) == 0)
-        {
-            ModeSwitch.Visibility = Visibility.Collapsed;
-            return;
-        }
-        if (Native.oyna_session_mode(_session, out var mode, out var pinned) != Native.Ok)
+        var known = TryReadMode(out var mode, out var pinned);
+        if (_session == IntPtr.Zero ||
+            Native.oyna_session_game_capability(_session) == 0 ||
+            !known)
         {
             ModeSwitch.Visibility = Visibility.Collapsed;
             return;
@@ -1345,8 +1396,14 @@ public sealed partial class SessionWindow : Window
     /// Shows the chip for an automatic switch, and updates the switch itself.
     private void ShowModeChange(int mode, int source)
     {
+        _mode = mode;
+        // The manual choice is scoped to the mode it was made in: a person who
+        // locked the pointer for a game should not find the desktop captured
+        // when the game exits, nor the game unlocked by an old desk choice.
+        _manualRelativeOverride = null;
         UpdateModeUi();
         ApplyTearing();
+        ApplyAutoRelative();
         // A person's own choice needs no chip: they just pressed the button.
         if (source == Native.ModeSourceManual)
         {
@@ -1534,52 +1591,153 @@ public sealed partial class SessionWindow : Window
         Log.Write("session", "automatic mode change undone");
     }
 
-    // ---- Mouse capture (plan 07 M2) ---------------------------------------
+    // ---- Mouse capture (plan 07 M2/M6) ------------------------------------
 
     /// True when a click into the picture should capture the mouse.
     ///
-    /// Only in game mode: a desk session is a desktop, and a desktop whose
-    /// cursor vanishes on every click is unusable. The manual button overrides
-    /// this in either direction.
+    /// Once the host has told us what its cursor is doing (or the person made a
+    /// choice), the shared Rust rule decides: a game that took the mouse locks
+    /// it, a desktop does not. A host that never reports keeps the old
+    /// game-mode click-to-lock, because it has no cursor capability to report.
     private bool ShouldCaptureOnClick()
+    {
+        if (!TryReadMode(out var mode, out _))
+        {
+            return false;
+        }
+        if (_cursorReported || _manualRelativeOverride is not null)
+        {
+            return AutoRelativeDesired();
+        }
+        return mode == Native.ModeGame;
+    }
+
+    /// What [oyna_auto_relative] says about this session right now.
+    ///
+    /// The rule itself lives in Rust (`crates/viewer/src/input.rs`) so WinUI,
+    /// Mac, iPad and Android cannot disagree about when to lock.
+    private bool AutoRelativeDesired()
     {
         if (_session == IntPtr.Zero)
         {
             return false;
         }
-        if (Native.oyna_session_mode(_session, out var mode, out _) != Native.Ok)
+        var manual = _manualRelativeOverride switch
         {
-            return false;
-        }
-        return mode == Native.ModeGame;
+            true => Native.RelativeManualOn,
+            false => Native.RelativeManualOff,
+            null => Native.RelativeManualAuto,
+        };
+        return Native.oyna_auto_relative(_cursorCaptured ? 1 : 0, _mode, manual) != 0;
     }
+
+    /// Asks the host what its cursor is doing, once after connecting.
+    ///
+    /// The callback only fires on a change, so a game that took the mouse before
+    /// this shell started listening would be missed. A `0` answer is also what a
+    /// host without the `cursor` capability says, so it is not treated as proof
+    /// that the host reports; only a capture is.
+    private void RefreshCursorState()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        var captured = Native.oyna_session_cursor_captured(_session);
+        if (captured <= 0)
+        {
+            return;
+        }
+        _cursorReported = true;
+        HandleCursorCaptured(true);
+    }
+
+    /// The host's game took or released the mouse. UI thread.
+    private void HandleCursorCaptured(bool captured)
+    {
+        _cursorReported = true;
+        _cursorCaptured = captured;
+        Log.Write(
+            "input",
+            captured
+                ? $"host captured the cursor; mode {_mode}, manual {ManualRelativeName()}"
+                : $"host released the cursor; manual {ManualRelativeName()}");
+        ApplyAutoRelative();
+    }
+
+    /// Locks or releases the mouse so it agrees with the rule.
+    ///
+    /// A background window never auto-locks: the capture is dropped when the
+    /// foreground is lost, and taking it back from a window the person is not
+    /// using would trap their cursor. The next click into the picture locks it,
+    /// because [ShouldCaptureOnClick] asks the same rule.
+    private void ApplyAutoRelative()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (!AutoRelativeDesired())
+        {
+            ReleaseMouse();
+            return;
+        }
+        if (!_windowActive && !_mouseLocked)
+        {
+            return;
+        }
+        if (!LockMouse() && _manualRelativeOverride is not null)
+        {
+            // The person asked for this and the window could not deliver it:
+            // hand the decision back rather than leaving a switch that claims a
+            // state the window is not in.
+            _manualRelativeOverride = null;
+        }
+    }
+
+    private string ManualRelativeName() => _manualRelativeOverride switch
+    {
+        true => "on",
+        false => "off",
+        null => "auto",
+    };
 
     private void MouseLock_Click(object sender, RoutedEventArgs e)
     {
         if (_mouseLocked)
         {
+            // A person releasing the mouse is a manual choice: the host's next
+            // cursor report must not take it straight back.
+            _manualRelativeOverride = false;
             ReleaseMouse();
+            return;
         }
-        else
+        _manualRelativeOverride = true;
+        if (!LockMouse())
         {
-            LockMouse();
+            _manualRelativeOverride = null;
         }
     }
 
-    private void LockMouse()
+    private bool LockMouse()
     {
-        if (_mouseLocked || _session == IntPtr.Zero)
+        if (_mouseLocked)
         {
-            return;
+            return true;
+        }
+        if (_session == IntPtr.Zero)
+        {
+            return false;
         }
         if (_rawMouseInput is null || !_rawMouseInput.Lock())
         {
             ShowNotice("The mouse could not be captured on this window.");
-            return;
+            return false;
         }
         _mouseLocked = true;
         MouseLockHint.Visibility = Visibility.Visible;
         UpdateMouseLockButton();
+        return true;
     }
 
     private void ReleaseMouse()
@@ -1600,6 +1758,9 @@ public sealed partial class SessionWindow : Window
     private void OnMouseLockLost()
     {
         _mouseLocked = false;
+        // The capture ended because the foreground was lost, so nothing may
+        // take it back until the person returns (Window.Activated).
+        _windowActive = false;
         _rawMouseTimer.Stop();
         MouseLockHint.Visibility = Visibility.Collapsed;
         UpdateMouseLockButton();
@@ -1678,6 +1839,9 @@ public sealed partial class SessionWindow : Window
         {
             return false;
         }
+        // Releasing is a manual choice, so a host that is still capturing must
+        // not lock it again on the next cursor report.
+        _manualRelativeOverride = false;
         ReleaseMouse();
         return true;
     }
@@ -1767,6 +1931,17 @@ public sealed partial class SessionWindow : Window
             return;
         }
         window.DispatcherQueue.TryEnqueue(() => window.ShowModeChange(mode, source));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnCursorCaptured(void* userData, int captured)
+    {
+        var window = WindowFor(userData);
+        if (window is null)
+        {
+            return;
+        }
+        window.DispatcherQueue.TryEnqueue(() => window.HandleCursorCaptured(captured != 0));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

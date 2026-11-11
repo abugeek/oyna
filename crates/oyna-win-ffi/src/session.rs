@@ -397,6 +397,16 @@ pub type OynaRumbleCallback =
 pub type OynaModeCallback =
     Option<unsafe extern "C" fn(user_data: *mut c_void, mode: i32, source: i32)>;
 
+/// The game on the host took the mouse, or gave it back (Phase 3 plan 07 M6).
+///
+/// `captured` is `1` when the host's cursor is hidden *and* confined to a
+/// region smaller than its display, which is what a first-person game does when
+/// it takes the mouse for aiming. The shell asks [`oyna_auto_relative`] what to
+/// do; a manual toggle still wins. Called from a viewer thread, and only when
+/// the state changes.
+pub type OynaCursorCapturedCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, captured: i32)>;
+
 /// The callbacks a session reports through. `on_state` is required; the rest
 /// may be null. `user_data` is passed back untouched.
 #[repr(C)]
@@ -418,6 +428,8 @@ pub struct OynaSessionCallbacks {
     pub on_rumble: OynaRumbleCallback,
     /// Optional: the session mode changed and the host confirmed it (plan 02).
     pub on_mode: OynaModeCallback,
+    /// Optional: the host's cursor was captured or released (plan 07 M6).
+    pub on_cursor_captured: OynaCursorCapturedCallback,
     /// Passed back to every callback.
     pub user_data: *mut c_void,
 }
@@ -432,6 +444,7 @@ impl std::fmt::Debug for OynaSessionCallbacks {
             .field("has_audio", &self.on_audio.is_some())
             .field("has_rumble", &self.on_rumble.is_some())
             .field("has_mode", &self.on_mode.is_some())
+            .field("has_cursor", &self.on_cursor_captured.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -446,6 +459,7 @@ struct SessionEvents {
     on_notice: OynaNoticeCallback,
     on_rumble: OynaRumbleCallback,
     on_mode: OynaModeCallback,
+    on_cursor_captured: OynaCursorCapturedCallback,
     /// The C# pointer as an integer: keeps the shared state thread-safe, and
     /// it is turned back into a pointer only inside the callback.
     user_data: usize,
@@ -655,6 +669,16 @@ impl SessionSink for FfiSink {
         }
     }
 
+    fn on_cursor_captured(&self, captured: bool) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.inner.events.on_cursor_captured {
+            // SAFETY: validated non-null; the argument is a plain value.
+            unsafe { callback(self.inner.user_data(), i32::from(captured)) };
+        }
+    }
+
     fn on_resume(&self, progress: &ResumeProgress) {
         if self.inner.is_cancelled() {
             return;
@@ -775,6 +799,7 @@ pub unsafe extern "C" fn oyna_session_connect(
             on_notice: callbacks.on_notice,
             on_rumble: callbacks.on_rumble,
             on_mode: callbacks.on_mode,
+            on_cursor_captured: callbacks.on_cursor_captured,
             user_data: callbacks.user_data.addr(),
         },
     });
@@ -1555,6 +1580,28 @@ pub unsafe extern "C" fn oyna_session_mode(
     OYNA_OK
 }
 
+/// Whether the host's game currently has the mouse (Phase 3 plan 07 M6).
+///
+/// Returns `1` when the host's cursor is hidden *and* confined, `0` when it is
+/// not, and `-1` before the session has finished connecting. A shell reads this
+/// once after `STREAMING` so its first click uses the same rule as the change
+/// callback; the callback only fires when the state changes.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_cursor_captured(session: *const OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return -1;
+    };
+    let handle = session.inner.lock_handle();
+    handle
+        .as_ref()
+        .map_or(-1, |handle| i32::from(handle.cursor_captured()))
+}
+
 /// Asks the host for a mode, as a person's choice (Phase 3 plan 02).
 ///
 /// This pins the mode for the session: automatic sources are recorded but
@@ -1625,6 +1672,28 @@ pub unsafe extern "C" fn oyna_session_clear_mode_pin(session: *mut OynaSession) 
             "nothing was pinned, or the host does not offer game mode",
         )
     }
+}
+
+/// The shared auto-relative rule every shell uses (Phase 3 plan 07 M6).
+///
+/// `captured` is non-zero while the host's game has hidden and confined the
+/// cursor; `mode` is `OYNA_MODE_DESK` or `OYNA_MODE_GAME`; `manual` is `1` for
+/// "the person turned relative mouse on", `0` for "off", and `-1` when the
+/// person has not touched it.
+///
+/// Returns `1` when the pointer should be locked and `0` when it should not.
+/// The rule itself is [`oyna_viewer::auto_relative`], so WinUI, Mac, iPad and
+/// Android cannot disagree about it. An unknown mode is treated as desk mode,
+/// which never locks on its own.
+#[unsafe(no_mangle)]
+pub extern "C" fn oyna_auto_relative(captured: i32, mode: i32, manual: i32) -> i32 {
+    let mode = mode_from_i32(mode).unwrap_or(SessionMode::Desk);
+    let manual = match manual {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    };
+    i32::from(oyna_viewer::auto_relative(captured != 0, mode, manual))
 }
 
 /// Send a stylus/pen contact event (Phase 2 D5).
@@ -2525,4 +2594,99 @@ unsafe fn parse_request(
         request: connect,
         identity: device,
     })
+}
+
+#[cfg(test)]
+#[allow(unsafe_code)] // The callbacks under test are `extern "C"`.
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicI32;
+
+    /// What the test callback saw. Only the one test below uses it, so the
+    /// tests running in parallel cannot race on it.
+    static SEEN: AtomicI32 = AtomicI32::new(-1);
+
+    unsafe extern "C" fn record_cursor(_user_data: *mut c_void, captured: i32) {
+        SEEN.store(captured, Ordering::SeqCst);
+    }
+
+    fn inner() -> SessionInner {
+        SessionInner {
+            state: AtomicI32::new(OYNA_STATE_CONNECTING),
+            cancelled: AtomicBool::new(false),
+            handle: Mutex::new(None),
+            info: Mutex::new(None),
+            files: Mutex::new(None),
+            file_detail: Mutex::new(None),
+            events: SessionEvents {
+                on_state: None,
+                on_info: None,
+                on_video: None,
+                on_audio: None,
+                on_clipboard: None,
+                on_notice: None,
+                on_rumble: None,
+                on_mode: None,
+                on_cursor_captured: Some(record_cursor),
+                user_data: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_cursor_change_reaches_the_shell_callback() {
+        SEEN.store(-1, Ordering::SeqCst);
+        let inner = Arc::new(inner());
+        let sink = FfiSink {
+            inner: Arc::clone(&inner),
+        };
+        sink.on_cursor_captured(true);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1);
+        sink.on_cursor_captured(false);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 0);
+
+        // A session that has been disconnected must not call into the shell:
+        // the C# side frees its user_data after the final state callback.
+        inner.cancelled.store(true, Ordering::Release);
+        SEEN.store(7, Ordering::SeqCst);
+        sink.on_cursor_captured(true);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 7);
+    }
+
+    #[test]
+    fn the_auto_relative_rule_is_the_viewers_rule() {
+        for captured in [false, true] {
+            for mode in [SessionMode::Desk, SessionMode::Game] {
+                for manual in [None, Some(false), Some(true)] {
+                    let expected = oyna_viewer::auto_relative(captured, mode, manual);
+                    let mode = mode_i32(mode);
+                    let manual = match manual {
+                        Some(true) => 1,
+                        Some(false) => 0,
+                        None => -1,
+                    };
+                    assert_eq!(
+                        oyna_auto_relative(i32::from(captured), mode, manual),
+                        i32::from(expected),
+                        "captured={captured} mode={mode} manual={manual}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_mode_or_manual_value_keeps_the_desk_default() {
+        assert_eq!(oyna_auto_relative(1, 99, -1), 0, "unknown mode is desk");
+        assert_eq!(
+            oyna_auto_relative(1, OYNA_MODE_GAME, 7),
+            1,
+            "an unknown manual value means auto, not off"
+        );
+        assert_eq!(
+            oyna_auto_relative(0, OYNA_MODE_GAME, 1),
+            1,
+            "a manual on still wins when the game gave the mouse back"
+        );
+    }
 }

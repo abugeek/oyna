@@ -73,6 +73,35 @@ pub const fn auto_relative(captured: bool, mode: SessionMode, manual: Option<boo
   mouse. Desk mode never locks on its own: the person is pointing at windows, and
   a locked pointer there is a bug.
 
+## The WinUI shell
+
+The shell never re-implements the rule: `oyna_auto_relative(captured, mode,
+manual)` (ABI 12) calls `oyna_viewer::auto_relative`, so what a person sees and
+what the tests pin cannot drift apart.
+
+- `oyna_session_cursor_captured` (ABI 12) is read once after `STREAMING` and the
+  `on_cursor_captured` callback (ABI 12) carries the later changes. The callback
+  only fires on a change, so a game that took the mouse before the shell started
+  listening would otherwise be missed.
+- `_manualRelativeOverride` is `null` for "the rule decides", `true` after "Lock
+  mouse", and `false` after a release (the button or Ctrl+Alt). It is cleared on
+  a mode change and when the session ends, so a choice made for a game does not
+  outlive it.
+- A lock is only taken while the window is active. The capture is dropped when
+  the foreground is lost anyway (`RawMouseInput`), and taking the cursor back
+  from a window the person is not using would be worse than waiting; the next
+  activation or click locks again.
+- A host without the `cursor` capability never reports, so its click-to-lock
+  game-mode behaviour survives. The getter cannot tell "not captured" from
+  "cannot report", so only a `1` answer counts as proof that the host reports.
+- A failed capture (the window could not clip the cursor) hands the decision
+  back to the rule, rather than leaving a switch that claims a state the window
+  is not in.
+
+`windows-app/Oyna.WinUI.Tests` cannot reference the WinExe, so the shell's state
+machine is covered by the Rust tests on the rule and by the build; the UI walk is
+the rig check below.
+
 ## Tests
 
 `crates/protocol/src/input_udp.rs`, three:
@@ -107,6 +136,20 @@ not, giving the mouse back unlocks, and a manual choice beats the game either wa
 - `a_hidden_cursor_that_is_not_confined_is_not_reported` — neither half alone is
   a change, so nothing is sent.
 
+`crates/oyna-win-ffi`, four on the new ABI 12 surface:
+
+| Test | What it proves |
+|---|---|
+| `a_cursor_change_reaches_the_shell_callback` | the callback is forwarded with the right bit, and not at all after the session was cancelled |
+| `the_auto_relative_rule_is_the_viewers_rule` | every captured/mode/manual combination matches `oyna_viewer::auto_relative` |
+| `an_unknown_mode_or_manual_value_keeps_the_desk_default` | an unknown mode never locks, and an unknown manual value means auto |
+| `a_null_session_has_no_cursor_state` | the getter answers `-1` instead of dereferencing null |
+
+`crates/oyna-win-ffi/tests/game_input_api.rs`, `the_auto_relative_rule_is_the_shared_one`,
+pins the truth table across the C ABI, and `header_layout.rs` pins the 80-byte
+callback struct with `on_cursor_captured` at offset 64 and compares the header's
+version define and new declarations with the crate.
+
 ## Verification
 
 | Check | Mac | Rig (`abupc`) |
@@ -119,11 +162,17 @@ The first rig run failed: `windows-sys` does not derive `Default` for
 `CURSORINFO` or `RECT`, so the struct-update form did not compile. The Mac cannot
 catch that, because `crates/windows-host` is Windows-only. Fixed in `7c1e0e65`.
 
+The shell wiring was checked on Windows: `cargo test -p oyna-viewer` and
+`cargo test -p oyna-win-ffi` pass (the FFI crate also with
+`cargo clippy -p oyna-win-ffi --all-targets -- -D warnings`), and
+`dotnet build windows-app/Oyna.WinUI.sln -c Release` and
+`dotnet test windows-app/Oyna.WinUI.Tests` are clean.
+
 ## Still open
 
-- **No shell calls `auto_relative` yet.** WinUI, Mac, iPad and Android each need
-  to pass their toggle and their mode, and act on the answer. The rule and the
-  wire are ready.
+- **Mac, iPad and Android do not call `auto_relative` yet.** WinUI passes its
+  mode and the person's toggle and acts on the answer; the other three shells
+  still need the same wiring.
 - **The rig check is owed:** "lock follows the game's menu/play transitions". It
   needs a game that takes the mouse, which is a hardware session.
 - **The Mac host cannot read its own cursor**, so `cursor` is `None` there and

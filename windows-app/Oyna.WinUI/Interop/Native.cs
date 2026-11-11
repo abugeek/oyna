@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 11;
+    internal const uint AbiVersionExpected = 12;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -83,6 +83,13 @@ internal static unsafe class Native
     internal const int ModeSourceController = 1;
     internal const int ModeSourceFullscreen = 2;
     internal const int ModeSourceAuto = 3;
+
+    // ABI 12: what the person chose for relative mouse, for oyna_auto_relative
+    // (Phase 3 plan 07 M6). ManualAuto means they have not touched it, so the
+    // host's cursor capture and the session mode decide.
+    internal const int RelativeManualAuto = -1;
+    internal const int RelativeManualOff = 0;
+    internal const int RelativeManualOn = 1;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_win_ffi_abi_version();
@@ -286,6 +293,12 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_clear_mode_pin(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_cursor_captured(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_auto_relative(int captured, int mode, int manual);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_set_paused(IntPtr session, int paused);
@@ -548,6 +561,8 @@ internal unsafe struct SessionCallbacks
     public delegate* unmanaged[Cdecl]<void*, byte*, void> OnNotice;
     public delegate* unmanaged[Cdecl]<void*, byte, ushort, ushort, void> OnRumble;
     public delegate* unmanaged[Cdecl]<void*, int, int, void> OnMode;
+    /// <summary>ABI 12: the host's game took or released the mouse.</summary>
+    public delegate* unmanaged[Cdecl]<void*, int, void> OnCursorCaptured;
     public void* UserData;
 }
 

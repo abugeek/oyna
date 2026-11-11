@@ -86,11 +86,12 @@ pub use prompts::{
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
-    OynaFileProgress, OynaInfoCallback, OynaMediaPathStats, OynaMetrics, OynaModeCallback,
-    OynaNoticeCallback, OynaRumbleCallback, OynaSession, OynaSessionCallbacks, OynaStateCallback,
-    OynaStreamInfo, OynaVideoCallback, oyna_session_activate, oyna_session_attach_pad,
-    oyna_session_cancel_files, oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin,
-    oyna_session_connect, oyna_session_detach_pad, oyna_session_disconnect,
+    OynaCursorCapturedCallback, OynaFileProgress, OynaInfoCallback, OynaMediaPathStats,
+    OynaMetrics, OynaModeCallback, OynaNoticeCallback, OynaRumbleCallback, OynaSession,
+    OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_auto_relative,
+    oyna_session_activate, oyna_session_attach_pad, oyna_session_cancel_files,
+    oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin, oyna_session_connect,
+    oyna_session_cursor_captured, oyna_session_detach_pad, oyna_session_disconnect,
     oyna_session_file_detail, oyna_session_file_progress, oyna_session_free,
     oyna_session_game_capability, oyna_session_is_paused, oyna_session_is_preconnected,
     oyna_session_media_path_stats, oyna_session_metrics, oyna_session_mode,
@@ -123,7 +124,14 @@ pub use session::{
 /// Version 9 added the game input surface (Phase 3 plans 02, 03 and 07): pad
 /// attach/update/detach, relative motion, pointer sensitivity, the Desk/Game
 /// mode, and the `on_rumble` and `on_mode` callbacks.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 11;
+/// Version 10 added the controller driver probe and `pads_refused` in
+/// `OynaHostStatus`.
+/// Version 11 added `OynaHostConfig.match_screen` for matching the host display
+/// to the viewer's screen.
+/// Version 12 added the auto-relative surface (Phase 3 plan 07 M6): the
+/// `on_cursor_captured` callback, `oyna_session_cursor_captured`, and
+/// `oyna_auto_relative`, the shared pointer-lock rule.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 12;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
