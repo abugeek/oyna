@@ -1,36 +1,28 @@
 # Packaging, signing and releases
 
-`npm run tauri:build` produces the installer for the current platform.
-`npm run prepare:host` (run automatically by the Tauri `beforeBuildCommand`) builds
-the platform's stream host and places it as a sidecar:
+Oyna ships as 100% native desktop and mobile applications:
+- **Windows**: Native WinUI 3 desktop application (`windows-app/Oyna.WinUI`) packaged with Velopack (`windows-app/scripts/release-windows.ps1`). It bundles `oyna_win_ffi.dll` and the native host capture worker `oyna-win-host.exe`.
+- **macOS**: Native Swift/Metal desktop application (`macos-host/App`) packaged into a drag-to-Applications `.dmg` via `scripts/make-macos-installer.sh`.
 
-| Platform | Host | Sidecar file |
+Both read the app version from one place, the repository-root `VERSION` file.
+
+| Platform | Host / App | Packaging Output |
 | --- | --- | --- |
-| Windows | `oyna-win-host` (NVENC) | `src-tauri/binaries/oyna-win-host-<triple>.exe` |
-| macOS | `oyna-host` (Swift, `macos-host/build.sh`) | `src-tauri/binaries/oyna-host-<triple>` |
+| Windows | WinUI 3 + `oyna-win-host` (NVENC/WMF) | `dist/windows/Oyna-<channel>-Setup.exe` |
+| macOS | `Oyna.app` (Swift + Metal, `macos-host/build.sh`) | `dist/Oyna-<version>.dmg` |
 
-The Host tab starts the sidecar next to the app executable.
-
-Two scripts add what Tauri's bundler does not do: `scripts/make-macos-installer.sh`
-builds a versioned, drag-to-Applications `.dmg` from a built `Oyna.app`, and
-`windows-app/scripts/release-windows.ps1` builds the Velopack channel packages for
-the WinUI app. Both read the app version from one place, the repository-root
-`VERSION` file.
+The Windows Host starts the capture worker next to the app executable or runs in-process via `oyna_win_ffi.dll`.
 
 ## One release, end to end
 
-Steps 1–5 run on the Mac that has the Developer ID certificate and the Tauri
-toolchain; step 6 runs on Windows; step 7 is uploads only.
-
 | # | What | Where | Command |
 | --- | --- | --- | --- |
-| 1 | Bump the version in one commit | Mac | edit `VERSION`, `hostVersion`, `MARKETING_VERSION` (see below) |
-| 2 | Tests | Mac | `cargo fmt --all -- --check` · `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` · `cargo test --workspace --exclude oyna-tauri --exclude oyna-e2e-tests` · `npm run check:ipc` · `npm --prefix ui run typecheck` |
-| 3 | Build the Mac app (and the Tauri bundle, if shipping it) | Mac | `macos-host/App/build.sh` and/or `npm run tauri:build` |
+| 1 | Bump the version in one commit | Windows/Mac | edit `VERSION`, `hostVersion`, `MARKETING_VERSION` (see below) |
+| 2 | Tests | Any | `cargo fmt --all -- --check` · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo test --workspace` · `dotnet test windows-app/Oyna.WinUI.Tests` |
+| 3 | Build the Mac app | Mac | `macos-host/App/build.sh` |
 | 4 | Sign, notarize, package the Mac app | Mac | `OYNA_CODESIGN_IDENTITY="Developer ID Application: … (TEAMID)" OYNA_NOTARY_PROFILE=oyna-notary bash scripts/make-macos-installer.sh` |
-| 5 | Manual checks from plan 08 | Mac | compatibility with the oldest supported version, Tauri regression list, accessibility checklist, visual checks |
-| 6 | Build, sign and pack the Windows app | Windows | `pwsh -File .\windows-app\scripts\release-windows.ps1 -Channel beta` |
-| 7 | Publish | any | upload `dist/Oyna-<version>.dmg` + `dist/SHA256SUMS` to the Mac download page; upload `dist/windows/*` to the channel feed |
+| 5 | Build, sign and pack the Windows app | Windows | `pwsh -File .\windows-app\scripts\release-windows.ps1 -Channel beta` |
+| 6 | Publish | any | upload `dist/Oyna-<version>.dmg` + `dist/SHA256SUMS` to the Mac download page; upload `dist/windows/*` to the channel feed |
 
 Promotion and rollback reuse the same signed files, not a rebuild:
 
@@ -116,7 +108,7 @@ hdiutil detach "/Volumes/Oyna 0.1.0"
 
 `dist/` is git-ignored: the DMG is a build artifact, the script is the source.
 
-### Tauri bundle and signing secrets
+### macOS app signing secrets
 
 The release workflow signs and notarizes when these repository secrets exist;
 without them it builds an unsigned app.
@@ -238,8 +230,7 @@ Options when you want to remove the warning, none of which need an Apple account
    roughly $100-300/year; EV removes SmartScreen warnings immediately but
    needs a hardware token or cloud HSM).
 
-Whichever you choose, the Tauri config takes a `bundle.windows.signCommand` (or
-`certificateThumbprint`); nothing in the repo needs to change until then.
+Whichever you choose, set `$env:WINDOWS_CERT_THUMBPRINT` for `release-windows.ps1`; nothing in the repo needs to change until then.
 Do not commit certificates or passwords; use repository secrets.
 
 ## Android and iOS
