@@ -204,27 +204,41 @@ if (-not (Test-Path -LiteralPath $MainExe)) {
 # pinned SHA-256, and ships it beside the app with the hash in a sidecar. The
 # app refuses to run an installer whose hash does not match, and falls back to
 # the download page when either file is missing.
+$installerName = $Config.controllerDriver.installerName
+if (-not $installerName) { $installerName = 'ViGEmBus_Setup.exe' }
 $DriverInstaller = $Config.controllerDriver.installerPath
-if ($DriverInstaller) {
+$DriverShipped = $false
+Write-Step "controller installer ($installerName)"
+if (-not $DriverInstaller) {
+    Write-Host "  not configured (controllerDriver.installerPath is empty); the app will offer the download page"
+} else {
     $DriverInstaller = Join-Path $RepoRoot $DriverInstaller
     if (-not (Test-Path -LiteralPath $DriverInstaller)) {
-        throw "missing controller installer: $DriverInstaller (see packaging/velopack.json)"
+        # A signed release must not silently lose the driver; a throwaway
+        # unsigned build can go without it.
+        if ($Unsigned) {
+            Write-Warning "controller installer not found at $DriverInstaller; continuing without it (-Unsigned). The app will offer the download page."
+        } else {
+            throw "missing controller installer: $DriverInstaller (see packaging/velopack.json), or pass -Unsigned for a test build"
+        }
+    } else {
+        $expected = $Config.controllerDriver.sha256
+        if (-not $expected -or $expected.Length -ne 64) {
+            throw "packaging/velopack.json must pin the controller installer's SHA-256"
+        }
+        $actual = (Get-FileHash -LiteralPath $DriverInstaller -Algorithm SHA256).Hash
+        if ($actual -ne $expected.ToUpperInvariant()) {
+            throw "controller installer hash mismatch: expected $expected, got $actual"
+        }
+        Copy-Item -LiteralPath $DriverInstaller -Destination (Join-Path $PackDir $installerName) -Force
+        Set-Content -LiteralPath (Join-Path $PackDir "$installerName.sha256") -Value $actual -NoNewline
+        $DriverShipped = $true
+        Write-Host "  bundled $installerName (sha256 $($actual.Substring(0, 12))…)"
     }
-    $expected = $Config.controllerDriver.sha256
-    if (-not $expected -or $expected.Length -ne 64) {
-        throw "packaging/velopack.json must pin the controller installer's SHA-256"
-    }
-    $actual = (Get-FileHash -LiteralPath $DriverInstaller -Algorithm SHA256).Hash
-    if ($actual -ne $expected.ToUpperInvariant()) {
-        throw "controller installer hash mismatch: expected $expected, got $actual"
-    }
-    $installerName = $Config.controllerDriver.installerName
-    Copy-Item -LiteralPath $DriverInstaller -Destination (Join-Path $PackDir $installerName) -Force
-    Set-Content -LiteralPath (Join-Path $PackDir "$installerName.sha256") -Value $actual -NoNewline
-    Write-Step "controller installer: $installerName ($($actual.Substring(0, 12))…)"
 }
-else {
-    Write-Host "  no controller installer configured; the app will offer the download page"
+if (-not $DriverShipped) {
+    # A stale copy from an earlier publish must not ship without its pin.
+    Remove-Item -LiteralPath (Join-Path $PackDir $installerName), (Join-Path $PackDir "$installerName.sha256") -Force -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path -LiteralPath (Join-Path $PackDir 'oyna_win_ffi.dll'))) {
     throw "publish output has no oyna_win_ffi.dll: build it or rerun without -SkipBuild"

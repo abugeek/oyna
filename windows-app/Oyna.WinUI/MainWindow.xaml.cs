@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window
     /// Pads refused as of the last status read, so the driver prompt fires once
     /// per refusal rather than on every tick (Phase 3 plan 04 M4).
     private uint _lastPadsRefused;
+    private string? _driverNote;
     /// Whether the driver prompt has been shown this run. One ask, not a nag.
     private bool _driverPromptShown;
     private readonly RoomSettings _roomSettings = RoomSettings.Load();
@@ -949,10 +950,21 @@ public sealed partial class MainWindow : Window
     /// driver may well be there — so that case only logs.
     private void MaybeOfferControllerDriver(HostStatus status)
     {
+        ShowControllerDriverStatus(status.ControllerDriver);
         var refused = status.PadsRefused;
         var increased = refused > _lastPadsRefused;
         _lastPadsRefused = refused;
-        if (!increased || _driverPromptShown)
+        if (!increased)
+        {
+            return;
+        }
+        if (status.ControllerDriver == ControllerDriver.Missing)
+        {
+            // Non-intrusive, and shown on every refusal; the dialog below asks
+            // only once.
+            ControllerDriverInfo.IsOpen = true;
+        }
+        if (_driverPromptShown)
         {
             return;
         }
@@ -967,6 +979,68 @@ public sealed partial class MainWindow : Window
                 break;
             default:
                 break;
+        }
+    }
+
+    /// Shows the driver's state on the This PC card: a green check and the
+    /// version when ready, an install button when missing.
+    private void ShowControllerDriverStatus(int driver)
+    {
+        switch (driver)
+        {
+            case ControllerDriver.Ready:
+                var version = ReadControllerDriverDetail();
+                ControllerDriverText.Text = string.IsNullOrWhiteSpace(version)
+                    ? "ViGEmBus is installed."
+                    : version.StartsWith("ViGEmBus", StringComparison.OrdinalIgnoreCase)
+                        ? version
+                        : $"ViGEmBus {version}";
+                ControllerDriverIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
+                ControllerDriverIcon.Glyph = "";
+                ControllerDriverIcon.Visibility = Visibility.Visible;
+                InstallControllerDriverButton.Visibility = Visibility.Collapsed;
+                ControllerDriverInfo.IsOpen = false;
+                _driverNote = null;
+                break;
+            case ControllerDriver.Missing:
+                ControllerDriverText.Text = _driverNote
+                    ?? "Not installed. Controllers from your other devices won't show up in games.";
+                ControllerDriverIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+                ControllerDriverIcon.Glyph = "";
+                ControllerDriverIcon.Visibility = Visibility.Visible;
+                InstallControllerDriverButton.Visibility = Visibility.Visible;
+                break;
+            default:
+                ControllerDriverText.Text = "Couldn't check the controller driver. Details are in the log.";
+                ControllerDriverIcon.Visibility = Visibility.Collapsed;
+                InstallControllerDriverButton.Visibility = Visibility.Collapsed;
+                break;
+        }
+    }
+
+    private async void InstallControllerDriver_Click(object sender, RoutedEventArgs e)
+    {
+        InstallControllerDriverButton.IsEnabled = false;
+        try
+        {
+            var bundled = ControllerDriver.BundledInstaller() is not null;
+            if (!await ControllerDriver.InstallAsync())
+            {
+                Log.Write("host", "controller driver install could not start");
+                _driverNote = "Couldn't start the installer. Get ViGEmBus from github.com/ViGEm/ViGEmBus/releases.";
+            }
+            else if (!bundled)
+            {
+                _driverNote = "This build doesn't include the driver. Download and run the ViGEmBus installer from the page that just opened, then come back.";
+            }
+            if (_driverNote is not null)
+            {
+                ControllerDriverText.Text = _driverNote;
+            }
+        }
+        finally
+        {
+            InstallControllerDriverButton.IsEnabled = true;
         }
     }
 
