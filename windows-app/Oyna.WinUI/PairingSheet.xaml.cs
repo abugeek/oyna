@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace Oyna.WinUI;
 
@@ -44,8 +45,33 @@ public sealed partial class PairingSheet : ContentDialog
         StatusText.Text = text;
     }
 
+    /// <summary>Displays the QR code alongside the digits and emblem for scanning.</summary>
+    internal void SetQrCode(WriteableBitmap? qrBitmap)
+    {
+        if (qrBitmap is not null)
+        {
+            QrCodeImage.Source = qrBitmap;
+            QrContainer.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            QrCodeImage.Source = null;
+            QrContainer.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>Fetches the QR code from the active scan offer on the host and displays it.</summary>
+    internal void LoadQrCode(IntPtr host)
+    {
+        if (host != IntPtr.Zero)
+        {
+            var qr = QrCodeRenderer.RenderQrFromHost(host);
+            SetQrCode(qr);
+        }
+    }
+
     /// <summary>Both screens now show the code: ask the question.</summary>
-    internal void ShowCode(string peer, string digits, byte[] shapes, byte[] colors, bool allowTyping)
+    internal void ShowCode(string peer, string digits, byte[] shapes, byte[] colors, bool allowTyping, WriteableBitmap? qrBitmap = null)
     {
         if (_finished)
         {
@@ -60,6 +86,7 @@ public sealed partial class PairingSheet : ContentDialog
         AutomationProperties.SetName(DigitsText, $"Code {DigitsText.Text}");
         Emblem.Fill(EmblemHost, shapes, colors);
         AutomationProperties.SetName(EmblemHost, Emblem.Spoken(shapes, colors));
+        SetQrCode(qrBitmap);
         QuestionText.Visibility = Visibility.Visible;
         OnceHintText.Visibility = Visibility.Visible;
         TypeCodeLink.Visibility = allowTyping ? Visibility.Visible : Visibility.Collapsed;
@@ -74,6 +101,8 @@ public sealed partial class PairingSheet : ContentDialog
         _finished = true;
         _answered = true;
         StatusText.Text = text;
+        QrContainer.Visibility = Visibility.Collapsed;
+        QrCodeImage.Source = null;
         QuestionText.Visibility = Visibility.Collapsed;
         OnceHintText.Visibility = Visibility.Collapsed;
         TypeCodeLink.Visibility = Visibility.Collapsed;
@@ -90,6 +119,8 @@ public sealed partial class PairingSheet : ContentDialog
     {
         _answered = true;
         _finished = true;
+        QrContainer.Visibility = Visibility.Collapsed;
+        QrCodeImage.Source = null;
         Hide();
     }
 

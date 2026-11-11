@@ -58,10 +58,11 @@ pub use discovery::{
 };
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
-    OynaHostConfig, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
+    OynaHostConfig, OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
     oyna_host_cast_to, oyna_host_close_pairing, oyna_host_controller_driver_detail,
-    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_set_paused, oyna_host_start,
-    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_virtual_display_available,
+    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
+    oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
+    oyna_virtual_display_available,
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;

@@ -158,6 +158,8 @@ pub struct OynaHost {
     inner: engine::Inner,
 }
 
+pub type OynaHostHandle = OynaHost;
+
 impl std::fmt::Debug for OynaHost {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("OynaHost")
@@ -266,6 +268,33 @@ pub unsafe extern "C" fn oyna_host_close_pairing(host: *const OynaHost) -> i32 {
     }
     // SAFETY: the caller promises a live handle.
     unsafe { (*host).inner.close_pairing() }
+}
+
+/// Retrieve the QR matrix from the active scan offer.
+///
+/// Populates `buffer` with bytes (0 for white, 1 for black) in row-major order,
+/// and sets `side` to the matrix width (e.g. 29 or 33).
+///
+/// # Safety
+///
+/// `host` must be a live handle; `buffer` must point to writable memory of at
+/// least `capacity` bytes; `side` must point to a writable `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_scan_offer_qr(
+    host: *mut OynaHostHandle,
+    buffer: *mut u8,
+    capacity: usize,
+    side: *mut u32,
+) -> i32 {
+    if host.is_null() || buffer.is_null() || side.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, buffer, and side are required",
+        );
+    }
+    // SAFETY: the caller promises a live handle, a writable buffer of `capacity`
+    // bytes, and a writable `side` pointer.
+    unsafe { (*host).inner.scan_offer_qr(buffer, capacity, side) }
 }
 
 /// How many devices this PC trusts.
@@ -444,6 +473,19 @@ mod engine {
         OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK,
     };
 
+    fn local_addresses(port: u16) -> Vec<String> {
+        let mut addresses: Vec<String> = oyna_bonjour_discovery::get_local_ip_set()
+            .into_iter()
+            .filter(|ip| ip.is_ipv4() && !ip.is_loopback())
+            .map(|ip| format!("{ip}:{port}"))
+            .collect();
+        addresses.sort();
+        if addresses.is_empty() {
+            addresses.push(format!("127.0.0.1:{port}"));
+        }
+        addresses
+    }
+
     /// The engine owns the session; this is the shell-visible projection.
     pub(super) struct Inner {
         shared: Arc<Shared>,
@@ -600,6 +642,9 @@ mod engine {
 
         if config.allow_pairing != 0 {
             acceptor.open_pairing_offer();
+            if let Err(error) = acceptor.open_scan_offer(local_addresses(port), None) {
+                tracing::warn!(?error, "could not open scan pairing offer at start");
+            }
         }
         // A new share never starts paused.
         oyna_windows_host::pause::set_paused(false);
@@ -764,6 +809,11 @@ mod engine {
             match acceptor {
                 Some(acceptor) if self.is_running() => {
                     acceptor.open_pairing_offer();
+                    if let Err(error) =
+                        acceptor.open_scan_offer(local_addresses(self.shared.port), None)
+                    {
+                        tracing::warn!(?error, "could not open scan pairing offer");
+                    }
                     OYNA_OK
                 }
                 Some(_) => {
@@ -787,11 +837,82 @@ mod engine {
                 .and_then(|slot| slot.clone());
             if let Some(acceptor) = acceptor {
                 acceptor.close_pairing_offer();
+                acceptor.close_scan_offer();
                 OYNA_OK
             } else {
                 crate::strings::set_last_error("device pairing is not available");
                 OYNA_ERROR_NOT_AVAILABLE
             }
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) unsafe fn scan_offer_qr(
+            &self,
+            buffer: *mut u8,
+            capacity: usize,
+            side: *mut u32,
+        ) -> i32 {
+            if !self.is_running() {
+                crate::strings::set_last_error("the host is not running");
+                return OYNA_ERROR_NOT_AVAILABLE;
+            }
+            let acceptor = self
+                .shared
+                .acceptor
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone());
+            let Some(acceptor) = acceptor else {
+                crate::strings::set_last_error("device pairing is not available");
+                return OYNA_ERROR_NOT_AVAILABLE;
+            };
+
+            let payload = match acceptor.current_scan_payload() {
+                Some(payload) => payload,
+                None => {
+                    if acceptor.pairing_offer_open() {
+                        match acceptor.open_scan_offer(local_addresses(self.shared.port), None) {
+                            Ok(payload) => payload,
+                            Err(error) => {
+                                crate::strings::set_last_error(&format!(
+                                    "cannot open scan offer: {error}"
+                                ));
+                                return OYNA_ERROR_NOT_AVAILABLE;
+                            }
+                        }
+                    } else {
+                        crate::strings::set_last_error("no scan offer is open");
+                        return OYNA_ERROR_NOT_AVAILABLE;
+                    }
+                }
+            };
+
+            let matrix = match payload.qr(None) {
+                Ok(matrix) => matrix,
+                Err(error) => {
+                    crate::strings::set_last_error(&format!("cannot generate QR matrix: {error}"));
+                    return OYNA_ERROR_INTERNAL;
+                }
+            };
+
+            // SAFETY: the caller promises side is a valid, writable pointer.
+            unsafe {
+                *side = matrix.width;
+            }
+
+            let needed = (matrix.width as usize) * (matrix.width as usize);
+            if capacity < needed {
+                crate::strings::set_last_error("buffer too small for QR matrix");
+                return OYNA_ERROR_INVALID_ARGUMENT;
+            }
+
+            // SAFETY: the caller promises buffer has at least `capacity` bytes writable.
+            unsafe {
+                for (i, &dark) in matrix.modules.iter().enumerate() {
+                    *buffer.add(i) = u8::from(dark);
+                }
+            }
+            OYNA_OK
         }
 
         #[allow(clippy::unused_self)]
@@ -1001,6 +1122,17 @@ mod engine {
         #[allow(clippy::unused_self)]
         pub(super) fn close_pairing(&self) -> i32 {
             OYNA_OK
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) unsafe fn scan_offer_qr(
+            &self,
+            _buffer: *mut u8,
+            _capacity: usize,
+            _side: *mut u32,
+        ) -> i32 {
+            crate::strings::set_last_error("sharing this PC is Windows-only");
+            OYNA_ERROR_NOT_AVAILABLE
         }
 
         #[allow(clippy::unused_self)]

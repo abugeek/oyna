@@ -56,6 +56,34 @@
             </StackPanel>
         </Border>
 
+        <!-- QR code for scanning from a mobile camera (01-M4) -->
+        <StackPanel
+            x:Name="QrContainer"
+            HorizontalAlignment="Center"
+            Spacing="8"
+            Visibility="Collapsed">
+            <Border
+                Background="White"
+                CornerRadius="8"
+                Padding="6"
+                HorizontalAlignment="Center"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Image
+                    x:Name="QrCodeImage"
+                    Width="180"
+                    Height="180"
+                    Stretch="Uniform"
+                    AutomationProperties.Name="Pairing QR code"
+                    AutomationProperties.HelpText="Scan with your phone to pair" />
+            </Border>
+            <TextBlock
+                Text="Scan with your phone to pair"
+                HorizontalAlignment="Center"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
         <TextBlock
             x:Name="PeerText"
             HorizontalAlignment="Center"

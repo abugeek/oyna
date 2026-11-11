@@ -174,10 +174,13 @@ impl HostAcceptor {
     /// a code that has rotated is a code a phone would refuse.
     #[must_use]
     pub fn current_scan_payload(&self) -> Option<ScanPayload> {
-        self.scan_offer
-            .lock()
-            .ok()
-            .and_then(|offer| offer.as_ref().map(ScanOfferManager::current_payload))
+        let mut offer = self.scan_offer.lock().ok()?;
+        let mgr = offer.as_mut()?;
+        if mgr.rotate_if_due(Instant::now()).is_err() {
+            *offer = None;
+            return None;
+        }
+        Some(mgr.current_payload())
     }
 
     pub fn close_scan_offer(&self) {
