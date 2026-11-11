@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI.ViewManagement;
 
 namespace Oyna.WinUI;
@@ -296,7 +297,12 @@ public sealed partial class MainWindow
             XamlRoot = root,
             StaysOpenAfterAnswer = false,
         };
-        sheet.ShowCode(peer, digits, shapes, colors, allowTyping: false);
+        WriteableBitmap? qr = null;
+        if (_host != IntPtr.Zero)
+        {
+            qr = QrCodeRenderer.RenderQrFromHost(_host);
+        }
+        sheet.ShowCode(peer, digits, shapes, colors, allowTyping: false, qr);
         var dismissed = false;
         sheet.Answered += (choice, _) =>
         {

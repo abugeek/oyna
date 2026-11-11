@@ -503,6 +503,11 @@ int32_t oyna_host_controller_driver_detail(const void *host, char *buffer,
                                            uintptr_t capacity);
 int32_t oyna_host_allow_pairing(const void *host);
 int32_t oyna_host_close_pairing(const void *host);
+/* Retrieve the QR matrix from the active scan offer.
+ * buffer is populated with 1 for dark modules and 0 for light modules (row-major).
+ * side receives the matrix width (e.g. 29 or 33). */
+typedef void OynaHostHandle;
+int32_t oyna_host_scan_offer_qr(void *host, uint8_t *buffer, uintptr_t capacity, uint32_t *side);
 int32_t oyna_host_trusted(const void *host, uint32_t *out_count);
 /* Clear the pending file-received count after the shell shows it. */
 int32_t oyna_host_ack_files(const void *host);

@@ -1450,6 +1450,7 @@ name = "oyna-win-ffi"
 version = "1.0.0"
 dependencies = [
  "oyna-bonjour-discovery",
+ "oyna-core",
  "oyna-device",
  "oyna-host-engine",
  "oyna-pairing",
@@ -1459,6 +1460,7 @@ dependencies = [
  "oyna-viewer",
  "oyna-win-presenter",
  "oyna-windows-host",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

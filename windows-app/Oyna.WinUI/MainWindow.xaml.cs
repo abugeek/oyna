@@ -919,6 +919,7 @@ public sealed partial class MainWindow : Window
         TrustedText.Text = "Turn on sharing to see the devices that can open this PC.";
         AllowPairingButton.IsEnabled = false;
         WatchingBadge.Visibility = Visibility.Collapsed;
+        UpdateHostQr(pairingOpen: false);
         UpdateBanner(0, 0, paused: false);
     }
 
@@ -1139,11 +1140,13 @@ public sealed partial class MainWindow : Window
                     ? $"{trusted} A new device can be added for two minutes."
                     : trusted;
                 AllowPairingButton.IsEnabled = status.PairingOpen == 0;
+                UpdateHostQr(status.PairingOpen != 0);
                 break;
             case Native.HostFailed:
                 ShareStatusText.Text = "Sharing stopped. Turn it on again, or send a report from Settings.";
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
+                UpdateHostQr(pairingOpen: false);
                 UpdateBanner(0, 0, paused: false);
                 if (stateChanged)
                 {
@@ -1154,6 +1157,7 @@ public sealed partial class MainWindow : Window
                 ShareStatusText.Text = "Turning off…";
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
+                UpdateHostQr(pairingOpen: false);
                 UpdateBanner(0, 0, paused: false);
                 break;
             default:
@@ -1211,8 +1215,9 @@ public sealed partial class MainWindow : Window
         }
         if (Native.oyna_host_allow_pairing(_host) == Native.Ok)
         {
-            TrustedText.Text = "A new device can be added for two minutes. Pick this PC on the other device now.";
+            TrustedText.Text = "A new device can be added for two minutes. Scan the QR code with your phone or pick this PC on the other device.";
             AllowPairingButton.IsEnabled = false;
+            UpdateHostQr(pairingOpen: true);
             Log.Write("host", "pairing offer opened");
         }
         else
@@ -1220,6 +1225,22 @@ public sealed partial class MainWindow : Window
             TrustedText.Text = "Couldn't allow a new device. Try again.";
             Log.Write("host", $"pairing offer failed: {Native.LastError()}");
         }
+    }
+
+    private void UpdateHostQr(bool pairingOpen)
+    {
+        if (pairingOpen && _host != IntPtr.Zero)
+        {
+            var qr = QrCodeRenderer.RenderQrFromHost(_host);
+            if (qr is not null)
+            {
+                HostQrImage.Source = qr;
+                HostQrContainer.Visibility = Visibility.Visible;
+                return;
+            }
+        }
+        HostQrImage.Source = null;
+        HostQrContainer.Visibility = Visibility.Collapsed;
     }
 
     // ------------------------------------------------------------------

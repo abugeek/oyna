@@ -352,6 +352,15 @@ fn new_phase_2_abi_functions_exist_and_validate_null() {
             OYNA_ERROR_INVALID_ARGUMENT
         );
         assert_eq!(
+            oyna_win_ffi::oyna_host_scan_offer_qr(
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut()
+            ),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
             oyna_win_ffi::oyna_session_pre_connect(std::ptr::null(), std::ptr::null()),
             OYNA_ERROR_INVALID_ARGUMENT
         );

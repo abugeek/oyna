@@ -126,6 +126,10 @@ internal static unsafe class Native
     internal static extern int oyna_host_close_pairing(IntPtr host);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_scan_offer_qr(
+        IntPtr host, byte* buffer, UIntPtr capacity, out uint side);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_trusted(IntPtr host, out uint count);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
