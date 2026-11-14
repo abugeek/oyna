@@ -38,7 +38,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let loginItem = LoginItem()
     let model = HostModel()
     private var onboardingWindow: NSWindow?
-    private let banner = SessionBanner()
 
     /// Opening Oyna again (Finder, Spotlight, the Dock) is how a person looks for
     /// the app. A menu-bar app with no window answered that with nothing at all,
@@ -55,7 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
 
-        model.onViewersChanged = { [weak self] in self?.refreshBanner() }
         DevicesWindowController.shared.host = model
         DevicesWindowController.shared.onSettings = { [weak self] in self?.showSettings() }
         AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
@@ -177,14 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         StoredDataWindowController.shared.show()
     }
 
-    /// Redraws the floating banner: shown for the first viewer, hidden when
-    /// the last one leaves, and never while the host is stopped.
-    private func refreshBanner() {
-        banner.update(viewers: model.viewers,
-                      isPaused: model.isPaused,
-                      onPause: { [weak self] in self?.model.togglePause() },
-                      onStop: { [weak self] in self?.model.stop() })
-    }
+    /// Viewer state is surfaced in the menu-bar icon and popover without a
+    /// floating banner over the shared desktop.
+    private func refreshBanner() {}
 }
 
 /// Why a login-window change was refused by the daemon's reply.

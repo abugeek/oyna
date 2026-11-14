@@ -406,60 +406,6 @@ class VideoDecoder(
         renderThread = null
     }
 
-    private fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
-        var index = 0
-        while (index + 4 < data.size) {
-            val headerOffset = when {
-                data[index] == 0.toByte() && data[index + 1] == 0.toByte() && data[index + 2] == 1.toByte() -> {
-                    val header = index + 3
-                    index += 3
-                    header
-                }
-                data[index] == 0.toByte() && data[index + 1] == 0.toByte() &&
-                    data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte() -> {
-                    val header = index + 4
-                    index += 4
-                    header
-                }
-                else -> {
-                    index++
-                    continue
-                }
-            }
-            if (headerOffset >= data.size) {
-                break
-            }
-            val header = data[headerOffset].toInt() and 0xFF
-            val nalType = if (hevc) (header and 0x7E) ushr 1 else header and 0x1F
-            val next = findNextStart(data, headerOffset + 1)
-            var end = if (next < 0) data.size else next
-            while (end > headerOffset && data[end - 1] == 0.toByte()) {
-                end--
-            }
-            if (nalType == wantedType && end > headerOffset) {
-                val output = ByteArray(4 + (end - headerOffset))
-                output[3] = 1
-                data.copyInto(output, 4, headerOffset, end)
-                return output
-            }
-            index = end
-        }
-        return null
-    }
-
-    private fun findNextStart(data: ByteArray, from: Int): Int {
-        for (index in from until data.size - 3) {
-            if (data[index] == 0.toByte() && data[index + 1] == 0.toByte()) {
-                if (data[index + 2] == 1.toByte() ||
-                    (data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte())
-                ) {
-                    return index
-                }
-            }
-        }
-        return -1
-    }
-
     companion object {
         private const val TAG = "Oyna"
         /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */
@@ -474,5 +420,59 @@ class VideoDecoder(
          * that a person does not notice the measurement happening.
          */
         private const val WARM_UP_MS = 1_000L
+
+        internal fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
+            var index = 0
+            while (index + 4 < data.size) {
+                val headerOffset = when {
+                    data[index] == 0.toByte() && data[index + 1] == 0.toByte() && data[index + 2] == 1.toByte() -> {
+                        val header = index + 3
+                        index += 3
+                        header
+                    }
+                    data[index] == 0.toByte() && data[index + 1] == 0.toByte() &&
+                        data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte() -> {
+                        val header = index + 4
+                        index += 4
+                        header
+                    }
+                    else -> {
+                        index++
+                        continue
+                    }
+                }
+                if (headerOffset >= data.size) {
+                    break
+                }
+                val header = data[headerOffset].toInt() and 0xFF
+                val nalType = if (hevc) (header and 0x7E) ushr 1 else header and 0x1F
+                val next = findNextStart(data, headerOffset + 1)
+                var end = if (next < 0) data.size else next
+                while (end > headerOffset && data[end - 1] == 0.toByte()) {
+                    end--
+                }
+                if (nalType == wantedType && end > headerOffset) {
+                    val output = ByteArray(4 + (end - headerOffset))
+                    output[3] = 1
+                    data.copyInto(output, 4, headerOffset, end)
+                    return output
+                }
+                index = end
+            }
+            return null
+        }
+
+        private fun findNextStart(data: ByteArray, from: Int): Int {
+            for (index in from until data.size - 3) {
+                if (data[index] == 0.toByte() && data[index + 1] == 0.toByte()) {
+                    if (data[index + 2] == 1.toByte() ||
+                        (data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte())
+                    ) {
+                        return index
+                    }
+                }
+            }
+            return -1
+        }
     }
 }

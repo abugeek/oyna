@@ -39,6 +39,13 @@ enum PacketType: UInt8 {
     case trust = 17
     case approvalRequest = 18
     case approval = 19
+    case touch = 30
+    case pen = 31
+    case padState = 38
+    case padConnect = 39
+    case padAssign = 40
+    case rumble = 41
+    case unknown = 255
 }
 
 enum VideoFlags: UInt8 {
@@ -192,7 +199,7 @@ struct PacketHeader {
         guard data.count >= packetHeaderSize else { return nil }
         let bytes = [UInt8](data)
         guard Array(bytes[0..<4]) == protocolMagic else { return nil }
-        guard let type = PacketType(rawValue: bytes[4]) else { return nil }
+        let type = PacketType(rawValue: bytes[4]) ?? .unknown
         let seq = (UInt32(bytes[8]) << 24) |
             (UInt32(bytes[9]) << 16) |
             (UInt32(bytes[10]) << 8) |

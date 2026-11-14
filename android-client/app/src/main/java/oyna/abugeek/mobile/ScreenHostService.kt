@@ -16,12 +16,14 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -35,6 +37,9 @@ import android.view.Surface
 import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
@@ -64,6 +69,8 @@ class ScreenHostService : Service() {
     private var display: VirtualDisplay? = null
     @Volatile private var encoder: MediaCodec? = null
     private var server: ServerSocket? = null
+    @Volatile private var broadcastSocket: DatagramSocket? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var deviceCore: Core? = null
     private var audio: PlaybackAudioCapture? = null
     private var nsd: NsdManager? = null
@@ -72,8 +79,13 @@ class ScreenHostService : Service() {
 
     private class Frame(val data: ByteArray, val ptsUs: Long, val keyframe: Boolean)
 
+    @Volatile private var baseWidth = 0
+    @Volatile private var baseHeight = 0
     @Volatile private var width = 0
     @Volatile private var height = 0
+    @Volatile private var activeCodecMime = MediaFormat.MIMETYPE_VIDEO_AVC
+    @Volatile private var activeCodecWire: Byte = 1
+    private val hevcSupported by lazy { hasHardwareHevcEncoder() }
     private var densityDpi = 0
     private var streamStartUs = 0L
     private var codecConfig: ByteArray? = null
@@ -212,12 +224,15 @@ class ScreenHostService : Service() {
         }, null)
 
         val (captureWidth, captureHeight) = captureSize()
+        baseWidth = captureWidth
+        baseHeight = captureHeight
         width = captureWidth
         height = captureHeight
         densityDpi = resources.displayMetrics.densityDpi
         streamStartUs = SystemClock.elapsedRealtimeNanos() / 1000
 
-        val (codec, surface) = createEncoder(width, height)
+        acquireWifiLock()
+        val (codec, surface) = createEncoder(width, height, activeCodecMime, BITRATE)
         encoder = codec
         display = projection.createVirtualDisplay(
             "oyna-host", width, height, densityDpi,
@@ -257,7 +272,8 @@ class ScreenHostService : Service() {
         server = socket
         thread(name = "oyna-accept") { acceptLoop(socket) }
         advertise(deviceCore != null)
-        Log.i(TAG, "listening on port $PORT, ${if (deviceCore != null) "trusted-device TLS" else "unpaired LAN mode"}")
+        startBroadcastResponder()
+        Log.i(TAG, "listening on port $PORT, ${if (deviceCore != null) "trusted-device TLS" else "unpaired LAN mode"} (hevc=$hevcSupported)")
     }
 
     /** Capture size for the display's current rotation, scaled so the long side is at most [MAX_LONG_SIDE]. */
@@ -269,20 +285,138 @@ class ScreenHostService : Service() {
         return Pair((real.widthPixels * scale).toInt() and 1.inv(), (real.heightPixels * scale).toInt() and 1.inv())
     }
 
-    private fun createEncoder(w: Int, h: Int): Pair<MediaCodec, Surface> {
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+    private fun createEncoder(
+        w: Int,
+        h: Int,
+        mime: String = MediaFormat.MIMETYPE_VIDEO_AVC,
+        bitrateBps: Int = BITRATE,
+    ): Pair<MediaCodec, Surface> {
+        fun buildFormat(lowLatency: Boolean) = MediaFormat.createVideoFormat(mime, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            // Long GOP eliminates periodic 1-second IDR bursts on 2.4 GHz Wi-Fi;
+            // viewers get an immediate IDR on attach and on NACK/loss via CONTROL_KEYFRAME.
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 15)
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (lowLatency) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
         }
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val codec = MediaCodec.createEncoderByType(mime)
+        val supportsLowLatency = runCatching {
+            codec.codecInfo.getCapabilitiesForType(mime)
+                .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+        }.getOrDefault(false)
+        try {
+            codec.configure(buildFormat(supportsLowLatency), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (error: IllegalArgumentException) {
+            if (!supportsLowLatency) {
+                codec.release()
+                throw error
+            }
+            Log.w(TAG, "encoder rejected KEY_LOW_LATENCY; retrying without it", error)
+            codec.reset()
+            codec.configure(buildFormat(false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         val surface = codec.createInputSurface()
         codec.start()
         return Pair(codec, surface)
+    }
+
+    private fun hasHardwareHevcEncoder(): Boolean = runCatching {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            info.isEncoder &&
+                !info.isSoftwareOnly &&
+                info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }
+        }
+    }.getOrDefault(false)
+
+    private fun reconfigureEncoder(
+        newWidth: Int,
+        newHeight: Int,
+        newMime: String,
+        newBitrate: Int,
+        closeViewer: Boolean,
+    ): Boolean {
+        val previous = encoder
+        val (codec, surface) = try {
+            createEncoder(newWidth, newHeight, newMime, newBitrate)
+        } catch (error: Exception) {
+            Log.e(TAG, "could not re-create encoder (${newWidth}x$newHeight $newMime)", error)
+            return false
+        }
+        synchronized(clientLock) {
+            width = newWidth
+            height = newHeight
+            activeCodecMime = newMime
+            activeCodecWire = if (newMime == MediaFormat.MIMETYPE_VIDEO_HEVC) 2 else 1
+            codecConfig = null
+            gop.clear()
+            encoder = codec
+            if (closeViewer) {
+                client?.let { runCatching { it.socket.close() } }
+            }
+        }
+        display?.resize(newWidth, newHeight, densityDpi)
+        display?.surface = surface
+        thread(name = "oyna-encode-drain") { drainEncoder(codec) }
+        runCatching { previous?.stop() }
+        runCatching { previous?.release() }
+        return true
+    }
+
+    private fun acquireWifiLock() {
+        if (wifiLock != null) return
+        val wifi = applicationContext.getSystemService(WifiManager::class.java) ?: return
+        runCatching {
+            val lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "oyna:host")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wifiLock = lock
+            Log.i(TAG, "acquired WIFI_MODE_FULL_LOW_LATENCY")
+        }.onFailure {
+            Log.w(TAG, "could not acquire low-latency wifi lock", it)
+        }
+    }
+
+    private fun releaseWifiLock() {
+        wifiLock?.let { lock ->
+            runCatching { if (lock.isHeld) lock.release() }
+            wifiLock = null
+        }
+    }
+
+    private fun startBroadcastResponder() {
+        val socket = runCatching {
+            DatagramSocket(DISCOVERY_PORT).apply {
+                reuseAddress = true
+                broadcast = true
+            }
+        }.getOrElse { error ->
+            Log.w(TAG, "broadcast responder unavailable on port $DISCOVERY_PORT: ${error.message}")
+            return
+        }
+        broadcastSocket = socket
+        thread(name = "oyna-bcast-resp", isDaemon = true) {
+            val buf = ByteArray(256)
+            val packet = DatagramPacket(buf, buf.size)
+            while (running.get() && !socket.isClosed) {
+                try {
+                    packet.length = buf.size
+                    socket.receive(packet)
+                    val msg = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
+                    if (msg == PROBE_MAGIC) {
+                        val busy = synchronized(clientLock) { client != null }
+                        val state = if (busy) "busy" else "ready"
+                        val resp = """$PROBE_RESPONSE_PREFIX{"role":"host","state":"$state","port":$PORT,"ver":"1"}"""
+                            .toByteArray(Charsets.UTF_8)
+                        socket.send(DatagramPacket(resp, resp.size, packet.address, packet.port))
+                    }
+                } catch (_: Exception) {
+                    if (!running.get() || socket.isClosed) break
+                }
+            }
+        }
     }
 
     /**
@@ -297,28 +431,11 @@ class ScreenHostService : Service() {
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY || !running.get()) return
             val (newWidth, newHeight) = captureSize()
-            if (newWidth == width && newHeight == height) return
-            Log.i(TAG, "display rotated: ${width}x$height -> ${newWidth}x$newHeight")
-            val previous = encoder
-            val (codec, surface) = try {
-                createEncoder(newWidth, newHeight)
-            } catch (error: Exception) {
-                Log.e(TAG, "could not re-create the encoder for the rotated display", error)
-                return
-            }
-            synchronized(clientLock) {
-                width = newWidth
-                height = newHeight
-                codecConfig = null
-                gop.clear()
-                encoder = codec
-                client?.let { runCatching { it.socket.close() } }
-            }
-            display?.resize(newWidth, newHeight, densityDpi)
-            display?.surface = surface
-            thread(name = "oyna-encode-drain") { drainEncoder(codec) }
-            runCatching { previous?.stop() }
-            runCatching { previous?.release() }
+            if (newWidth == baseWidth && newHeight == baseHeight) return
+            Log.i(TAG, "display rotated: ${baseWidth}x$baseHeight -> ${newWidth}x$newHeight")
+            baseWidth = newWidth
+            baseHeight = newHeight
+            reconfigureEncoder(newWidth, newHeight, activeCodecMime, BITRATE, closeViewer = true)
         }
     }
 
@@ -330,7 +447,7 @@ class ScreenHostService : Service() {
             serviceType = "_oyna._tcp"
             port = PORT
             setAttribute("name", name)
-            setAttribute("codec", "h264")
+            setAttribute("codec", if (hevcSupported) "hevc,h264" else "h264")
             setAttribute("ver", "1")
             setAttribute("path", "oynastream")
             setAttribute("security", if (paired) "device-tls" else "legacy")
@@ -393,7 +510,7 @@ class ScreenHostService : Service() {
             Log.i(TAG, "TLS handshake done for $peer (pairing=${secure.isPairing()} once=${secure.isOnce()})")
             if (secure.isPairing()) {
                 Log.i(TAG, "pairing comparison from $peer")
-                val paired: PairResult = try {
+                val outcome: PairOutcome = try {
                     kotlinx.coroutines.runBlocking {
                         CoreTls.pairAccept(
                             core,
@@ -410,11 +527,11 @@ class ScreenHostService : Service() {
                     }
                 } catch (error: Exception) {
                     Log.w(TAG, "pairing failed for $peer: ${error.message}")
-                    PairResult.DECLINED
+                    PairOutcome(PairResult.DECLINED)
                 }
-                hostPairingSheet?.finish(paired == PairResult.TRUSTED, once = paired == PairResult.ONCE)
+                hostPairingSheet?.finish(outcome.result == PairResult.TRUSTED, once = outcome.result == PairResult.ONCE)
                 hostPairingSheet = null
-                Log.i(TAG, "pairing with $peer: ${paired.name.lowercase()}")
+                Log.i(TAG, "pairing with $peer: ${outcome.result.name.lowercase()}")
                 return
             }
             oneOff = secure.isOnce()
@@ -560,7 +677,17 @@ class ScreenHostService : Service() {
                     return
                 }
                 session.bitrateCap = request.bitrateKbps.coerceIn(1_000, MAX_BITRATE_KBPS) * 1000
-                session.currentBitrate = session.bitrateCap
+                // Start conservatively on mobile Wi-Fi (6 Mbps for 578x1280@30) so the initial
+                // keyframe + FEC burst does not saturate 2.4 GHz; ABR ramps up if the link is clean.
+                session.currentBitrate = minOf(session.bitrateCap, 6_000_000)
+                session.resolutionPercent = 100
+                val wantsHevc = hevcSupported && (request.codecMask and MASK_HEVC) != 0
+                val desiredMime = if (wantsHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+                if (desiredMime != activeCodecMime || width != baseWidth || height != baseHeight) {
+                    reconfigureEncoder(baseWidth, baseHeight, desiredMime, session.currentBitrate, closeViewer = false)
+                } else {
+                    encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, session.currentBitrate) })
+                }
                 // OYN2 UDP when the viewer asks for it; TCP video otherwise or on any failure.
                 if (request.udpPort != null && request.udpSession != null) {
                     val token = mediaToken(session)
@@ -576,9 +703,13 @@ class ScreenHostService : Service() {
                     }
                     val sender = Oyn2Sender(
                         request.udpSession, socket.inetAddress.hostAddress ?: "", request.udpPort,
-                        session.bitrateCap, DATA_SHARDS, PARITY_SHARDS, QUEUE_FRAMES, token, nonce,
+                        session.currentBitrate, DATA_SHARDS, PARITY_SHARDS, QUEUE_FRAMES, token, nonce,
                     )
                     if (sender.isOpen) {
+                        if (request.wantsDelayGradient) {
+                            sender.setDelayGradient(true)
+                            session.delayGradient = true
+                        }
                         session.sender = sender
                         session.sessionNonce = nonce
                     } else {
@@ -589,12 +720,17 @@ class ScreenHostService : Service() {
                 session.send(capabilitiesPacket())
                 Log.i(
                     TAG,
-                    "viewer ${request.width}x${request.height} ${if (session.sender != null) "OYN2 UDP" else "TCP"} " +
+                    "viewer ${request.width}x${request.height} ${if (activeCodecWire == 2.toByte()) "HEVC" else "H264"} " +
+                        "${if (session.sender != null) "OYN2 UDP" else "TCP"} " +
                         "${session.bitrateCap / 1000} kbps${if (session.viewOnly) ", watch only" else ""}" +
-                        if (session.sessionNonce != null) ", per-session key" else "",
+                        (if (session.sessionNonce != null) ", per-session key" else "") +
+                        if (session.delayGradient) ", delay-gradient" else "",
                 )
-                // Start the viewer from the newest keyframe; live frames follow in order.
-                for (frame in gop) sendVideo(session, frame)
+                // Request a fresh keyframe immediately instead of replaying a long stale
+                // GOP into the 4-frame OYN2 queue (which blocks clientLock and drops frames).
+                if (gop.size <= QUEUE_FRAMES) {
+                    for (frame in gop) sendVideo(session, frame)
+                }
                 session.ready = true
             }
             requestKeyframe()
@@ -813,9 +949,11 @@ class ScreenHostService : Service() {
         val sender = session.sender ?: return
         if (payload.size < 28) return
         val b = ByteBuffer.wrap(payload)
+        val delayGradientUs = if (payload.size >= 32) b.getInt(28) else 0
         val decision = sender.feedback(
             b.getInt(0), b.getInt(4), b.getInt(8), b.getInt(12), b.getInt(16), b.getInt(20),
             b.getShort(24).toInt() and 0xFFFF, b.getShort(26).toInt() and 0xFFFF,
+            delayGradientUs,
         ) ?: return
         if (!decision.changed) return
         val target = decision.bitrateBps.coerceIn(1_000_000, session.bitrateCap)
@@ -823,7 +961,17 @@ class ScreenHostService : Service() {
             session.currentBitrate = target
             encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, target) })
             sender.setBitrate(target)
-            Log.i(TAG, "ABR: ${target / 1000} kbps (parity ${decision.parityShards})")
+            Log.i(TAG, "ABR: ${target / 1000} kbps (parity ${decision.parityShards}, res ${decision.resolutionPercent}%)")
+        }
+        val resPct = decision.resolutionPercent.coerceIn(50, 100)
+        if (resPct != session.resolutionPercent && baseWidth > 0 && baseHeight > 0) {
+            val targetW = ((baseWidth * resPct) / 100).coerceAtLeast(320) and 1.inv()
+            val targetH = ((baseHeight * resPct) / 100).coerceAtLeast(240) and 1.inv()
+            if (targetW != width || targetH != height) {
+                session.resolutionPercent = resPct
+                reconfigureEncoder(targetW, targetH, activeCodecMime, session.currentBitrate, closeViewer = false)
+                Log.i(TAG, "ABR resolution: ${targetW}x$targetH ($resPct%)")
+            }
         }
     }
 
@@ -844,23 +992,28 @@ class ScreenHostService : Service() {
                 return
             }
             if (index < 0) continue
-            val buffer = codec.getOutputBuffer(index)
-            if (buffer != null && info.size > 0) {
-                buffer.position(info.offset)
-                buffer.limit(info.offset + info.size)
-                val bytes = ByteArray(info.size)
-                buffer.get(bytes)
-                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                    codecConfig = bytes
-                } else {
-                    val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    outputs++
-                    if (keyframe) keyframes++
-                    val ptsUs = (SystemClock.elapsedRealtimeNanos() / 1000 - streamStartUs).coerceAtLeast(0)
-                    deliver(bytes, keyframe, ptsUs)
+            try {
+                val buffer = codec.getOutputBuffer(index)
+                if (buffer != null && info.size > 0) {
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    val bytes = ByteArray(info.size)
+                    buffer.get(bytes)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                        codecConfig = bytes
+                    } else {
+                        val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        outputs++
+                        if (keyframe) keyframes++
+                        val ptsUs = (SystemClock.elapsedRealtimeNanos() / 1000 - streamStartUs).coerceAtLeast(0)
+                        deliver(bytes, keyframe, ptsUs)
+                    }
                 }
+                codec.releaseOutputBuffer(index, false)
+            } catch (error: IllegalStateException) {
+                if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
+                return
             }
-            codec.releaseOutputBuffer(index, false)
         }
     }
 
@@ -883,12 +1036,13 @@ class ScreenHostService : Service() {
     private fun sendVideo(session: ClientSession, frame: Frame) {
         val sender = session.sender
         if (sender != null) {
-            // The sender's queue is short on purpose. A replayed group of pictures
-            // can overflow it, so wait briefly instead of dropping a reference frame.
+            // The sender's queue is short on purpose. Only wait briefly for
+            // keyframes so a full queue does not stall drainEncoder inside clientLock.
+            val maxAttempts = if (frame.keyframe) 6 else 1
             var attempts = 0
             while (true) {
                 val result = sender.sendFrame(frame.data, frame.ptsUs, frame.keyframe)
-                if (result != 1 || attempts++ >= 40) break
+                if (result != 1 || attempts++ >= maxAttempts) break
                 Thread.sleep(5)
             }
             return
@@ -915,7 +1069,7 @@ class ScreenHostService : Service() {
         val nonce = if (sender != null) session.sessionNonce else null
         val ack = ByteBuffer.allocate(25 + (nonce?.size ?: 0))
         ack.put(status.toByte())
-        ack.put(1) // H.264
+        ack.put(activeCodecWire)
         ack.putShort(width.toShort()).putShort(height.toShort()).putShort(FPS.toShort())
         ack.putInt(0) // display id
         ack.putFloat(width.toFloat()).putFloat(height.toFloat())
@@ -924,6 +1078,7 @@ class ScreenHostService : Service() {
         ack.putShort((sender?.localPort ?: 0).toShort())
         var flags = if (sender != null && mediaToken(session) != null) UPLINK_NACK else 0
         if (nonce != null) flags = flags or SESSION_KEYS
+        if (session.delayGradient) flags = flags or ACK_DELAY_GRADIENT
         ack.put(flags.toByte())
         if (nonce != null) ack.put(nonce)
         return ack.array()
@@ -933,6 +1088,8 @@ class ScreenHostService : Service() {
         isSharing = false
         isPaused = false
         running.set(false)
+        releaseWifiLock()
+        runCatching { broadcastSocket?.close() }
         settings().unregisterOnSharedPreferenceChangeListener(viewOnlyListener)
         runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener) }
         runCatching { unregisterReceiver(consentReceiver) }
@@ -972,6 +1129,8 @@ class ScreenHostService : Service() {
         var sessionNonce: ByteArray? = null
         var bitrateCap = BITRATE
         var currentBitrate = BITRATE
+        var resolutionPercent = 100
+        var delayGradient = false
         private val writeLock = Any()
 
         fun send(bytes: ByteArray) = synchronized(writeLock) {
@@ -985,33 +1144,55 @@ class ScreenHostService : Service() {
         val udpPort: Int?, val udpSession: Int?,
         /** The viewer can use per-session media keys (hello flags bit 2). */
         val wantsSessionKeys: Boolean,
+        /** The viewer supports delay-gradient congestion control (hello flags bit 5). */
+        val wantsDelayGradient: Boolean,
+        /** Bitmask of codecs the viewer can hardware-decode (bit 0=H264, bit 1=HEVC). */
+        val codecMask: Int,
     ) {
         companion object {
             fun parse(payload: ByteArray): HelloRequest? {
                 if (payload.size < 14) return null
                 val b = ByteBuffer.wrap(payload)
+                val codecByte = payload[2].toInt() and 0xFF
                 val flags = payload[3].toInt() and 0xFF
                 var port: Int? = null
                 var session: Int? = null
-                if (flags and 0x02 != 0) {
+                val hasUdp = (flags and 0x02) != 0
+                if (hasUdp) {
                     if (payload.size < 21) return null
                     port = b.getShort(15).toInt() and 0xFFFF
                     session = b.getInt(17)
                     if (port == 0 || session == 0) { port = null; session = null }
                 }
+                val maskOffset = if (hasUdp) 21 else 15
+                val codecMask = if (payload.size > maskOffset) {
+                    payload[maskOffset].toInt() and 0xFF
+                } else if (codecByte in 1..3) {
+                    1 shl (codecByte - 1)
+                } else {
+                    1
+                }
                 return HelloRequest(
                     b.getShort(0).toInt() and 0xFFFF, b.getShort(4).toInt() and 0xFFFF,
                     b.getShort(6).toInt() and 0xFFFF, b.getInt(10), port, session,
                     flags and 0x04 != 0,
+                    flags and 0x20 != 0,
+                    codecMask,
                 )
             }
         }
     }
 
     private fun startsWithParameterSets(frame: ByteArray): Boolean {
-        // Annex-B start code (3 or 4 bytes) followed by an SPS NAL unit (type 7).
+        // Annex-B start code (3 or 4 bytes) followed by H.264 SPS (7) or HEVC VPS (32).
         val offset = if (frame.size > 4 && frame[2] == 1.toByte()) 3 else 4
-        return frame.size > offset && (frame[offset].toInt() and 0x1F) == 7
+        if (frame.size <= offset) return false
+        val header = frame[offset].toInt()
+        return if (activeCodecWire == 2.toByte()) {
+            ((header shr 1) and 0x3F) == 32
+        } else {
+            (header and 0x1F) == 7
+        }
     }
 
     private fun packet(type: Int, payload: ByteArray): ByteArray {
@@ -1096,6 +1277,11 @@ class ScreenHostService : Service() {
 
         /** Hello-ack flag: media is sealed with a per-session key (the 16-byte nonce follows). */
         private const val SESSION_KEYS = 0x02
+        private const val ACK_DELAY_GRADIENT = 0x04
+        private const val MASK_HEVC = 0x02
+        private const val DISCOVERY_PORT = 5909
+        private const val PROBE_MAGIC = "OYNA_PROBE_V1"
+        private const val PROBE_RESPONSE_PREFIX = "OYNA_RESP_V1:"
         private const val SESSION_NONCE_LEN = 16
         private const val CONTROL_CAPABILITIES = 20
         private const val CONTROL_AUDIO = 21
@@ -1105,7 +1291,7 @@ class ScreenHostService : Service() {
         private const val UPLINK_NACK = 1
         private const val DATA_SHARDS = 10
         private const val PARITY_SHARDS = 2
-        private const val QUEUE_FRAMES = 4
-        private const val MAX_BITRATE_KBPS = 20_000
+        private const val QUEUE_FRAMES = 16
+        private const val MAX_BITRATE_KBPS = 8_000
     }
 }

@@ -153,7 +153,11 @@ struct PolicyMeasurements: Sendable {
     let thermal: UInt8
     let lowPower: Bool
 
-    static func current(metrics: StreamMetrics, droppedDelta: UInt32) -> Self {
+    static func current(
+        metrics: StreamMetrics,
+        droppedDelta: UInt32,
+        respectLowPowerMode: Bool = true
+    ) -> Self {
         Self(
             decodeP50MS: UInt32(clamping: Int(metrics.decodeP50Milliseconds.rounded())),
             decodeP95MS: UInt32(clamping: Int(metrics.decodeP95Milliseconds.rounded())),
@@ -167,7 +171,7 @@ struct PolicyMeasurements: Sendable {
             nackPPM: 0,
             arrivalGapP95MS: 0,
             thermal: thermalCode,
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+            lowPower: respectLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled
         )
     }
 

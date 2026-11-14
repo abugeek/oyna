@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
 
     private readonly ObservableCollection<DeviceCard> _yours = [];
     private readonly ObservableCollection<DeviceCard> _nearby = [];
+    private readonly ObservableCollection<TrustedDeviceItem> _trustedDevices = [];
     private readonly Dictionary<string, Found> _found = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _missedScans = new(StringComparer.Ordinal);
     private readonly HashSet<string> _seenThisScan = new(StringComparer.Ordinal);
@@ -38,17 +39,19 @@ public sealed partial class MainWindow : Window
     private bool _shareBusy;
     private uint _lastFilesPending;
     private int _lastHostState = -1;
+    private int _lastTrustedCount = -1;
+    private bool _hostPairingOpen;
     /// Pads refused as of the last status read, so the driver prompt fires once
     /// per refusal rather than on every tick (Phase 3 plan 04 M4).
     private uint _lastPadsRefused;
     private string? _driverNote;
     /// Whether the driver prompt has been shown this run. One ask, not a nag.
     private bool _driverPromptShown;
-    private readonly RoomSettings _roomSettings = RoomSettings.Load();
+    private readonly RoomSettings _roomSettings = RoomSettings.Load(App.DataDirectory);
     /// The persistent "Match this screen" setting (Phase 3 plan 11 M2). The
     /// same file the Rust host reads, so the setting and the first-time
     /// confirmation cannot disagree.
-    private readonly MatchScreenSettings _matchScreen = MatchScreenSettings.Load();
+    private readonly MatchScreenSettings _matchScreen = MatchScreenSettings.Load(App.DataDirectory);
     /// Keeps a programmatic `IsOn` from looking like a person's click.
     private bool _matchScreenUpdating;
     /// The same, for the per-session override in the sharing panel.
@@ -56,15 +59,16 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        _memory = DeviceMemory.Load();
+        _memory = DeviceMemory.Load(App.DataDirectory);
         InitializeComponent();
-        Title = "Oyna";
+        Title = string.IsNullOrWhiteSpace(App.InstanceId) ? "Oyna" : $"Oyna ({App.DeviceName})";
         WindowIcon.Apply(AppWindow);
         AppWindow.Resize(new SizeInt32(960, 680));
         YoursGrid.ItemsSource = _yours;
         NearbyGrid.ItemsSource = _nearby;
+        TrustedDevicesList.ItemsSource = _trustedDevices;
 
-        DeviceNameText.Text = Environment.MachineName;
+        DeviceNameText.Text = App.DeviceName;
         VersionText.Text = $"Oyna {AppVersion()}";
         DetailsToggle.IsOn = _memory.ShowDetails;
         _matchScreenUpdating = true;
@@ -75,6 +79,7 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = DevicesNav;
         ShowPlace(DevicesNav);
         Rebuild();
+        RefreshTrustedDevices();
 
         _self = GCHandle.Alloc(this);
         RegisterHostPrompts();
@@ -473,28 +478,45 @@ public sealed partial class MainWindow : Window
         var role = NativeStrings.FromUtf8(record->Role);
         var security = NativeStrings.FromUtf8(record->Security);
         var port = record->Port;
-        window.DispatcherQueue.TryEnqueue(() => window.AddFound(name, host, port, role, security));
+        var paired = record->Reserved[0] != 0;
+        window.DispatcherQueue.TryEnqueue(() => window.AddFound(name, host, port, role, security, paired));
     }
 
-    private void AddFound(string name, string host, ushort port, string role, string security)
+    private void AddFound(string name, string host, ushort port, string role, string security, bool paired)
     {
         if (string.IsNullOrWhiteSpace(host))
         {
             return;
         }
         var key = string.IsNullOrWhiteSpace(name) ? host : name.Trim();
+        var mergedPaired = paired;
         // The same device can answer on IPv4 and IPv6; keep the IPv4 address
         // when both arrive in one scan.
         if (_seenThisScan.Contains(key) &&
-            _found.TryGetValue(key, out var earlier) &&
-            !earlier.Host.Contains(':') && host.Contains(':'))
+            _found.TryGetValue(key, out var earlier))
         {
-            return;
+            mergedPaired = paired || earlier.Paired;
+            if (!earlier.Host.Contains(':') && host.Contains(':'))
+            {
+                if (mergedPaired != earlier.Paired)
+                {
+                    _found[key] = earlier with { Paired = mergedPaired };
+                    Rebuild();
+                }
+                return;
+            }
         }
         _seenThisScan.Add(key);
         _missedScans.Remove(key);
-        _found[key] = new Found(host, port, role, security);
-        _memory.UpdateAddress(key, host, port);
+        _found[key] = new Found(host, port, role, security, mergedPaired);
+        if (mergedPaired && !string.IsNullOrWhiteSpace(name) && !DeviceMemory.IsTemporaryNeutralName(key))
+        {
+            _memory.ReplaceNeutralEndpoint(key, host, port);
+        }
+        else
+        {
+            _memory.UpdateAddress(key, host, port);
+        }
         Rebuild();
     }
 
@@ -503,10 +525,12 @@ public sealed partial class MainWindow : Window
     {
         var details = _memory.ShowDetails;
         var yours = new List<DeviceCard>();
+        var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var device in _memory.Devices)
         {
             if (_found.TryGetValue(device.Name, out var found))
             {
+                matchedKeys.Add(device.Name);
                 yours.Add(new DeviceCard
                 {
                     Name = device.Name,
@@ -515,37 +539,87 @@ public sealed partial class MainWindow : Window
                     Role = found.Role,
                     Security = found.Security,
                     IsKnown = true,
+                    Paired = found.Paired,
                     IsNearby = true,
                     ShowDetails = details,
                 });
             }
             else
             {
+                var endpointMatch = _found.FirstOrDefault(pair =>
+                    !_memory.Contains(pair.Key) &&
+                    !matchedKeys.Contains(pair.Key) &&
+                    string.Equals(pair.Value.Host, device.Host, StringComparison.OrdinalIgnoreCase) &&
+                    pair.Value.Port == device.Port);
+                if (!string.IsNullOrEmpty(endpointMatch.Key))
+                {
+                    matchedKeys.Add(endpointMatch.Key);
+                    yours.Add(new DeviceCard
+                    {
+                        Name = device.Name,
+                        Host = endpointMatch.Value.Host,
+                        Port = endpointMatch.Value.Port,
+                        Role = endpointMatch.Value.Role,
+                        Security = endpointMatch.Value.Security,
+                        IsKnown = true,
+                        Paired = endpointMatch.Value.Paired,
+                        IsNearby = true,
+                        ShowDetails = details,
+                    });
+                }
+                else
+                {
+                    yours.Add(new DeviceCard
+                    {
+                        Name = device.Name,
+                        Host = device.Host,
+                        Port = device.Port,
+                        IsKnown = true,
+                        Paired = false,
+                        IsNearby = false,
+                        ShowDetails = details,
+                    });
+                }
+            }
+        }
+        var nearby = new List<DeviceCard>();
+        foreach (var pair in _found)
+        {
+            if (matchedKeys.Contains(pair.Key))
+            {
+                continue;
+            }
+            if (pair.Value.Paired)
+            {
                 yours.Add(new DeviceCard
                 {
-                    Name = device.Name,
-                    Host = device.Host,
-                    Port = device.Port,
+                    Name = pair.Key,
+                    Host = pair.Value.Host,
+                    Port = pair.Value.Port,
+                    Role = pair.Value.Role,
+                    Security = pair.Value.Security,
                     IsKnown = true,
-                    IsNearby = false,
+                    Paired = true,
+                    IsNearby = true,
+                    ShowDetails = details,
+                });
+            }
+            else
+            {
+                nearby.Add(new DeviceCard
+                {
+                    Name = pair.Key,
+                    Host = pair.Value.Host,
+                    Port = pair.Value.Port,
+                    Role = pair.Value.Role,
+                    Security = pair.Value.Security,
+                    IsKnown = false,
+                    Paired = false,
+                    IsNearby = true,
                     ShowDetails = details,
                 });
             }
         }
-        var nearby = _found
-            .Where(pair => !_memory.Contains(pair.Key))
-            .Select(pair => new DeviceCard
-            {
-                Name = pair.Key,
-                Host = pair.Value.Host,
-                Port = pair.Value.Port,
-                Role = pair.Value.Role,
-                Security = pair.Value.Security,
-                IsKnown = false,
-                IsNearby = true,
-                ShowDetails = details,
-            })
-            .ToList();
 
         var byName = StringComparer.CurrentCultureIgnoreCase;
         yours.Sort((left, right) => byName.Compare(left.Name, right.Name));
@@ -643,16 +717,21 @@ public sealed partial class MainWindow : Window
             {
                 return;
             }
-            var primary = new MenuFlyoutItem { Text = card.IsKnown ? "Open" : "Add…" };
+            var primary = new MenuFlyoutItem
+            {
+                Text = card.IsRoomPanel
+                    ? "Cast to room"
+                    : card.IsKnown ? "Open" : "Add…"
+            };
             primary.Click += (_, _) => OpenOrAdd(card);
             menu.Items.Add(primary);
-            if (!card.IsKnown && !card.NeedsUpdate)
+            if (!card.IsKnown && !card.IsRoomPanel && !card.NeedsUpdate)
             {
                 var help = new MenuFlyoutItem { Text = "Help someone (view only)" };
                 help.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
                 menu.Items.Add(help);
             }
-            if (card.IsKnown)
+            if (card.IsKnown && _memory.Contains(card.Name))
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
                 var forget = new MenuFlyoutItem { Text = "Remove from this list" };
@@ -684,7 +763,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// One primary action per card: open one of yours, add one nearby.
+    /// One primary action per card: cast to room panel, open one of yours, or add one nearby.
     private void OpenOrAdd(DeviceCard card)
     {
         if (card.NeedsUpdate)
@@ -692,6 +771,15 @@ public sealed partial class MainWindow : Window
             ShowDevicesInfo(
                 $"{card.Name} has an old version of Oyna. Update Oyna there, then open it again.",
                 InfoBarSeverity.Warning);
+            return;
+        }
+        if (card.IsRoomPanel)
+        {
+            var target = card.Host.Contains(':')
+                ? $"[{card.Host}]:{card.Port}"
+                : $"{card.Host}:{card.Port}";
+            CastToRoom(card.Name, target);
+            ShowDevicesInfo($"Casting this PC to {card.Name}.", InfoBarSeverity.Success);
             return;
         }
         if (card.IsKnown)
@@ -702,18 +790,33 @@ public sealed partial class MainWindow : Window
         var name = card.Name;
         var host = card.Host;
         var port = card.Port;
-        _ = AddDeviceAsync(host, port, name, (_, once) =>
+        _ = AddDeviceAsync(host, port, name, (peerName, once) =>
         {
+            var rememberedName = string.IsNullOrWhiteSpace(peerName) ? name : peerName;
             if (once)
             {
                 // Just this once: open it now, keep nothing.
-                OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
+                OpenDevice(rememberedName, host, port, Native.AuthDevice, string.Empty);
                 return;
             }
-            _memory.Remember(name, host, port);
+            if (!string.Equals(rememberedName, name, StringComparison.Ordinal))
+            {
+                _memory.Forget(name, host, port);
+                if (_found.TryGetValue(name, out var existing))
+                {
+                    _found.Remove(name);
+                    _found[rememberedName] = existing with { Paired = true };
+                }
+            }
+            else if (_found.TryGetValue(rememberedName, out var exact))
+            {
+                _found[rememberedName] = exact with { Paired = true };
+            }
+            _memory.Remember(rememberedName, host, port);
             Rebuild();
-            BloomCard(name);
-            ShowDevicesInfo($"{name} is added. Click it to open it.", InfoBarSeverity.Success);
+            RefreshTrustedDevices(_hostPairingOpen);
+            BloomCard(rememberedName);
+            ShowDevicesInfo($"{rememberedName} is added. Click it to open it.", InfoBarSeverity.Success);
         });
     }
 
@@ -805,7 +908,10 @@ public sealed partial class MainWindow : Window
             _host = handle;
             _lastHostState = -1;
             _hostTimer.Start();
-            Autostart.Enable();
+            if (string.IsNullOrWhiteSpace(App.InstanceId))
+            {
+                Autostart.Enable();
+            }
             Log.Write("host", "sharing started");
             UpdateMatchSession();
             RefreshShareStatus();
@@ -824,7 +930,10 @@ public sealed partial class MainWindow : Window
 
     private async Task StopSharingAsync()
     {
-        Autostart.Disable();
+        if (string.IsNullOrWhiteSpace(App.InstanceId))
+        {
+            Autostart.Disable();
+        }
         _hostTimer.Stop();
         var handle = _host;
         _host = IntPtr.Zero;
@@ -916,7 +1025,8 @@ public sealed partial class MainWindow : Window
         }
         UpdateMatchSession();
         ShareStatusText.Text = "Off. Your other devices can't see this PC.";
-        TrustedText.Text = "Turn on sharing to see the devices that can open this PC.";
+        _hostPairingOpen = false;
+        RefreshTrustedDevices(pairingOpen: false);
         AllowPairingButton.IsEnabled = false;
         WatchingBadge.Visibility = Visibility.Collapsed;
         UpdateHostQr(pairingOpen: false);
@@ -925,21 +1035,37 @@ public sealed partial class MainWindow : Window
 
     private unsafe IntPtr StartHost(out int error)
     {
-        var config = new HostConfig
+        var deviceDir = NativeStrings.Utf8(App.DeviceDirectory);
+        var instanceName = NativeStrings.Utf8(App.DeviceName);
+        try
         {
-            Port = 5901,
-            Fps = 60,
-            BitrateKbps = 50_000,
-            ViewOnly = 0,
-            AllowPairing = 0,
-            DeviceDir = IntPtr.Zero,
-            InstanceName = IntPtr.Zero,
-            MatchScreen = _matchScreen.IsOn
-                ? Native.MatchScreenViewer
-                : Native.MatchScreenOff,
-            MatchConfirmed = _matchScreen.Confirmed ? (byte)1 : (byte)0,
-        };
-        return Native.oyna_host_start(&config, out error);
+            var config = new HostConfig
+            {
+                Port = App.HostPort,
+                Fps = 60,
+                BitrateKbps = 50_000,
+                ViewOnly = 0,
+                AllowPairing = 0,
+                DeviceDir = deviceDir,
+                InstanceName = instanceName,
+                MatchScreen = _matchScreen.IsOn
+                    ? Native.MatchScreenViewer
+                    : Native.MatchScreenOff,
+                MatchConfirmed = _matchScreen.Confirmed ? (byte)1 : (byte)0,
+            };
+            return Native.oyna_host_start(&config, out error);
+        }
+        finally
+        {
+            if (deviceDir != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(deviceDir);
+            }
+            if (instanceName != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(instanceName);
+            }
+        }
     }
 
     /// Offers the controller driver the first time a viewer's pad is refused
@@ -1130,15 +1256,15 @@ public sealed partial class MainWindow : Window
                 UpdateBanner(status.Viewers, status.Controlling, status.Paused != 0);
                 WatchingBadge.Value = (int)Math.Min(status.Viewers, 99);
                 WatchingBadge.Visibility = status.Viewers > 0 ? Visibility.Visible : Visibility.Collapsed;
-                var trusted = status.Trusted switch
+                _hostPairingOpen = status.PairingOpen != 0;
+                if ((int)status.Trusted != _lastTrustedCount)
                 {
-                    0 => "No devices can open this PC yet.",
-                    1 => "1 device can open this PC.",
-                    _ => $"{status.Trusted} devices can open this PC.",
-                };
-                TrustedText.Text = status.PairingOpen != 0
-                    ? $"{trusted} A new device can be added for two minutes."
-                    : trusted;
+                    RefreshTrustedDevices(_hostPairingOpen);
+                }
+                else
+                {
+                    TrustedText.Text = FormatTrustedText(_trustedDevices.Count, _hostPairingOpen);
+                }
                 AllowPairingButton.IsEnabled = status.PairingOpen == 0;
                 UpdateHostQr(status.PairingOpen != 0);
                 break;
@@ -1241,6 +1367,106 @@ public sealed partial class MainWindow : Window
         }
         HostQrImage.Source = null;
         HostQrContainer.Visibility = Visibility.Collapsed;
+    }
+
+    private static string FormatTrustedText(int count, bool pairingOpen)
+    {
+        var baseText = count switch
+        {
+            0 => "No devices added yet.",
+            1 => "1 device can open this PC without asking.",
+            _ => $"{count} devices can open this PC without asking.",
+        };
+        return pairingOpen
+            ? $"{baseText} A new device can be added for two minutes."
+            : baseText;
+    }
+
+    private unsafe void RefreshTrustedDevices(bool pairingOpen = false)
+    {
+        var items = new List<TrustedDeviceItem>();
+        if (App.Identity != IntPtr.Zero &&
+            Native.oyna_identity_trusted_count(App.Identity, out var count) == Native.Ok)
+        {
+            var nameBuf = stackalloc byte[256];
+            var keyBuf = stackalloc byte[32];
+            for (uint index = 0; index < count; index++)
+            {
+                if (Native.oyna_identity_trusted_get(
+                        App.Identity,
+                        index,
+                        nameBuf,
+                        256,
+                        out _,
+                        out var control,
+                        keyBuf) == Native.Ok)
+                {
+                    var deviceName = Marshal.PtrToStringUTF8((IntPtr)nameBuf) ?? string.Empty;
+                    var keyBytes = new byte[32];
+                    new ReadOnlySpan<byte>(keyBuf, 32).CopyTo(keyBytes);
+                    items.Add(new TrustedDeviceItem(
+                        string.IsNullOrWhiteSpace(deviceName) ? "Unnamed device" : deviceName,
+                        control != 0 ? "Can view and control" : "View only",
+                        Convert.ToHexString(keyBytes)));
+                }
+            }
+        }
+        _trustedDevices.Clear();
+        foreach (var item in items)
+        {
+            _trustedDevices.Add(item);
+        }
+        _lastTrustedCount = items.Count;
+        TrustedDevicesList.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TrustedText.Text = FormatTrustedText(items.Count, pairingOpen);
+    }
+
+    private async void RemoveTrustedDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not string hex || App.Identity == IntPtr.Zero)
+        {
+            return;
+        }
+        byte[] keyBytes;
+        try
+        {
+            keyBytes = Convert.FromHexString(hex);
+        }
+        catch (FormatException ex)
+        {
+            Log.Write("trust", $"invalid key tag for revoke: {ex.Message}");
+            return;
+        }
+        if (keyBytes.Length != 32)
+        {
+            return;
+        }
+        button.IsEnabled = false;
+        try
+        {
+            var status = await Task.Run(() => RevokeTrustedKey(App.Identity, keyBytes));
+            if (status != Native.Ok)
+            {
+                Log.Write("trust", $"revoke failed ({status}): {Native.LastError()}");
+                TrustedText.Text = "Couldn't remove that device. Try again.";
+                return;
+            }
+            Log.Write("trust", "trusted device revoked");
+            RefreshTrustedDevices(_hostPairingOpen);
+            Rebuild();
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
+
+    private static unsafe int RevokeTrustedKey(IntPtr identity, byte[] publicKey)
+    {
+        fixed (byte* ptr = publicKey)
+        {
+            return Native.oyna_identity_revoke(identity, ptr);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1432,14 +1658,22 @@ public sealed partial class MainWindow : Window
         var (host, port) = ParseAddress(address, known?.Value.Port ?? 5901);
         _ = AddDeviceAsync(host, port, known?.Key ?? host, (peer, once) =>
         {
-            var name = known?.Key ?? (string.IsNullOrWhiteSpace(peer) ? host : peer);
+            var initialName = known?.Key ?? host;
+            var name = !string.IsNullOrWhiteSpace(peer)
+                ? peer
+                : initialName;
             if (once)
             {
                 OpenDevice(name, host, port, Native.AuthDevice, string.Empty);
                 return;
             }
+            if (!string.Equals(name, initialName, StringComparison.Ordinal))
+            {
+                _memory.Forget(initialName, host, port);
+            }
             _memory.Remember(name, host, port);
             Rebuild();
+            RefreshTrustedDevices(_hostPairingOpen);
             AdvancedStatusText.Text = $"{name} is added. It is on the Devices page.";
             AuthBox.SelectedIndex = 0;
             PairingCodeBox.Text = string.Empty;
@@ -1542,5 +1776,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>What one discovery answer said about a device.</summary>
-    private readonly record struct Found(string Host, ushort Port, string Role, string Security);
+    private readonly record struct Found(string Host, ushort Port, string Role, string Security, bool Paired);
 }
+
+public sealed record TrustedDeviceItem(string Name, string PermissionLabel, string PublicKeyHex);

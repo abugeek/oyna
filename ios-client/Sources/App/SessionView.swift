@@ -95,6 +95,7 @@ struct SessionView: View {
         .onAppear { scheduleHide() }
         .onChange(of: session.isConnecting) { session.isConnecting ? showControls() : scheduleHide() }
         .sheet(isPresented: $showsClipboard) { ClipboardView(session: session) }
+        .onChange(of: showsClipboard) { if !showsClipboard { showControls() } }
         .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: controlsVisible)
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.isConnecting)
     }
@@ -138,6 +139,7 @@ struct SessionView: View {
                 }
                 Menu {
                     ViewerControls(session: session)
+                    qualityMenu
                     Button(session.isPaused ? "Resume video" : "Pause video",
                            systemImage: session.isPaused ? "play.fill" : "pause.fill") {
                         session.togglePause()
@@ -146,9 +148,18 @@ struct SessionView: View {
                         session.triggerTcpFallback()
                     }
                     if session.features.audio {
-                        Button(session.settings.audio ? "Mute sound" : "Play sound",
-                               systemImage: session.settings.audio ? "speaker.slash" : "speaker.wave.2") {
-                            session.setAudio(!session.settings.audio)
+                        Menu("Audio output", systemImage: "speaker.wave.2") {
+                            ForEach(AudioOutputRoute.allCases) { route in
+                                Button {
+                                    session.setAudioOutput(route)
+                                } label: {
+                                    if session.settings.audioOutput == route {
+                                        Label(route.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(route.label)
+                                    }
+                                }
+                            }
                         }
                     }
                     if session.features.clipboard {
@@ -170,17 +181,21 @@ struct SessionView: View {
                     Image(systemName: "ellipsis").frame(width: 40, height: 40)
                 }
                 .accessibilityLabel("More")
+                capsuleButton("Hide controls", "chevron.up", id: "hideControlsButton") {
+                    controlsVisible = false
+                }
                 Button(role: .destructive, action: session.disconnect) {
                     Image(systemName: "xmark")
-                        .font(.subheadline.weight(.bold))
-                        .frame(width: 40, height: 40)
+                        .font(.caption.weight(.bold))
+                        .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.red)
                 .buttonBorderShape(.circle)
+                .controlSize(.small)
                 .accessibilityLabel("End")
                 .accessibilityIdentifier("endSession")
-                .padding(.trailing, 4)
+                .padding(.trailing, 6)
             }
             .frame(height: 48)
             .glassEffect(.regular.interactive(), in: .capsule)
@@ -195,6 +210,72 @@ struct SessionView: View {
     /// a phone; the capsule has five controls already, so the icon opens the
     /// three choices. "Auto" is the absence of a pin, which is why it is a
     /// separate action rather than a third segment.
+    private var qualityMenu: some View {
+        let maxHz = max(30, Int(UIScreen.main.maximumFramesPerSecond))
+        let fpsChoices = [30, 60, 90, 120].filter { $0 <= maxHz }
+        let resolutions: [(String, Int, Int)] = [
+            ("4K (3840×2160)", 3840, 2160),
+            ("1440p (2560×1440)", 2560, 1440),
+            ("1080p (1920×1080)", 1920, 1080),
+            ("720p (1280×720)", 1280, 720),
+            ("540p (960×540)", 960, 540),
+        ]
+        let bitrates = [4_000, 8_000, 12_000, 20_000, 35_000, 50_000]
+        return Menu("Quality", systemImage: "slider.horizontal.3") {
+            Menu("Auto profile") {
+                ForEach(StreamIntent.allCases) { intent in
+                    Button {
+                        session.applyAutomaticProfile(intent)
+                    } label: {
+                        Label(
+                            intent.name,
+                            systemImage: session.settings.automaticQuality && session.settings.intent == intent
+                                ? "checkmark" : "sparkles"
+                        )
+                    }
+                }
+            }
+            Menu("Resolution") {
+                ForEach(resolutions, id: \.1) { label, width, height in
+                    Button {
+                        session.applyLiveResolution(width: width, height: height)
+                    } label: {
+                        Label(
+                            label,
+                            systemImage: !session.settings.automaticQuality && session.settings.width == width
+                                ? "checkmark" : "rectangle.arrowtriangle.2.outward"
+                        )
+                    }
+                }
+            }
+            Menu("Frame rate") {
+                ForEach(fpsChoices, id: \.self) { fps in
+                    Button {
+                        session.applyLiveFrameRate(fps)
+                    } label: {
+                        Label(
+                            "\(fps) fps",
+                            systemImage: !session.settings.automaticQuality && session.settings.fps == fps
+                                ? "checkmark" : "speedometer"
+                        )
+                    }
+                }
+            }
+            Menu("Max bitrate") {
+                ForEach(bitrates, id: \.self) { kbps in
+                    Button {
+                        session.applyLiveBitrateCap(kbps)
+                    } label: {
+                        Label(
+                            "\(kbps / 1_000) Mbps",
+                            systemImage: session.settings.bitrate == kbps ? "checkmark" : "gauge.with.dots.needle.67percent"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private var modeButton: some View {
         Menu {
             Button {
@@ -244,17 +325,25 @@ struct SessionView: View {
         .accessibilityIdentifier("modeChip")
     }
 
-    /// A small grabber that brings the control back with one tap.
+    /// A clearly tappable glass pill button that brings the controls back.
     private var handle: some View {
         Button(action: showControls) {
-            Capsule()
-                .fill(.white.opacity(0.55))
-                .frame(width: 44, height: 5)
-                .padding(.vertical, 10)
-                .padding(.horizontal, 24)
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                Text("Controls")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.top, 4)
         .accessibilityLabel("Show controls")
         .accessibilityIdentifier("showControls")
     }
@@ -272,7 +361,7 @@ struct SessionView: View {
     private var stats: some View {
         VStack(alignment: .leading, spacing: 4) {
             StreamStatsView(session: session)
-            Text("Display \(session.stream?.displayID ?? 0) · Reconnects \(session.reconnectCount)")
+            Text("Display \(session.stream?.displayID ?? 0)\(session.stream.map { " · \($0.codec.name)" } ?? "") · Reconnects \(session.reconnectCount)")
                 .accessibilityIdentifier("sessionDetails")
             Text("Decoded \(session.decodedFrames) frames")
                 .monospacedDigit()
@@ -306,16 +395,10 @@ struct SessionView: View {
 
     private func showControls() {
         controlsVisible = true
-        scheduleHide()
     }
 
     private func scheduleHide() {
         hideTask?.cancel()
-        hideTask = Task { @MainActor in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard !session.isConnecting, !showsKeyboard, !UIAccessibility.isVoiceOverRunning else { return }
-            controlsVisible = false
-        }
     }
 
     private func toggleKeyboard() {

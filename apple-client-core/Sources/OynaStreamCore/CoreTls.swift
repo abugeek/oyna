@@ -55,11 +55,13 @@ public struct CoreConfirmation: Sendable {
     public let digits: String
     public let shapes: [UInt8]
     public let colors: [UInt8]
+    public let peerName: String?
 
-    public init(digits: String, shapes: [UInt8], colors: [UInt8]) {
+    public init(digits: String, shapes: [UInt8], colors: [UInt8], peerName: String? = nil) {
         self.digits = digits
         self.shapes = shapes
         self.colors = colors
+        self.peerName = peerName
     }
 
     public var groupedDigits: String {
@@ -258,7 +260,8 @@ public enum CoreTls {
         let shown = CoreConfirmation(
             digits: confirmation.digits,
             shapes: [UInt8](confirmation.emblemShapes),
-            colors: [UInt8](confirmation.emblemColors)
+            colors: [UInt8](confirmation.emblemColors),
+            peerName: try? start.session.peerName()
         )
         let choice = prompt(shown)
         switch choice {
@@ -322,7 +325,8 @@ public enum CoreTls {
         let shown = CoreConfirmation(
             digits: confirmation.digits,
             shapes: [UInt8](confirmation.emblemShapes),
-            colors: [UInt8](confirmation.emblemColors)
+            colors: [UInt8](confirmation.emblemColors),
+            peerName: try? start.session.peerName()
         )
         let choice = prompt(shown)
         switch choice {

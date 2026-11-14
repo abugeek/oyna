@@ -30,6 +30,8 @@ final class VideoPresenter {
     private var shownPtsUs: UInt64?
     private var frames: UInt64 = 0
     private var dropped: UInt64 = 0
+    private(set) var videoSize: CGSize = .zero
+    var onVideoSizeChanged: ((CGSize) -> Void)?
 
     init() {
         layer.framebufferOnly = true
@@ -68,6 +70,14 @@ final class VideoPresenter {
     /// Draws one decoded frame.
     func display(_ frame: DecodedFrame) throws {
         guard let presenter else { throw ClientError.message("No Metal device for video.") }
+        let frameSize = CGSize(
+            width: CVPixelBufferGetWidth(frame.image.buffer),
+            height: CVPixelBufferGetHeight(frame.image.buffer)
+        )
+        if frameSize.width > 0, frameSize.height > 0, frameSize != videoSize {
+            videoSize = frameSize
+            onVideoSizeChanged?(frameSize)
+        }
         // No drawable means the compositor has not released the previous frame
         // yet. That is the normal way to drop a frame when presenting on
         // arrival, not an error.
@@ -93,5 +103,6 @@ final class VideoPresenter {
 
     func reset() {
         shownPtsUs = nil
+        videoSize = .zero
     }
 }

@@ -44,3 +44,9 @@ macos-host/Sources/CHostFfi/include/oyna_host_ffiFFI.h
 
 # Driver package output from windows-driver/oyna-idd/build.ps1.
 windows-driver/oyna-idd/build/
+
+# Legacy Tauri scaffolding (generated, not source).
+/src-tauri/
+
+# Frontend build output; node_modules is covered by the rule above.
+/ui/dist/

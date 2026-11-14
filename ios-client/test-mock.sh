@@ -42,7 +42,7 @@ python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15904 --disconnect-o
 FIXTURE_PIDS+=("$!")
 python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15905 --stall-once-after 60 > ios-client/.build/verification/mock-stall.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15907 --name "Oyna UDP Mock" > ios-client/.build/verification/mock-udp.log 2>&1 &
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15907 --name "Oyna UDP Mock" --device-dir "$FIXTURE_DIR/udp-host" --file-keystore > ios-client/.build/verification/mock-udp.log 2>&1 &
 FIXTURE_PIDS+=("$!")
 # Device-pairing fixture for the shipping pair-then-stream path. The long-code
 # host on 15903 stays for the core's paired integration test.
@@ -67,6 +67,7 @@ PY
 OYNA_PAIRED_TEST=1 OYNA_PAIRING_FILE="$FIXTURE_DIR/pairing.key" swift test --package-path apple-client-core
 xcrun simctl bootstatus "$SIMULATOR_ID" -b
 xcrun simctl uninstall "$SIMULATOR_ID" oyna.abugeek.mobile 2>/dev/null || true
+xcrun simctl uninstall "$SIMULATOR_ID" oyna.abugeek.ios 2>/dev/null || true
 xcrun simctl install "$SIMULATOR_ID" ios-client/.build/Build/Products/Debug-iphonesimulator/Oyna.app
 xcodebuild -project ios-client/Oyna.xcodeproj -scheme Oyna \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath ios-client/.build \

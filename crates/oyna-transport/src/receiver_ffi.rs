@@ -525,7 +525,7 @@ pub unsafe extern "C" fn opv2_receiver_seal_nack(
 }
 
 /// # Safety
-/// Handle must be live and exclusively accessed; out must have at least 28 bytes.
+/// Handle must be live and exclusively accessed; out must have at least 32 bytes (`EXTENDED_FEEDBACK_SIZE`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_report(
     handle: *mut c_void,

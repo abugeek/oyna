@@ -225,7 +225,8 @@ public final class AsyncCoreTls: @unchecked Sendable {
         let shown = CoreConfirmation(
             digits: confirmation.digits,
             shapes: [UInt8](confirmation.emblemShapes),
-            colors: [UInt8](confirmation.emblemColors)
+            colors: [UInt8](confirmation.emblemColors),
+            peerName: try? start.session.peerName()
         )
         let choice = await prompt(shown)
         switch choice {

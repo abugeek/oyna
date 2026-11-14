@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     /** What the person calls the other device; never its address (§3). */
     private var deviceName = ""
+    private var serviceName: String? = null
     private var addAttempted = false
     /** Technical details on (N6): protocol status, quality and pairing controls. */
     private var developer = false
@@ -235,6 +236,7 @@ class MainActivity : ComponentActivity() {
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
         port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         deviceName = intent.getStringExtra("name")?.trim()?.takeIf { it.isNotEmpty() } ?: host
+        serviceName = intent.getStringExtra("serviceName")?.trim()?.takeIf { it.isNotEmpty() }
         developer = DeveloperMode.isOn(this) || intent.getBooleanExtra("showStats", false)
         val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
@@ -2233,11 +2235,26 @@ class MainActivity : ComponentActivity() {
             val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
             val outcome = result.getOrNull()
-            pairingSheet?.finish(outcome == PairResult.TRUSTED, once = outcome == PairResult.ONCE)
+            val pairResult = outcome?.result
+            pairingSheet?.finish(pairResult == PairResult.TRUSTED, once = pairResult == PairResult.ONCE)
             pairingSheet = null
             if (client !== stream) return@launch
             when {
-                outcome == PairResult.TRUSTED || outcome == PairResult.ONCE -> {
+                pairResult == PairResult.TRUSTED || pairResult == PairResult.ONCE -> {
+                    val authenticatedName = outcome.peerName?.trim()?.takeIf { it.isNotEmpty() }
+                    if (authenticatedName != null) {
+                        deviceName = authenticatedName
+                    }
+                    if (pairResult == PairResult.TRUSTED) {
+                        RememberedDevices(this@MainActivity).remember(
+                            RememberedDevices.Entry(
+                                name = deviceName,
+                                host = host,
+                                port = port,
+                                serviceName = serviceName,
+                            ),
+                        )
+                    }
                     statusView.text = getString(R.string.session_opening, deviceName)
                     restartSession()
                 }

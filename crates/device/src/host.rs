@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oyna_core::{
-    Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN, PairedPeer,
-    PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, ScanOfferManager,
+    GateError, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
+    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, ScanOfferManager,
     ScanPayload, SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key,
     server_config, server_config_with, session_keys, stream_session_keys, upgrade_channel_binding,
     verify_peer,
@@ -97,12 +97,18 @@ pub enum Accepted {
     Legacy(LegacyAccepted),
 }
 
+#[derive(Debug, Default)]
+struct OfferState {
+    gate: Option<OfferGate>,
+    explicit: bool,
+}
+
 /// Accepts connections on a host.
 pub struct HostAcceptor {
     runtime: Arc<DeviceRuntime>,
     legacy: Option<Arc<HostIdentity>>,
     prompt: Arc<dyn PairingPrompt>,
-    offer: Mutex<Option<OfferGate>>,
+    offer: Mutex<OfferState>,
     scan_offer: Mutex<Option<ScanOfferManager>>,
 }
 
@@ -127,7 +133,7 @@ impl HostAcceptor {
             runtime,
             legacy,
             prompt,
-            offer: Mutex::new(None),
+            offer: Mutex::new(OfferState::default()),
             scan_offer: Mutex::new(None),
         }
     }
@@ -140,14 +146,16 @@ impl HostAcceptor {
     /// Lets a new device pair for the next two minutes.
     pub fn open_pairing_offer(&self) {
         if let Ok(mut offer) = self.offer.lock() {
-            *offer = Some(OfferGate::new(Instant::now()));
+            offer.gate = Some(OfferGate::new(Instant::now()));
+            offer.explicit = true;
             tracing::info!("pairing offer opened");
         }
     }
 
     pub fn close_pairing_offer(&self) {
         if let Ok(mut offer) = self.offer.lock() {
-            *offer = None;
+            offer.gate = None;
+            offer.explicit = false;
         }
     }
 
@@ -189,13 +197,15 @@ impl HostAcceptor {
         }
     }
 
-    /// Whether a new device could pair right now.
+    /// Whether a manual/QR pairing offer was explicitly opened and is still active.
     #[must_use]
     pub fn pairing_offer_open(&self) -> bool {
         self.offer.lock().is_ok_and(|offer| {
-            offer
-                .as_ref()
-                .is_some_and(|gate| gate.check(Instant::now()).is_ok())
+            offer.explicit
+                && offer
+                    .gate
+                    .as_ref()
+                    .is_some_and(|gate| gate.check(Instant::now()).is_ok())
         }) || self.scan_offer.lock().is_ok_and(|offer| {
             offer
                 .as_ref()
@@ -213,11 +223,18 @@ impl HostAcceptor {
     }
 
     fn check_offer(&self) -> Result<(), DeviceError> {
-        let offer = self.offer.lock().map_err(|_| DeviceError::NoOffer)?;
-        offer
-            .as_ref()
-            .ok_or(DeviceError::NoOffer)?
-            .check(Instant::now())?;
+        let now = Instant::now();
+        let mut offer = self.offer.lock().map_err(|_| DeviceError::NoOffer)?;
+        match offer.gate.as_ref().map(|gate| gate.check(now)) {
+            None | Some(Err(GateError::Expired | GateError::Used)) => {
+                offer.gate = Some(OfferGate::new(now));
+                offer.explicit = false;
+            }
+            Some(Ok(())) => {}
+            Some(Err(err @ GateError::LockedOut { .. })) => {
+                return Err(DeviceError::Offer(err));
+            }
+        }
         Ok(())
     }
 
@@ -233,17 +250,18 @@ impl HostAcceptor {
 
     fn note_rejection(&self) {
         if let Ok(mut offer) = self.offer.lock()
-            && let Some(gate) = offer.as_mut()
+            && let Some(gate) = offer.gate.as_mut()
         {
             gate.record_rejection(Instant::now());
         }
     }
 
     fn consume_offer(&self) {
-        if let Ok(mut offer) = self.offer.lock()
-            && let Some(gate) = offer.as_mut()
-        {
-            gate.consume();
+        if let Ok(mut offer) = self.offer.lock() {
+            if let Some(gate) = offer.gate.as_mut() {
+                gate.consume();
+            }
+            offer.explicit = false;
         }
     }
 
@@ -395,9 +413,11 @@ impl HostAcceptor {
                 .ok_or(DeviceError::Protocol("no scan proof"))?;
             let mut scan_lock = self.scan_offer.lock().map_err(|_| DeviceError::NoOffer)?;
             let mgr = scan_lock.as_mut().ok_or(DeviceError::NoOffer)?;
-            mgr.verify_proof(Instant::now(), &offer_id, &transcript, &mac)?;
-            let secret = mgr.current_payload().secret.0;
-            session.verify_scan_proof(&secret)?;
+            let secret = mgr.verify_proof(Instant::now(), &offer_id, &transcript, &mac)?;
+            if let Err(err) = session.verify_scan_proof(&secret) {
+                mgr.record_rejection(Instant::now());
+                return Err(err.into());
+            }
         }
 
         let (peer, once) =

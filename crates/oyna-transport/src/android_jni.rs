@@ -320,9 +320,9 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativeReport(
     if handle == 0 {
         return std::ptr::null_mut();
     }
-    let mut report = [0u8; 28];
+    let mut report = [0u8; crate::control::EXTENDED_FEEDBACK_SIZE];
     // SAFETY: The Kotlin owner guarantees one live handle and the output array
-    // has the 28 bytes required by the C adapter.
+    // has the 32 bytes required by the extended feedback C adapter.
     let status = unsafe {
         opv2_receiver_report(
             handle as *mut c_void,

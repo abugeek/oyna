@@ -297,12 +297,7 @@ public sealed partial class MainWindow
             XamlRoot = root,
             StaysOpenAfterAnswer = false,
         };
-        WriteableBitmap? qr = null;
-        if (_host != IntPtr.Zero)
-        {
-            qr = QrCodeRenderer.RenderQrFromHost(_host);
-        }
-        sheet.ShowCode(peer, digits, shapes, colors, allowTyping: false, qr);
+        sheet.ShowCode(peer, digits, shapes, colors, allowTyping: false);
         var dismissed = false;
         sheet.Answered += (choice, _) =>
         {

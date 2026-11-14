@@ -219,6 +219,22 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
     local_ips: &HashSet<IpAddr, S>,
     target_port: u16,
 ) -> Vec<OynaHost> {
+    probe_broadcast_with_options(
+        timeout,
+        local_ips,
+        target_port,
+        crate::allow_localhost_discovery(),
+        crate::self_port_from_env(),
+    )
+}
+
+pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
+    timeout: Duration,
+    local_ips: &HashSet<IpAddr, S>,
+    target_port: u16,
+    allow_localhost: bool,
+    self_port: Option<u16>,
+) -> Vec<OynaHost> {
     let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
         return Vec::new();
     };
@@ -229,9 +245,25 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
         tracing::debug!(?e, "failed to set read timeout on probe socket");
     }
 
-    let destinations = collect_broadcast_destinations(target_port);
+    let mut destinations = Vec::new();
+    if allow_localhost {
+        destinations.push(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            target_port,
+        ));
+        if target_port != 5902 {
+            destinations.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5902));
+        }
+    }
+    for dest in collect_broadcast_destinations(target_port) {
+        if !destinations.contains(&dest) {
+            destinations.push(dest);
+        }
+    }
     for dest in &destinations {
-        let _ = socket.send_to(PROBE_MAGIC, dest);
+        if let Err(e) = socket.send_to(PROBE_MAGIC, dest) {
+            tracing::debug!(?e, %dest, "failed to send broadcast probe");
+        }
     }
 
     let deadline = Instant::now() + timeout;
@@ -241,18 +273,29 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
     while Instant::now() < deadline {
         match socket.recv_from(&mut buf) {
             Ok((len, peer)) => {
-                if local_ips.contains(&peer.ip()) {
+                let peer_is_local = peer.ip().is_loopback() || local_ips.contains(&peer.ip());
+                if !allow_localhost && peer_is_local {
                     continue;
                 }
                 let Some(payload) = ProbePayload::decode(&buf[..len]) else {
                     continue;
                 };
+                if allow_localhost
+                    && crate::is_self_host(peer.ip(), payload.port, local_ips, self_port)
+                {
+                    continue;
+                }
 
                 let ip_str = peer.ip().to_string();
-                if found
-                    .iter()
-                    .any(|h: &OynaHost| h.ip == ip_str && h.port == payload.port)
-                {
+                if found.iter().any(|h: &OynaHost| {
+                    (h.ip == ip_str && h.port == payload.port)
+                        || (payload.rid.is_some() && h.rid == payload.rid)
+                        || (peer_is_local
+                            && h.port == payload.port
+                            && h.ip
+                                .parse::<IpAddr>()
+                                .is_ok_and(|ip| ip.is_loopback() || local_ips.contains(&ip)))
+                }) {
                     continue;
                 }
 
@@ -275,7 +318,8 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
             }
             Err(ref e)
                 if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+                    || e.kind() == std::io::ErrorKind::TimedOut
+                    || e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
                 tracing::debug!(?e, "probe recv error");
                 break;
@@ -344,6 +388,55 @@ mod tests {
         assert_eq!(reply.role, "room");
         assert_eq!(reply.state, "ready");
         assert_eq!(reply.rid.as_deref(), Some("deadbeefcafebabe"));
+
+        drop(responder);
+    }
+
+    #[test]
+    fn localhost_discovery_probes_loopback_and_filters_only_self_port() {
+        let test_socket = UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral socket");
+        let responder_port = test_socket.local_addr().expect("addr").port();
+        drop(test_socket);
+
+        let adv = BroadcastAdvertisement {
+            port: 5911,
+            rid: Some("0123456789abcdef".to_string()),
+            role: "host".to_string(),
+            state: "ready".to_string(),
+        };
+        let responder = BroadcastResponder::start(responder_port, adv).expect("start responder");
+        let local_ips = crate::get_local_ip_set();
+
+        // Disabled: local loopback responder is filtered out.
+        let disabled = probe_broadcast_with_options(
+            Duration::from_millis(150),
+            &local_ips,
+            responder_port,
+            false,
+            None,
+        );
+        assert!(disabled.is_empty());
+
+        // Enabled with different OYNA_SELF_PORT: peer instance on 5911 is discovered.
+        let discovered = probe_broadcast_with_options(
+            Duration::from_millis(200),
+            &local_ips,
+            responder_port,
+            true,
+            Some(5901),
+        );
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].port, 5911);
+
+        // Enabled with matching OYNA_SELF_PORT: self instance on 5911 is filtered out.
+        let filtered_self = probe_broadcast_with_options(
+            Duration::from_millis(150),
+            &local_ips,
+            responder_port,
+            true,
+            Some(5911),
+        );
+        assert!(filtered_self.is_empty());
 
         drop(responder);
     }

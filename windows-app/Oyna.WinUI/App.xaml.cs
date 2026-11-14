@@ -14,6 +14,83 @@ public partial class App : Application
     /// <summary>The device identity shared by every session window.</summary>
     internal static IntPtr Identity { get; set; }
 
+    internal static string? InstanceId { get; private set; }
+
+    internal static string DataDirectory { get; private set; } = DefaultDataDirectory();
+
+    internal static string DeviceDirectory => Path.Combine(DataDirectory, "device");
+
+    internal static string DeviceName { get; private set; } = Environment.MachineName;
+
+    internal static ushort HostPort { get; private set; } = 5901;
+
+    internal static bool AllowMultiInstance { get; private set; }
+
+    internal static string LogDirectory { get; private set; } = DefaultLogDirectory();
+
+    internal static void ConfigureLaunch(
+        string? instanceId,
+        ushort? port,
+        string? dataDir,
+        bool allowMultiInstance)
+    {
+        InstanceId = string.IsNullOrWhiteSpace(instanceId) ? null : instanceId.Trim();
+        AllowMultiInstance = allowMultiInstance;
+
+        if (!string.IsNullOrWhiteSpace(dataDir))
+        {
+            DataDirectory = Path.GetFullPath(dataDir.Trim());
+        }
+        else if (!string.IsNullOrWhiteSpace(InstanceId))
+        {
+            DataDirectory = Path.Combine(DefaultDataDirectory(), $"instance-{SanitizePathSegment(InstanceId)}");
+        }
+        else
+        {
+            DataDirectory = DefaultDataDirectory();
+        }
+
+        DeviceName = string.IsNullOrWhiteSpace(InstanceId)
+            ? Environment.MachineName
+            : $"{Environment.MachineName} ({InstanceId})";
+
+        if (port is > 0)
+        {
+            HostPort = port.Value;
+        }
+        else if (ushort.TryParse(Environment.GetEnvironmentVariable("OYNA_SELF_PORT"), out var envPort) && envPort > 0)
+        {
+            HostPort = envPort;
+        }
+        else
+        {
+            HostPort = 5901;
+        }
+
+        LogDirectory = !string.IsNullOrWhiteSpace(InstanceId) || !string.IsNullOrWhiteSpace(dataDir)
+            ? Path.Combine(DataDirectory, "logs")
+            : DefaultLogDirectory();
+    }
+
+    private static string DefaultDataDirectory()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(local, "OynaData");
+    }
+
+    private static string DefaultLogDirectory()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(local, "Oyna", "logs");
+    }
+
+    private static string SanitizePathSegment(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = value.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray();
+        return chars.Length == 0 ? "default" : new string(chars);
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
@@ -27,19 +104,23 @@ public partial class App : Application
                 return;
             }
 
-            Log.Init();
+            Log.Init(LogDirectory);
             // Keep the identity outside the Velopack install root: an update
             // replaces everything under %LOCALAPPDATA%\Oyna, and losing the
             // device key would force a new pairing after every release.
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var dataDirectory = Path.Combine(local, "OynaData", "device");
-            var legacyDirectory = Path.Combine(local, "Oyna", "device");
-            if (!File.Exists(Path.Combine(dataDirectory, "identity.sealed")))
+            var deviceDirectory = DeviceDirectory;
+            if (string.IsNullOrWhiteSpace(InstanceId) &&
+                string.Equals(DataDirectory, DefaultDataDirectory(), StringComparison.OrdinalIgnoreCase))
             {
-                MigrateDeviceData(legacyDirectory, dataDirectory);
+                var legacyDirectory = Path.Combine(local, "Oyna", "device");
+                if (!File.Exists(Path.Combine(deviceDirectory, "identity.sealed")))
+                {
+                    MigrateDeviceData(legacyDirectory, deviceDirectory);
+                }
             }
-            Directory.CreateDirectory(dataDirectory);
-            var result = Native.oyna_identity_open(dataDirectory, Environment.MachineName, out var identity);
+            Directory.CreateDirectory(deviceDirectory);
+            var result = Native.oyna_identity_open(deviceDirectory, DeviceName, out var identity);
             if (result != Native.Ok)
             {
                 Fatal.Show($"Oyna could not open this device's identity.\n\n{Native.LastError()}");

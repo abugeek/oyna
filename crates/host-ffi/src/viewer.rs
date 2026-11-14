@@ -829,7 +829,8 @@ fn request_from(config: &ViewerConfig) -> Result<ConnectRequest, ViewerFailure> 
 /// A host found on the local network.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DiscoveredHost {
-    /// The neutral label the host advertises.
+    /// The neutral label the host advertises, or the trusted device's real
+    /// name when resolved against an open trust store.
     pub name: String,
     /// IPv4 or IPv6 address, as text.
     pub host: String,
@@ -839,15 +840,35 @@ pub struct DiscoveredHost {
     pub role: String,
     /// `pinned-tls13`, `legacy` or `unknown`.
     pub security: String,
+    /// Whether this host matched a trusted device's `rid` during discovery.
+    pub paired: bool,
 }
 
 /// One mDNS scan round. Blocks for `timeout_ms` (1.4 s is the app default).
 #[uniffi::export]
 pub fn discover_hosts(timeout_ms: u64) -> Vec<DiscoveredHost> {
-    oyna_bonjour_discovery::scan_oyna_hosts(timeout_ms.clamp(200, 10_000))
-        .into_iter()
-        .map(DiscoveredHost::from)
-        .collect()
+    let mut hosts = oyna_bonjour_discovery::scan_oyna_hosts(timeout_ms.clamp(200, 10_000));
+    let trusted: Vec<_> = {
+        let runtimes = runtime_map();
+        runtimes
+            .values()
+            .flat_map(|(runtime, _)| match keystore::list_devices(runtime) {
+                Ok(devices) => devices,
+                Err(message) => {
+                    tracing::warn!(%message, "failed to list trusted devices for discovery");
+                    Vec::new()
+                }
+            })
+            .collect()
+    };
+    if !trusted.is_empty() {
+        let _resolved = oyna_bonjour_discovery::resolve_trusted_hosts(
+            &mut hosts,
+            &trusted,
+            std::time::SystemTime::now(),
+        );
+    }
+    hosts.into_iter().map(DiscoveredHost::from).collect()
 }
 
 /// Speculatively pre-connects to a host on hover while on mains power (Phase 2 D8).
@@ -885,6 +906,7 @@ impl From<OynaHost> for DiscoveredHost {
             port: host.port,
             role: host.role,
             security: host.security,
+            paired: host.paired,
         }
     }
 }

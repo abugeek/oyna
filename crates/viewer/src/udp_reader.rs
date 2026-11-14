@@ -62,12 +62,20 @@ const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 /// millisecond is the plan's pointer coalescing window and well inside the
 /// 40 ms mirror policy.
 const INPUT_TICK: Duration = Duration::from_millis(1);
-/// How long a frame may wait for a missing predecessor.
-const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 /// Delay before a sealed NACK's second copy.
 const UPLINK_RESEND_DELAY: Duration = Duration::from_millis(6);
 /// Minimum gap between two IDR requests caused by loss.
-const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(100);
+const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long a frame may wait for a missing predecessor before jumping to an IDR.
+///
+/// Covers detection plus at least two NACK round trips so a repair already in
+/// flight is not thrown away on a busy wireless link.
+fn reorder_grace(rtt: Option<Duration>) -> Duration {
+    let rtt = rtt.unwrap_or(Duration::from_millis(20));
+    (rtt * 3 + Duration::from_millis(35))
+        .clamp(Duration::from_millis(60), Duration::from_millis(150))
+}
 
 /// Unwraps the `u32` PTS OYN2 carries into the session's `u64` timeline.
 #[derive(Debug, Default)]
@@ -366,15 +374,11 @@ pub(crate) async fn run(
     input: Option<InputChannel>,
 ) -> CloseReason {
     let sink = Arc::clone(shared.sink());
-    let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
+    let mut reorderer = FrameReorderer::with_grace(reorder_grace(None));
     let mut last_keepalive: Option<Instant> = None;
     let mut unwrapper = PtsUnwrapper::default();
     let mut audio = UdpAudio::new();
     let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
-    // At 120 fps and above the whole NACK window has to fit inside one frame,
-    // because a repair that arrives after the frame's slot is useless
-    // (Phase 3 plan 02 M2). Below that the tuned policy is unchanged.
-    let policy = NackPolicy::default().within_frame(udp.frame_interval);
     let mut tick = tokio::time::interval(NACK_TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut feedback = tokio::time::interval(FEEDBACK_TICK);
@@ -489,7 +493,12 @@ pub(crate) async fn run(
                         let output = reorderer.push(frame, now);
                         emit_frames(&*sink, &shared, &mut unwrapper, output.frames);
                         if output.needs_keyframe {
-                            request_keyframe(&shared, &mut last_keyframe_request, now);
+                            request_keyframe(
+                                &shared,
+                                &mut last_keyframe_request,
+                                now,
+                                udp.receiver.rtt(),
+                            );
                         }
                     }
                     Ok(None) => {}
@@ -497,7 +506,12 @@ pub(crate) async fn run(
                         // A corrupt or unrecoverable access unit must not reach
                         // the decoder: resynchronise on an IDR instead.
                         tracing::warn!(?error, "OYN2 access unit rejected");
-                        request_keyframe(&shared, &mut last_keyframe_request, now);
+                        request_keyframe(
+                            &shared,
+                            &mut last_keyframe_request,
+                            now,
+                            udp.receiver.rtt(),
+                        );
                     }
                 }
             }
@@ -529,6 +543,9 @@ pub(crate) async fn run(
                         tracing::debug!(?error, "media keepalive failed");
                     }
                 }
+                let rtt = udp.receiver.rtt();
+                reorderer.set_grace(reorder_grace(rtt));
+                let policy = NackPolicy::adaptive(rtt).within_frame(udp.frame_interval);
                 for request in udp.receiver.nack_candidates(now, policy) {
                     let Ok(payload) = encode_nack(&request) else {
                         continue;
@@ -548,7 +565,7 @@ pub(crate) async fn run(
                 let output = reorderer.flush(now);
                 emit_frames(&*sink, &shared, &mut unwrapper, output.frames);
                 if output.needs_keyframe {
-                    request_keyframe(&shared, &mut last_keyframe_request, now);
+                    request_keyframe(&shared, &mut last_keyframe_request, now, rtt);
                 }
                 emit_audio(&*sink, &mut audio, now);
                 if let Some(request) = audio.nack(now)
@@ -609,8 +626,14 @@ fn emit_frames(
     }
 }
 
-fn request_keyframe(shared: &SessionShared, last: &mut Option<Instant>, now: Instant) {
-    let due = last.is_none_or(|previous| now.duration_since(previous) >= KEYFRAME_REQUEST_INTERVAL);
+fn request_keyframe(
+    shared: &SessionShared,
+    last: &mut Option<Instant>,
+    now: Instant,
+    rtt: Option<Duration>,
+) {
+    let spacing = KEYFRAME_REQUEST_INTERVAL.max(rtt.unwrap_or_default() * 2);
+    let due = last.is_none_or(|previous| now.duration_since(previous) >= spacing);
     if due {
         shared.request_keyframe();
         *last = Some(now);

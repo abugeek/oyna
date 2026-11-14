@@ -40,6 +40,7 @@ pub(super) fn sender_loop(
     let started = Instant::now();
     let mut next_heartbeat = started;
     let mut deferred_parity: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
+    let mut recent_nacks: VecDeque<(u32, u16, Instant)> = VecDeque::new();
     let mut parity = fragmenter.parity_shards();
     loop {
         let now = Instant::now();
@@ -210,6 +211,20 @@ pub(super) fn sender_loop(
                     }
                 }
                 Command::Nack(request) => {
+                    let now = Instant::now();
+                    while recent_nacks.front().is_some_and(|(_, _, at)| {
+                        now.saturating_duration_since(*at) >= Duration::from_millis(10)
+                    }) {
+                        recent_nacks.pop_front();
+                    }
+                    let key = (request.frame_id, request.fec_group_id);
+                    if recent_nacks.iter().any(|(fid, gid, _)| (*fid, *gid) == key) {
+                        continue;
+                    }
+                    if recent_nacks.len() >= 32 {
+                        recent_nacks.pop_front();
+                    }
+                    recent_nacks.push_back((request.frame_id, request.fec_group_id, now));
                     for packet in cache.retransmit(&request) {
                         send_paced(
                             socket,
@@ -236,6 +251,9 @@ pub(super) fn sender_loop(
                     if fragmenter.set_parity_shards(shards).is_ok() {
                         parity = shards;
                     }
+                }
+                Command::SetDelayGradient(enabled) => {
+                    fragmenter.enable_send_time(enabled);
                 }
             },
         }

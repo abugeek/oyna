@@ -56,7 +56,7 @@ const DEFAULT_MAX_DATAGRAM_SIZE: usize = crate::packet::MAX_DATAGRAM_SIZE;
 const DEFAULT_BURST_BYTES: u32 = 4_800;
 const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_CACHE_FRAMES: usize = 120;
-const PACING_MULTIPLIER: f64 = 1.5;
+const PACING_MULTIPLIER: f64 = 2.0;
 const ABR_INCREASE_INTERVAL: Duration = Duration::from_millis(250);
 const ABR_MAX_PARITY: u8 = 4;
 const HEARTBEAT_PAYLOAD_SIZE: usize = 8;
@@ -602,6 +602,15 @@ impl ThreadedSender {
     pub fn set_parity(&self, parity_shards: u8) -> Result<(), SenderError> {
         FecConfig::new(self.data_shards, parity_shards)?;
         self.try_command(Command::SetParity(parity_shards))
+    }
+
+    /// Enables or disables departure-time stamping for delay-gradient congestion control.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when the sender is closed.
+    pub fn set_delay_gradient(&self, enabled: bool) -> Result<(), SenderError> {
+        self.try_command(Command::SetDelayGradient(enabled))
     }
 
     /// Applies one receiver report and returns the resulting decision.

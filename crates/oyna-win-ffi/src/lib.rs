@@ -64,7 +64,10 @@ pub use host::{
     oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
     oyna_virtual_display_available,
 };
-pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
+pub use identity::{
+    OynaIdentity, oyna_identity_free, oyna_identity_open, oyna_identity_revoke,
+    oyna_identity_trusted_count, oyna_identity_trusted_get,
+};
 pub use logging::oyna_win_ffi_init;
 pub use pairing::{
     OynaPairing, OynaPairingRequestCallback, OynaPairingResultCallback, oyna_pairing_answer,
@@ -131,7 +134,10 @@ pub use session::{
 /// Version 12 added the auto-relative surface (Phase 3 plan 07 M6): the
 /// `on_cursor_captured` callback, `oyna_session_cursor_captured`, and
 /// `oyna_auto_relative`, the shared pointer-lock rule.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 12;
+/// Version 13 added trusted device enumeration and revocation
+/// (`oyna_identity_trusted_count`, `oyna_identity_trusted_get`,
+/// `oyna_identity_revoke`) and `OynaHostRecord.reserved[0]` paired flag.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 13;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

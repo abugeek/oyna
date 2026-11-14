@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Bundle
@@ -26,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.button.MaterialButton as Button
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +51,8 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 /**
@@ -101,6 +106,16 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
     @Volatile
     private var surface: Surface? = null
+
+    private val codecLock = Any()
+    private var videoCodec: MediaCodec? = null
+    private var streamWidth = 1920
+    private var streamHeight = 1080
+    private var cachedSps: ByteArray? = null
+    private var cachedPps: ByteArray? = null
+    private var pendingKeyframe: ByteArray? = null
+    private var pendingPtsUs: Long = 0L
+    private var roomPairingSheet: PairingSheet? = null
 
     @Volatile
     private var isPaused = false
@@ -455,6 +470,33 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
                     // writes its TLS ClientHello before anything else, so this
                     // socket is the server side of that mutual TLS handshake.
                     val session = CoreTls.accept(core, socket, pbi)
+                    if (session.isPairing()) {
+                        Log.i(TAG, "pairing comparison from ${socket.inetAddress.hostAddress}")
+                        var outcome = PairOutcome(PairResult.DECLINED)
+                        try {
+                            outcome = CoreTls.pairAccept(
+                                core,
+                                socket,
+                                session,
+                                uniffi.oyna_core_ffi.DeviceKind.ROOM,
+                            ) { comparison ->
+                                askRoomPairingComparison(comparison)
+                            }
+                            Log.i(TAG, "room pairing finished: ${outcome.result.name.lowercase()}")
+                        } catch (error: Exception) {
+                            Log.w(TAG, "room pairing failed: ${error.message}")
+                        } finally {
+                            withContext(Dispatchers.Main) {
+                                roomPairingSheet?.finish(
+                                    outcome.result == PairResult.TRUSTED,
+                                    once = outcome.result == PairResult.ONCE,
+                                )
+                                roomPairingSheet = null
+                            }
+                            runCatching { socket.close() }
+                        }
+                        return@withContext
+                    }
                     val key = session.peerPublicKey()
                     if (key == null) {
                         // Mutual TLS always carries a device certificate; a
@@ -507,6 +549,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun transitionToCasting(caster: RoomCasterInfo, socket: Socket, input: InputStream, out: OutputStream) {
+        releaseRoomVideoDecoder(clearParameterSets = true)
         activeSocket = socket
         activeInput = input
         socketOut = out
@@ -602,6 +645,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
     private fun disconnectActiveCast() {
         streamReaderJob?.cancel()
         streamReaderJob = null
+        releaseRoomVideoDecoder(clearParameterSets = true)
         runCatching { activeSocket?.close() }
         runCatching { pendingSocket?.close() }
         activeSocket = null
@@ -619,6 +663,118 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
         pauseWatermark.visibility = View.GONE
         idleCard.visibility = View.VISIBLE
         advertiseMdns()
+    }
+
+    private suspend fun askRoomPairingComparison(comparison: PairingComparison): PairingChoice =
+        withContext(Dispatchers.Main) {
+            val answer = CompletableDeferred<PairingChoice>()
+            roomPairingSheet = PairingSheet(this@RoomPanelActivity, comparison, null) { choice ->
+                answer.complete(choice)
+            }.also { it.show() }
+            answer.await()
+        }
+
+    private fun releaseRoomVideoDecoder(clearParameterSets: Boolean) {
+        synchronized(codecLock) {
+            releaseRoomVideoDecoderLocked(clearParameterSets)
+        }
+    }
+
+    private fun releaseRoomVideoDecoderLocked(clearParameterSets: Boolean) {
+        val current = videoCodec
+        videoCodec = null
+        if (current != null) {
+            runCatching { current.stop() }.onFailure { Log.w(TAG, "room decoder stop failed: ${it.message}") }
+            runCatching { current.release() }.onFailure { Log.w(TAG, "room decoder release failed: ${it.message}") }
+        }
+        if (clearParameterSets) {
+            cachedSps = null
+            cachedPps = null
+            pendingKeyframe = null
+            pendingPtsUs = 0L
+        }
+    }
+
+    private fun decodeRoomVideoFrame(ptsUs: Long, keyframe: Boolean, annexB: ByteArray) {
+        if (annexB.isEmpty()) return
+        synchronized(codecLock) {
+            VideoDecoder.findParameterSet(annexB, 7, false)?.let { cachedSps = it }
+            VideoDecoder.findParameterSet(annexB, 8, false)?.let { cachedPps = it }
+            if (keyframe) {
+                pendingKeyframe = annexB
+                pendingPtsUs = ptsUs
+            }
+
+            val activeSurface = surface ?: return
+            if (videoCodec == null) {
+                val sps = cachedSps ?: return
+                val pps = cachedPps ?: return
+                val startFrame = if (keyframe) annexB else pendingKeyframe ?: return
+                val startPts = if (keyframe) ptsUs else pendingPtsUs
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, streamWidth, streamHeight).apply {
+                    setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                    setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
+                val codec = try {
+                    MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                        configure(format, activeSurface, null, 0)
+                        start()
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "failed to configure room H.264 decoder: ${error.message}")
+                    return
+                }
+                videoCodec = codec
+                Log.i(TAG, "room H.264 decoder configured ${streamWidth}x$streamHeight")
+                if (!keyframe) {
+                    feedRoomVideoBufferLocked(codec, startPts, keyframe = true, data = startFrame)
+                    pendingKeyframe = null
+                }
+            }
+
+            val codec = videoCodec ?: return
+            if (keyframe) {
+                pendingKeyframe = null
+            }
+            feedRoomVideoBufferLocked(codec, ptsUs, keyframe, annexB)
+        }
+    }
+
+    private fun feedRoomVideoBufferLocked(codec: MediaCodec, ptsUs: Long, keyframe: Boolean, data: ByteArray) {
+        try {
+            val inIndex = codec.dequeueInputBuffer(10_000L)
+            if (inIndex >= 0) {
+                val inputBuffer = codec.getInputBuffer(inIndex)
+                if (inputBuffer != null && data.size <= inputBuffer.capacity()) {
+                    inputBuffer.clear()
+                    inputBuffer.put(data)
+                    val flags = if (keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    codec.queueInputBuffer(inIndex, 0, data.size, ptsUs, flags)
+                } else {
+                    codec.queueInputBuffer(inIndex, 0, 0, 0L, 0)
+                }
+            }
+            val info = MediaCodec.BufferInfo()
+            var outIndex = codec.dequeueOutputBuffer(info, 0L)
+            while (outIndex >= 0 || outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (outIndex >= 0) {
+                    codec.releaseOutputBuffer(outIndex, true)
+                } else {
+                    val outFormat = codec.outputFormat
+                    Log.i(
+                        TAG,
+                        "room decoder output ${outFormat.getInteger(MediaFormat.KEY_WIDTH)}x" +
+                            outFormat.getInteger(MediaFormat.KEY_HEIGHT),
+                    )
+                }
+                outIndex = codec.dequeueOutputBuffer(info, 0L)
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "room video decode error: ${error.message}")
+            releaseRoomVideoDecoderLocked(clearParameterSets = false)
+        }
     }
 
     // --- mDNS & UDP Broadcast Discovery (Phase 2 D3 / D6) ---
@@ -745,14 +901,23 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
                     when (kind) {
                         2 -> { // TYPE_ACK
-                            Log.i(TAG, "Received OYN1 HelloAck from host")
+                            if (payload.size >= 9 && (payload[0].toInt() and 0xff) == 0) {
+                                val width = ((payload[2].toInt() and 0xff) shl 8) or (payload[3].toInt() and 0xff)
+                                val height = ((payload[4].toInt() and 0xff) shl 8) or (payload[5].toInt() and 0xff)
+                                if (width > 0 && height > 0) {
+                                    streamWidth = width
+                                    streamHeight = height
+                                }
+                            }
+                            Log.i(TAG, "Received OYN1 HelloAck from host (${streamWidth}x$streamHeight)")
                         }
                         3 -> { // TYPE_VIDEO
-                            val pts = ((headerBuf[8].toLong() and 0xff) shl 24) or
-                                ((headerBuf[9].toLong() and 0xff) shl 16) or
-                                ((headerBuf[10].toLong() and 0xff) shl 8) or
-                                (headerBuf[11].toLong() and 0xff)
-                            Log.d(TAG, "Received video frame: len=$payloadLen pts=$pts")
+                            if (payload.size > 12) {
+                                val ptsUs = ByteBuffer.wrap(payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
+                                val keyframe = (payload[8].toInt() and 1) != 0
+                                val annexB = payload.copyOfRange(12, payload.size)
+                                decodeRoomVideoFrame(ptsUs, keyframe, annexB)
+                            }
                         }
                         6 -> { // TYPE_CONTROL
                             if (payload.size >= 5) {
@@ -918,6 +1083,18 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         surface = holder.surface
+        val pending = synchronized(codecLock) {
+            if (videoCodec == null && cachedSps != null && cachedPps != null) {
+                pendingKeyframe?.let { it to pendingPtsUs }
+            } else {
+                null
+            }
+        }
+        if (pending != null) {
+            scope.launch(Dispatchers.IO) {
+                decodeRoomVideoFrame(pending.second, keyframe = true, annexB = pending.first)
+            }
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -926,10 +1103,13 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surface = null
+        releaseRoomVideoDecoder(clearParameterSets = false)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        roomPairingSheet?.finish(false, once = false)
+        roomPairingSheet = null
         listenJob?.cancel()
         broadcastJob?.cancel()
         runCatching { broadcastSocket?.close() }
@@ -941,7 +1121,7 @@ class RoomPanelActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         private const val TAG = "RoomPanel"
         private const val DEFAULT_ROOM_PORT = 5901
-        private const val DISCOVERY_PORT = 5909
+        private const val DISCOVERY_PORT = 5902
         private const val PREFS_ROOM = "oyna_room_panel"
         private const val KEY_ROOM_NAME = "room_name"
         private const val KEY_REQUIRE_PIN = "require_pin_pairing"

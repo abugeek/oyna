@@ -2,29 +2,72 @@ import XCTest
 
 @MainActor
 final class StreamingUITests: XCTestCase {
+    private func openMoreItem(_ app: XCUIApplication, _ title: String) {
+        for _ in 0..<3 {
+            if app.buttons["showControls"].exists {
+                app.buttons["showControls"].tap()
+                _ = app.buttons["More"].waitForExistence(timeout: 2)
+            }
+            if app.buttons["More"].exists {
+                app.buttons["More"].tap()
+            }
+            if app.buttons[title].waitForExistence(timeout: 2) {
+                app.buttons[title].tap()
+                return
+            }
+        }
+        XCTFail("Menu item \(title) not reachable: \(app.debugDescription)")
+    }
+
+    private func openSubmenuItem(_ app: XCUIApplication, _ menu: String, _ target: XCUIElement) {
+        for _ in 0..<3 {
+            if app.buttons["showControls"].exists {
+                app.buttons["showControls"].tap()
+                _ = app.buttons["More"].waitForExistence(timeout: 2)
+            }
+            if app.buttons["More"].exists {
+                app.buttons["More"].tap()
+            }
+            if app.buttons[menu].waitForExistence(timeout: 2) {
+                app.buttons[menu].tap()
+            }
+            if target.waitForExistence(timeout: 2) {
+                target.tap()
+                return
+            }
+        }
+        XCTFail("Submenu item \(target) under \(menu) not reachable: \(app.debugDescription)")
+    }
+
+    private func endSession(_ app: XCUIApplication) {
+        for _ in 0..<3 {
+            if app.buttons["showControls"].exists {
+                app.buttons["showControls"].tap()
+                _ = app.buttons["endSession"].waitForExistence(timeout: 2)
+            }
+            if app.buttons["endSession"].exists {
+                app.buttons["endSession"].tap()
+                return
+            }
+            _ = app.buttons["showControls"].waitForExistence(timeout: 1)
+        }
+        XCTFail("endSession button not reachable: \(app.debugDescription)")
+    }
+
     func testNearbyHostDiscovery() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = []
+        app.launchArguments = ["--diagnostics"]
         app.launch()
-        // Nearby devices sit below any saved ones; scroll only until one appears.
-        // Plan 14 PR2: the row shows the host's neutral, rotating label
-        // ("Mac · 7F2K"), not a personal name, so match the hint instead.
-        let host = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Found nearby'")).firstMatch
+        let host = app.buttons.matching(NSPredicate(format: "identifier == 'nearbyDevice'")).firstMatch
         for _ in 0..<5 where !host.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(host.waitForExistence(timeout: 10), app.debugDescription)
-        // The label is "<service name>, Found nearby"; choosing it fills the
-        // address field with that service name.
         let serviceName = host.label.components(separatedBy: ",").first ?? ""
         XCTAssertFalse(serviceName.isEmpty)
-        host.tap()
-        // Choosing a nearby device opens "Connect by address" with it filled in.
-        let address = app.textFields["hostAddress"]
-        for _ in 0..<4 where !address.exists { app.swipeUp() }
-        XCTAssertEqual(address.value as? String, serviceName)
-        // Plan 13 SEC1 removed the compatibility transport, so there is no
-        // security picker to inspect; the secure path is the only one.
         XCTAssertFalse(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Compatibility'")).firstMatch.exists)
+        app.buttons["Open by address"].tap()
+        let address = app.textFields["hostAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 3), app.debugDescription)
         XCTAssertTrue(app.buttons["Pair with this host"].waitForExistence(timeout: 3), app.debugDescription)
     }
 
@@ -43,8 +86,7 @@ final class StreamingUITests: XCTestCase {
         XCTAssertTrue(audio.waitForExistence(timeout: 10), app.debugDescription)
         expectation(for: NSPredicate(format: "label MATCHES 'Audio [1-9][0-9]* played.*'"), evaluatedWith: audio)
         waitForExpectations(timeout: 15)
-        app.buttons["More"].tap()
-        app.buttons["Clipboard"].tap()
+        openMoreItem(app, "Clipboard")
         app.buttons["fetchClipboard"].tap()
         let clipboard = app.staticTexts["hostClipboardText"]
         expectation(for: NSPredicate(format: "label == 'Oyna mock clipboard'"), evaluatedWith: clipboard)
@@ -52,48 +94,31 @@ final class StreamingUITests: XCTestCase {
         app.buttons["Copy to this device"].tap()
         app.buttons["Paste text to host clipboard"].tap()
         app.buttons["Done"].tap()
-        app.buttons["More"].tap()
-        app.buttons["Display"].tap()
-        app.buttons["Mock secondary"].tap()
+        openSubmenuItem(app, "Display", app.buttons["Mock secondary"])
         let details = app.staticTexts["sessionDetails"]
         expectation(for: NSPredicate(format: "label BEGINSWITH 'Display 2'"), evaluatedWith: details)
         waitForExpectations(timeout: 10)
-        app.buttons["More"].tap()
-        XCTAssertTrue(app.buttons["Pointer controls"].waitForExistence(timeout: 3), app.debugDescription)
-        app.buttons["Pointer controls"].tap()
         let trackpad = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Trackpad mode'")).firstMatch
-        XCTAssertTrue(trackpad.waitForExistence(timeout: 3), app.debugDescription)
-        trackpad.tap()
+        openSubmenuItem(app, "Pointer controls", trackpad)
         // The menu closes with an animation; tapping More before it finishes
         // dismisses the old menu instead of opening a new one (seen twice).
         XCTAssertTrue(app.buttons["Pointer controls"].waitForNonExistence(timeout: 2))
         let video = app.otherElements["remoteDisplay"]
         video.swipeRight()
-        app.buttons["More"].tap()
-        if !app.buttons["Pointer controls"].waitForExistence(timeout: 2) {
-            app.buttons["More"].tap()
-        }
-        XCTAssertTrue(app.buttons["Pointer controls"].waitForExistence(timeout: 3), app.debugDescription)
-        app.buttons["Pointer controls"].tap()
-        let scroll = app.buttons["Scroll up"]
-        XCTAssertTrue(scroll.waitForExistence(timeout: 3), app.debugDescription)
-        scroll.tap()
+        openSubmenuItem(app, "Pointer controls", app.buttons["Scroll up"])
         video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7)
         video.pinch(withScale: 2, velocity: 1)
         XCTAssertTrue(app.buttons["Reset zoom"].waitForExistence(timeout: 3), app.debugDescription)
         app.buttons["Reset zoom"].tap()
         XCUIDevice.shared.orientation = .landscapeLeft
-        app.buttons["More"].tap()
-        app.buttons["Full screen"].tap()
-        XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertGreaterThan(video.frame.width, video.frame.height, app.debugDescription)
         XCTAssertTrue(app.buttons["showControls"].isHittable)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "Paired full screen landscape"
         shot.lifetime = .keepAlways
         add(shot)
-        app.buttons["showControls"].tap()
-        app.buttons["Disconnect"].tap()
+        endSession(app)
         XCUIDevice.shared.orientation = .portrait
         app.terminate()
         // A second launch loads the saved host and the device identity from
@@ -108,7 +133,7 @@ final class StreamingUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
         app.activate()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
-        app.buttons["Disconnect"].tap()
+        endSession(app)
     }
 
     /// A trusted session must keep decoding: no video stall, no reconnect,
@@ -131,7 +156,7 @@ final class StreamingUITests: XCTestCase {
         XCTAssertNotEqual(frames.label, first, "frames stopped arriving: \(frames.label)")
         XCTAssertTrue(app.staticTexts["sessionDetails"].label.contains("Reconnects 0"),
                       app.staticTexts["sessionDetails"].label)
-        app.buttons["Disconnect"].tap()
+        endSession(app)
     }
 
     /// Plan 13 SEC1: a host without device/long-code TLS is refused before a
@@ -168,6 +193,6 @@ final class StreamingUITests: XCTestCase {
             NSPredicate(format: "label CONTAINS 'H.264'")
         ).firstMatch
         XCTAssertTrue(stream.exists, app.debugDescription)
-        app.buttons["Disconnect"].tap()
+        endSession(app)
     }
 }

@@ -494,6 +494,54 @@ pub unsafe extern "C" fn opv2_sender_nack(
     }
 }
 
+/// Applies one receiver report with delay-gradient congestion info and writes the resulting ABR decision.
+///
+/// Returns 0 on success and -1 for invalid arguments.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. `out_decision` must be null or point to
+/// writable storage for [`Opv2Decision`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_feedback_ext(
+    sender: *mut c_void,
+    received_packets: u32,
+    lost_packets: u32,
+    nack_requests: u32,
+    fec_recovered_packets: u32,
+    rtt_ms: u32,
+    arrival_gap_p95_ms: u32,
+    decode_queue: u16,
+    playout_queue: u16,
+    delay_gradient_us: i32,
+    out_decision: *mut Opv2Decision,
+) -> i32 {
+    // SAFETY: the caller guarantees `sender` is live and `out_decision` is null or writable; `sender_ref` null-checks and the write is guarded.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        let report = ReceiverReport {
+            received_packets,
+            lost_packets,
+            nack_requests,
+            fec_recovered_packets,
+            rtt_ms,
+            arrival_gap_p95_ms,
+            decode_queue,
+            playout_queue,
+            delay_gradient_us,
+        };
+        let Ok(decision) = sender.feedback(report) else {
+            return RESULT_INVALID;
+        };
+        if !out_decision.is_null() {
+            *out_decision = decision.into();
+        }
+        RESULT_OK
+    }
+}
+
 /// Applies one receiver report and writes the resulting ABR decision.
 ///
 /// Returns 0 on success and -1 for invalid arguments.
@@ -515,12 +563,10 @@ pub unsafe extern "C" fn opv2_sender_feedback(
     playout_queue: u16,
     out_decision: *mut Opv2Decision,
 ) -> i32 {
-    // SAFETY: the caller guarantees `sender` is live and `out_decision` is null or writable; `sender_ref` null-checks and the write is guarded.
+    // SAFETY: same contract as `opv2_sender_feedback_ext`.
     unsafe {
-        let Some(sender) = sender_ref(sender) else {
-            return RESULT_INVALID;
-        };
-        let report = ReceiverReport {
+        opv2_sender_feedback_ext(
+            sender,
             received_packets,
             lost_packets,
             nack_requests,
@@ -529,15 +575,30 @@ pub unsafe extern "C" fn opv2_sender_feedback(
             arrival_gap_p95_ms,
             decode_queue,
             playout_queue,
-            delay_gradient_us: 0,
-        };
-        let Ok(decision) = sender.feedback(report) else {
+            0,
+            out_decision,
+        )
+    }
+}
+
+/// Enables or disables departure-time stamping for delay-gradient congestion control.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_set_delay_gradient(sender: *mut c_void, enabled: u8) -> i32 {
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
             return RESULT_INVALID;
         };
-        if !out_decision.is_null() {
-            *out_decision = decision.into();
+        match sender.set_delay_gradient(enabled != 0) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
         }
-        RESULT_OK
     }
 }
 

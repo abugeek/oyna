@@ -388,10 +388,40 @@
                                 AutomationProperties.HeadingLevel="Level2" />
                             <TextBlock
                                 x:Name="TrustedText"
-                                Text="Turn on sharing to see the devices that can open this PC."
+                                Text="No devices added yet."
                                 TextWrapping="Wrap"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 AutomationProperties.LiveSetting="Polite" />
+                            <ItemsControl
+                                x:Name="TrustedDevicesList"
+                                Visibility="Collapsed">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="local:TrustedDeviceItem">
+                                        <Grid Margin="0,2,0,2" ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock
+                                                    Text="{x:Bind Name}"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Text="{x:Bind PermissionLabel}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                            <Button
+                                                Grid.Column="1"
+                                                Content="Remove"
+                                                Tag="{x:Bind PublicKeyHex}"
+                                                Click="RemoveTrustedDevice_Click"
+                                                VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                             <Button
                                 x:Name="AllowPairingButton"
                                 Content="Add a device…"

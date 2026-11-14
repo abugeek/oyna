@@ -183,7 +183,7 @@ impl DeviceRuntime {
     ) -> Result<DeviceEvent, DeviceError> {
         Ok(self
             .lock_trust()?
-            .add_once(peer, Platform::Unknown, now_secs(), window)?)
+            .add_once(peer, peer.platform, now_secs(), window)?)
     }
 
     /// Whether `peer_key` is trusted only "Just this once" right now.
@@ -562,7 +562,7 @@ pub(crate) fn keep_paired(
         tracing::info!(peer = %peer.device_id, "paired just this once; not storing the device");
         runtime.add_once_peer(peer, once_window)?;
     } else {
-        runtime.add_peer(peer, Platform::Unknown, DeviceKind::Personal)?;
+        runtime.add_peer(peer, peer.platform, DeviceKind::Personal)?;
     }
     Ok(())
 }

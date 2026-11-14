@@ -51,14 +51,20 @@ class Oyn2Sender(
     fun feedback(
         received: Int, lost: Int, nacks: Int, fecRecovered: Int,
         rttMs: Int, gapP95Ms: Int, decodeQueue: Int, playoutQueue: Int,
+        delayGradientUs: Int = 0,
     ): Decision? {
         val current = handle
         if (current == 0L) return null
         val out = IntArray(4)
-        if (nativeFeedback(current, received, lost, nacks, fecRecovered, rttMs, gapP95Ms, decodeQueue, playoutQueue, out) != 0) {
+        if (nativeFeedback(current, received, lost, nacks, fecRecovered, rttMs, gapP95Ms, decodeQueue, playoutQueue, delayGradientUs, out) != 0) {
             return null
         }
         return Decision(out[0], out[1], (out[2] and 0xFF) != 0, out[3])
+    }
+
+    fun setDelayGradient(enabled: Boolean) {
+        val current = handle
+        if (current != 0L) nativeSetDelayGradient(current, enabled)
     }
 
     fun setBitrate(bitrateBps: Int) {
@@ -92,8 +98,9 @@ class Oyn2Sender(
     private external fun nativeNack(handle: Long, frameId: Int, groupId: Int, indices: ByteArray): Int
     private external fun nativeFeedback(
         handle: Long, received: Int, lost: Int, nacks: Int, fecRecovered: Int,
-        rttMs: Int, gapP95Ms: Int, decodeQueue: Int, playoutQueue: Int, out: IntArray,
+        rttMs: Int, gapP95Ms: Int, decodeQueue: Int, playoutQueue: Int, delayGradientUs: Int, out: IntArray,
     ): Int
+    private external fun nativeSetDelayGradient(handle: Long, enabled: Boolean): Int
     private external fun nativeSetBitrate(handle: Long, bitrateBps: Int): Int
     private external fun nativeLocalPort(handle: Long): Int
     private external fun nativeStats(handle: Long, out: LongArray)

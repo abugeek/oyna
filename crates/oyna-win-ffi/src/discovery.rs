@@ -38,7 +38,8 @@ pub struct OynaHostRecord {
     pub security: *const std::ffi::c_char,
     /// Control port (5901 on both hosts).
     pub port: u16,
-    /// Keeps the C struct's 8-byte alignment explicit.
+    /// `reserved[0]` is `1` when this host resolved as a trusted/paired device
+    /// (ABI 13); remaining bytes are zero and keep the C struct 8-byte aligned.
     pub reserved: [u8; 6],
 }
 
@@ -160,7 +161,19 @@ pub unsafe extern "C" fn oyna_discovery_stop(discovery: *mut OynaDiscovery) {
 
 fn scan_once(shared: &DiscoveryShared) {
     let mut seen: HashSet<(String, u16)> = HashSet::new();
-    for host in oyna_bonjour_discovery::scan_oyna_hosts(SCAN_WINDOW_MS) {
+    let mut hosts = oyna_bonjour_discovery::scan_oyna_hosts(SCAN_WINDOW_MS);
+    if let Some(runtime) = crate::identity::latest_runtime()
+        && let Ok(trust) = runtime.trust().lock()
+    {
+        let trusted = trust.devices();
+        drop(trust);
+        oyna_bonjour_discovery::resolve_trusted_hosts(
+            &mut hosts,
+            &trusted,
+            std::time::SystemTime::now(),
+        );
+    }
+    for host in hosts {
         if shared.stop.load(Ordering::Acquire) {
             return;
         }
@@ -179,13 +192,15 @@ fn report(shared: &DiscoveryShared, host: &OynaHost) {
     let address = c_string(&host.ip);
     let role = c_string(&host.role);
     let security = c_string(&host.security);
+    let mut reserved = [0u8; 6];
+    reserved[0] = u8::from(host.paired);
     let record = OynaHostRecord {
         name: name.as_ptr(),
         host: address.as_ptr(),
         role: role.as_ptr(),
         security: security.as_ptr(),
         port: host.port,
-        reserved: [0; 6],
+        reserved,
     };
     // SAFETY: the callback was validated non-null in start, the caller keeps it
     // callable until stop returns, and every pointer in `record` outlives the

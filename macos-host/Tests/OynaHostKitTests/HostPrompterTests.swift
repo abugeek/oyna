@@ -33,6 +33,7 @@ private final class FakePrompter: HostPrompter {
 private func describe(_ choice: CorePairingChoice) -> String {
     switch choice {
     case .accept: return "accept"
+    case .acceptOnce: return "acceptOnce"
     case .reject: return "reject"
     case .showOnly: return "showOnly"
     case .enterCode(let digits): return "enterCode(\(digits))"

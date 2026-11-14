@@ -53,20 +53,16 @@ impl MacFileSinks {
         &self.destination
     }
 
-    /// The source the host advertises, or `None` when the folder cannot be
-    /// prepared (the host then simply does not offer files).
+    /// The source the host advertises, or `None` when the home directory cannot
+    /// be determined.
+    ///
+    /// Does not create `~/Downloads/Oyna` at startup; macOS prompts for
+    /// Downloads folder access the moment that directory is touched, which
+    /// looks suspicious right after onboarding before any file is sent.
     #[must_use]
     pub fn advertised() -> Option<Arc<dyn FileSinkSource>> {
         let source = Self::downloads().ok()?;
-        // Create the folder now so the capability is only advertised when the
-        // destination really works; a failure is logged by `open` per session.
-        match UnixFileSink::open_in(source.destination()) {
-            Ok(_) => Some(Arc::new(source) as Arc<dyn FileSinkSource>),
-            Err(error) => {
-                tracing::warn!(%error, "file receiving unavailable: the download folder cannot be opened");
-                None
-            }
-        }
+        Some(Arc::new(source) as Arc<dyn FileSinkSource>)
     }
 }
 

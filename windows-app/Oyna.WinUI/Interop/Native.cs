@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 12;
+    internal const uint AbiVersionExpected = 13;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -172,6 +172,22 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_identity_free(IntPtr identity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_identity_trusted_count(IntPtr identity, out uint count);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_trusted_get(
+        IntPtr identity,
+        uint index,
+        byte* nameBuf,
+        nuint nameCap,
+        out byte platform,
+        out byte control,
+        byte* keyOut);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_revoke(IntPtr identity, byte* publicKey);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_pairing_start(

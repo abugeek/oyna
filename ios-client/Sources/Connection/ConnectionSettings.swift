@@ -1,6 +1,25 @@
 import Foundation
 import OynaStreamCore
 
+enum AudioOutputRoute: String, Codable, CaseIterable, Identifiable, Sendable {
+    case client
+    case host
+    case both
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .client: "This device"
+        case .host: "Host"
+        case .both: "Both"
+        }
+    }
+
+    var playsOnClient: Bool { self != .host }
+    var mutesHost: Bool { self == .client }
+}
+
 struct ConnectionSettings: Sendable, Codable, Equatable {
     var id = UUID()
     var host = "127.0.0.1"
@@ -20,18 +39,20 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
     var udp = false
     var automaticReconnect = true
     var audio = true
+    var audioOutput: AudioOutputRoute = .client
     /// True by default: the shared policy chooses resolution, frame rate,
     /// codec, and bitrate from runtime capabilities and measurements.
     var automaticQuality = true
     var intent = StreamIntent.balanced
     var adaptiveQuality = true
+    var respectLowPowerMode = true
     var displayID: UInt32 = 0
     var serviceName: String?
     var serviceDomain: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, host, port, codec, width, height, fps, bitrate, quality, paired, udp
-        case automaticReconnect, audio, automaticQuality, intent, adaptiveQuality
+        case automaticReconnect, audio, audioOutput, automaticQuality, intent, adaptiveQuality, respectLowPowerMode
         case displayID, serviceName, serviceDomain
     }
 
@@ -52,10 +73,14 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         paired = try container.decodeIfPresent(Bool.self, forKey: .paired) ?? true
         udp = try container.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         automaticReconnect = try container.decodeIfPresent(Bool.self, forKey: .automaticReconnect) ?? true
-        audio = try container.decodeIfPresent(Bool.self, forKey: .audio) ?? true
+        let decodedAudio = try container.decodeIfPresent(Bool.self, forKey: .audio) ?? true
+        audioOutput = try container.decodeIfPresent(AudioOutputRoute.self, forKey: .audioOutput)
+            ?? (decodedAudio ? .client : .host)
+        audio = audioOutput.playsOnClient
         automaticQuality = try container.decodeIfPresent(Bool.self, forKey: .automaticQuality) ?? true
         intent = try container.decodeIfPresent(StreamIntent.self, forKey: .intent) ?? .balanced
         adaptiveQuality = try container.decodeIfPresent(Bool.self, forKey: .adaptiveQuality) ?? true
+        respectLowPowerMode = try container.decodeIfPresent(Bool.self, forKey: .respectLowPowerMode) ?? true
         displayID = try container.decodeIfPresent(UInt32.self, forKey: .displayID) ?? 0
         serviceName = try container.decodeIfPresent(String.self, forKey: .serviceName)
         serviceDomain = try container.decodeIfPresent(String.self, forKey: .serviceDomain)
@@ -75,10 +100,12 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         try container.encode(paired, forKey: .paired)
         try container.encode(udp, forKey: .udp)
         try container.encode(automaticReconnect, forKey: .automaticReconnect)
-        try container.encode(audio, forKey: .audio)
+        try container.encode(audioOutput.playsOnClient, forKey: .audio)
+        try container.encode(audioOutput, forKey: .audioOutput)
         try container.encode(automaticQuality, forKey: .automaticQuality)
         try container.encode(intent, forKey: .intent)
         try container.encode(adaptiveQuality, forKey: .adaptiveQuality)
+        try container.encode(respectLowPowerMode, forKey: .respectLowPowerMode)
         try container.encode(displayID, forKey: .displayID)
         try container.encodeIfPresent(serviceName, forKey: .serviceName)
         try container.encodeIfPresent(serviceDomain, forKey: .serviceDomain)

@@ -19,10 +19,10 @@ use jni::objects::{JByteArray, JIntArray, JLongArray, JObject, JString};
 use jni::sys::{jboolean, jint, jlong};
 
 use crate::ffi::{
-    Opv2Decision, Opv2SenderStats, opv2_sender_feedback, opv2_sender_free, opv2_sender_get_stats,
-    opv2_sender_local_port, opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated,
-    opv2_sender_new_authenticated_session, opv2_sender_send_audio, opv2_sender_send_frame,
-    opv2_sender_set_bitrate,
+    Opv2Decision, Opv2SenderStats, opv2_sender_feedback_ext, opv2_sender_free,
+    opv2_sender_get_stats, opv2_sender_local_port, opv2_sender_nack, opv2_sender_new,
+    opv2_sender_new_authenticated, opv2_sender_new_authenticated_session, opv2_sender_send_audio,
+    opv2_sender_send_frame, opv2_sender_set_bitrate, opv2_sender_set_delay_gradient,
 };
 
 const INVALID: jint = -1;
@@ -227,6 +227,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
     gap_p95_ms: jint,
     decode_queue: jint,
     playout_queue: jint,
+    delay_gradient_us: jint,
     out: JIntArray<'_>,
 ) -> jint {
     if handle == 0 {
@@ -235,7 +236,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
     let mut decision = Opv2Decision::default();
     // SAFETY: see `nativeSendFrame`; `decision` is writable storage.
     let status = unsafe {
-        opv2_sender_feedback(
+        opv2_sender_feedback_ext(
             handle as *mut c_void,
             received as u32,
             lost as u32,
@@ -245,6 +246,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
             gap_p95_ms as u32,
             decode_queue as u16,
             playout_queue as u16,
+            delay_gradient_us,
             &raw mut decision,
         )
     };
@@ -260,6 +262,20 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
         }
     }
     status
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetDelayGradient(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    enabled: jboolean,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe { opv2_sender_set_delay_gradient(handle as *mut c_void, u8::from(enabled != 0)) }
 }
 
 #[unsafe(no_mangle)]

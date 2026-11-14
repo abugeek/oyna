@@ -1241,18 +1241,17 @@ mod tests {
         let transcript = computer_session.transcript().unwrap();
 
         // Computer verifies proof using scan manager
-        assert!(
-            scan_mgr
-                .verify_proof(
-                    start,
-                    &computer_session.offer_id().unwrap(),
-                    &transcript,
-                    &mac
-                )
-                .is_ok()
-        );
+        let verified_secret = scan_mgr
+            .verify_proof(
+                start,
+                &computer_session.offer_id().unwrap(),
+                &transcript,
+                &mac,
+            )
+            .unwrap();
+        assert_eq!(verified_secret, scan_mgr.current_payload().secret.0);
         computer_session
-            .verify_scan_proof(&scan_mgr.current_payload().secret.0)
+            .verify_scan_proof(&verified_secret)
             .unwrap();
 
         // Computer prompts user "Add Aziza's iPhone?" and clicks Add

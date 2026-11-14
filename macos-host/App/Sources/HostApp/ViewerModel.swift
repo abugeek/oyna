@@ -79,6 +79,7 @@ final class ViewerModel: ObservableObject {
     private(set) var session: RemoteSession?
     private var pairingAttempt: ViewerPairing?
     private var pairingCardID: String?
+    private var pairingPeerName: String?
     private var window: ViewerWindowController?
     private var isScanning = false
     private var scanTimer: Timer?
@@ -147,7 +148,7 @@ final class ViewerModel: ObservableObject {
         var next: [DeviceCard] = []
         let previous = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for host in found {
-            let known = remembered.contains { $0.name == host.name }
+            let known = host.paired || remembered.contains { $0.name == host.name }
             var card = DeviceCard(name: host.name, host: host.host, port: host.port, role: host.role,
                                   isKnown: known, isNearby: true)
             if let old = previous[card.id] { card.phase = old.phase == .unreachable ? .idle : old.phase }
@@ -175,12 +176,32 @@ final class ViewerModel: ObservableObject {
         cards[index].phase = phase
     }
 
-    private func remember(_ card: DeviceCard) {
-        guard !remembered.contains(where: { $0.name == card.name }) else { return }
-        remembered.append(RememberedDevice(name: card.name, host: card.host, port: card.port))
-        saveRemembered()
+    private func remember(_ card: DeviceCard, as authenticatedName: String? = nil) {
+        let name = authenticatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (name?.isEmpty == false ? name! : card.name)
+        if remembered.contains(where: { $0.name == resolvedName }) {
+            updateRemembered(name: resolvedName, host: card.host, port: card.port)
+        } else {
+            remembered.append(RememberedDevice(name: resolvedName, host: card.host, port: card.port))
+            saveRemembered()
+        }
+        if resolvedName != card.id {
+            cards.removeAll { $0.id == resolvedName }
+        }
         if let index = cards.firstIndex(where: { $0.id == card.id }) {
-            cards[index].isKnown = true
+            if resolvedName == card.name {
+                cards[index].isKnown = true
+            } else {
+                cards[index] = DeviceCard(
+                    name: resolvedName,
+                    host: card.host,
+                    port: card.port,
+                    role: card.role,
+                    isKnown: true,
+                    isNearby: card.isNearby,
+                    phase: cards[index].phase
+                )
+            }
         }
     }
 
@@ -237,10 +258,15 @@ final class ViewerModel: ObservableObject {
 
     func pair(_ card: DeviceCard) {
         pairingCardID = card.id
+        pairingPeerName = nil
         setPhase(.pairing, for: card.id)
         let bridge = PairingEventsBridge()
         bridge.onRequest = { [weak self] peer, digits, shapes, colors in
             Task { @MainActor in
+                let trimmed = peer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    self?.pairingPeerName = trimmed
+                }
                 self?.pairing = ViewerPairingPrompt(peerName: peer, digits: digits,
                                                     shapes: shapes, colors: colors)
             }
@@ -271,26 +297,30 @@ final class ViewerModel: ObservableObject {
         log("viewer: pairing result \(outcome)")
         pairingAttempt = nil
         pairing = nil
+        let authenticatedPeer = pairingPeerName
+        pairingPeerName = nil
         guard let id = pairingCardID, let card = cards.first(where: { $0.id == id }) else { return }
         pairingCardID = nil
+        let trimmedPeer = authenticatedPeer?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (trimmedPeer?.isEmpty == false ? trimmedPeer! : card.name)
         switch outcome {
         case .paired:
-            remember(card)
-            justAdded = card.id
+            remember(card, as: resolvedName)
+            justAdded = resolvedName
             // Clear it after the Bloom so reopening the window doesn't replay it.
             Task { @MainActor [weak self] in
                 do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
-                if self?.justAdded == id { self?.justAdded = nil }
+                if self?.justAdded == resolvedName { self?.justAdded = nil }
             }
-            Announce.say(LF("card.added_announce", "%@ added", card.name))
+            Announce.say(LF("card.added_announce", "%@ added", resolvedName))
             // F2 → F3: the card becomes live and opens without another click.
-            setPhase(.idle, for: card.id)
-            if let fresh = cards.first(where: { $0.id == id }) { connect(fresh) }
+            setPhase(.idle, for: resolvedName)
+            if let fresh = cards.first(where: { $0.id == resolvedName }) { connect(fresh) }
         case .pairedOnce:
             // Just this once: not remembered and not listed. Open it now; the
             // next visit compares a new code.
-            log("viewer: paired with \(card.name) just this once")
-            Announce.say(LF("card.once_announce", "Connecting to %@ just this once", card.name))
+            log("viewer: paired with \(resolvedName) just this once")
+            Announce.say(LF("card.once_announce", "Connecting to %@ just this once", resolvedName))
             setPhase(.idle, for: card.id)
             if let fresh = cards.first(where: { $0.id == id }) { connect(fresh) }
         case .declined:

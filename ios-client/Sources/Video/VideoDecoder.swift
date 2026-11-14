@@ -272,11 +272,14 @@ final class VideoDecoder {
         }
         format = newFormat
         parameterSets = sets
+        let dimensions = CMVideoFormatDescriptionGetDimensions(newFormat)
         colourMatrix = ColourMatrix(
             matrixCFString: CMFormatDescriptionGetExtension(
                 newFormat,
                 extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix
-            ) as? String
+            ) as? String,
+            width: Int(dimensions.width),
+            height: Int(dimensions.height)
         )
         gate.awaitKeyframe()
     }

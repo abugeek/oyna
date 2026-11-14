@@ -273,6 +273,7 @@ final class AudioPlayback {
         marks.removeAll(keepingCapacity: true)
         nextFrame = 0
         writeEndLocal = nil
+        clock.reset()
         if let lease {
             let activation = activation
             self.lease = nil
@@ -285,6 +286,6 @@ final class AudioPlayback {
     }
 
     /// Earliest render time ahead of now that a newly started buffer can use.
-    private static let schedulingMargin: TimeInterval = 0.020
+    private static let schedulingMargin: TimeInterval = 0.010
     private static let opusLookaheadMicroseconds: UInt64 = 6_500
 }

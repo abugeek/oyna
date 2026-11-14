@@ -50,6 +50,12 @@ impl PairingPrompt for WindowsPairingPrompt {
     }
 }
 
+/// Builds the host acceptor around an existing [`DeviceRuntime`], so a host
+/// and viewer running in the same process share one identity and trust store.
+pub fn prepare_with_runtime(runtime: Arc<DeviceRuntime>) -> Arc<HostAcceptor> {
+    build_acceptor_with_runtime(runtime, None, false)
+}
+
 /// Builds the acceptor for a host: its identity and trust store live in
 /// `device_dir`, sealed with DPAPI. `pairing_key_file` keeps old long-code
 /// viewers working (and upgrading) until they have updated.
@@ -66,9 +72,21 @@ pub fn build_acceptor(
         .transpose()
         .map_err(|error| format!("pairing identity: {error}"))?
         .map(Arc::new);
-    Ok(Arc::new(HostAcceptor::new(
+    Ok(build_acceptor_with_runtime(
         Arc::new(runtime),
         legacy,
+        show_only,
+    ))
+}
+
+fn build_acceptor_with_runtime(
+    runtime: Arc<DeviceRuntime>,
+    legacy: Option<Arc<HostIdentity>>,
+    show_only: bool,
+) -> Arc<HostAcceptor> {
+    Arc::new(HostAcceptor::new(
+        runtime,
+        legacy,
         Arc::new(WindowsPairingPrompt { show_only }),
-    )))
+    ))
 }

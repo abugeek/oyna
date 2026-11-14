@@ -98,6 +98,7 @@ final class ClientSession {
     @ObservationIgnored private var resumeRequested = false
     @ObservationIgnored private var didAutoConnect = false
     @ObservationIgnored private var initialDisplayApplied = false
+    @ObservationIgnored private var lastPairingChoice: CorePairingChoice = .accept
     @ObservationIgnored private let logger = Logger(subsystem: "oyna.abugeek.mobile", category: "stream")
 
     init() {
@@ -167,6 +168,15 @@ final class ClientSession {
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
                     throw ClientError.message("The stream ended.")
+                } catch let reconnect as ManualReconnect {
+                    guard generation == id, !Task.isCancelled else { return }
+                    endAttempt()
+                    policyStartMode = nil
+                    attempt = settings
+                    isConnecting = true
+                    status = "Applying \(reconnect.summary)…"
+                    reconnectCount += 1
+                    continue
                 } catch let reconnect as PolicyReconnect {
                     guard generation == id, !Task.isCancelled else { return }
                     let hostStream = stream
@@ -429,7 +439,7 @@ final class ClientSession {
     /// back when it goes, so a person is never fighting two pads for the same
     /// stick.
     var showsTouchPad: Bool {
-        TouchPadSetting.isOn && (controllers?.physicalCount ?? 0) == 0
+        TouchPadSetting.isOn && mode == .game && (controllers?.physicalCount ?? 0) == 0
     }
 
     /// Loads the layout for an orientation, from storage when there is one.
@@ -665,6 +675,7 @@ final class ClientSession {
         errorMessage = nil
         let isScanMode = pairingCode.contains("/p#") || pairingCode.hasPrefix("oyna://p#")
         connectionTask = Task {
+            lastPairingChoice = .accept
             do {
                 let transport = try HostTransport(settings: settings)
                 defer { Task { await transport.close() } }
@@ -674,6 +685,11 @@ final class ClientSession {
                     try await transport.pair { [weak self] shown in
                         await self?.askPairing(shown) ?? .reject
                     }
+                }
+                if case .acceptOnce = lastPairingChoice {
+                    // One-time access stays ephemeral and is not saved to SavedHosts.
+                } else {
+                    try? saveCurrentHost()
                 }
                 isConnecting = false
                 status = "Paired"
@@ -711,7 +727,11 @@ final class ClientSession {
     }
 
     private func askPairing(_ shown: CoreConfirmation) async -> CorePairingChoice {
+        if let peerName = shown.peerName, !peerName.isEmpty {
+            profileName = peerName
+        }
         if ProcessInfo.processInfo.arguments.contains("--accept-pairing") {
+            lastPairingChoice = .accept
             return .accept
         }
         let prompt = PairingPrompt(peerName: profileName.isEmpty ? settings.host : profileName,
@@ -729,6 +749,7 @@ final class ClientSession {
 
     /// The person's answer from the pairing sheet. Safe to call twice.
     func answerPairing(_ choice: CorePairingChoice) {
+        lastPairingChoice = choice
         let continuation = pairingAnswer
         pairingAnswer = nil
         pairingPrompt = nil
@@ -830,7 +851,8 @@ final class ClientSession {
     }
 
     func updateConstraints() {
-        let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical
+        let lowPower = settings.respectLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled
+        let constrained = lowPower || ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical
         let engine = engine
         Task { @concurrent in await engine?.setConstrained(constrained) }
     }
@@ -846,12 +868,60 @@ final class ClientSession {
         }
     }
 
-    func setAudio(_ enabled: Bool) {
-        settings.audio = enabled
-        audio.enabled = enabled
-        if !enabled { audio.stop() }
+    private func persistSettingsIfSaved() {
+        guard library.hosts.contains(where: { $0.id == settings.id }) else { return }
+        let name = profileName.isEmpty ? settings.host : profileName
+        try? library.save(SavedHost(id: settings.id, name: name, settings: settings))
+    }
+
+    func applyAutomaticProfile(_ intent: StreamIntent) {
+        settings.automaticQuality = true
+        settings.intent = intent
+        persistSettingsIfSaved()
         let engine = engine
-        Task { @concurrent in await engine?.setAudio(enabled) }
+        Task { await engine?.requestManualReconnect(summary: "Auto · \(intent.name)") }
+    }
+
+    func applyLiveResolution(width: Int, height: Int) {
+        settings.automaticQuality = false
+        settings.width = width
+        settings.height = height
+        if width >= 2560, settings.bitrate < 20_000 {
+            settings.bitrate = 20_000
+        }
+        settings.quality = 84
+        persistSettingsIfSaved()
+        let engine = engine
+        Task { await engine?.requestManualReconnect(summary: "\(height)p") }
+    }
+
+    func applyLiveFrameRate(_ fps: Int) {
+        settings.automaticQuality = false
+        settings.fps = fps
+        persistSettingsIfSaved()
+        let engine = engine
+        Task { await engine?.setManualFrameRate(fps) }
+    }
+
+    func applyLiveBitrateCap(_ kbps: Int) {
+        settings.bitrate = kbps
+        persistSettingsIfSaved()
+        let engine = engine
+        Task { await engine?.setManualBitrateCap(kbps) }
+    }
+
+    func setAudio(_ enabled: Bool) {
+        setAudioOutput(enabled ? .client : .host)
+    }
+
+    func setAudioOutput(_ route: AudioOutputRoute) {
+        settings.audioOutput = route
+        settings.audio = route.playsOnClient
+        audio.enabled = route.playsOnClient
+        if !route.playsOnClient { audio.stop() }
+        persistSettingsIfSaved()
+        let engine = engine
+        Task { @concurrent in await engine?.setAudioOutput(route) }
     }
 
     func pasteToHost(_ strings: [String]) {

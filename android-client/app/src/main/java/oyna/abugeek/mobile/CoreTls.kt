@@ -34,6 +34,12 @@ enum class PairResult {
     ONCE,
 }
 
+/** Result and authenticated peer name from pairing. */
+data class PairOutcome(
+    val result: PairResult,
+    val peerName: String? = null,
+)
+
 /** The code and emblem the person compares on both screens. */
 data class PairingComparison(
     val digits: String,
@@ -173,7 +179,7 @@ internal object CoreTls {
         socket: Socket,
         peerName: String,
         confirm: suspend (PairingComparison) -> PairingChoice,
-    ): PairResult {
+    ): PairOutcome {
         val session = connect(core, socket, pairing = true)
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
@@ -199,7 +205,7 @@ internal object CoreTls {
         when (choice) {
             PairingChoice.Reject -> {
                 writeFrame(output, initiator.session.reject())
-                return PairResult.DECLINED
+                return PairOutcome(PairResult.DECLINED)
             }
             PairingChoice.Accept, PairingChoice.AcceptOnce -> {
                 writeFrame(
@@ -231,8 +237,9 @@ internal object CoreTls {
             }
         }
         val once = initiator.session.isOnce()
-        core.finishPairing(initiator.session, DeviceKind.PERSONAL, Platform.ANDROID)
-        return if (once) PairResult.ONCE else PairResult.TRUSTED
+        val peer = initiator.session.pairedPeer()
+        core.finishPairing(initiator.session, DeviceKind.PERSONAL, peer?.platform ?: Platform.UNKNOWN)
+        return PairOutcome(if (once) PairResult.ONCE else PairResult.TRUSTED, peer?.name)
     }
 
     /**
@@ -245,7 +252,7 @@ internal object CoreTls {
         session: TlsSession,
         kind: DeviceKind = DeviceKind.PERSONAL,
         confirm: suspend (PairingComparison) -> PairingChoice,
-    ): PairResult {
+    ): PairOutcome {
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
         val commit = readFrame(input)
@@ -268,7 +275,7 @@ internal object CoreTls {
         when (choice) {
             PairingChoice.Reject -> {
                 writeFrame(output, responder.session.reject())
-                return PairResult.DECLINED
+                return PairOutcome(PairResult.DECLINED)
             }
             PairingChoice.Accept, PairingChoice.AcceptOnce -> {
                 writeFrame(
@@ -300,8 +307,9 @@ internal object CoreTls {
             }
         }
         val once = responder.session.isOnce()
-        core.finishPairing(responder.session, kind, Platform.ANDROID)
-        return if (once) PairResult.ONCE else PairResult.TRUSTED
+        val peer = responder.session.pairedPeer()
+        core.finishPairing(responder.session, kind, peer?.platform ?: Platform.UNKNOWN)
+        return PairOutcome(if (once) PairResult.ONCE else PairResult.TRUSTED, peer?.name)
     }
 
     fun writeFrame(output: OutputStream, message: ByteArray) {

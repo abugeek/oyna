@@ -56,7 +56,9 @@ use objc2_core_video::{
     CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane,
     CVPixelBufferGetPixelFormatType, CVPixelBufferGetPlaneCount, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
-    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferTransferFunction_ITU_R_709_2,
+    kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelBufferIOSurfacePropertiesKey,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
@@ -71,12 +73,13 @@ use objc2_video_toolbox::{
     VTCompressionSession, VTCopyVideoEncoderList, VTEncodeInfoFlags, VTSessionSetProperty,
     kVTCompressionPropertyKey_AllowFrameReordering,
     kVTCompressionPropertyKey_AllowTemporalCompression, kVTCompressionPropertyKey_AverageBitRate,
-    kVTCompressionPropertyKey_DataRateLimits, kVTCompressionPropertyKey_ExpectedFrameRate,
-    kVTCompressionPropertyKey_H264EntropyMode, kVTCompressionPropertyKey_MaxFrameDelayCount,
-    kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_DataRateLimits,
+    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_H264EntropyMode,
+    kVTCompressionPropertyKey_MaxFrameDelayCount, kVTCompressionPropertyKey_MaxKeyFrameInterval,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
     kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
     kVTCompressionPropertyKey_ProfileLevel, kVTCompressionPropertyKey_RealTime,
+    kVTCompressionPropertyKey_TransferFunction, kVTCompressionPropertyKey_YCbCrMatrix,
     kVTEncodeFrameOptionKey_ForceKeyFrame, kVTH264EntropyMode_CABAC,
     kVTProfileLevel_H264_High_AutoLevel, kVTProfileLevel_HEVC_Main_AutoLevel,
     kVTVideoEncoderList_CodecType, kVTVideoEncoderList_IsHardwareAccelerated,
@@ -448,6 +451,9 @@ impl CaptureStream {
             configuration.setScalesToFit(true);
             configuration.setMinimumFrameInterval(capture_interval(fps));
             configuration.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+            let srgb = CFString::from_static_str("kCGColorSpaceSRGB");
+            configuration.setColorSpaceName(&srgb);
+            configuration.setColorMatrix(kCVImageBufferYCbCrMatrix_ITU_R_709_2);
             configuration.setQueueDepth(3);
             configuration.setShowsCursor(show_cursor);
             // Audio has its own stream (the engine starts it before capture and
@@ -1334,6 +1340,12 @@ struct VtKeys {
     profile_h264_high_auto: &'static CFString,
     profile_hevc_main_auto: &'static CFString,
     entropy_cabac: &'static CFString,
+    color_primaries: &'static CFString,
+    transfer_function: &'static CFString,
+    ycbcr_matrix: &'static CFString,
+    primaries_bt709: &'static CFString,
+    transfer_bt709: &'static CFString,
+    matrix_bt709: &'static CFString,
     force_keyframe: &'static CFString,
     spec_hardware_accelerated: &'static CFString,
     spec_low_latency: &'static CFString,
@@ -1373,6 +1385,12 @@ fn vt_keys() -> &'static VtKeys {
                 profile_h264_high_auto: kVTProfileLevel_H264_High_AutoLevel,
                 profile_hevc_main_auto: kVTProfileLevel_HEVC_Main_AutoLevel,
                 entropy_cabac: kVTH264EntropyMode_CABAC,
+                color_primaries: kVTCompressionPropertyKey_ColorPrimaries,
+                transfer_function: kVTCompressionPropertyKey_TransferFunction,
+                ycbcr_matrix: kVTCompressionPropertyKey_YCbCrMatrix,
+                primaries_bt709: kCVImageBufferColorPrimaries_ITU_R_709_2,
+                transfer_bt709: kCVImageBufferTransferFunction_ITU_R_709_2,
+                matrix_bt709: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
                 force_keyframe: kVTEncodeFrameOptionKey_ForceKeyFrame,
                 spec_hardware_accelerated:
                     kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder,
@@ -1812,6 +1830,15 @@ fn configure_session(
             // Windows hardware decoders support everywhere.
             ok &= set_cfstring(session, keys.profile_level, keys.profile_hevc_main_auto);
         }
+    }
+    if !set_cfstring(session, keys.color_primaries, keys.primaries_bt709) {
+        tracing::debug!("encoder did not accept BT.709 color primaries");
+    }
+    if !set_cfstring(session, keys.transfer_function, keys.transfer_bt709) {
+        tracing::debug!("encoder did not accept BT.709 transfer function");
+    }
+    if !set_cfstring(session, keys.ycbcr_matrix, keys.matrix_bt709) {
+        tracing::debug!("encoder did not accept BT.709 YCbCr matrix");
     }
     let quality_applied = apply_rate_control(session, rate_control, bitrate_kbps, quality_factor);
     ok && quality_applied

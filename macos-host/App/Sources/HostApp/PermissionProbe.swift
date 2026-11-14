@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 import SwiftUI
 
 /// Reads the two grants the host needs. Both probes are preflight calls: they
@@ -75,6 +76,7 @@ public final class PermissionProbe: ObservableObject {
         // off the main thread; the one-second poll picks up the answer.
         DispatchQueue.global(qos: .userInitiated).async {
             _ = CGRequestScreenCaptureAccess()
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { _, _ in }
         }
     }
 

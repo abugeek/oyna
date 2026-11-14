@@ -276,9 +276,34 @@ fn scanned_name(rid: Option<&[u8; oyna_core::RID_LEN]>, instance: &str) -> Strin
     rid.map_or_else(|| instance.to_owned(), |rid| neutral_label("Computer", rid))
 }
 
+/// Returns whether localhost/loopback discovery is enabled via
+/// `OYNA_ALLOW_LOCALHOST_DISCOVERY=1|true`.
+pub(crate) fn allow_localhost_discovery() -> bool {
+    std::env::var_os("OYNA_ALLOW_LOCALHOST_DISCOVERY").is_some_and(|v| v == "1" || v == "true")
+}
+
+/// Parses `OYNA_SELF_PORT` as a `u16` if set, used to exclude the current
+/// process when localhost discovery is enabled.
+pub(crate) fn self_port_from_env() -> Option<u16> {
+    std::env::var("OYNA_SELF_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+}
+
+pub(crate) fn is_self_host<S: std::hash::BuildHasher>(
+    ip: IpAddr,
+    port: u16,
+    local_ips: &HashSet<IpAddr, S>,
+    self_port: Option<u16>,
+) -> bool {
+    self_port == Some(port) && (ip.is_loopback() || local_ips.contains(&ip))
+}
+
 /// Browses `_oyna._tcp`, the service OynaStream hosts advertise, and sends UDP broadcast probes.
 pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     let local_ips = get_local_ip_set();
+    let allow_localhost = allow_localhost_discovery();
+    let self_port = self_port_from_env();
     let mut hosts: Vec<OynaHost> = Vec::new();
 
     let broadcast_local_ips = local_ips.clone();
@@ -297,13 +322,16 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                         .get_addresses()
                         .iter()
                         .copied()
-                        .filter(|ip| !local_ips.contains(ip))
+                        .filter(|ip| allow_localhost || !local_ips.contains(ip))
                         .collect();
                     let Some(ip) = pick_primary_ip(&remote_addrs) else {
                         continue;
                     };
-                    let ip = ip.to_string();
                     let port = info.get_port();
+                    if allow_localhost && is_self_host(ip, port, &local_ips, self_port) {
+                        continue;
+                    }
+                    let ip = ip.to_string();
                     if hosts.iter().any(|host| host.ip == ip && host.port == port) {
                         continue;
                     }
@@ -369,15 +397,36 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     // Some APs deliver multicast in one direction only (or block wired-to-
     // wireless mDNS). A short TCP sweep for the default OynaStream port
     // gives the viewer a fallback that does not depend on multicast.
-    hosts.extend(probe_oyna_ports(&local_ips, &hosts));
+    hosts.extend(probe_oyna_ports(
+        &local_ips,
+        &hosts,
+        allow_localhost,
+        self_port,
+    ));
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }
 
-fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<OynaHost> {
-    let Some(prefix) = detect_local_ipv4_prefix() else {
-        return Vec::new();
+fn probe_oyna_ports(
+    local_ips: &HashSet<IpAddr>,
+    existing: &[OynaHost],
+    allow_localhost: bool,
+    self_port: Option<u16>,
+) -> Vec<OynaHost> {
+    let mut candidate_ips: Vec<String> = if let Some(prefix) = detect_local_ipv4_prefix() {
+        (1..=254u8)
+            .map(|host_byte| format!("{prefix}.{host_byte}"))
+            .collect()
+    } else {
+        Vec::new()
     };
+    if allow_localhost && !candidate_ips.iter().any(|ip| ip == "127.0.0.1") {
+        candidate_ips.push("127.0.0.1".to_owned());
+    }
+    if candidate_ips.is_empty() {
+        return Vec::new();
+    }
+
     let local_ips = Arc::new(local_ips.clone());
     let seen: Arc<HashSet<(String, u16)>> = Arc::new(
         existing
@@ -385,11 +434,7 @@ fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<O
             .map(|host| (host.ip.clone(), host.port))
             .collect(),
     );
-    let ips: Arc<Vec<String>> = Arc::new(
-        (1..=254u8)
-            .map(|host_byte| format!("{prefix}.{host_byte}"))
-            .collect(),
-    );
+    let ips = Arc::new(candidate_ips);
     let next = Arc::new(AtomicUsize::new(0));
     let found = Arc::new(Mutex::new(Vec::<OynaHost>::new()));
     let workers = 48.min(ips.len().max(1));
@@ -410,7 +455,14 @@ fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<O
                     let Ok(parsed) = ip.parse::<IpAddr>() else {
                         continue;
                     };
-                    if local_ips.contains(&parsed)
+                    if (!allow_localhost && local_ips.contains(&parsed))
+                        || (allow_localhost
+                            && is_self_host(
+                                parsed,
+                                oyna_policy::DEFAULT_PORT,
+                                &local_ips,
+                                self_port,
+                            ))
                         || seen.contains(&(ip.clone(), oyna_policy::DEFAULT_PORT))
                     {
                         continue;

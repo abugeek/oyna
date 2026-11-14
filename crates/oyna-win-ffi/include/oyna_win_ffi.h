@@ -9,8 +9,9 @@
  *
  * Version 2 added input, clipboard/notice callbacks and the native presenter.
  * Version 10 added the controller driver state, version 11 the host's
- * match-screen fields and the virtual display probe, and version 12 the
- * cursor-captured callback with the shared auto-relative rule.
+ * match-screen fields and the virtual display probe, version 12 the
+ * cursor-captured callback with the shared auto-relative rule, and version 13
+ * trusted-device listing/revocation and OynaHostRecord.reserved[0] paired flag.
  * The app refuses to load a DLL whose oyna_win_ffi_abi_version() differs.
  *
  * Threading: discovery and session callbacks run on Rust threads; a UI must
@@ -27,7 +28,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 12u
+#define OYNA_WIN_FFI_ABI_VERSION 13u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -98,7 +99,7 @@ typedef struct OynaHostRecord {
     const char *role;     /* host, loginwindow, unknown */
     const char *security; /* pinned-tls13, legacy, unknown */
     uint16_t port;        /* control port, 5901 */
-    uint8_t reserved[6];
+    uint8_t reserved[6];  /* reserved[0]: 1 if paired/trusted (ABI 13), else 0 */
 } OynaHostRecord;
 
 typedef void (*OynaHostCallback)(void *user_data, const OynaHostRecord *host);
@@ -112,6 +113,11 @@ void oyna_discovery_stop(void *discovery);
 /* Open or create the identity under data_dir, sealed by DPAPI. */
 int32_t oyna_identity_open(const char *data_dir, const char *device_name, void **out_identity);
 void oyna_identity_free(void *identity);
+int32_t oyna_identity_trusted_count(const void *identity, uint32_t *out_count);
+int32_t oyna_identity_trusted_get(const void *identity, uint32_t index, char *name_buf,
+                                  uintptr_t name_cap, uint8_t *out_platform,
+                                  uint8_t *out_control, uint8_t *key_out);
+int32_t oyna_identity_revoke(const void *identity, const uint8_t *public_key);
 
 /* ---- Pairing ------------------------------------------------------------ */
 

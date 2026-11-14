@@ -184,6 +184,10 @@ impl DisplaySource for MacDisplaySource {
         u32::try_from(actual.round() as i64).ok()
     }
 
+    fn output_refresh_hz(&self, index: usize) -> Option<u16> {
+        displays::output_refresh_hz(index, self.match_refresh)
+    }
+
     fn open(
         &self,
         config: CaptureConfig,
@@ -705,6 +709,14 @@ fn reconfigure(
         bitrate_bps: target.bitrate_bps.max(1_000),
         ..session
     };
+    // When only the bitrate ceiling changed, update VideoToolbox in place
+    // instead of tearing down ScreenCaptureKit and emitting an IDR burst.
+    if next.width == session.width && next.height == session.height {
+        if let Some(encoder) = &running.encoder {
+            encoder.set_bitrate_bps(next.bitrate_bps);
+        }
+        return Ok(next);
+    }
     // Build the replacement encoder first: if VideoToolbox cannot serve the new
     // size, the running session keeps going untouched.
     let encoder = Arc::new(Encoder::start(

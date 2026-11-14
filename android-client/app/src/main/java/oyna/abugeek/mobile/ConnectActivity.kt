@@ -409,14 +409,18 @@ class ConnectActivity : ComponentActivity() {
     /** One primary action per card: open a known device, add a nearby one (F2, F3). */
     private fun open(card: Card) {
         val host = card.host ?: return
+        val serviceName = card.nearby?.serviceName ?: card.remembered?.serviceName
         openingId = card.id
         renderDevices()
-        remembered.remember(RememberedDevices.Entry(card.name, host, card.port, card.nearby?.serviceName ?: card.remembered?.serviceName))
+        if (card.known) {
+            remembered.remember(RememberedDevices.Entry(card.name, host, card.port, serviceName))
+        }
         startActivity(
             Intent(this, MainActivity::class.java)
                 .putExtra("host", host)
                 .putExtra("port", card.port)
                 .putExtra("name", card.name)
+                .putExtra("serviceName", serviceName)
                 .putExtra("add", !card.known),
         )
     }

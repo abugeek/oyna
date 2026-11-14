@@ -3,6 +3,10 @@ import OynaStreamCore
 import OSLog
 import Synchronization
 
+struct ManualReconnect: Error, Sendable {
+    let summary: String
+}
+
 actor StreamEngine {
     let transport: HostTransport
     private let settings: ConnectionSettings
@@ -32,6 +36,7 @@ actor StreamEngine {
     private var quality: QualityController
     private var lastPing: UInt64 = 0
     private var audioEnabled: Bool
+    private var speakerMuteHost: Bool
     private var hostAudioCodecs: [String]?
     private var mediaToken: Data?
     /// Per-session TLS exporter nonce; the host's UDP key depends on it.
@@ -43,6 +48,7 @@ actor StreamEngine {
     private var policy: StreamPolicyBridge?
     private var policyActive = false
     private var lastPolicyDropped = 0
+    private var pendingManualReconnect: String?
     private var policyTargetFPS: Int
     private var policyTargetBitrateKbps: Int
     private let policyLogger = Logger(subsystem: "oyna.abugeek.mobile", category: "policy")
@@ -54,7 +60,8 @@ actor StreamEngine {
         self.settings = settings
         transport = try HostTransport(settings: settings, legacyCode: legacyCode)
         quality = QualityController(bitrate: settings.bitrate)
-        audioEnabled = settings.audio
+        audioEnabled = settings.audioOutput.playsOnClient
+        speakerMuteHost = settings.audioOutput.mutesHost
         policyTargetFPS = settings.fps
         policyTargetBitrateKbps = settings.bitrate
         mediaToken = nil
@@ -212,6 +219,9 @@ actor StreamEngine {
                     continuation.finish()
                     await close()
                     group.cancelAll()
+                    if let summary = pendingManualReconnect {
+                        throw ManualReconnect(summary: summary)
+                    }
                     throw error
                 }
                 await close()
@@ -284,7 +294,12 @@ actor StreamEngine {
             supportsFrameRateControl = features.frameRateControl == true
             await applyFrameRateConstraint()
             hostAudioCodecs = features.audioCodecs
-            if features.audio { try await transport.send([.control(21, value: audioControlValue)]) }
+            if features.audio {
+                try await transport.send([
+                    .control(21, value: audioControlValue),
+                    .control(26, value: speakerMuteHost ? 1 : 0),
+                ])
+            }
         case 13:
             for audio in try ReceivedAudio.parse(payload: packet.payload) {
                 if case .opus = audio { metrics.audioCodec = "opus/tcp" } else { metrics.audioCodec = "pcm" }
@@ -443,7 +458,10 @@ actor StreamEngine {
                 ? metrics.droppedFrames - lastPolicyDropped : 0
             lastPolicyDropped = metrics.droppedFrames
             let measurements = PolicyMeasurements.current(
-                metrics: metrics, droppedDelta: UInt32(clamping: delta))
+                metrics: metrics,
+                droppedDelta: UInt32(clamping: delta),
+                respectLowPowerMode: settings.respectLowPowerMode
+            )
             if let decision = policy.update(measurements: measurements,
                                             nowMS: UInt64(now * 1000)) {
                 // The host chooses the final encoded size (the UI says so).
@@ -535,9 +553,37 @@ actor StreamEngine {
     }
 
     func setAudio(_ enabled: Bool) async {
-        audioEnabled = enabled
-        do { try await transport.send([.control(21, value: audioControlValue)]) }
+        await setAudioOutput(enabled ? .client : .host)
+    }
+
+    func setAudioOutput(_ route: AudioOutputRoute) async {
+        audioEnabled = route.playsOnClient
+        speakerMuteHost = route.mutesHost
+        do {
+            try await transport.send([
+                .control(21, value: audioControlValue),
+                .control(26, value: speakerMuteHost ? 1 : 0),
+            ])
+        } catch {
+            await close()
+        }
+    }
+
+    func setManualBitrateCap(_ kbps: Int) async {
+        let clamped = max(1_000, min(100_000, kbps))
+        policyTargetBitrateKbps = clamped
+        do { try await transport.send([.control(2, value: UInt32(clamped))]) }
         catch { await close() }
+    }
+
+    func setManualFrameRate(_ fps: Int) async {
+        policyTargetFPS = max(30, min(240, fps))
+        await applyFrameRateConstraint()
+    }
+
+    func requestManualReconnect(summary: String) async {
+        pendingManualReconnect = summary
+        await close()
     }
 
     func close() async {

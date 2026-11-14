@@ -139,7 +139,7 @@ struct OnboardingView: View {
             Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
                 .resizable()
                 .frame(width: 40, height: 40)
-                .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
+                .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
                 .help(L("onboarding.drag_help", "Drag Oyna into the list in System Settings"))
                 .accessibilityLabel(L("onboarding.drag_label", "Oyna app icon, drag it into the list"))
             VStack(alignment: .leading, spacing: 4) {

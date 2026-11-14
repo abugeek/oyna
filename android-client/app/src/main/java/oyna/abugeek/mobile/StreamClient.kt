@@ -469,7 +469,7 @@ class StreamClient(
      * offer open (its person pressed "Add a device"). Says whether the person
      * declined, trusted the host, or let it in just this once.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairResult =
+    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairOutcome =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)
@@ -482,9 +482,9 @@ class StreamClient(
                 val pairedNow = // No name here: the address is not a name. The sheet falls back to the
                 // card the person tapped ("Mac · F7WE") when the host sends none.
                 CoreTls.pair(core, raw, "", confirm)
-                if (pairedNow != PairResult.DECLINED) {
+                if (pairedNow.result != PairResult.DECLINED) {
                     _status.value = "paired with $host"
-                    Log.i(TAG, "device paired with $host (${pairedNow.name.lowercase()})")
+                    Log.i(TAG, "device paired with $host (${pairedNow.result.name.lowercase()})")
                 }
                 pairedNow
             } finally {
@@ -1096,6 +1096,12 @@ class StreamClient(
         }
         handshakeComplete = true
         hadSession = true
+        if (lastUdpTransport) {
+            // Media and heartbeats flow over UDP; an idle TCP control socket
+            // must not fire the handshake's 15 s read timeout and tear down a
+            // healthy stream. UDP_SILENCE_TIMEOUT_NS detects dead hosts instead.
+            runCatching { candidate.soTimeout = 0 }
+        }
         requestKeyframe()
         sendControl(CONTROL_CAPABILITIES)
 
@@ -1438,6 +1444,7 @@ class StreamClient(
         var qualityMediaDatagrams = 0
         var qualityFrames = 0
         var qualityNacks = 0
+        var consecutivePoorUdpWindows = 0
         var hostAddress: InetAddress? = null
         // Second copies of the previous poll's uplink NACKs. Uplink loss is
         // bursty, so each sealed NACK goes out twice ~5-10 ms apart; the host
@@ -1528,16 +1535,26 @@ class StreamClient(
                         qualityNacks >= nackFloor &&
                         completed < UDP_MIN_FRAME_COMPLETION
                     ) {
+                        consecutivePoorUdpWindows++
+                        if (consecutivePoorUdpWindows >= 3) {
+                            Log.w(
+                                TAG,
+                                "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
+                                    "of ${expectedFrames.toInt()} frames with $qualityNacks NACKs " +
+                                    "for $consecutivePoorUdpWindows windows; switching to TCP",
+                            )
+                            wantsUdp = false
+                            _status.value = "UDP video loss; switching to TCP"
+                            closeSocket()
+                            return
+                        }
                         Log.w(
                             TAG,
-                            "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
-                                "of ${expectedFrames.toInt()} frames with $qualityNacks NACKs; " +
-                                "switching to TCP",
+                            "UDP quality dip ($consecutivePoorUdpWindows/3): completed " +
+                                "${"%.0f".format(completed * 100)}% with $qualityNacks NACKs; keeping UDP",
                         )
-                        wantsUdp = false
-                        _status.value = "UDP video loss; switching to TCP"
-                        closeSocket()
-                        return
+                    } else {
+                        consecutivePoorUdpWindows = 0
                     }
                     qualityWindowStart = now
                     qualityMediaDatagrams = 0
@@ -1786,6 +1803,7 @@ class StreamClient(
                         } else {
                             0
                         }) or
+                        (if (hasUdp) HELLO_DELAY_GRADIENT else 0) or
                         (if (hadSession) HELLO_TAKEOVER else 0),
                 )
                 writeShort(width)
@@ -1912,6 +1930,8 @@ class StreamClient(
          * with ACK_STATUS_IN_USE while the host tears the stale session down.
          */
         private const val HELLO_TAKEOVER = 0x10
+        /** Hello flags bit 5 (Phase 2 D7): delay-gradient congestion control supported. */
+        private const val HELLO_DELAY_GRADIENT = 0x20
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13

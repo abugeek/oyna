@@ -28,7 +28,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 12);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 13);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -54,6 +54,9 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "on_cursor_captured",
         "oyna_session_cursor_captured",
         "oyna_auto_relative",
+        "oyna_identity_trusted_count",
+        "oyna_identity_trusted_get",
+        "oyna_identity_revoke",
     ] {
         assert!(
             header.contains(declaration),
@@ -393,5 +396,25 @@ fn new_phase_2_abi_functions_exist_and_validate_null() {
             OYNA_ERROR_INVALID_ARGUMENT
         );
         assert_eq!(oyna_win_ffi::oyna_session_cancel_pre_connect(), OYNA_OK);
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_trusted_count(std::ptr::null(), std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_trusted_get(
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            ),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_revoke(std::ptr::null(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
     }
 }

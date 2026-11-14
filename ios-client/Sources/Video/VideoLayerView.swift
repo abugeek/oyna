@@ -1,3 +1,4 @@
+import AVFoundation
 import QuartzCore
 import UIKit
 
@@ -7,6 +8,7 @@ import UIKit
 /// creates and configures the layer, so it cannot also be the one UIKit makes.
 final class VideoLayerView: UIView {
     private let metalLayer: CAMetalLayer
+    private var videoSize: CGSize = .zero
 
     init(metalLayer: CAMetalLayer) {
         self.metalLayer = metalLayer
@@ -18,12 +20,32 @@ final class VideoLayerView: UIView {
 
     required init?(coder: NSCoder) { fatalError("Use init(metalLayer:).") }
 
+    func setVideoSize(_ size: CGSize) {
+        guard size != videoSize else { return }
+        videoSize = size
+        setNeedsLayout()
+        layoutIfNeeded()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        let targetFrame: CGRect
+        if videoSize.width > 0, videoSize.height > 0, bounds.width > 0, bounds.height > 0 {
+            targetFrame = AVMakeRect(aspectRatio: videoSize, insideRect: bounds)
+        } else {
+            targetFrame = bounds
+        }
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        let effectiveScale = scale > 0 ? scale : 1
         // Implicit animations would make the picture lag a rotation.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metalLayer.frame = bounds
+        metalLayer.contentsScale = effectiveScale
+        metalLayer.frame = targetFrame
+        metalLayer.drawableSize = CGSize(
+            width: max(1, (targetFrame.width * effectiveScale).rounded()),
+            height: max(1, (targetFrame.height * effectiveScale).rounded())
+        )
         CATransaction.commit()
     }
 }

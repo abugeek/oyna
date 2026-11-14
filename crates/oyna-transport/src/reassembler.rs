@@ -456,8 +456,13 @@ impl FrameAssembler {
                 .values()
                 .map(|group| usize::from(group.data_count))
                 .sum();
+            let tail_grace = if frame.fragment_count > 12 {
+                policy.tail_grace.max(Duration::from_millis(10))
+            } else {
+                policy.tail_grace
+            };
             if covered < usize::from(frame.fragment_count)
-                && now.saturating_duration_since(frame.updated_at) >= policy.tail_grace
+                && now.saturating_duration_since(frame.updated_at) >= tail_grace
             {
                 if frame.nack_requests < policy.max_requests
                     && frame.last_nack_at.is_none_or(|last| {

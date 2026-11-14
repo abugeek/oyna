@@ -736,8 +736,20 @@ impl Policy {
         // link walk 1080p30 to 540p30 while the decoder reported no queue and
         // no drops (rig, 2026-11-08).
         let network_late = measurements.arrival_gap_p95_ms >= NETWORK_LATE_GAP_MS;
-        let presentation_lagging = measurements.presented_fps > 0
-            && u32::from(measurements.presented_fps) * 100 < u32::from(self.current.fps) * 95
+        // On a desktop host that skips unchanged frames, `arrived_fps` during
+        // mouse movement or intermittent window drags is legitimately below
+        // `self.current.fps`. Compare presentation against what actually
+        // arrived when the caller reports `arrived_fps`, and ignore tiny
+        // sub-5-fps bursts where a single frame in flight skews the ratio.
+        let expected_fps = if measurements.arrived_fps > 0 {
+            self.current.fps.min(measurements.arrived_fps)
+        } else {
+            self.current.fps
+        };
+        let enough_arrivals = measurements.arrived_fps == 0 || measurements.arrived_fps >= 5;
+        let presentation_lagging = enough_arrivals
+            && measurements.presented_fps > 0
+            && u32::from(measurements.presented_fps) * 100 < u32::from(expected_fps) * 90
             && !network_late;
         // Asynchronous platform decoders (MediaCodec) pipeline frames: a
         // 20 ms feed-to-output latency can still sustain 60 fps. Such adapters
@@ -1099,6 +1111,35 @@ mod tests {
         assert!(decision.changed);
         assert_eq!(policy.mode().width, 1920);
         assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn sparse_desktop_arrivals_do_not_trigger_decode_pressure() {
+        let mut policy = settled(caps(60), Intent::Balanced);
+        let sparse = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            arrived_fps: 12,
+            presented_fps: 12,
+            ..good()
+        };
+        for now in [1_000, 2_000, 3_000, 4_000] {
+            let decision = policy.update(&sparse, now);
+            assert!(!decision.changed, "sparse arrivals at {now} ms stepped down");
+        }
+        let burst = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            arrived_fps: 2,
+            presented_fps: 1,
+            ..good()
+        };
+        for now in [5_000, 6_000, 7_000] {
+            let decision = policy.update(&burst, now);
+            assert!(!decision.changed, "2-fps burst at {now} ms stepped down");
+        }
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
     }
 
     #[test]

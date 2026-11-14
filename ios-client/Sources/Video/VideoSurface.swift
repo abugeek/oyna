@@ -6,7 +6,12 @@ struct VideoSurface: UIViewRepresentable {
     let presenter: VideoPresenter
 
     func makeUIView(context: Context) -> VideoLayerView {
-        VideoLayerView(metalLayer: presenter.layer)
+        let view = VideoLayerView(metalLayer: presenter.layer)
+        view.setVideoSize(presenter.videoSize)
+        presenter.onVideoSizeChanged = { [weak view] size in
+            view?.setVideoSize(size)
+        }
+        return view
     }
 
     func updateUIView(_ uiView: VideoLayerView, context: Context) {}

@@ -20,6 +20,7 @@ struct StreamSettingsView: View {
     var body: some View {
         Section("Stream quality") {
             Toggle("Automatic quality", isOn: $session.settings.automaticQuality)
+            Toggle("Respect Low Power Mode", isOn: $session.settings.respectLowPowerMode)
             if session.settings.automaticQuality {
                 Picker("Profile", selection: $session.settings.intent) {
                     ForEach(StreamIntent.allCases) { intent in
@@ -59,7 +60,17 @@ struct StreamSettingsView: View {
                     Toggle("Adapt bitrate to local decode and thermal load", isOn: $session.settings.adaptiveQuality)
                 }
             }
-            Toggle("Play host audio", isOn: $session.settings.audio)
+            Picker("Audio output", selection: Binding(
+                get: { session.settings.audioOutput },
+                set: { route in
+                    session.settings.audioOutput = route
+                    session.settings.audio = route.playsOnClient
+                }
+            )) {
+                ForEach(AudioOutputRoute.allCases) { route in
+                    Text(route.label).tag(route)
+                }
+            }
             Toggle("Reconnect automatically", isOn: $session.settings.automaticReconnect)
         }
         .onAppear {

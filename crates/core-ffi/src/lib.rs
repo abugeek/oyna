@@ -520,6 +520,11 @@ impl PairingHandle {
         Ok(lock(&self.session)?.paired_peer().map(PairedPeer::from))
     }
 
+    /// The peer's advertised device name, if known from the pairing messages.
+    pub fn peer_name(&self) -> Result<Option<String>, CoreError> {
+        Ok(lock(&self.session)?.peer_name().map(str::to_owned))
+    }
+
     /// The scan proof message to send, if this is a scanner session that computed it.
     pub fn scan_proof_message(&self) -> Result<Option<Vec<u8>>, CoreError> {
         Ok(lock(&self.session)?
@@ -914,17 +919,25 @@ impl Core {
     }
 
     /// Starts a pairing as the device that was connected to, from the peer's
-    /// first message. Needs an open, unexpired offer that is not locked out.
+    /// first message. Automatically opens an offer gate if none is open or the
+    /// previous one expired or was used, while still enforcing lockouts.
     pub fn begin_pairing_responder(
         &self,
         channel_binding: Vec<u8>,
         commit: Vec<u8>,
     ) -> Result<PairingStart, CoreError> {
-        match lock(&self.offer)?.as_ref() {
-            None => return Err(CoreError::Offer("no pairing offer is open".into())),
-            Some(gate) => gate
-                .check(Instant::now())
-                .map_err(|e| CoreError::Offer(e.to_string()))?,
+        let now = Instant::now();
+        {
+            let mut offer = lock(&self.offer)?;
+            match offer.as_ref().map(|gate| gate.check(now)) {
+                None | Some(Err(oc::GateError::Expired | oc::GateError::Used)) => {
+                    *offer = Some(oc::OfferGate::new(now));
+                }
+                Some(Err(err @ oc::GateError::LockedOut { .. })) => {
+                    return Err(CoreError::Offer(err.to_string()));
+                }
+                Some(Ok(())) => {}
+            }
         }
         let commit = oc::Message::decode(&commit).map_err(|e| CoreError::Pairing(e.to_string()))?;
         let (session, message) = oc::PairingSession::respond_with_platform(
@@ -1000,6 +1013,11 @@ impl Core {
             DeviceKind::Personal => oc::DeviceKind::Personal,
             DeviceKind::Room => oc::DeviceKind::Room,
         };
+        let resolved_platform = if peer.platform == oc::Platform::Unknown {
+            peer_platform.into()
+        } else {
+            peer.platform
+        };
         let once = lock(&session.session)?.is_once();
         let event = if once {
             let window = if session.responder {
@@ -1008,11 +1026,11 @@ impl Core {
                 oc::ONCE_LIFETIME
             };
             lock(&self.trust)?
-                .add_once(&peer, peer_platform.into(), now_secs(), window)
+                .add_once(&peer, resolved_platform, now_secs(), window)
                 .map_err(trust_error)?
         } else {
             lock(&self.trust)?
-                .add_paired(&peer, peer_platform.into(), kind, now_secs())
+                .add_paired(&peer, resolved_platform, kind, now_secs())
                 .map_err(trust_error)?
         };
         if let Some(gate) = lock(&self.offer)?.as_mut() {
@@ -2191,5 +2209,57 @@ mod tests {
         panel.end_cast().unwrap();
         assert_eq!(panel.state(), RoomPanelState::Idle);
         assert!(panel.active_caster().is_none());
+    }
+
+    #[test]
+    fn ffi_begin_pairing_responder_works_without_preopened_offer_and_locks_out_after_five_rejections()
+     {
+        let (viewer, _viewer_dir) = device("Phone");
+        let (host, _host_dir) = device("Room Panel");
+
+        // First interactive pairing succeeds without open_pairing_offer().
+        let (client, server) = connect(&viewer, &host, true);
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let responder = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap();
+        let response = exchange(&server, &client, responder.message.clone());
+        let reveal = initiator.session.handle_message(response).unwrap().unwrap();
+        let reveal = exchange(&client, &server, reveal);
+        assert!(responder.session.handle_message(reveal).unwrap().is_none());
+        let confirm = initiator.session.accept().unwrap();
+        let confirm = exchange(&client, &server, confirm);
+        responder.session.handle_message(confirm).unwrap();
+        let confirm = responder.session.accept().unwrap();
+        let confirm = exchange(&server, &client, confirm);
+        initiator.session.handle_message(confirm).unwrap();
+        host.finish_pairing(responder.session, DeviceKind::Personal, Platform::Linux)
+            .unwrap();
+
+        // Five rejections trigger lockout even without an explicit open_pairing_offer().
+        for _ in 0..oc::MAX_REJECTIONS {
+            let (client, server) = connect(&viewer, &host, true);
+            let initiator = viewer
+                .begin_pairing_initiator(client.pairing_binding().unwrap())
+                .unwrap();
+            let commit = exchange(&client, &server, initiator.message.clone());
+            let responder = host
+                .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+                .unwrap();
+            let _ = responder.session.reject().unwrap();
+        }
+
+        let (client, server) = connect(&viewer, &host, true);
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let err = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Offer(_)));
     }
 }

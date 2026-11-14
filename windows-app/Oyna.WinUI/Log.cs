@@ -20,12 +20,14 @@ internal static unsafe class Log
     /// The log file path, for the diagnostics text.
     internal static string FilePath => _path;
 
-    internal static void Init()
+    internal static void Init(string? logDirectory = null)
     {
-        var directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Oyna",
-            "logs");
+        var directory = string.IsNullOrWhiteSpace(logDirectory)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Oyna",
+                "logs")
+            : logDirectory;
         Directory.CreateDirectory(directory);
         _path = Path.Combine(directory, "winui.log");
         var result = Native.oyna_win_ffi_init(directory);

@@ -210,12 +210,17 @@ public final class CoreDevice: @unchecked Sendable {
             keyStore = FileKeyStore(directory: directory)
         }
         func open(_ store: PlatformKeyStore) throws -> Core {
-            try Core(
+            #if os(iOS)
+            let localPlatform: Platform = .ios
+            #else
+            let localPlatform: Platform = .macOs
+            #endif
+            return try Core(
                 keyStore: store,
                 dataDir: directory.path,
                 mode: .personal,
                 deviceName: String(name.prefix(64)),
-                platform: .macOs
+                platform: localPlatform
             )
         }
         let opened: Core
@@ -442,7 +447,8 @@ public final class CoreDevice: @unchecked Sendable {
 
     public func finishPairing(_ session: PairingHandle) throws {
         do {
-            _ = try core.finishPairing(session: session, kind: .personal, peerPlatform: .macOs)
+            let peerPlatform = (try? session.pairedPeer())?.platform ?? .unknown
+            _ = try core.finishPairing(session: session, kind: .personal, peerPlatform: peerPlatform)
         } catch {
             throw CoreDeviceError.pairing("\(error)")
         }

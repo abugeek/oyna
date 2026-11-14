@@ -17,7 +17,7 @@ final class PlaybackClock {
     /// the target is two frame durations plus the jitter measured here, floored
     /// at 15 ms and capped at 40 ms. Desk mode keeps the 50 ms it always had.
     /// The rule is Rust, so all four viewers agree.
-    private let audioTarget = AudioTargetHandle(deskMs: 50)
+    private let audioTarget = AudioTargetHandle(deskMs: 25)
     /// The session mode, as the host confirmed it.
     var mode: SessionModeFfi = .desk {
         didSet { if mode != oldValue { reanchorForMode() } }
@@ -46,10 +46,16 @@ final class PlaybackClock {
         maxPtsUs = max(maxPtsUs, ptsUs)
         let current = anchorPtsUs ?? ptsUs
         let projected = anchorLocal + Double(Int64(ptsUs) - Int64(current)) / 1_000_000
-        if projected - now > 5 {
+        if projected - now > 5 || projected < now - 0.120 {
             anchor(ptsUs, now: now)
         }
         return anchorPtsUs ?? ptsUs
+    }
+
+    func reset() {
+        anchorPtsUs = nil
+        anchorLocal = 0
+        maxPtsUs = 0
     }
 
     /// Local monotonic time at which a packet with `ptsUs` should be played.

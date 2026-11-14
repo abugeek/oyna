@@ -101,6 +101,12 @@ BIN="$(pwd)/.build/release/oyna-host"
 # grant (SCStreamErrorDomain -3801). Signing with a stable identity, e.g.
 #   OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)"
 # keeps one grant valid across rebuilds.
+if [ -z "${OYNA_CODESIGN_IDENTITY+x}" ] && command -v security >/dev/null 2>&1; then
+  OYNA_CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-F]\{40\}\)[[:space:]]*"Apple Development:.*$/\1/p' \
+    | head -n 1 || true)"
+fi
+
 if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
   codesign --force --sign "$OYNA_CODESIGN_IDENTITY" --identifier dev.oyna.host "$BIN"
 fi

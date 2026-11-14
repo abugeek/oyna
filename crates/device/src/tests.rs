@@ -580,15 +580,71 @@ async fn a_viewer_refuses_a_host_it_does_not_know() {
 }
 
 #[tokio::test]
-async fn pairing_needs_an_open_offer() {
+async fn interactive_pairing_works_without_preopened_offer_while_keeping_ui_status_honest() {
     let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
     let host = host_of(&host_dev, &Person::new(true));
+    assert!(!host.pairing_offer_open());
+
     let (listener, address) = listen().await;
     let served = accept_one(&host, listener);
-    let result = pair_with(
+    let peer = pair_with(
         TcpStream::connect(address).await.unwrap(),
         &viewer.runtime,
         &*Person::new(true),
+    )
+    .await
+    .unwrap();
+    assert_eq!(peer.name, "Study PC");
+    assert_eq!(peer.platform, Platform::Windows);
+    assert!(matches!(
+        served.await.unwrap().unwrap(),
+        Accepted::Paired(_)
+    ));
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+    // Interactive pairing must not falsely flip the manual/QR UI offer flag on.
+    assert!(!host.pairing_offer_open());
+
+    // Stored trust preserves the peer's platform.
+    let viewer_key: [u8; 32] = viewer.runtime.identity().public_key().try_into().unwrap();
+    let stored = host_dev
+        .runtime
+        .trust()
+        .lock()
+        .unwrap()
+        .device(&viewer_key)
+        .unwrap()
+        .clone();
+    assert_eq!(stored.platform, Platform::Windows);
+
+    // Explicit open/close updates pairing_offer_open honestly.
+    host.open_pairing_offer();
+    assert!(host.pairing_offer_open());
+    host.close_pairing_offer();
+    assert!(!host.pairing_offer_open());
+}
+
+#[tokio::test]
+async fn scan_pairing_still_needs_an_open_scan_offer() {
+    let (host_dev, phone) = (dev("Study PC"), dev("Aziza's iPhone"));
+    let host = host_of(&host_dev, &Person::new(true));
+
+    let payload = oyna_core::ScanPayload {
+        version: oyna_core::SCAN_PAYLOAD_VERSION,
+        offer_id: [1; oyna_core::OFFER_ID_LEN],
+        secret: oyna_core::ScanSecret([2; oyna_core::SECRET_LEN]),
+        key_tag: oyna_core::compute_key_tag(
+            &[2; oyna_core::SECRET_LEN],
+            host_dev.runtime.identity().public_key().try_into().unwrap(),
+        ),
+        addresses: vec!["127.0.0.1:5901".into()],
+    };
+
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let result = pair_with_scan(
+        TcpStream::connect(address).await.unwrap(),
+        &phone.runtime,
+        payload,
     )
     .await;
     assert!(result.is_err());
@@ -596,7 +652,7 @@ async fn pairing_needs_an_open_offer() {
         served.await.unwrap().unwrap_err(),
         DeviceError::NoOffer
     ));
-    assert!(!trusts(&host_dev, &viewer));
+    assert!(!trusts(&host_dev, &phone));
 }
 
 #[tokio::test]
@@ -712,9 +768,38 @@ async fn five_declined_attempts_lock_pairing_out() {
     .await;
     assert!(matches!(
         served.await.unwrap().unwrap_err(),
-        DeviceError::Offer(_)
+        DeviceError::Offer(oyna_core::GateError::LockedOut { .. })
     ));
     let _ = LOCKOUT;
+}
+
+#[tokio::test]
+async fn five_declined_attempts_without_preopened_offer_lock_pairing_out() {
+    let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
+    let host = host_of(&host_dev, &Person::new(false));
+    for _ in 0..MAX_REJECTIONS {
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let _ = pair_with(
+            TcpStream::connect(address).await.unwrap(),
+            &viewer.runtime,
+            &*Person::new(true),
+        )
+        .await;
+        assert!(served.await.unwrap().is_err());
+    }
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let _ = pair_with(
+        TcpStream::connect(address).await.unwrap(),
+        &viewer.runtime,
+        &*Person::new(true),
+    )
+    .await;
+    assert!(matches!(
+        served.await.unwrap().unwrap_err(),
+        DeviceError::Offer(oyna_core::GateError::LockedOut { .. })
+    ));
 }
 
 // ---- old pinned-code clients ----

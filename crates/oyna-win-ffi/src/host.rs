@@ -461,7 +461,7 @@ mod engine {
 
     use oyna_device::HostAcceptor;
     use oyna_host_engine::{GamepadSource, HostObserver};
-    use oyna_windows_host::device::build_acceptor;
+    use oyna_windows_host::device::prepare_with_runtime;
     use oyna_windows_host::{HostArgs, run_with_shutdown_observer};
     use tokio::sync::watch;
 
@@ -616,10 +616,11 @@ mod engine {
             Err(message) => return fail(OYNA_ERROR_INVALID_ARGUMENT, &message, out_error),
         };
 
-        let acceptor = match build_acceptor(&device_dir, None, &instance_name, false) {
-            Ok(acceptor) => acceptor,
+        let runtime = match crate::identity::shared_runtime(&device_dir, &instance_name) {
+            Ok(runtime) => runtime,
             Err(message) => return fail(OYNA_ERROR_INTERNAL, &message, out_error),
         };
+        let acceptor = prepare_with_runtime(runtime);
 
         let port = if config.port == 0 {
             oyna_policy::DEFAULT_PORT

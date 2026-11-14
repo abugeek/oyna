@@ -111,7 +111,7 @@ private struct DragStrip: View {
             Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
                 .resizable()
                 .frame(width: 48, height: 48)
-                .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
+                .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
                 .help(L("drag.help", "Drag Oyna up into the list"))
                 .accessibilityLabel(L("drag.icon_label", "Oyna app icon. Drag it into the list above."))
             VStack(alignment: .leading, spacing: 2) {
