@@ -157,6 +157,44 @@ impl FecEncoder {
         self.codec.encode(shards)?;
         Ok(())
     }
+
+    /// Encodes `M` parity shards directly from `K` borrowed data slices.
+    ///
+    /// Every data slice and parity buffer must share the same non-zero length.
+    /// Because data slices are borrowed directly from the caller's frame
+    /// buffer, full groups require zero data-shard copies or zeroing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for mismatched shard counts, an empty shard, or a
+    /// codec failure.
+    pub fn encode_sep(&self, data: &[&[u8]], parity: &mut [Vec<u8>]) -> Result<(), FecError> {
+        if data.len() != usize::from(self.config.data_shards) {
+            return Err(FecError::WrongDataShardCount {
+                expected: usize::from(self.config.data_shards),
+                actual: data.len(),
+            });
+        }
+        if parity.len() != usize::from(self.config.parity_shards) {
+            return Err(FecError::WrongShardCount {
+                expected: self.config.total_shards(),
+                actual: data.len() + parity.len(),
+            });
+        }
+        let shard_len = data.first().map_or(0, |s| s.len());
+        if shard_len == 0 {
+            return Err(FecError::EmptyShard);
+        }
+        let mut parity_slices: Vec<&mut [u8]> = Vec::with_capacity(parity.len());
+        for buf in parity.iter_mut() {
+            if buf.len() != shard_len {
+                buf.resize(shard_len, 0);
+            }
+            parity_slices.push(buf.as_mut_slice());
+        }
+        self.codec.encode_sep(data, &mut parity_slices)?;
+        Ok(())
+    }
 }
 
 /// Reconstructs missing data shards from any `K` shards.

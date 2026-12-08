@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use oyna_core::PairingTier;
 use oyna_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -24,8 +25,9 @@ use crate::identity::OynaIdentity;
 use crate::strings::{c_string, fail, fail_message, read_string};
 use crate::{
     OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_CONNECTED, OYNA_OK,
-    OYNA_PAIR_ACCEPT, OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_ENTER_CODE, OYNA_PAIR_REJECT,
-    OYNA_PAIRING_DECLINED, OYNA_PAIRING_FAILED, OYNA_PAIRING_PAIRED, OYNA_PAIRING_PAIRED_ONCE,
+    OYNA_PAIR_ACCEPT, OYNA_PAIR_ACCEPT_MINE, OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_ENTER_CODE,
+    OYNA_PAIR_REJECT, OYNA_PAIRING_DECLINED, OYNA_PAIRING_FAILED, OYNA_PAIRING_PAIRED,
+    OYNA_PAIRING_PAIRED_MINE, OYNA_PAIRING_PAIRED_ONCE,
 };
 
 /// The longest accepted host name or address, in bytes.
@@ -61,6 +63,8 @@ pub type OynaPairingResultCallback =
 struct PairingShared {
     cancelled: AtomicBool,
     prompt: Mutex<Option<oneshot::Sender<PairingAnswer>>>,
+    local_choice: Mutex<Option<PairingTier>>,
+    downgraded: AtomicBool,
     on_request: OynaPairingRequestCallback,
     on_result: OynaPairingResultCallback,
     user_data: usize,
@@ -251,6 +255,8 @@ pub unsafe extern "C" fn oyna_pairing_start(
     let shared = Arc::new(PairingShared {
         cancelled: AtomicBool::new(false),
         prompt: Mutex::new(None),
+        local_choice: Mutex::new(None),
+        downgraded: AtomicBool::new(false),
         on_request,
         on_result,
         user_data: user_data.addr(),
@@ -292,16 +298,17 @@ async fn run_pairing(
     };
 
     match oyna_device::pair_with_choice(stream, &device, &prompt).await {
-        Ok((peer, once)) => {
-            tracing::info!(device = %peer.name, once, "paired with a host");
-            shared.emit_result(
-                if once {
-                    OYNA_PAIRING_PAIRED_ONCE
-                } else {
-                    OYNA_PAIRING_PAIRED
-                },
-                None,
-            );
+        Ok((peer, tier)) => {
+            let local = shared.local_choice.lock().ok().and_then(|guard| *guard);
+            let downgraded = local.is_some_and(|chosen| tier < chosen);
+            shared.downgraded.store(downgraded, Ordering::Release);
+            tracing::info!(device = %peer.name, ?tier, downgraded, "paired with a host");
+            let status = match tier {
+                PairingTier::Once => OYNA_PAIRING_PAIRED_ONCE,
+                PairingTier::Saved => OYNA_PAIRING_PAIRED,
+                PairingTier::Mine => OYNA_PAIRING_PAIRED_MINE,
+            };
+            shared.emit_result(status, None);
         }
         Err(oyna_device::DeviceError::Declined) => {
             tracing::info!(%host, "the comparison was declined");
@@ -359,14 +366,24 @@ pub unsafe extern "C" fn oyna_pairing_answer(
             "oyna_pairing_answer: pairing is required",
         );
     };
-    let answer = match choice {
-        OYNA_PAIR_ACCEPT => PairingAnswer::Accept,
-        OYNA_PAIR_ACCEPT_ONCE => PairingAnswer::AcceptOnce,
-        OYNA_PAIR_REJECT => PairingAnswer::Reject,
+    let (answer, local_tier) = match choice {
+        OYNA_PAIR_ACCEPT => (
+            PairingAnswer::Accept(PairingTier::Saved),
+            Some(PairingTier::Saved),
+        ),
+        OYNA_PAIR_ACCEPT_MINE => (
+            PairingAnswer::Accept(PairingTier::Mine),
+            Some(PairingTier::Mine),
+        ),
+        OYNA_PAIR_ACCEPT_ONCE => (
+            PairingAnswer::Accept(PairingTier::Once),
+            Some(PairingTier::Once),
+        ),
+        OYNA_PAIR_REJECT => (PairingAnswer::Reject, None),
         OYNA_PAIR_ENTER_CODE => {
             // SAFETY: `code` is null or NUL-terminated per the contract.
             match unsafe { read_string(code, MAX_CODE_BYTES, "code") } {
-                Ok(value) if !value.trim().is_empty() => PairingAnswer::EnterCode(value),
+                Ok(value) if !value.trim().is_empty() => (PairingAnswer::EnterCode(value), None),
                 Ok(_) => {
                     return fail_message(
                         OYNA_ERROR_INVALID_ARGUMENT,
@@ -383,6 +400,9 @@ pub unsafe extern "C" fn oyna_pairing_answer(
             );
         }
     };
+    if let Ok(mut guard) = pairing.shared.local_choice.lock() {
+        *guard = local_tier;
+    }
     let Some(sender) = pairing.shared.lock_prompt().take() else {
         return fail_message(
             OYNA_ERROR_NOT_CONNECTED,
@@ -391,6 +411,22 @@ pub unsafe extern "C" fn oyna_pairing_answer(
     };
     let _ = sender.send(answer);
     OYNA_OK
+}
+
+/// Returns `1` when the resolved pairing tier was lower than what this side
+/// chose (for example, this side chose My Devices and the peer chose Save or
+/// Just This Once), `0` otherwise.
+///
+/// # Safety
+///
+/// `pairing` must be null or a live handle from [`oyna_pairing_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_pairing_was_downgraded(pairing: *const OynaPairing) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(pairing) = (unsafe { pairing.as_ref() }) else {
+        return 0;
+    };
+    i32::from(pairing.shared.downgraded.load(Ordering::Acquire))
 }
 
 /// Cancel the attempt and free the handle. Safe to call with null.

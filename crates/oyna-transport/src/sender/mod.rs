@@ -53,10 +53,29 @@ use crate::retransmit::{RetransmitCache, RetransmitError};
 use crate::uplink::UplinkOpener;
 
 const DEFAULT_MAX_DATAGRAM_SIZE: usize = crate::packet::MAX_DATAGRAM_SIZE;
+/// Eight 1.2 KB datagrams on desktop hosts: lets a typical 1080p60 P-frame
+/// (~9-11 KB) leave in one Wi-Fi A-MPDU burst (~<1 ms) instead of artificially
+/// pacing across 4-5 ms, while larger frames and IDRs are still smoothly paced
+/// at `PACING_MULTIPLIER`. Mobile 2.4 GHz TX radios (Android host) have much
+/// smaller TX rings and half-duplex contention, so keep a tighter 4-datagram
+/// microburst there.
+#[cfg(not(target_os = "android"))]
+const DEFAULT_BURST_BYTES: u32 = 9_600;
+#[cfg(target_os = "android")]
 const DEFAULT_BURST_BYTES: u32 = 4_800;
 const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_CACHE_FRAMES: usize = 120;
-const PACING_MULTIPLIER: f64 = 1.5;
+#[cfg(not(target_os = "android"))]
+const PACING_MULTIPLIER: f64 = 2.5;
+#[cfg(target_os = "android")]
+const PACING_MULTIPLIER: f64 = 2.0;
+/// Lower bound on the pacer's nominal bitrate so a temporary ABR dip to 1-2 Mbps
+/// never throttles scene-cut frames or keyframes long enough to overflow the
+/// bounded sender queue (`dropped_frames` -> IDR cascade -> 500 ms freeze).
+#[cfg(not(target_os = "android"))]
+const MIN_PACER_BITRATE_BPS: u32 = 4_000_000;
+#[cfg(target_os = "android")]
+const MIN_PACER_BITRATE_BPS: u32 = 2_000_000;
 const ABR_INCREASE_INTERVAL: Duration = Duration::from_millis(250);
 const ABR_MAX_PARITY: u8 = 4;
 const HEARTBEAT_PAYLOAD_SIZE: usize = 8;
@@ -65,7 +84,7 @@ const HEARTBEAT_PAYLOAD_SIZE: usize = 8;
 /// sent back-to-back with the data it protects tends to die with it. A few
 /// milliseconds of separation decorrelates the two at no cost to the
 /// loss-free path, where the data alone completes the frame.
-const PARITY_SPREAD: Duration = Duration::from_millis(6);
+const PARITY_SPREAD: Duration = Duration::from_millis(3);
 /// Keyframes are the costliest frames to lose (the receiver must wait for
 /// another IDR), so they get at least this many parity shards per group.
 const KEYFRAME_MIN_PARITY: u8 = 4;
@@ -73,6 +92,7 @@ const KEYFRAME_MIN_PARITY: u8 = 4;
 /// it to the AC_VI queue, which gets shorter contention windows and longer
 /// transmit opportunities at the access point than best effort, so a backlog
 /// built up while the client radio was briefly away drains sooner.
+#[cfg(not(target_os = "android"))]
 const VIDEO_TOS: u32 = 0x88;
 const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
 /// Audio datagrams kept for NACK repair: 1.28 s of 20 ms frames covers a
@@ -258,6 +278,7 @@ pub struct ThreadedSender {
     next_frame_id: AtomicU32,
     data_shards: u8,
     local_port: u16,
+    buffer_pool: Arc<Mutex<Vec<Vec<u8>>>>,
     _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
     _wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
 }
@@ -348,9 +369,21 @@ impl ThreadedSender {
         }
 
         let socket = UdpSocket::bind(("0.0.0.0", 0))?;
-        let mut dscp_marked = socket2::SockRef::from(&socket)
-            .set_tos_v4(VIDEO_TOS)
-            .is_ok();
+        let sock_ref = socket2::SockRef::from(&socket);
+        if let Err(error) = sock_ref.set_send_buffer_size(1 << 20) {
+            tracing::debug!(%error, "could not raise UDP send buffer size");
+        }
+        if let Err(error) = sock_ref.set_recv_buffer_size(512 << 10) {
+            tracing::debug!(%error, "could not raise UDP receive buffer size");
+        }
+        // Qualcomm mobile Wi-Fi drivers map IP_TOS 0x88 (WMM AC_VI) onto a
+        // small TX queue that drops bursts heavily on 2.4 GHz APs (measured
+        // 4-20% loss at 5 pkt/s and 22-47% under load vs 0% on AC_BE), so keep
+        // Android host sockets on AC_BE.
+        #[cfg(not(target_os = "android"))]
+        let mut dscp_marked = sock_ref.set_tos_v4(VIDEO_TOS).is_ok();
+        #[cfg(target_os = "android")]
+        let mut dscp_marked = false;
         let local_port = socket.local_addr()?.port();
         socket.connect(config.peer)?;
 
@@ -373,7 +406,7 @@ impl ThreadedSender {
         }
         let mut cache = RetransmitCache::new(DEFAULT_CACHE_BYTES, DEFAULT_CACHE_FRAMES)?;
         let mut pacer = Pacer::new(PacerConfig::new(
-            config.target_bitrate_bps,
+            config.target_bitrate_bps.max(MIN_PACER_BITRATE_BPS),
             PACING_MULTIPLIER,
             DEFAULT_BURST_BYTES,
         )?)?;
@@ -408,6 +441,8 @@ impl ThreadedSender {
             )?),
             None => None,
         };
+        let buffer_pool = Arc::new(Mutex::new(Vec::with_capacity(8)));
+        let thread_pool = Arc::clone(&buffer_pool);
         let join = thread::Builder::new()
             .name("opv2-sender".to_string())
             .spawn(move || {
@@ -423,6 +458,7 @@ impl ThreadedSender {
                     datagram_limit,
                     heartbeat_interval,
                     cipher.as_ref(),
+                    &thread_pool,
                 );
             })?;
 
@@ -436,6 +472,7 @@ impl ThreadedSender {
             next_frame_id: AtomicU32::new(0),
             data_shards: config.data_shards,
             local_port,
+            buffer_pool,
             _qos_guard: qos_guard,
             _wifi_guard: wifi_guard,
         })
@@ -476,11 +513,19 @@ impl ThreadedSender {
             return Err(SenderError::EmptyFrame);
         }
         let frame_id = self.next_frame_id.fetch_add(1, Ordering::Relaxed);
+        let mut owned = self
+            .buffer_pool
+            .lock()
+            .ok()
+            .and_then(|mut pool| pool.pop())
+            .unwrap_or_default();
+        owned.clear();
+        owned.extend_from_slice(data);
         let command = Command::Frame {
             frame_id,
             pts_us,
             keyframe,
-            data: FrameData::Owned(data.to_vec()),
+            data: FrameData::Owned(owned),
             input_seq,
         };
         match self.queue.as_ref() {
@@ -594,6 +639,20 @@ impl ThreadedSender {
         self.try_command(Command::SetBitrate(target_bitrate_bps))
     }
 
+    /// Updates the upper bitrate ceiling that ABR may ramp up to.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bitrate is zero or the sender is closed.
+    pub fn set_max_bitrate(&self, max_bitrate_bps: u32) -> Result<(), SenderError> {
+        if max_bitrate_bps == 0 {
+            return Err(SenderError::InvalidConfig("bitrate is zero"));
+        }
+        let mut abr = self.abr.lock().map_err(|_| SenderError::Closed)?;
+        abr.set_max_bitrate(max_bitrate_bps);
+        Ok(())
+    }
+
     /// Updates the FEC parity count for subsequent frames.
     ///
     /// # Errors
@@ -602,6 +661,15 @@ impl ThreadedSender {
     pub fn set_parity(&self, parity_shards: u8) -> Result<(), SenderError> {
         FecConfig::new(self.data_shards, parity_shards)?;
         self.try_command(Command::SetParity(parity_shards))
+    }
+
+    /// Enables or disables departure-time stamping for delay-gradient congestion control.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when the sender is closed.
+    pub fn set_delay_gradient(&self, enabled: bool) -> Result<(), SenderError> {
+        self.try_command(Command::SetDelayGradient(enabled))
     }
 
     /// Applies one receiver report and returns the resulting decision.

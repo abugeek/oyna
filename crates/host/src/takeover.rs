@@ -15,7 +15,6 @@ pub struct ActiveSessionInfo {
     pub peer_name: String,
     pub peer_key: [u8; 32],
     pub is_owner: bool,
-    pub is_room: bool,
 }
 
 /// Handle held by an active session to automatically unregister on drop.
@@ -98,8 +97,8 @@ impl SessionCoordinator {
     ///
     /// # Errors
     ///
-    /// Returns [`TakeoverError`] if there is no active session, if either
-    /// side is in Room mode, or if a non-owner tries to take over an owner session.
+    /// Returns [`TakeoverError`] if there is no active session, or if a
+    /// non-owner tries to take over an owner session.
     pub fn try_takeover(
         &self,
         requester_name: &str,
@@ -110,12 +109,7 @@ impl SessionCoordinator {
             return Err(TakeoverError::NoActiveSession);
         };
 
-        // Room mode sessions can never take over or be taken over unilaterally (D9).
-        if info.is_room {
-            return Err(TakeoverError::RoomModeNotAllowed);
-        }
-
-        // An owner can take over any non-room session; non-owner can only take over if allowed.
+        // An owner can take over any session; non-owner can only take over non-owner.
         if !is_requester_owner && info.is_owner {
             return Err(TakeoverError::NotPermitted);
         }
@@ -127,26 +121,6 @@ impl SessionCoordinator {
         let message = format!("Taken over by {requester_name}");
         if let Err(e) = tx.send(message) {
             tracing::debug!("Active session receiver dropped before takeover notification: {e:?}");
-        }
-        Ok(())
-    }
-
-    /// Try to take over an active room session after panel confirmation (Phase 2 D4).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TakeoverError::NoActiveSession`] if no active session is registered.
-    pub fn try_takeover_room(&self, requester_name: &str) -> Result<(), TakeoverError> {
-        let mut lock = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some((_, _, tx, _)) = lock.take() else {
-            return Err(TakeoverError::NoActiveSession);
-        };
-
-        let message = format!("Cast switched to {requester_name}");
-        if let Err(e) = tx.send(message) {
-            tracing::debug!(
-                "Active session receiver dropped before cast switch notification: {e:?}"
-            );
         }
         Ok(())
     }
@@ -172,7 +146,6 @@ impl SessionCoordinator {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TakeoverError {
     NoActiveSession,
-    RoomModeNotAllowed,
     NotPermitted,
 }
 
@@ -187,7 +160,6 @@ mod tests {
             peer_name: "MacBook".to_string(),
             peer_key: [1u8; 32],
             is_owner: true,
-            is_room: false,
         };
 
         let (reg, mut rx, mut notice_rx) = coordinator.register(info.clone());
@@ -207,34 +179,6 @@ mod tests {
         assert_eq!(coordinator.try_takeover("iPad", true), Ok(()));
         let notice = rx.try_recv().unwrap();
         assert_eq!(notice, "Taken over by iPad");
-
-        drop(reg);
-        assert_eq!(coordinator.current_holder(), None);
-    }
-
-    #[test]
-    fn test_room_mode_blocks_unilateral_takeover_but_allows_confirmed_switch() {
-        let coordinator = Arc::new(SessionCoordinator::new());
-        let info = ActiveSessionInfo {
-            peer_name: "Panel".to_string(),
-            peer_key: [2u8; 32],
-            is_owner: false,
-            is_room: true,
-        };
-
-        let (reg, mut rx, mut notice_rx) = coordinator.register(info);
-        assert_eq!(
-            coordinator.try_takeover("Laptop", true),
-            Err(TakeoverError::RoomModeNotAllowed)
-        );
-
-        // Notify active room session
-        coordinator.notify_active("Aziza wants to cast");
-        assert_eq!(notice_rx.try_recv().unwrap(), "Aziza wants to cast");
-
-        // Confirmed switch by panel/operator succeeds (Phase 2 D4)
-        assert_eq!(coordinator.try_takeover_room("Aziza"), Ok(()));
-        assert_eq!(rx.try_recv().unwrap(), "Cast switched to Aziza");
 
         drop(reg);
         assert_eq!(coordinator.current_holder(), None);

@@ -44,7 +44,10 @@ fn field_str<'a>(entry: &'a Value, name: &str) -> &'a str {
 fn corpus_is_not_empty_and_every_entry_is_well_formed() {
     let entries = corpus();
     assert!(!entries.is_empty(), "the corpus is not empty");
+    let mut names = std::collections::HashSet::new();
     for entry in &entries {
+        let name = field_str(entry, "name");
+        assert!(names.insert(name), "duplicate vector name {name}");
         assert_eq!(field_u64(entry, "version"), 1, "version");
         assert!(
             !field_str(entry, "description").is_empty(),
@@ -54,8 +57,7 @@ fn corpus_is_not_empty_and_every_entry_is_well_formed() {
         assert!(
             hex.bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
-            "{} has non-lower-case hex",
-            field_str(entry, "name")
+            "{name} has non-lower-case hex"
         );
         assert!(
             entry.get("decoded").is_some() ^ entry.get("error").is_some(),

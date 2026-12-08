@@ -269,16 +269,22 @@ fn audio_thread(
         .unwrap_or_else(Instant::now);
     while !config.stop.load(Ordering::Relaxed) {
         let mut received = false;
-        while let Ok((samples, pts_us)) = sample_rx.try_recv() {
-            received = true;
-            if let Ok(mut pipeline) = pipeline.lock() {
-                pipeline.push(&samples, pts_us);
+        match sample_rx.recv_timeout(STOP_POLL) {
+            Ok((samples, pts_us)) => {
+                received = true;
+                if let Ok(mut pipeline) = pipeline.lock() {
+                    pipeline.push(&samples, pts_us);
+                    while let Ok((samples, pts_us)) = sample_rx.try_recv() {
+                        pipeline.push(&samples, pts_us);
+                    }
+                }
             }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
         if received {
             last_sample = Instant::now();
         }
-        std::thread::sleep(STOP_POLL);
         let muted = pause
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed));

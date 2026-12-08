@@ -19,11 +19,14 @@
 //! Everything goes through `rustix`, so this module needs no `unsafe` (the
 //! workspace denies it) and no `libc` types.
 
+#[cfg(target_os = "macos")]
 use alloc::format;
 use alloc::string::{String, ToString};
 use std::path::Path;
 
-use rustix::fs::{AtFlags, Mode, OFlags, XattrFlags};
+#[cfg(target_os = "macos")]
+use rustix::fs::XattrFlags;
+use rustix::fs::{AtFlags, Mode, OFlags};
 
 use super::names;
 use super::names::partial_name;
@@ -91,7 +94,6 @@ impl UnixFileSink {
     pub fn open_in_with(directory: &Path, create: bool) -> Result<Self, std::io::Error> {
         if create {
             std::fs::create_dir_all(directory)?;
-            rustix::fs::chmod(directory, Mode::from_bits_truncate(0o700))?;
         }
         let fd = rustix::fs::open(
             directory,
@@ -99,6 +101,12 @@ impl UnixFileSink {
             Mode::empty(),
         )
         .map_err(std::io::Error::from)?;
+        if create {
+            // Apply permissions on the opened descriptor after `O_NOFOLLOW` so
+            // a symlink at `directory` can never be chmod-ed before rejection.
+            rustix::fs::fchmod(&fd, Mode::from_bits_truncate(0o700))
+                .map_err(std::io::Error::from)?;
+        }
         Ok(Self {
             directory: fd,
             open: None,

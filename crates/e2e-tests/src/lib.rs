@@ -1,10 +1,9 @@
 //! End-to-End (E2E) Integration Test Suite for Oyna.
 //!
 //! Verifies the entire multi-crate pipeline:
-//! 1. LAN multicast XOR FEC packet-loss recovery.
-//! 2. Mac Input Bridge shortcuts, modifier state auto-draining, and chord synthesis.
-//! 3. LAN Bonjour discovery deduplication, IP scoring, and loopback isolation.
-//! 4. Input Injector keysym translation and guest permissions gating.
+//! 1. Mac Input Bridge shortcuts, modifier state auto-draining, and chord synthesis.
+//! 2. LAN Bonjour discovery deduplication, IP scoring, and loopback isolation.
+//! 3. Input Injector keysym translation and guest permissions gating.
 
 #[cfg(test)]
 #[allow(
@@ -24,41 +23,6 @@ mod tests {
     use oyna_input_injector::GuestPermission;
     use oyna_input_injector::keysym::keysym_to_win_vk;
     use oyna_mac_input_bridge::{MacInputBridge, MacInputConfig};
-    use oyna_transport::multicast::{FecDecoder, FecEncoder};
-
-    /// E2E TEST 4: Multicast UDP Broadcast with Reed-Solomon/XOR FEC
-    /// Packet Loss Recovery.
-    #[test]
-    fn test_e2e_multicast_fec_packet_loss_recovery() -> Result<(), Box<dyn std::error::Error>> {
-        let mut encoder = FecEncoder::new(128, 4);
-        let test_payload: Vec<u8> = (0..512).map(|i| (i % 256) as u8).collect();
-
-        // Encode payload into packets with XOR parity
-        let packets = encoder.encode_frame(&test_payload);
-        assert!(!packets.is_empty());
-
-        // Ingest packets into decoder with a packet dropped in group 1
-        let mut decoder = FecDecoder::new();
-        let mut recovered_bytes = Vec::new();
-
-        // Drop the 2nd packet (data chunk 1), keep parity chunk
-        for (i, pkt) in packets.into_iter().enumerate() {
-            if i == 1 {
-                continue; // Simulate packet loss
-            }
-            if let Some((_gid, data, _last)) = decoder.ingest_packet(pkt)? {
-                recovered_bytes.extend_from_slice(&data);
-            }
-        }
-
-        // Assert all original bytes were reconstructed via XOR parity FEC
-        assert_eq!(
-            recovered_bytes, test_payload,
-            "FEC must reconstruct dropped packet payload"
-        );
-
-        Ok(())
-    }
 
     /// E2E TEST 5: Mac Input Bridge Key Translation and Modifier Auto-Drain.
     #[test]

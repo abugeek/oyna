@@ -55,6 +55,8 @@ pub struct HostArgs {
     /// Whether the person has already been told that matching blanks this PC's
     /// screen. The WinUI sheet sets it after asking; the CLI flag sets it too.
     pub match_confirmed: bool,
+    /// Human-readable device name advertised via mDNS (defaults to `COMPUTERNAME`).
+    pub instance_name: Option<String>,
 }
 
 /// What the caller asked for about the viewer's screen.
@@ -93,6 +95,7 @@ impl Default for HostArgs {
             approvals: None,
             match_screen: MatchScreenRequest::Off,
             match_confirmed: false,
+            instance_name: None,
         }
     }
 }
@@ -123,7 +126,7 @@ pub async fn run_with_shutdown_observer(
     // while the host starts.
     crate::topology::recover_at_start();
 
-    let _wifi_guard = crate::wifi::enable_media_streaming_mode();
+    let _wifi_guard = oyna_transport::wifi_windows::enable_media_streaming_mode();
 
     let mut config = engine_config(&args);
     // The display configuration and the store outlive the session, because the
@@ -442,7 +445,7 @@ pub async fn cast_to_observer_with_shutdown(
     observer: Arc<dyn HostObserver>,
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let _wifi_guard = crate::wifi::enable_media_streaming_mode();
+    let _wifi_guard = oyna_transport::wifi_windows::enable_media_streaming_mode();
     let config = Arc::new(engine_config(&args));
     let backends = Arc::new(windows_backends(observer, display_selector(&args)));
     oyna_host_engine::dial_and_serve_with_shutdown(target, config, backends, shutdown_rx).await
@@ -502,7 +505,13 @@ fn engine_config(args: &HostArgs) -> EngineConfig {
         pairing_key_file: args.pairing_key_file.clone(),
         device: args.device.clone(),
         approvals: args.approvals.clone(),
-        instance_name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string()),
+        instance_name: args
+            .instance_name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| {
+                std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string())
+            }),
         platform: "windows".to_string(),
     }
 }

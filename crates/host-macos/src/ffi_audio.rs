@@ -188,21 +188,22 @@ fn interleave(
             // A mono stream is sent as the same sample in both channels; the
             // wire format has no mono PCM audio path in use.
             let source = channel.min(channels - 1);
-            let (buffer, index) = if layout.planar {
-                (buffers.get(source)?, frame)
+            let (buffer, byte_offset) = if layout.planar {
+                (buffers.get(source)?, frame.checked_mul(layout.stride)?)
             } else {
-                (buffers.first()?, frame * channels + source)
+                let frame_offset = frame.checked_mul(layout.stride)?;
+                let channel_offset = source.checked_mul(std::mem::size_of::<f32>())?;
+                (buffers.first()?, frame_offset.checked_add(channel_offset)?)
             };
-            interleaved.push(read_sample(buffer, index, layout.stride)?);
+            interleaved.push(read_sample(buffer, byte_offset)?);
         }
     }
     Some(interleaved)
 }
 
-/// One clamped `f32` sample from a buffer, or `None` when it runs past the end.
-fn read_sample(buffer: &AudioBuffer, index: usize, stride: usize) -> Option<f32> {
-    let offset = index.checked_mul(stride)?;
-    if offset + std::mem::size_of::<f32>() > buffer.mDataByteSize as usize {
+/// One clamped `f32` sample from a byte offset, or `None` when it runs past the end.
+fn read_sample(buffer: &AudioBuffer, offset: usize) -> Option<f32> {
+    if offset.checked_add(std::mem::size_of::<f32>())? > buffer.mDataByteSize as usize {
         return None;
     }
     if buffer.mData.is_null() {
@@ -257,4 +258,52 @@ pub(crate) fn has_output_device() -> bool {
     // The HAL reports the proxy id 0 (`kAudioObjectUnknown`) when the machine
     // has no output route at all.
     device != kAudioObjectUnknown
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::float_cmp)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleave_handles_planar_stereo_buffers() {
+        let mut left = [0.1_f32, 0.2_f32, 0.3_f32];
+        let mut right = [-0.1_f32, -0.2_f32, -0.3_f32];
+        let mut storage = BufferList::new();
+        storage.list.mNumberBuffers = 2;
+        storage.list.mBuffers[0] = AudioBuffer {
+            mNumberChannels: 1,
+            mDataByteSize: u32::try_from(std::mem::size_of_val(&left)).expect("size"),
+            mData: left.as_mut_ptr().cast(),
+        };
+        storage.extra[0] = AudioBuffer {
+            mNumberChannels: 1,
+            mDataByteSize: u32::try_from(std::mem::size_of_val(&right)).expect("size"),
+            mData: right.as_mut_ptr().cast(),
+        };
+        let layout = Layout {
+            stride: std::mem::size_of::<f32>(),
+            planar: true,
+        };
+        let out = interleave(&storage, layout, 3, 2).expect("planar interleave");
+        assert_eq!(out, vec![0.1, -0.1, 0.2, -0.2, 0.3, -0.3]);
+    }
+
+    #[test]
+    fn interleave_handles_interleaved_stereo_buffers() {
+        let mut samples = [0.25_f32, -0.25_f32, 0.5_f32, -0.5_f32, 0.75_f32, -0.75_f32];
+        let mut storage = BufferList::new();
+        storage.list.mNumberBuffers = 1;
+        storage.list.mBuffers[0] = AudioBuffer {
+            mNumberChannels: 2,
+            mDataByteSize: u32::try_from(std::mem::size_of_val(&samples)).expect("size"),
+            mData: samples.as_mut_ptr().cast(),
+        };
+        let layout = Layout {
+            stride: 2 * std::mem::size_of::<f32>(),
+            planar: false,
+        };
+        let out = interleave(&storage, layout, 3, 2).expect("interleaved interleave");
+        assert_eq!(out, vec![0.25, -0.25, 0.5, -0.5, 0.75, -0.75]);
+    }
 }

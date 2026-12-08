@@ -4,7 +4,7 @@
 //! Wi-Fi access points or subnets. This module implements a lightweight,
 //! privacy-preserving UDP broadcast discovery probe on fixed port 5909:
 //! - Viewers and casters broadcast a short query: `OYNA_PROBE_V1`.
-//! - Hosts and room panels answer with the exact same rotating anonymous `rid`
+//! - Hosts answer with the exact same rotating anonymous `rid`
 //!   they publish in mDNS: `OYNA_RESP_V1:{"rid":"...","role":"host","state":"ready","port":5901,"ver":"1"}`.
 //! - Strangers on the network learn nothing new beyond what mDNS already carries.
 //! - Trusted devices resolve the `rid` using their stored advertising keys.
@@ -32,10 +32,13 @@ pub const PROBE_RESPONSE_PREFIX: &[u8] = b"OYNA_RESP_V1:";
 /// Information advertised in a broadcast probe response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbePayload {
+    /// Human-readable device name advertised on the local network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 16-hex-character rotating anonymous ID (plan 14 A), matching mDNS TXT `rid`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rid: Option<String>,
-    /// Role string, e.g. "host", "loginwindow", "room".
+    /// Role string, e.g. "host", "loginwindow".
     pub role: String,
     /// Host state string, e.g. "ready", "busy".
     pub state: String,
@@ -76,9 +79,11 @@ impl ProbePayload {
 pub struct BroadcastAdvertisement {
     /// Bound control TCP port.
     pub port: u16,
+    /// Human-readable device name advertised on the local network.
+    pub name: Option<String>,
     /// Today's rotating rid as 16 hex characters.
     pub rid: Option<String>,
-    /// Role ("host", "room", "loginwindow").
+    /// Role ("host", "loginwindow").
     pub role: String,
     /// State ("ready", "busy").
     pub state: String,
@@ -125,6 +130,7 @@ impl BroadcastResponder {
                         Ok((len, peer)) => {
                             if len == PROBE_MAGIC.len() && &buf[..len] == PROBE_MAGIC {
                                 let payload = ProbePayload {
+                                    name: advertisement.name.clone(),
                                     rid: advertisement.rid.clone(),
                                     role: advertisement.role.clone(),
                                     state: advertisement.state.clone(),
@@ -219,6 +225,22 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
     local_ips: &HashSet<IpAddr, S>,
     target_port: u16,
 ) -> Vec<OynaHost> {
+    probe_broadcast_with_options(
+        timeout,
+        local_ips,
+        target_port,
+        crate::allow_localhost_discovery(),
+        crate::self_port_from_env(),
+    )
+}
+
+pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
+    timeout: Duration,
+    local_ips: &HashSet<IpAddr, S>,
+    target_port: u16,
+    allow_localhost: bool,
+    self_port: Option<u16>,
+) -> Vec<OynaHost> {
     let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
         return Vec::new();
     };
@@ -229,9 +251,25 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
         tracing::debug!(?e, "failed to set read timeout on probe socket");
     }
 
-    let destinations = collect_broadcast_destinations(target_port);
+    let mut destinations = Vec::new();
+    if allow_localhost {
+        destinations.push(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            target_port,
+        ));
+        if target_port != 5902 {
+            destinations.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5902));
+        }
+    }
+    for dest in collect_broadcast_destinations(target_port) {
+        if !destinations.contains(&dest) {
+            destinations.push(dest);
+        }
+    }
     for dest in &destinations {
-        let _ = socket.send_to(PROBE_MAGIC, dest);
+        if let Err(e) = socket.send_to(PROBE_MAGIC, dest) {
+            tracing::debug!(?e, %dest, "failed to send broadcast probe");
+        }
     }
 
     let deadline = Instant::now() + timeout;
@@ -241,23 +279,42 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
     while Instant::now() < deadline {
         match socket.recv_from(&mut buf) {
             Ok((len, peer)) => {
-                if local_ips.contains(&peer.ip()) {
+                let peer_is_local = peer.ip().is_loopback() || local_ips.contains(&peer.ip());
+                if !allow_localhost && peer_is_local {
                     continue;
                 }
                 let Some(payload) = ProbePayload::decode(&buf[..len]) else {
                     continue;
                 };
-
-                let ip_str = peer.ip().to_string();
-                if found
-                    .iter()
-                    .any(|h: &OynaHost| h.ip == ip_str && h.port == payload.port)
+                if allow_localhost
+                    && crate::is_self_host(peer.ip(), payload.port, local_ips, self_port)
                 {
                     continue;
                 }
 
+                let ip_str = peer.ip().to_string();
+                if found.iter().any(|h: &OynaHost| {
+                    (h.ip == ip_str && h.port == payload.port)
+                        || (payload.rid.is_some() && h.rid == payload.rid)
+                        || (peer_is_local
+                            && h.port == payload.port
+                            && h.ip
+                                .parse::<IpAddr>()
+                                .is_ok_and(|ip| ip.is_loopback() || local_ips.contains(&ip)))
+                }) {
+                    continue;
+                }
+
                 let rid_bytes = payload.rid.as_deref().and_then(rid_from_hex);
-                let name = scanned_name(rid_bytes.as_ref(), "OynaStream Host");
+                let name = payload
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(
+                        || scanned_name(rid_bytes.as_ref(), &format!("Oyna ({ip_str})")),
+                        str::to_owned,
+                    );
 
                 found.push(OynaHost {
                     name,
@@ -275,7 +332,8 @@ pub fn probe_broadcast_on_port<S: std::hash::BuildHasher>(
             }
             Err(ref e)
                 if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+                    || e.kind() == std::io::ErrorKind::TimedOut
+                    || e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
                 tracing::debug!(?e, "probe recv error");
                 break;
@@ -293,6 +351,7 @@ mod tests {
     #[test]
     fn payload_round_trips_through_wire_format() {
         let payload = ProbePayload {
+            name: None,
             rid: Some("0123456789abcdef".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
@@ -321,8 +380,9 @@ mod tests {
 
         let adv = BroadcastAdvertisement {
             port: 5901,
+            name: Some("Test PC".to_string()),
             rid: Some("deadbeefcafebabe".to_string()),
-            role: "room".to_string(),
+            role: "host".to_string(),
             state: "ready".to_string(),
         };
 
@@ -341,9 +401,59 @@ mod tests {
         let reply = ProbePayload::decode(&buf[..len]).expect("valid reply");
 
         assert_eq!(reply.port, 5901);
-        assert_eq!(reply.role, "room");
+        assert_eq!(reply.role, "host");
         assert_eq!(reply.state, "ready");
         assert_eq!(reply.rid.as_deref(), Some("deadbeefcafebabe"));
+
+        drop(responder);
+    }
+
+    #[test]
+    fn localhost_discovery_probes_loopback_and_filters_only_self_port() {
+        let test_socket = UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral socket");
+        let responder_port = test_socket.local_addr().expect("addr").port();
+        drop(test_socket);
+
+        let adv = BroadcastAdvertisement {
+            port: 5911,
+            name: None,
+            rid: Some("0123456789abcdef".to_string()),
+            role: "host".to_string(),
+            state: "ready".to_string(),
+        };
+        let responder = BroadcastResponder::start(responder_port, adv).expect("start responder");
+        let local_ips = crate::get_local_ip_set();
+
+        // Disabled: local loopback responder is filtered out.
+        let disabled = probe_broadcast_with_options(
+            Duration::from_millis(150),
+            &local_ips,
+            responder_port,
+            false,
+            None,
+        );
+        assert!(disabled.is_empty());
+
+        // Enabled with different OYNA_SELF_PORT: peer instance on 5911 is discovered.
+        let discovered = probe_broadcast_with_options(
+            Duration::from_millis(200),
+            &local_ips,
+            responder_port,
+            true,
+            Some(5901),
+        );
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].port, 5911);
+
+        // Enabled with matching OYNA_SELF_PORT: self instance on 5911 is filtered out.
+        let filtered_self = probe_broadcast_with_options(
+            Duration::from_millis(150),
+            &local_ips,
+            responder_port,
+            true,
+            Some(5911),
+        );
+        assert!(filtered_self.is_empty());
 
         drop(responder);
     }

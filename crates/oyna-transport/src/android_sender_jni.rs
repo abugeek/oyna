@@ -16,13 +16,15 @@ use std::ffi::{CString, c_void};
 
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JIntArray, JLongArray, JObject, JString};
-use jni::sys::{jboolean, jint, jlong};
+use jni::sys::{jboolean, jbyteArray, jint, jlong};
 
 use crate::ffi::{
-    Opv2Decision, Opv2SenderStats, opv2_sender_feedback, opv2_sender_free, opv2_sender_get_stats,
-    opv2_sender_local_port, opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated,
-    opv2_sender_new_authenticated_session, opv2_sender_send_audio, opv2_sender_send_frame,
-    opv2_sender_set_bitrate,
+    Opv2Decision, Opv2SenderStats, opv2_sender_feedback_ext, opv2_sender_free,
+    opv2_sender_get_stats, opv2_sender_input_ack, opv2_sender_local_port, opv2_sender_nack,
+    opv2_sender_new, opv2_sender_new_authenticated, opv2_sender_new_authenticated_session,
+    opv2_sender_poll_input, opv2_sender_send_audio, opv2_sender_send_frame,
+    opv2_sender_set_audio_redundancy, opv2_sender_set_bitrate, opv2_sender_set_delay_gradient,
+    opv2_sender_set_max_bitrate,
 };
 
 const INVALID: jint = -1;
@@ -227,6 +229,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
     gap_p95_ms: jint,
     decode_queue: jint,
     playout_queue: jint,
+    delay_gradient_us: jint,
     out: JIntArray<'_>,
 ) -> jint {
     if handle == 0 {
@@ -235,7 +238,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
     let mut decision = Opv2Decision::default();
     // SAFETY: see `nativeSendFrame`; `decision` is writable storage.
     let status = unsafe {
-        opv2_sender_feedback(
+        opv2_sender_feedback_ext(
             handle as *mut c_void,
             received as u32,
             lost as u32,
@@ -245,6 +248,7 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
             gap_p95_ms as u32,
             decode_queue as u16,
             playout_queue as u16,
+            delay_gradient_us,
             &raw mut decision,
         )
     };
@@ -263,6 +267,20 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetDelayGradient(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    enabled: jboolean,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe { opv2_sender_set_delay_gradient(handle as *mut c_void, u8::from(enabled != 0)) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetBitrate(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -277,6 +295,37 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetBitrate(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetMaxBitrate(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    max_bitrate_bps: jint,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe { opv2_sender_set_max_bitrate(handle as *mut c_void, max_bitrate_bps as u32) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetAudioRedundancy(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    frames: jint,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    let Ok(frames) = u8::try_from(frames) else {
+        return INVALID;
+    };
+    // SAFETY: see `nativeSendFrame`.
+    unsafe { opv2_sender_set_audio_redundancy(handle as *mut c_void, frames) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeLocalPort(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -287,6 +336,44 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeLocalPort(
     }
     // SAFETY: see `nativeSendFrame`.
     jint::from(unsafe { opv2_sender_local_port(handle as *mut c_void) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativePollInput(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut buf = [0u8; crate::MAX_DATAGRAM_SIZE];
+    // SAFETY: `handle` is live and `buf` is writable for `buf.len()` bytes.
+    let len = unsafe { opv2_sender_poll_input(handle as *mut c_void, buf.as_mut_ptr(), buf.len()) };
+    if len <= 0 {
+        return std::ptr::null_mut();
+    }
+    let Ok(len) = usize::try_from(len) else {
+        return std::ptr::null_mut();
+    };
+    match env.byte_array_from_slice(buf.get(..len).unwrap_or_default()) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeInputAck(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    highest_seq: jint,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe { opv2_sender_input_ack(handle as *mut c_void, highest_seq as u32) }
 }
 
 /// Fills `out` with: frames sent, packets sent, bytes sent, dropped frames,

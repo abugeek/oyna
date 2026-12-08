@@ -14,6 +14,7 @@
 //! Unicode lower-case forms, so `Report.PDF` and `report.pdf` collide on a
 //! case-insensitive volume such as the Mac's default APFS.
 
+use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -79,7 +80,7 @@ pub fn validate(raw: &str) -> Result<String, NameError> {
         if matches!(character, '/' | '\\' | ':') {
             return Err(NameError::Separator);
         }
-        if character.is_control() {
+        if character.is_control() || is_bidi_control(character) {
             return Err(NameError::Control);
         }
     }
@@ -88,6 +89,13 @@ pub fn validate(raw: &str) -> Result<String, NameError> {
         return Err(NameError::TooLong);
     }
     Ok(name)
+}
+
+const fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Whether `candidate` collides with any name already accepted in the same
@@ -112,10 +120,14 @@ pub fn unique_candidates(name: &str) -> impl Iterator<Item = String> + '_ {
         } else if name.is_empty() {
             String::new()
         } else {
-            let mut out = String::with_capacity(stem.len() + extension.len() + 8);
-            out.push_str(stem);
+            let num = index.to_string();
+            let suffix_len = 3 + num.len(); // " (" + num + ")"
+            let max_stem = MAX_NAME_BYTES.saturating_sub(suffix_len + extension.len());
+            let trimmed_stem = truncate_on_boundary(stem, max_stem);
+            let mut out = String::with_capacity(trimmed_stem.len() + suffix_len + extension.len());
+            out.push_str(trimmed_stem);
             out.push_str(" (");
-            out.push_str(&index.to_string());
+            out.push_str(&num);
             out.push(')');
             out.push_str(extension);
             out
@@ -168,9 +180,13 @@ fn truncate_on_boundary(text: &str, max: usize) -> &str {
     text.split_at(end).0
 }
 
-/// Names accepted within one offer, with the collision check applied.
+/// Names accepted within one offer, with O(N log N) case-folded collision
+/// checking.
 #[derive(Debug, Clone, Default)]
-pub struct AcceptedNames(Vec<String>);
+pub struct AcceptedNames {
+    names: Vec<String>,
+    folded: BTreeSet<String>,
+}
 
 impl AcceptedNames {
     /// Validate `raw` and record it, refusing a case-insensitive collision
@@ -181,17 +197,18 @@ impl AcceptedNames {
     /// [`NameError`] from [`validate`], or [`NameError::Duplicate`].
     pub fn push(&mut self, raw: &str) -> Result<(), NameError> {
         let name = validate(raw)?;
-        if collides(&self.0, &name) {
+        let folded = name.to_lowercase();
+        if !self.folded.insert(folded) {
             return Err(NameError::Duplicate);
         }
-        self.0.push(name);
+        self.names.push(name);
         Ok(())
     }
 
     /// The names accepted so far, in offer order.
     #[must_use]
     pub fn as_slice(&self) -> &[String] {
-        &self.0
+        &self.names
     }
 }
 
@@ -302,6 +319,38 @@ mod tests {
         assert!(partial.len() <= MAX_NAME_BYTES, "{} bytes", partial.len());
         assert!(partial.ends_with(".oynapart-4294967295"));
         assert!(partial.starts_with('.'));
+    }
+
+    #[test]
+    fn bidi_override_characters_are_rejected() {
+        for ch in ['\u{202E}', '\u{202A}', '\u{2066}', '\u{2069}', '\u{200F}'] {
+            let spoof = format!("invoice{ch}fdp.exe");
+            assert_eq!(validate(&spoof), Err(NameError::Control));
+        }
+    }
+
+    #[test]
+    fn unique_candidates_never_exceed_max_name_bytes() {
+        let long = format!("{}.txt", "x".repeat(MAX_NAME_BYTES - 4));
+        assert_eq!(long.len(), MAX_NAME_BYTES);
+        for candidate in unique_candidates(&long).take(100) {
+            assert!(
+                candidate.len() <= MAX_NAME_BYTES,
+                "candidate exceeded 255 bytes: {}",
+                candidate.len()
+            );
+            assert_eq!(candidate.rsplit('.').next(), Some("txt"));
+        }
+    }
+
+    #[test]
+    fn accepted_names_handles_large_offers_and_detects_case_duplicates() {
+        let mut names = AcceptedNames::default();
+        for i in 0..1000 {
+            names.push(&format!("File_{i:04}.PNG")).expect("unique");
+        }
+        assert_eq!(names.as_slice().len(), 1000);
+        assert_eq!(names.push("file_0500.png"), Err(NameError::Duplicate));
     }
 
     #[test]

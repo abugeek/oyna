@@ -13,6 +13,8 @@ pub enum Error {
     Certificate(#[from] rcgen::Error),
     #[error("key generation failed")]
     KeyGeneration,
+    #[error("invalid device name")]
+    InvalidDeviceName,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

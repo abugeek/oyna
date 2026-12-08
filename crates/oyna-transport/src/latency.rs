@@ -272,15 +272,21 @@ impl AtomicHistogram {
     /// Only one thread may rotate a window; recording from a single frame
     /// thread may continue concurrently without losing that frame's bucket.
     pub fn take_snapshot(&self) -> StagePercentiles {
-        let samples = self.samples.swap(0, Ordering::Relaxed);
-        if samples == 0 {
+        // Fast path: skip scanning buckets when nothing was recorded.
+        if self.samples.swap(0, Ordering::Relaxed) == 0 {
             return StagePercentiles::default();
         }
         let mut counts = [0u32; BUCKET_COUNT];
+        let mut samples = 0u64;
         for (index, bucket) in self.buckets.iter().enumerate() {
             if let Some(slot) = counts.get_mut(index) {
-                *slot = bucket.swap(0, Ordering::Relaxed);
+                let count = bucket.swap(0, Ordering::Relaxed);
+                *slot = count;
+                samples = samples.saturating_add(u64::from(count));
             }
+        }
+        if samples == 0 {
+            return StagePercentiles::default();
         }
         StagePercentiles {
             p50_us: percentile_from_counts(&counts, samples, 50),

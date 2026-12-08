@@ -18,9 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{DeviceId, PairedPeer, Platform, StoreMode};
+use oyna_core::{DeviceId, PairedPeer, PairingTier, Platform};
 use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
-use oyna_host_engine::{HostPrompter, PromptFuture};
 use oyna_viewer::{Auth, ConnectRequest, Rejection, ViewerError, ViewerRuntime};
 
 /// Stands in for the person comparing the six digits on both screens.
@@ -31,7 +30,7 @@ impl PairingPrompt for AcceptCodes {
         &'a self,
         _request: PairingRequest,
     ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
-        Box::pin(async { PairingAnswer::Accept })
+        Box::pin(async { PairingAnswer::Accept(PairingTier::Mine) })
     }
 }
 
@@ -40,7 +39,6 @@ fn runtime(directory: &Path, name: &str) -> Arc<DeviceRuntime> {
         DeviceRuntime::open(
             directory,
             Arc::new(MemoryKeyStore::new()),
-            StoreMode::Personal,
             name,
             Platform::Unknown,
         )
@@ -55,39 +53,6 @@ fn peer_of(runtime: &DeviceRuntime, name: &str) -> PairedPeer {
         device_id: DeviceId::from_public_key(&key),
         name: name.to_string(),
         platform: Platform::Unknown,
-    }
-}
-
-struct SwitchPrompter {
-    allow: std::sync::atomic::AtomicBool,
-}
-
-impl HostPrompter for SwitchPrompter {
-    fn confirm_viewer(
-        &self,
-        _peer: std::net::SocketAddr,
-    ) -> PromptFuture<'_, oyna_host_engine::ViewerDecision> {
-        Box::pin(async { oyna_host_engine::ViewerDecision::Control })
-    }
-
-    fn ask_one_off(
-        &self,
-        _peer: std::net::SocketAddr,
-    ) -> PromptFuture<'_, oyna_host_engine::OneOffDecision> {
-        Box::pin(async { oyna_host_engine::OneOffDecision::Deny })
-    }
-
-    fn ask_remember(&self, _peer: std::net::SocketAddr) -> PromptFuture<'_, bool> {
-        Box::pin(async { false })
-    }
-
-    fn confirm_cast_switch(
-        &self,
-        _requester_name: &str,
-        _current_name: &str,
-    ) -> PromptFuture<'_, bool> {
-        let res = self.allow.load(std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move { res })
     }
 }
 
@@ -521,167 +486,6 @@ async fn session_takeover_and_take_back_reclaims_stream() {
     handle_a1.close();
     handle_b.close();
     handle_a2.close();
-    host.stop().await;
-}
-
-#[tokio::test]
-async fn room_cast_second_caster_handshake_and_switch() {
-    let host_dir = tempfile::tempdir().expect("host dir");
-    let first_caster_dir = tempfile::tempdir().expect("caster a dir");
-    let second_caster_dir = tempfile::tempdir().expect("caster b dir");
-
-    let room_host = runtime(host_dir.path(), "Meeting Room TV");
-    let caster_a = runtime(first_caster_dir.path(), "Alice Laptop");
-    let caster_b = runtime(second_caster_dir.path(), "Bob Laptop");
-
-    // Establish mutual room trust
-    let host_peer = peer_of(&room_host, "Meeting Room TV");
-    let a_peer = peer_of(&caster_a, "Alice Laptop");
-    let b_peer = peer_of(&caster_b, "Bob Laptop");
-
-    room_host
-        .trust()
-        .lock()
-        .unwrap()
-        .add_paired(&a_peer, Platform::Unknown, oyna_core::DeviceKind::Room, 1)
-        .expect("host trusts caster a");
-    room_host
-        .trust()
-        .lock()
-        .unwrap()
-        .add_paired(&b_peer, Platform::Unknown, oyna_core::DeviceKind::Room, 1)
-        .expect("host trusts caster b");
-    caster_a
-        .trust()
-        .lock()
-        .unwrap()
-        .add_paired(
-            &host_peer,
-            Platform::Unknown,
-            oyna_core::DeviceKind::Room,
-            1,
-        )
-        .expect("caster a trusts host");
-    caster_b
-        .trust()
-        .lock()
-        .unwrap()
-        .add_paired(
-            &host_peer,
-            Platform::Unknown,
-            oyna_core::DeviceKind::Room,
-            1,
-        )
-        .expect("caster b trusts host");
-
-    let prompter = Arc::new(SwitchPrompter {
-        allow: std::sync::atomic::AtomicBool::new(false),
-    });
-
-    let acceptor = Arc::new(HostAcceptor::new(
-        Arc::clone(&room_host),
-        None,
-        Arc::new(AcceptCodes),
-    ));
-
-    let host = support::start_host(support::HostOptions {
-        device: Some(Arc::clone(&acceptor)),
-        max_viewers: Some(1),
-        prompter: Some(prompter.clone()),
-        ..support::HostOptions::default()
-    })
-    .await;
-
-    // 1. Caster A connects
-    let sink_a = Arc::new(support::RecordingSink::default());
-    let mut req_a = ConnectRequest::new("127.0.0.1", host.port);
-    req_a.auth = Auth::Device;
-    let handle_a = ViewerRuntime::with_device(Arc::clone(&caster_a))
-        .connect(
-            &req_a,
-            Arc::clone(&sink_a) as Arc<dyn oyna_viewer::SessionSink>,
-        )
-        .await
-        .expect("Caster A connects");
-
-    sink_a
-        .wait_for("Caster A receives video", |seen| {
-            seen.video.iter().any(|f| f.keyframe)
-        })
-        .await;
-
-    // 2. Caster B attempts to connect when prompter declines (allow = false)
-    prompter
-        .allow
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    let sink_b_declined = Arc::new(support::RecordingSink::default());
-    let mut req_b = ConnectRequest::new("127.0.0.1", host.port);
-    req_b.auth = Auth::Device;
-    let decl_res = ViewerRuntime::with_device(Arc::clone(&caster_b))
-        .connect(
-            &req_b,
-            Arc::clone(&sink_b_declined) as Arc<dyn oyna_viewer::SessionSink>,
-        )
-        .await;
-
-    match decl_res {
-        Err(ViewerError::Rejected {
-            reason: Rejection::InUse { holder },
-        }) => {
-            assert_eq!(holder, "Alice Laptop");
-        }
-        other => panic!("expected InUse rejection with holder 'Alice Laptop', got {other:?}"),
-    }
-
-    // Verify Caster A received notice about Bob wanting to cast
-    sink_a
-        .wait_for(
-            "Caster A received notice about Bob wanting to cast",
-            |seen| {
-                seen.notices
-                    .iter()
-                    .any(|n| n.contains("Bob Laptop wants to cast"))
-            },
-        )
-        .await;
-    assert!(
-        !handle_a.is_closed(),
-        "Caster A remains connected after decline"
-    );
-
-    // 3. Caster B attempts to connect when prompter accepts (allow = true)
-    prompter
-        .allow
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    let sink_b = Arc::new(support::RecordingSink::default());
-    let handle_b = ViewerRuntime::with_device(Arc::clone(&caster_b))
-        .connect(
-            &req_b,
-            Arc::clone(&sink_b) as Arc<dyn oyna_viewer::SessionSink>,
-        )
-        .await
-        .expect("Caster B connects after switch confirmation");
-
-    sink_b
-        .wait_for("Caster B receives video", |seen| {
-            seen.video.iter().any(|f| f.keyframe)
-        })
-        .await;
-
-    // Verify Caster A received switch notice and was disconnected
-    sink_a
-        .wait_for("Caster A received cast switch notice", |seen| {
-            seen.notices
-                .iter()
-                .any(|n| n.contains("Cast switched to Bob Laptop"))
-        })
-        .await;
-    sink_a
-        .wait_for("Caster A closed after switch", |seen| seen.closed.is_some())
-        .await;
-
-    handle_a.close();
-    handle_b.close();
     host.stop().await;
 }
 

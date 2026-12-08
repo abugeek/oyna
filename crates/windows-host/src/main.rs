@@ -39,6 +39,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 args.height,
                 args.epoch_us,
                 args.worker_port,
+                args.worker_shm.as_deref(),
                 args.encode_quality,
             )
             .map_err(std::io::Error::other)?;

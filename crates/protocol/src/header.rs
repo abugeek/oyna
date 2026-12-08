@@ -96,6 +96,12 @@ pub enum PacketType {
     PadAssign = 40,
     /// Host to viewer: rumble, on TCP when the UDP path is blocked (type 41).
     Rumble = 41,
+    /// Either peer: signed device name update (type 42, Task 28).
+    NameUpdate = 42,
+    /// Saved peer to peer: request promotion to My Devices (type 43, Task 27).
+    TierUpgradeRequest = 43,
+    /// Peer to requester: signed acceptance of promotion to My Devices (type 44, Task 27).
+    TierUpgradeAccept = 44,
 }
 
 impl PacketType {
@@ -149,6 +155,9 @@ impl PacketType {
             Self::PadDetach => "padDetach",
             Self::PadAssign => "padAssign",
             Self::Rumble => "rumble",
+            Self::NameUpdate => "nameUpdate",
+            Self::TierUpgradeRequest => "tierUpgradeRequest",
+            Self::TierUpgradeAccept => "tierUpgradeAccept",
         }
     }
 
@@ -196,6 +205,9 @@ impl PacketType {
             39 => Some(Self::PadDetach),
             40 => Some(Self::PadAssign),
             41 => Some(Self::Rumble),
+            42 => Some(Self::NameUpdate),
+            43 => Some(Self::TierUpgradeRequest),
+            44 => Some(Self::TierUpgradeAccept),
             _ => None,
         }
     }
@@ -269,6 +281,12 @@ pub const TYPE_PAD_DETACH: u8 = PacketType::PadDetach.wire_id();
 pub const TYPE_PAD_ASSIGN: u8 = PacketType::PadAssign.wire_id();
 /// Host to viewer: rumble, on TCP when the UDP path is blocked (Phase 3 plan 03).
 pub const TYPE_RUMBLE: u8 = PacketType::Rumble.wire_id();
+/// Signed device name update (Task 28).
+pub const TYPE_NAME_UPDATE: u8 = PacketType::NameUpdate.wire_id();
+/// Saved -> My Devices promotion request (Task 27).
+pub const TYPE_TIER_UPGRADE_REQUEST: u8 = PacketType::TierUpgradeRequest.wire_id();
+/// Saved -> My Devices signed promotion acceptance (Task 27).
+pub const TYPE_TIER_UPGRADE_ACCEPT: u8 = PacketType::TierUpgradeAccept.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -670,7 +688,9 @@ mod tests {
             assert_eq!(u8::from(kind), id);
             assert_eq!(PacketType::try_from(id).expect("known"), kind);
         }
-        for id in [27, 28, 29, 31, 32, 33] {
+        for id in [
+            27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
+        ] {
             let kind = PacketType::from_wire(id).expect("known type");
             assert_eq!(kind.wire_id(), id);
             assert_eq!(u8::from(kind), id);
@@ -719,6 +739,9 @@ mod tests {
             (TYPE_PAD_DETACH, PacketType::PadDetach),
             (TYPE_PAD_ASSIGN, PacketType::PadAssign),
             (TYPE_RUMBLE, PacketType::Rumble),
+            (TYPE_NAME_UPDATE, PacketType::NameUpdate),
+            (TYPE_TIER_UPGRADE_REQUEST, PacketType::TierUpgradeRequest),
+            (TYPE_TIER_UPGRADE_ACCEPT, PacketType::TierUpgradeAccept),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

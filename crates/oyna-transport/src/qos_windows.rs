@@ -369,6 +369,52 @@ pub fn apply_qwave_marking_raw(
     None
 }
 
+/// RAII guard for 1 ms Windows multimedia timer resolution (`timeBeginPeriod(1)`).
+///
+/// Windows defaults to a ~15.6 ms system clock tick; without this, sub-4 ms
+/// `Condvar::wait_timeout` sleeps in the UDP pacer and viewer NACK/input loops
+/// quantize to 15.6 ms. No-op on non-Windows platforms.
+#[derive(Debug)]
+pub struct HighResTimerGuard {
+    active: bool,
+}
+
+impl HighResTimerGuard {
+    /// Requests 1 ms timer resolution on Windows for the lifetime of this guard.
+    #[must_use]
+    pub fn acquire() -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            // SAFETY: WinMM `timeBeginPeriod(1)` takes a plain `u32` period (1 ms) with
+            // no pointers and is balanced 1:1 by `timeEndPeriod(1)` in `Drop`.
+            let active = unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) } == 0;
+            Self { active }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Self { active: false }
+        }
+    }
+
+    /// Returns whether 1 ms timer resolution was acquired.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+impl Drop for HighResTimerGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        if self.active {
+            // SAFETY: Paired 1:1 with the successful `timeBeginPeriod(1)` call in `acquire()`.
+            unsafe {
+                windows_sys::Win32::Media::timeEndPeriod(1);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,5 +495,22 @@ mod tests {
         let state = api.0.lock().expect("lock");
         assert_eq!(state.flows_removed, 1, "flow was removed on drop");
         assert_eq!(state.handles_closed, 1, "handle was closed on drop");
+    }
+
+    #[test]
+    fn test_high_res_timer_guard() {
+        let guard = HighResTimerGuard::acquire();
+        #[cfg(target_os = "windows")]
+        {
+            assert!(guard.is_active(), "timeBeginPeriod(1) should succeed");
+            let t0 = std::time::Instant::now();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let elapsed = t0.elapsed();
+            assert!(
+                elapsed < std::time::Duration::from_millis(12),
+                "sleep(2ms) with 1ms timer took {elapsed:?}"
+            );
+        }
+        drop(guard);
     }
 }

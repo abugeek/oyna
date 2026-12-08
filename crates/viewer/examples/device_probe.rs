@@ -98,7 +98,31 @@ mod imp {
             .connect(&request, Arc::clone(&sink) as Arc<dyn SessionSink>)
             .await?;
         handle.set_audio(true, true);
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        let mut prev_frames = 0u64;
+        let mut prev_audio = 0u64;
+        for sec in 1..=12 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let f = sink.frames.load(Ordering::Relaxed);
+            let k = sink.keyframes.load(Ordering::Relaxed);
+            let a = sink.audio.load(Ordering::Relaxed);
+            let m = handle.metrics();
+            println!(
+                "t={sec:2}s fps={} key={} audio_s={} rtt={:.1}/{:.1}ms enc={:.1}ms transit={:.1}ms age={:.1}ms loss={:.2}%/{:.2}% pongs={}",
+                f - prev_frames,
+                k,
+                a - prev_audio,
+                m.rtt_ms,
+                m.rtt_p95_ms,
+                m.encode_ms,
+                m.transit_ms,
+                m.capture_age_ms,
+                m.packet_loss_pct,
+                m.packet_loss_p95_pct,
+                m.pongs,
+            );
+            prev_frames = f;
+            prev_audio = a;
+        }
         println!(
             "TOTALS frames={} keyframes={} audio={}",
             sink.frames.load(Ordering::Relaxed),

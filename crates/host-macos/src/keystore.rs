@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use oyna_core::{DeviceId, KeyStore, KeyStoreError, Platform, StoreMode, TrustedDevice};
+use oyna_core::{DeviceId, KeyStore, KeyStoreError, Platform, TrustedDevice};
 use oyna_device::DeviceRuntime;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -427,14 +427,8 @@ pub fn open_runtime(
     let store = MacKeyStore::open(device_dir, choice)
         .map_err(|error| format!("device identity in {}: {error}", device_dir.display()))?;
     let source = store.source();
-    let runtime = DeviceRuntime::open(
-        device_dir,
-        Arc::new(store),
-        StoreMode::Personal,
-        name,
-        Platform::MacOs,
-    )
-    .map_err(|error| format!("device identity in {}: {error}", device_dir.display()))?;
+    let runtime = DeviceRuntime::open(device_dir, Arc::new(store), name, Platform::MacOs)
+        .map_err(|error| format!("device identity in {}: {error}", device_dir.display()))?;
     Ok((runtime, source))
 }
 

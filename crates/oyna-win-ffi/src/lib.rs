@@ -59,16 +59,21 @@ pub use discovery::{
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
     OynaHostConfig, OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
-    oyna_host_cast_to, oyna_host_close_pairing, oyna_host_controller_driver_detail,
-    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
-    oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
-    oyna_virtual_display_available,
+    oyna_host_close_pairing, oyna_host_controller_driver_detail, oyna_host_error, oyna_host_free,
+    oyna_host_is_paused, oyna_host_scan_offer_qr, oyna_host_set_paused, oyna_host_start,
+    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_virtual_display_available,
 };
-pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
+pub use identity::{
+    OynaIdentity, oyna_identity_device_name, oyna_identity_free, oyna_identity_has_chosen_name,
+    oyna_identity_my_devices_soft_cap, oyna_identity_open, oyna_identity_promote_to_mine,
+    oyna_identity_revoke, oyna_identity_set_ask_each_time, oyna_identity_set_device_name,
+    oyna_identity_set_nickname, oyna_identity_set_permissions, oyna_identity_trusted_count,
+    oyna_identity_trusted_get, oyna_identity_trusted_meta,
+};
 pub use logging::oyna_win_ffi_init;
 pub use pairing::{
     OynaPairing, OynaPairingRequestCallback, OynaPairingResultCallback, oyna_pairing_answer,
-    oyna_pairing_free, oyna_pairing_start,
+    oyna_pairing_free, oyna_pairing_start, oyna_pairing_was_downgraded,
 };
 pub use presenter::{
     OynaPresenter, OynaPresenterStats, oyna_presenter_bind_session, oyna_presenter_configure,
@@ -80,9 +85,10 @@ pub use presenter::{
     oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE,
-    OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback,
-    OynaHostPromptCancelCallback, oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_MINE, OYNA_PROMPT_NO,
+    OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES,
+    OynaHostPromptCallback, OynaHostPromptCancelCallback, oyna_host_answer_prompt,
+    oyna_host_set_prompt_callbacks,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
@@ -131,7 +137,17 @@ pub use session::{
 /// Version 12 added the auto-relative surface (Phase 3 plan 07 M6): the
 /// `on_cursor_captured` callback, `oyna_session_cursor_captured`, and
 /// `oyna_auto_relative`, the shared pointer-lock rule.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 12;
+/// Version 13 added trusted device enumeration and revocation
+/// (`oyna_identity_trusted_count`, `oyna_identity_trusted_get`,
+/// `oyna_identity_revoke`) and `OynaHostRecord.reserved[0]` paired flag.
+/// Version 14 added device tiers (`Once` / `Saved` / `My Devices`), device
+/// names (`oyna_identity_device_name`, `oyna_identity_set_device_name`,
+/// `oyna_identity_has_chosen_name`), tier/device management (`trusted_meta`,
+/// `promote_to_mine`, `set_ask_each_time`, `set_permissions`, `set_nickname`,
+/// `my_devices_soft_cap`), `OYNA_PAIRING_PAIRED_MINE` / `OYNA_PAIR_ACCEPT_MINE`
+/// / `OYNA_PROMPT_MINE` / `oyna_pairing_was_downgraded`, and removed
+/// `oyna_host_cast_to`.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 14;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
@@ -206,7 +222,7 @@ pub const OYNA_MODE_SOURCE_FULLSCREEN: i32 = 2;
 /// The ten-second rule decided, or the person pressed "Auto".
 pub const OYNA_MODE_SOURCE_AUTO: i32 = 3;
 
-/// The host added this device to its trust store.
+/// The host saved this device one-to-one.
 pub const OYNA_PAIRING_PAIRED: i32 = 0;
 /// Pairing failed; the result callback carries the reason.
 pub const OYNA_PAIRING_FAILED: i32 = 1;
@@ -215,8 +231,10 @@ pub const OYNA_PAIRING_DECLINED: i32 = 2;
 /// Paired "Just this once": the host is trusted for this visit only and is
 /// not stored. Connect now; do not add it to the device list.
 pub const OYNA_PAIRING_PAIRED_ONCE: i32 = 3;
+/// Paired into "My Devices": added to the person's own device group.
+pub const OYNA_PAIRING_PAIRED_MINE: i32 = 4;
 
-/// The person confirmed the codes match.
+/// The person confirmed the codes match (save one-to-one).
 pub const OYNA_PAIR_ACCEPT: i32 = 0;
 /// The person rejected the comparison.
 pub const OYNA_PAIR_REJECT: i32 = 1;
@@ -224,6 +242,8 @@ pub const OYNA_PAIR_REJECT: i32 = 1;
 pub const OYNA_PAIR_ENTER_CODE: i32 = 2;
 /// The person confirmed the codes match, for this visit only.
 pub const OYNA_PAIR_ACCEPT_ONCE: i32 = 3;
+/// The person confirmed the codes match and ticked "This is my own device".
+pub const OYNA_PAIR_ACCEPT_MINE: i32 = 4;
 
 /// H.264 (Annex-B).
 pub const OYNA_CODEC_H264: u8 = 1;

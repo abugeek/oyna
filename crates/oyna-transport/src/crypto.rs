@@ -11,7 +11,7 @@ use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
 use ring::rand::{SecureRandom, SystemRandom};
 use thiserror::Error;
 
-use crate::packet::{HEADER_SIZE, PacketError, PacketHeader};
+use crate::packet::{EXTENDED_HEADER_SIZE, HEADER_SIZE, PacketError, PacketFlags, PacketHeader};
 
 /// Flag set on OYN2 datagrams that carry an encrypted payload.
 pub const AUTHENTICATED_FLAG: u8 = 0x10;
@@ -211,6 +211,29 @@ impl MediaCipher {
         counter: u64,
         datagram: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
+        let mut out = Vec::with_capacity(datagram.len() + AUTH_OVERHEAD);
+        self.seal_into(session_id, counter, datagram, None, &mut out)?;
+        Ok(out)
+    }
+
+    /// Authenticates and encrypts one OYN2 datagram into `out`, reusing `out`'s
+    /// capacity for zero per-packet heap allocations on steady-state paths.
+    ///
+    /// When `send_time_us` is `Some(ts)` and the packet carries
+    /// [`PacketFlags::SEND_TIME`], bytes `44..48` of the header are stamped in
+    /// place before computing the AEAD tag.
+    ///
+    /// # Errors
+    ///
+    /// Returns a packet or authentication error when the datagram is malformed.
+    pub fn seal_into(
+        &self,
+        session_id: u32,
+        counter: u64,
+        datagram: &[u8],
+        send_time_us: Option<u32>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), CryptoError> {
         if datagram.len() < HEADER_SIZE {
             return Err(PacketError::TooShort(datagram.len()).into());
         }
@@ -226,31 +249,63 @@ impl MediaCipher {
             )
             .into());
         }
-        let mut header = datagram
+        let payload = datagram.get(header_len..).unwrap_or_default();
+        let header_src = datagram
             .get(..header_len)
-            .ok_or(PacketError::TooShort(datagram.len()))?
-            .to_vec();
-        if let Some(flag) = header.get_mut(5) {
+            .ok_or(PacketError::TooShort(datagram.len()))?;
+
+        out.clear();
+        out.reserve(header_len + AUTH_OVERHEAD + payload.len());
+        out.extend_from_slice(header_src);
+        if let Some(flag) = out.get_mut(5) {
             *flag |= AUTHENTICATED_FLAG;
         }
+        if let Some(ts) = send_time_us
+            && header_len >= EXTENDED_HEADER_SIZE
+            && out
+                .get(5)
+                .is_some_and(|flag| flag & PacketFlags::SEND_TIME != 0)
+            && let Some(target) = out.get_mut(44..48)
+        {
+            target.copy_from_slice(&ts.to_be_bytes());
+        }
+
         let counter_bytes = counter.to_be_bytes();
-        let mut aad = Vec::with_capacity(header_len + 8);
-        aad.extend_from_slice(&header);
-        aad.extend_from_slice(&counter_bytes);
-        let mut ciphertext = datagram.get(header_len..).unwrap_or_default().to_vec();
-        self.key
-            .seal_in_place_append_tag(
+        let mut aad_stack = [0u8; 64];
+        let mut aad_heap = Vec::new();
+        let aad_slice: &[u8] = if header_len + 8 <= aad_stack.len() {
+            if let Some(dst) = aad_stack.get_mut(..header_len)
+                && let Some(src) = out.get(..header_len)
+            {
+                dst.copy_from_slice(src);
+            }
+            if let Some(dst) = aad_stack.get_mut(header_len..header_len + 8) {
+                dst.copy_from_slice(&counter_bytes);
+            }
+            aad_stack
+                .get(..header_len + 8)
+                .ok_or(CryptoError::Authentication)?
+        } else {
+            aad_heap.reserve(header_len + 8);
+            aad_heap.extend_from_slice(out.get(..header_len).ok_or(CryptoError::Authentication)?);
+            aad_heap.extend_from_slice(&counter_bytes);
+            &aad_heap
+        };
+
+        out.extend_from_slice(&counter_bytes);
+        let payload_start = out.len();
+        out.extend_from_slice(payload);
+        let tag = self
+            .key
+            .seal_in_place_separate_tag(
                 nonce(session_id, counter),
-                Aad::from(aad.as_slice()),
-                &mut ciphertext,
+                Aad::from(aad_slice),
+                out.get_mut(payload_start..)
+                    .ok_or(CryptoError::Authentication)?,
             )
             .map_err(|_| CryptoError::Authentication)?;
-
-        let mut output = Vec::with_capacity(header_len + 8 + ciphertext.len());
-        output.extend_from_slice(&header);
-        output.extend_from_slice(&counter_bytes);
-        output.extend_from_slice(&ciphertext);
-        Ok(output)
+        out.extend_from_slice(tag.as_ref());
+        Ok(())
     }
 
     /// Authenticates and decrypts one OYN2 datagram.
@@ -262,7 +317,45 @@ impl MediaCipher {
     /// Returns [`CryptoError::NotAuthenticated`] when the flag is missing, or
     /// an authentication/packet error for malformed or tampered input.
     pub fn open(&self, session_id: u32, datagram: &[u8]) -> Result<(u64, Vec<u8>), CryptoError> {
-        let (header, _) = PacketHeader::parse(datagram)?;
+        let mut out = Vec::with_capacity(datagram.len());
+        let counter = self.open_into(session_id, datagram, &mut out)?;
+        Ok((counter, out))
+    }
+
+    /// Authenticates and decrypts one OYN2 datagram into `out`, reusing `out`'s
+    /// capacity for zero per-packet heap allocations on steady-state paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CryptoError::NotAuthenticated`] when the flag is missing, or
+    /// an authentication/packet error for malformed or tampered input.
+    pub fn open_into(
+        &self,
+        session_id: u32,
+        datagram: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<u64, CryptoError> {
+        self.open_into_parsed(session_id, datagram, out)
+            .map(|(counter, _, _)| counter)
+    }
+
+    /// Decrypts and authenticates `datagram` into `out` and returns the
+    /// replay counter, the already-parsed header (with `AUTHENTICATED_FLAG`
+    /// cleared), and the byte offset where the plaintext payload begins in
+    /// `out`. Avoids parsing the OYN2 header a second time on the hot receive
+    /// path, and clears `out` if AEAD authentication fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CryptoError::NotAuthenticated`] when the flag is missing, or
+    /// an authentication/packet error for malformed or tampered input.
+    pub fn open_into_parsed(
+        &self,
+        session_id: u32,
+        datagram: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(u64, PacketHeader, usize), CryptoError> {
+        let (mut header, _) = PacketHeader::parse(datagram)?;
         if header.flags & AUTHENTICATED_FLAG == 0 {
             return Err(CryptoError::NotAuthenticated);
         }
@@ -292,43 +385,53 @@ impl MediaCipher {
             .try_into()
             .map_err(|_| CryptoError::Authentication)?;
         let counter = u64::from_be_bytes(counter_bytes);
-        let mut aad = Vec::with_capacity(header_len + 8);
-        aad.extend_from_slice(
-            datagram
-                .get(..header_len)
-                .ok_or(CryptoError::Authentication)?,
-        );
-        aad.extend_from_slice(
-            datagram
-                .get(counter_offset..ciphertext_offset)
-                .ok_or(CryptoError::Authentication)?,
-        );
-        let mut ciphertext = datagram
-            .get(ciphertext_offset..required)
-            .ok_or(CryptoError::Authentication)?
-            .to_vec();
-        let plaintext_len = self
-            .key
-            .open_in_place(
-                nonce(session_id, counter),
-                Aad::from(aad.as_slice()),
-                &mut ciphertext,
-            )
-            .map_err(|_| CryptoError::Authentication)?
-            .len();
-        ciphertext.truncate(plaintext_len);
 
-        let mut output = Vec::with_capacity(header_len + plaintext_len);
-        output.extend_from_slice(
-            datagram
-                .get(..header_len)
-                .ok_or(CryptoError::Authentication)?,
-        );
-        if let Some(flag) = output.get_mut(5) {
+        let header_src = datagram
+            .get(..header_len)
+            .ok_or(CryptoError::Authentication)?;
+        let mut aad_stack = [0u8; 64];
+        let mut aad_heap = Vec::new();
+        let aad_slice: &[u8] = if header_len + 8 <= aad_stack.len() {
+            if let Some(dst) = aad_stack.get_mut(..header_len) {
+                dst.copy_from_slice(header_src);
+            }
+            if let Some(dst) = aad_stack.get_mut(header_len..header_len + 8) {
+                dst.copy_from_slice(&counter_bytes);
+            }
+            aad_stack
+                .get(..header_len + 8)
+                .ok_or(CryptoError::Authentication)?
+        } else {
+            aad_heap.reserve(header_len + 8);
+            aad_heap.extend_from_slice(header_src);
+            aad_heap.extend_from_slice(&counter_bytes);
+            &aad_heap
+        };
+
+        out.clear();
+        out.reserve(header_len + payload_len + 16);
+        out.extend_from_slice(header_src);
+        if let Some(flag) = out.get_mut(5) {
             *flag &= !AUTHENTICATED_FLAG;
         }
-        output.extend_from_slice(&ciphertext);
-        Ok((counter, output))
+        out.extend_from_slice(
+            datagram
+                .get(ciphertext_offset..required)
+                .ok_or(CryptoError::Authentication)?,
+        );
+        let Ok(plain) = self.key.open_in_place(
+            nonce(session_id, counter),
+            Aad::from(aad_slice),
+            out.get_mut(header_len..)
+                .ok_or(CryptoError::Authentication)?,
+        ) else {
+            out.clear();
+            return Err(CryptoError::Authentication);
+        };
+        let plaintext_len = plain.len();
+        out.truncate(header_len + plaintext_len);
+        header.flags &= !AUTHENTICATED_FLAG;
+        Ok((counter, header, header_len))
     }
 }
 
@@ -537,5 +640,50 @@ mod tests {
         let a = new_session_nonce().expect("nonce");
         let b = new_session_nonce().expect("nonce");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn seal_into_and_open_into_reuse_buffers_and_stamp_send_time() {
+        let cipher = MediaCipher::from_token(&[11u8; 32]).expect("cipher");
+        let packet = PacketHeader {
+            packet_type: crate::packet::PacketType::Video,
+            flags: PacketFlags::SEND_TIME,
+            session_id: 9,
+            sequence: 1,
+            frame_id: 1,
+            pts_us: 100,
+            frame_size: 5,
+            fragment_index: 0,
+            fragment_count: 1,
+            fec_group_id: 0,
+            fec_index: 0,
+            fec_data_count: 1,
+            fec_parity_count: 0,
+            payload_len: 5,
+            frame_checksum: 0,
+            send_time_us: Some(0),
+            input_seq: None,
+        }
+        .encode(b"hello")
+        .expect("encode packet");
+
+        let mut sealed = Vec::with_capacity(2048);
+        let mut opened = Vec::with_capacity(2048);
+        let cap_sealed = sealed.capacity();
+        let cap_opened = opened.capacity();
+
+        for i in 0..10u32 {
+            cipher
+                .seal_into(9, u64::from(i), &packet, Some(123_456 + i), &mut sealed)
+                .expect("seal_into");
+            let counter = cipher
+                .open_into(9, &sealed, &mut opened)
+                .expect("open_into");
+            assert_eq!(counter, u64::from(i));
+            assert_eq!(&opened[44..48], &(123_456 + i).to_be_bytes());
+            assert_eq!(&opened[EXTENDED_HEADER_SIZE..], b"hello");
+        }
+        assert_eq!(sealed.capacity(), cap_sealed);
+        assert_eq!(opened.capacity(), cap_opened);
     }
 }

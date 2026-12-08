@@ -153,7 +153,7 @@ impl PairingPrompt for CliPrompter {
                 return if self.switches.pair_typed {
                     PairingAnswer::ShowOnly
                 } else {
-                    PairingAnswer::Accept
+                    PairingAnswer::Accept(oyna_core::PairingTier::Mine)
                 };
             }
             if self.switches.pair_typed {
@@ -170,7 +170,7 @@ impl PairingPrompt for CliPrompter {
             }
             match ask_line(&format!("{shown}\nAllow? [y/N] "), PAIRING_TIMEOUT).await {
                 Some(answer) if answer.to_ascii_lowercase().starts_with('y') => {
-                    PairingAnswer::Accept
+                    PairingAnswer::Accept(oyna_core::PairingTier::Mine)
                 }
                 Some(_) => PairingAnswer::Reject,
                 None => {
@@ -298,7 +298,10 @@ mod tests {
             digits: "123456".to_owned(),
             emblem_seed: [1u8; oyna_core::EMBLEM_SEED_LEN],
         };
-        assert_eq!(accept.confirm(request.clone()).await, PairingAnswer::Accept);
+        assert_eq!(
+            accept.confirm(request.clone()).await,
+            PairingAnswer::Accept(oyna_core::PairingTier::Mine)
+        );
         assert_eq!(
             show.confirm(request).await,
             PairingAnswer::ShowOnly,

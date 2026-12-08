@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oyna_core::{Emblem, Permissions, Platform, StoreMode};
+use oyna_core::{Emblem, PairingTier, Permissions, Platform};
 #[cfg(windows)]
 use oyna_device::DpapiKeyStore;
 use oyna_device::{
@@ -54,7 +54,7 @@ impl PairingPrompt for Accept {
             "compare: {} from {} emblem {:?}/{:?}",
             request.digits, request.peer_name, emblem.shapes, emblem.colors
         );
-        Box::pin(async { PairingAnswer::Accept })
+        Box::pin(async { PairingAnswer::Accept(PairingTier::Mine) })
     }
 }
 
@@ -98,7 +98,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Arc::new(DeviceRuntime::open(
         &dir,
         Arc::new(NoPromptKeyStore(DpapiKeyStore)),
-        StoreMode::Personal,
         "Approver",
         Platform::Windows,
     )?);
@@ -106,7 +105,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Arc::new(DeviceRuntime::open(
         &dir,
         Arc::new(oyna_core::testing::MemoryKeyStore::new()),
-        StoreMode::Personal,
         "Approver",
         Platform::Windows,
     )?);

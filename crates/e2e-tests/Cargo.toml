@@ -6,6 +6,11 @@ license.workspace = true
 
 [dependencies]
 oyna-transport = { path = "../oyna-transport" }
+oyna-protocol = { path = "../protocol" }
+oyna-viewer = { path = "../viewer" }
+oyna-host-engine = { path = "../host" }
+oyna-core = { path = "../core" }
+oyna-device = { path = "../device" }
 oyna-bonjour-discovery = { path = "../bonjour-discovery" }
 oyna-input-injector = { path = "../input-injector" }
 oyna-mac-input-bridge = { path = "../mac-input-bridge" }
@@ -18,6 +23,10 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 rand.workspace = true
+
+[dev-dependencies]
+stats_alloc.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true

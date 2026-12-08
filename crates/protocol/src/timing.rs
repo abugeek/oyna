@@ -156,17 +156,7 @@ fn short_pong(payload: &[u8]) -> ProtocolError {
     }
 }
 
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_be_bytes(value))
-}
-
-fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    let slice = bytes.get(offset..offset + 8)?;
-    let value: [u8; 8] = slice.try_into().ok()?;
-    Some(u64::from_be_bytes(value))
-}
+use crate::wire::{read_u32, read_u64};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

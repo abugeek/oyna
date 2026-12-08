@@ -146,10 +146,10 @@ impl SignedRecord {
     }
 }
 
-pub(super) struct Reader<'a>(pub(super) &'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl Reader<'_> {
-    pub(super) fn take(&mut self, n: usize) -> Result<&[u8], TrustError> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&[u8], TrustError> {
         if self.0.len() < n {
             return Err(TrustError::Malformed("truncated"));
         }
@@ -158,11 +158,11 @@ impl Reader<'_> {
         Ok(head)
     }
 
-    pub(super) fn byte(&mut self) -> Result<u8, TrustError> {
+    pub(crate) fn byte(&mut self) -> Result<u8, TrustError> {
         Ok(self.take(1)?[0])
     }
 
-    pub(super) fn array<const N: usize>(&mut self) -> Result<[u8; N], TrustError> {
+    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], TrustError> {
         let mut out = [0u8; N];
         out.copy_from_slice(self.take(N)?);
         Ok(out)

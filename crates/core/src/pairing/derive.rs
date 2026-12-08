@@ -29,7 +29,7 @@
 use ring::digest::{Context, SHA256};
 use ring::hkdf::{HKDF_SHA256, KeyType, Prk, Salt};
 
-use super::PairingError;
+use super::{PairingError, PairingTier};
 use crate::identity::PUBLIC_KEY_LEN;
 
 /// TLS exporter label both sides use to obtain the channel binding.
@@ -42,7 +42,6 @@ pub const CODE_DIGITS: usize = 6;
 const COMMIT_LABEL: &[u8] = b"oyna-pairing-commit-v1";
 const TRANSCRIPT_LABEL: &[u8] = b"oyna-pairing-transcript-v1";
 const CONFIRM_LABEL: &[u8] = b"oyna-pairing-confirm-v1";
-const ONCE_LABEL: &[u8] = b"once";
 
 /// What both screens show.
 #[derive(Clone, PartialEq, Eq)]
@@ -138,23 +137,25 @@ pub(super) fn transcript_hash(
 pub(super) fn confirm_message(
     signer_is_initiator: bool,
     transcript: &[u8; 32],
-    once: bool,
+    tier: PairingTier,
 ) -> Vec<u8> {
     let mut out = CONFIRM_LABEL.to_vec();
     out.push(u8::from(signer_is_initiator));
     out.extend_from_slice(transcript);
-    // A one-time confirm signs one more byte, so the choice cannot be stripped
-    // or added in transit. A normal confirm signs exactly what it always did.
-    if once {
-        out.extend_from_slice(ONCE_LABEL);
-    }
+    out.push(tier as u8);
     out
 }
 
 /// Compares two byte strings without leaking where they differ.
 pub(super) fn equal(a: &[u8], b: &[u8]) -> bool {
-    // Lengths are public; contents are compared without early exit.
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
 }
 
 struct Len(usize);

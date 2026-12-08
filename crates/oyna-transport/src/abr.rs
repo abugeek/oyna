@@ -55,11 +55,15 @@ const RESOLUTION_STRESS_REPORTS: u8 = 4;
 /// two consecutive severe reports lower the bitrate, a 1080p30 session walked
 /// down to 540p on a link that was losing 1 % of packets.
 const ARRIVAL_GAP_STRESS_MS: u32 = 50;
-/// Pre-repair loss that lowers the bitrate from a single report. Below this a
-/// severe report must be followed by another one: a lone Wi-Fi blip (one burst
-/// of a few packets, or one slow ping while the phone radio dozes) is repaired
-/// by NACK and FEC and is not congestion a lower bitrate would fix.
+/// Pre-repair loss that lowers the bitrate from a single report when the loss
+/// volume is also large enough to rule out a lone small-window Wi-Fi A-MPDU
+/// burst (for example 6-10 packets out of 60 at 1-2 Mbps, which FEC/NACK
+/// repairs in one RTT). Above [`EXTREME_DECREASE_LOSS_PER_MILLE`], even a small
+/// window decreases immediately; below it, a lone burst must repeat on the next
+/// report before cutting bitrate.
 const IMMEDIATE_DECREASE_LOSS_PER_MILLE: u32 = 100;
+const IMMEDIATE_DECREASE_MIN_LOST_PACKETS: u32 = 16;
+const EXTREME_DECREASE_LOSS_PER_MILLE: u32 = 200;
 /// Frames in flight that still count as a healthy decoder. A 120 fps client
 /// normally reports 6-8 queued frames while presenting at display cadence;
 /// treating that as stress would lower resolution on capable hardware and
@@ -72,9 +76,18 @@ const DECODE_QUEUE_STRESS_MIN: u16 = 12;
 /// A report with fewer video packets than this is usually a static or nearly
 /// static screen, not a congested link. Its arrival-gap tail is meaningless:
 /// a static CQ screen can legitimately emit only a few packets per second.
-/// Keep bitrate/loss adaptation, but do not step the resolution ladder or block
-/// recovery on such a report.
+/// Keep bitrate/loss adaptation, but do not step the resolution ladder on such
+/// a report.
 const MIN_MEDIA_PACKETS_FOR_RESOLUTION: u32 = 50;
+/// Lower packet floor for clean bitrate recovery. At 1-2 Mbps HEVC, a 200 ms
+/// report window often carries only 15-45 packets; gating bitrate recovery on
+/// 50 packets trapped 1080p streams at the 1 Mbps floor indefinitely while
+/// sparse static screens (~<=10 packets) still hold.
+const MIN_MEDIA_PACKETS_FOR_BITRATE_RECOVERY: u32 = 12;
+/// Below this bitrate, additive recovery (+300 kbps) ensures a 1-2 Mbps dip
+/// climbs back to crisp quality in seconds instead of stalling at +50 kbps/step.
+const FAST_RECOVERY_CEILING_BPS: u32 = 6_000_000;
+const FAST_RECOVERY_MIN_STEP_BPS: u32 = 300_000;
 /// Reports whose lowest RTT stands for the path's queueing delay. Clients
 /// report one unsmoothed ping per report; on iPhone Wi-Fi single pings reach
 /// 40-90 ms while the radio dozes, at any bitrate. A queue the sender built
@@ -247,12 +260,22 @@ impl AbrController {
         self.resolution_percent
     }
 
+    /// Updates the upper bitrate ceiling the controller may ramp up to.
+    pub fn set_max_bitrate(&mut self, max_bitrate_bps: u32) {
+        let clamped = max_bitrate_bps.max(self.config.min_bitrate_bps);
+        self.config.max_bitrate_bps = clamped;
+        if self.target_bitrate_bps > clamped {
+            self.target_bitrate_bps = clamped;
+        }
+    }
+
     /// Applies one receiver report.
     pub fn update(&mut self, report: ReceiverReport, now: Instant) -> AbrDecision {
         let total = u64::from(report.received_packets) + u64::from(report.lost_packets);
         let loss_per_mille = per_mille(report.lost_packets, total);
         let nack_per_mille = per_mille(report.nack_requests, total);
         let has_media = total >= u64::from(MIN_MEDIA_PACKETS_FOR_RESOLUTION);
+        let has_recovery_media = total >= u64::from(MIN_MEDIA_PACKETS_FOR_BITRATE_RECOVERY);
         if self.recent_rtt_ms.len() == RTT_WINDOW {
             self.recent_rtt_ms.pop_front();
         }
@@ -281,10 +304,11 @@ impl AbrController {
             None
         };
         let severe = trigger.is_some();
+        let immediate_loss = loss_per_mille >= EXTREME_DECREASE_LOSS_PER_MILLE
+            || (loss_per_mille >= IMMEDIATE_DECREASE_LOSS_PER_MILLE
+                && report.lost_packets >= IMMEDIATE_DECREASE_MIN_LOST_PACKETS);
         let decrease = severe
-            && (self.previous_severe
-                || loss_per_mille >= IMMEDIATE_DECREASE_LOSS_PER_MILLE
-                || report.delay_gradient_us >= 25_000);
+            && (self.previous_severe || immediate_loss || report.delay_gradient_us >= 25_000);
         self.previous_severe = severe;
         // iPhone Wi-Fi pings sit at 15-25 ms while idle (radio power save), so
         // a 15 ms bound kept the controller from ever climbing back.
@@ -293,14 +317,15 @@ impl AbrController {
         // 12 ms bound could therefore never be met below 75 fps, "clean" was
         // never true, and once the controller had decreased it stayed down
         // (measured: 1.2 Mbps until the next session, 2026-11-01).
-        let clean = has_media
-            && loss_per_mille < 2
+        let clean_link = loss_per_mille < 2
             && nack_per_mille < 5
             && report.rtt_ms < 30
             && report.arrival_gap_p95_ms < ARRIVAL_GAP_STRESS_MS
             && report.decode_queue <= DECODE_QUEUE_CLEAN_MAX
             && report.playout_queue <= 4
             && report.delay_gradient_us <= 5_000;
+        let clean_bitrate = has_recovery_media && clean_link;
+        let clean = has_media && clean_link;
 
         // Stress must stay clearly above the clean bound, or a 30 fps frame
         // cadence counts as both. 120 ms is several missed frames.
@@ -348,16 +373,28 @@ impl AbrController {
             self.clean_reports = 0;
             self.last_change = Some(now);
             AbrReason::Decrease
-        } else if clean && self.clean_reports >= 3 {
+        } else if clean_bitrate && self.clean_reports >= 3 {
             let interval_elapsed = self.last_change.is_none_or(|last| {
                 now.saturating_duration_since(last) >= self.config.increase_interval
             });
             if interval_elapsed {
-                self.target_bitrate_bps = percentage(self.target_bitrate_bps, 105)
+                let pct_next = percentage(self.target_bitrate_bps, 105);
+                let stepped = if self.target_bitrate_bps < FAST_RECOVERY_CEILING_BPS {
+                    pct_next.max(
+                        self.target_bitrate_bps
+                            .saturating_add(FAST_RECOVERY_MIN_STEP_BPS),
+                    )
+                } else {
+                    pct_next
+                };
+                self.target_bitrate_bps = stepped
                     .max(self.config.min_bitrate_bps)
                     .min(self.config.max_bitrate_bps);
-                self.fec_parity_shards =
-                    parity_for_loss(loss_per_mille, self.config.max_parity_shards);
+                self.fec_parity_shards = if loss_per_mille == 0 && nack_per_mille == 0 {
+                    1.min(self.config.max_parity_shards)
+                } else {
+                    parity_for_loss(loss_per_mille, self.config.max_parity_shards)
+                };
                 self.clean_reports = 0;
                 self.last_change = Some(now);
                 AbrReason::Increase
@@ -366,12 +403,17 @@ impl AbrController {
                 AbrReason::Hold
             }
         } else {
-            self.clean_reports = if clean {
+            self.clean_reports = if clean_bitrate {
                 self.clean_reports.saturating_add(1)
             } else {
                 0
             };
-            self.fec_parity_shards = parity_for_loss(loss_per_mille, self.config.max_parity_shards);
+            // Keep clean-LAN 1-shard parity sticky while loss stays zero so we
+            // don't chatter back to 2 shards on Hold ticks between Increase steps.
+            if loss_per_mille > 0 || self.fec_parity_shards != 1 {
+                self.fec_parity_shards =
+                    parity_for_loss(loss_per_mille, self.config.max_parity_shards);
+            }
             AbrReason::Hold
         };
 
@@ -983,5 +1025,72 @@ mod tests {
         let decision = controller.update(stable, start + Duration::from_millis(600));
         assert_eq!(decision.reason, AbrReason::Increase);
         assert_eq!(decision.target_bitrate_bps, 42_000_000);
+    }
+
+    #[test]
+    fn small_window_wifi_burst_does_not_immediately_collapse_bitrate() {
+        // Real 2.4 GHz rig capture: 62 received, 7 lost (101 per mille) in a
+        // lone 200 ms report. FEC/NACK repairs a 7-packet burst in one RTT;
+        // only two consecutive severe reports should cut bitrate.
+        let mut controller = AbrController::new(
+            AbrConfig::new(
+                1_000_000,
+                8_000_000,
+                8_000_000,
+                Duration::from_millis(250),
+                4,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let start = Instant::now();
+        let blip = ReceiverReport {
+            received_packets: 62,
+            lost_packets: 7,
+            nack_requests: 2,
+            rtt_ms: 21,
+            arrival_gap_p95_ms: 25,
+            ..clean_report()
+        };
+        let first = controller.update(blip, start);
+        assert_eq!(first.trigger, Some(AbrTrigger::Loss));
+        assert_eq!(first.reason, AbrReason::Hold);
+        assert_eq!(first.target_bitrate_bps, 8_000_000);
+
+        let second = controller.update(blip, start + Duration::from_millis(200));
+        assert_eq!(second.reason, AbrReason::Decrease);
+        assert_eq!(second.target_bitrate_bps, 7_200_000);
+    }
+
+    #[test]
+    fn low_bitrate_stream_recovers_with_fewer_than_fifty_packets() {
+        // At 1 Mbps HEVC, 200 ms windows carry ~20-40 packets. Bitrate must
+        // recover briskly instead of staying trapped at the 1 Mbps floor.
+        let mut controller = AbrController::new(
+            AbrConfig::new(
+                1_000_000,
+                8_000_000,
+                1_000_000,
+                Duration::from_millis(250),
+                4,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let start = Instant::now();
+        let low_rate_clean = ReceiverReport {
+            received_packets: 24,
+            rtt_ms: 16,
+            arrival_gap_p95_ms: 18,
+            ..clean_report()
+        };
+        for index in 0..3 {
+            let held =
+                controller.update(low_rate_clean, start + Duration::from_millis(index * 200));
+            assert_eq!(held.reason, AbrReason::Hold);
+        }
+        let raised = controller.update(low_rate_clean, start + Duration::from_millis(600));
+        assert_eq!(raised.reason, AbrReason::Increase);
+        assert_eq!(raised.target_bitrate_bps, 1_300_000);
     }
 }

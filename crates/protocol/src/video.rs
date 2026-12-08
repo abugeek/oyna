@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use crate::ProtocolError;
 use crate::capabilities::VIDEO_FLAG_KEYFRAME;
-use crate::header::{PacketType, packet};
+use crate::header::{HEADER_SIZE, MAGIC, PacketType};
 
 /// Size of the video payload prefix before the access unit.
 pub const VIDEO_HEADER_SIZE: usize = 12;
@@ -85,19 +85,23 @@ impl<'a> VideoFrame<'a> {
     }
 }
 
-/// Encode a complete `video` frame.
+/// Encode a complete `video` frame in a single allocation without copying the
+/// access unit twice.
 #[must_use]
 pub fn video_packet(pts_us: u64, keyframe: bool, data: &[u8]) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(VIDEO_HEADER_SIZE + data.len());
-    payload.extend_from_slice(&pts_us.to_be_bytes());
-    payload.push(if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 });
-    payload.extend_from_slice(&[0, 0, 0]);
-    payload.extend_from_slice(data);
-    packet(
-        PacketType::Video.wire_id(),
-        if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 },
-        &payload,
-    )
+    let flags = if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 };
+    let payload_len = VIDEO_HEADER_SIZE + data.len();
+    let mut out = Vec::with_capacity(HEADER_SIZE + payload_len);
+    out.extend_from_slice(&MAGIC);
+    out.push(PacketType::Video.wire_id());
+    out.push(flags);
+    out.extend_from_slice(&[0u8; 6]);
+    out.extend_from_slice(&u32::try_from(payload_len).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(&pts_us.to_be_bytes());
+    out.push(flags);
+    out.extend_from_slice(&[0, 0, 0]);
+    out.extend_from_slice(data);
+    out
 }
 
 #[cfg(test)]

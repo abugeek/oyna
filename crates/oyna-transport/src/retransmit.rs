@@ -5,8 +5,7 @@
 //! copy with the `RETRANSMIT` flag set; the receiver already keys shards by
 //! frame, group, and index, so sequence reuse is harmless.
 
-use std::collections::HashMap;
-use std::time::Instant;
+use std::collections::{HashMap, VecDeque};
 
 use thiserror::Error;
 
@@ -17,7 +16,7 @@ use crate::packet::{PacketError, PacketFlags, PacketHeader, PacketType};
 struct CachedFrame {
     packets: HashMap<(u16, u8), Vec<u8>>,
     bytes: usize,
-    last_seen: Instant,
+    generation: u64,
 }
 
 /// A bounded cache of recently sent OYN2 media datagrams.
@@ -26,7 +25,10 @@ pub struct RetransmitCache {
     max_bytes: usize,
     max_frames: usize,
     bytes: usize,
+    next_generation: u64,
     frames: HashMap<u32, CachedFrame>,
+    /// Amortized O(1) LRU eviction queue of `(frame_id, generation)` entries.
+    eviction_order: VecDeque<(u32, u64)>,
 }
 
 impl RetransmitCache {
@@ -46,7 +48,9 @@ impl RetransmitCache {
             max_bytes,
             max_frames,
             bytes: 0,
+            next_generation: 0,
             frames: HashMap::new(),
+            eviction_order: VecDeque::new(),
         })
     }
 
@@ -56,21 +60,36 @@ impl RetransmitCache {
     ///
     /// Returns an error for a malformed packet or a non-media packet type.
     pub fn insert_datagram(&mut self, datagram: &[u8]) -> Result<(), RetransmitError> {
+        self.insert_datagram_inner(datagram)?;
+        self.evict();
+        Ok(())
+    }
+
+    fn insert_datagram_inner(&mut self, datagram: &[u8]) -> Result<(), RetransmitError> {
         let (header, _) = PacketHeader::parse(datagram)?;
         if !header.packet_type.is_media() {
             return Err(RetransmitError::NotMedia(header.packet_type));
         }
 
-        let now = Instant::now();
+        let is_new_frame = !self.frames.contains_key(&header.frame_id);
+        let generation = if is_new_frame {
+            self.next_generation = self.next_generation.wrapping_add(1);
+            self.next_generation
+        } else {
+            0
+        };
+
         let frame = self
             .frames
             .entry(header.frame_id)
             .or_insert_with(|| CachedFrame {
                 packets: HashMap::new(),
                 bytes: 0,
-                last_seen: now,
+                generation,
             });
-        frame.last_seen = now;
+        if is_new_frame {
+            self.eviction_order.push_back((header.frame_id, generation));
+        }
 
         let key = (header.fec_group_id, header.fec_index);
         if let Some(previous) = frame.packets.insert(key, datagram.to_vec()) {
@@ -79,20 +98,19 @@ impl RetransmitCache {
         }
         frame.bytes = frame.bytes.saturating_add(datagram.len());
         self.bytes = self.bytes.saturating_add(datagram.len());
-
-        self.evict();
         Ok(())
     }
 
-    /// Inserts a batch of media datagrams.
+    /// Inserts a batch of media datagrams, running eviction once at the end.
     ///
     /// # Errors
     ///
     /// Propagates the first insertion error.
     pub fn insert_batch(&mut self, datagrams: &[Vec<u8>]) -> Result<(), RetransmitError> {
         for datagram in datagrams {
-            self.insert_datagram(datagram)?;
+            self.insert_datagram_inner(datagram)?;
         }
+        self.evict();
         Ok(())
     }
 
@@ -155,18 +173,17 @@ impl RetransmitCache {
 
     fn evict(&mut self) {
         while self.frames.len() > self.max_frames || self.bytes > self.max_bytes {
-            let Some(oldest) = self
-                .frames
-                .iter()
-                .min_by_key(|(_, frame)| frame.last_seen)
-                .map(|(frame_id, _)| *frame_id)
-            else {
+            let Some((oldest_id, generation)) = self.eviction_order.pop_front() else {
                 break;
             };
-            if self.frames.len() == 1 && self.bytes <= self.max_bytes {
-                break;
+            let matches = self
+                .frames
+                .get(&oldest_id)
+                .is_some_and(|frame| frame.generation == generation);
+            if !matches {
+                continue;
             }
-            if let Some(frame) = self.frames.remove(&oldest) {
+            if let Some(frame) = self.frames.remove(&oldest_id) {
                 self.bytes = self.bytes.saturating_sub(frame.bytes);
             }
         }
@@ -338,5 +355,50 @@ mod tests {
             cache.insert_datagram(&datagram),
             Err(RetransmitError::NotMedia(PacketType::Ping))
         ));
+    }
+
+    #[test]
+    fn high_volume_batch_insertion_enforces_bounds_in_amortized_constant_time() {
+        let mut fragmenter =
+            Fragmenter::new(1, HEADER_SIZE + 64, FecConfig::new(10, 2).unwrap()).unwrap();
+        let mut cache = RetransmitCache::new(64 * 1024, 16).unwrap();
+        let payload = vec![0x5Au8; 64 * 25];
+        for frame_id in 1u32..=120 {
+            let batch = fragmenter
+                .fragment(FrameRef {
+                    frame_id,
+                    pts_us: frame_id * 8_333,
+                    keyframe: frame_id % 60 == 1,
+                    data: &payload,
+                    input_seq: None,
+                })
+                .unwrap();
+            cache.insert_batch(&batch).unwrap();
+            assert!(cache.frames() <= 16);
+            assert!(cache.bytes() <= 64 * 1024);
+        }
+        // Most recent frame must be retrievable; oldest frames must be evicted.
+        assert_eq!(
+            cache
+                .retransmit(&NackRequest {
+                    frame_id: 1,
+                    pts_us: 0,
+                    fec_group_id: 0,
+                    indices: vec![0],
+                })
+                .len(),
+            0
+        );
+        assert_ne!(
+            cache
+                .retransmit(&NackRequest {
+                    frame_id: 120,
+                    pts_us: 0,
+                    fec_group_id: crate::nack::WHOLE_FRAME_GROUP,
+                    indices: Vec::new(),
+                })
+                .len(),
+            0
+        );
     }
 }

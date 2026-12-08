@@ -15,7 +15,7 @@ mod session;
 pub use derive::{CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem};
 pub use gate::{GateError, LOCKOUT, MAX_REJECTIONS, OFFER_LIFETIME, OfferGate};
 pub(crate) use message::validate_name;
-pub use message::{MAX_NAME_LEN, Message};
+pub use message::{MAX_NAME_LEN, Message, PairingTier};
 pub use scan::{
     KEY_TAG_LEN, MAX_ADDRESSES, OFFER_ID_LEN, QrMatrix, ROTATION_GRACE, ROTATION_INTERVAL,
     SCAN_DEFAULT_SCHEME, SCAN_PAYLOAD_VERSION, SCAN_PROOF_LEN, SECRET_LEN, ScanOfferManager,

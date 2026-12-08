@@ -489,6 +489,12 @@ mod tests {
             introduced_by: None,
             wake: None,
             adv_key: Some(*key.as_bytes()),
+            ask_each_time: false,
+            last_seen: 0,
+            nickname: None,
+            feature_switches: crate::features::FeatureSwitches::default_for(
+                crate::trust::DeviceKind::Personal,
+            ),
         };
         let now = at(20_001, 0);
         let devices = [device.clone()];

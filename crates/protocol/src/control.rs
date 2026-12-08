@@ -400,23 +400,7 @@ fn no_room(payload: &[u8]) -> ProtocolError {
     }
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset + 2)?;
-    let value: [u8; 2] = slice.try_into().ok()?;
-    Some(u16::from_be_bytes(value))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_be_bytes(value))
-}
-
-fn read_i32(bytes: &[u8], offset: usize) -> Option<i32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(i32::from_be_bytes(value))
-}
+use crate::wire::{read_i32, read_u16, read_u32};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

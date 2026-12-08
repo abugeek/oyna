@@ -23,7 +23,8 @@ use std::ffi::c_void;
 pub const OYNA_PROMPT_CONSENT: i32 = 0;
 /// The prompt is the host's half of pairing: `peer` is the other device's
 /// name, `digits` six ASCII digits, `shapes` and `colors` four bytes each.
-/// Answer with [`OYNA_PROMPT_YES`], [`OYNA_PROMPT_ONCE`] or [`OYNA_PROMPT_NO`].
+/// Answer with [`OYNA_PROMPT_YES`], [`OYNA_PROMPT_MINE`], [`OYNA_PROMPT_ONCE`]
+/// or [`OYNA_PROMPT_NO`].
 pub const OYNA_PROMPT_PAIRING: i32 = 1;
 
 /// Consent: refuse.
@@ -34,10 +35,12 @@ pub const OYNA_PROMPT_VIEW_ONLY: i32 = 1;
 pub const OYNA_PROMPT_CONTROL: i32 = 2;
 /// Pairing: the codes differ.
 pub const OYNA_PROMPT_NO: i32 = 0;
-/// Pairing: the codes match; trust the device from now on.
+/// Pairing: the codes match; save the device one-to-one.
 pub const OYNA_PROMPT_YES: i32 = 1;
 /// Pairing: the codes match, for this visit only (nothing stored, no unlock).
 pub const OYNA_PROMPT_ONCE: i32 = 2;
+/// Pairing: the codes match; add to My Devices.
+pub const OYNA_PROMPT_MINE: i32 = 3;
 
 /// Shows prompt `id`. Strings are NUL-terminated UTF-8 valid for the call.
 pub type OynaHostPromptCallback = Option<

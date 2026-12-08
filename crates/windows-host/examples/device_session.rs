@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{DeviceId, DeviceKind, PairedPeer, Platform, StoreMode};
+use oyna_core::{DeviceId, DeviceKind, PairedPeer, Platform};
 use oyna_device::{
     DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest, connect_session,
 };
@@ -40,7 +40,6 @@ fn runtime(dir: &Path, name: &str) -> Arc<DeviceRuntime> {
         DeviceRuntime::open(
             dir,
             Arc::new(MemoryKeyStore::new()),
-            StoreMode::Personal,
             name,
             Platform::Windows,
         )

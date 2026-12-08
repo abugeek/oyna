@@ -67,8 +67,12 @@ fn scan_offer_qr_lifecycle() {
     let dir_cstr = CString::new(temp_dir.path().to_str().unwrap()).unwrap();
     let name_cstr = CString::new("TestPC").unwrap();
 
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
     let config = OynaHostConfig {
-        port: 0,
+        port,
         fps: 30,
         bitrate_kbps: 10_000,
         view_only: 0,

@@ -371,6 +371,7 @@ pub struct NVencConfigHEVC {
     max_cu_size: NVencHEVCCuSize,
     bitflags: u32,
     idr_period: u32,
+    intra_refresh_period: u32,
     intra_refresh_cnt: u32,
     max_num_ref_frames_in_dpb: u32,
     ltr_num_frames: u32,
@@ -383,6 +384,8 @@ pub struct NVencConfigHEVC {
     hevc_vui_paramters: NVencConfigHEVCVUIParamaters,
     ltr_trust_mode: u32,
     use_b_frames_as_ref: NVencBFrameRefMode,
+    num_ref_l0: NVencNumRefFrames,
+    num_ref_l1: NVencNumRefFrames,
     tf_level: NVencTemporalFilterLevel,
     disable_deblocking_filter_idc: u32,
     output_bit_depth: NVencBitDepth,
@@ -490,6 +493,56 @@ pub struct NVencConfig {
 }
 
 pub const NV_ENC_CONFIG_VER: u32 = struct_version(9) | (1 << 31);
+/// `NVENC_INFINITE_GOPLENGTH` from `nvEncodeAPI.h`.
+pub const NVENC_INFINITE_GOPLENGTH: u32 = u32::MAX;
+
+impl NVencConfig {
+    /// Enables cyclic intra-refresh (GDR) for H.264, HEVC, or AV1.
+    ///
+    /// Per `nvEncodeAPI.h`, periodic intra-refresh requires `gop_len` and the
+    /// codec `idr_period` to be `NVENC_INFINITE_GOPLENGTH` (`0xFFFF_FFFF`) and
+    /// `refresh_frames < period_frames`.
+    pub fn enable_intra_refresh(
+        &mut self,
+        codec_guid: &Guid,
+        period_frames: u32,
+        refresh_frames: u32,
+    ) {
+        use crate::sys::guids::{
+            NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID,
+        };
+        let period = period_frames.max(2);
+        let count = refresh_frames.clamp(1, period - 1);
+        self.gop_len = NVENC_INFINITE_GOPLENGTH;
+        // SAFETY: `encode_codec_config` was populated by
+        // `NvEncGetEncodePresetConfigEx` for `codec_guid`, so the matching
+        // union variant is active.
+        unsafe {
+            if *codec_guid == NV_ENC_CODEC_H264_GUID {
+                let h264 = &mut *self.encode_codec_config.h264;
+                // bit 10 = enableIntraRefresh, bit 12 = repeatSPSPPS
+                h264.bitflags |= (1 << 10) | (1 << 12);
+                h264.idr_period = NVENC_INFINITE_GOPLENGTH;
+                h264.intra_refresh_period = period;
+                h264.intra_refresh_count = count;
+            } else if *codec_guid == NV_ENC_CODEC_HEVC_GUID {
+                let hevc = &mut *self.encode_codec_config.hevc;
+                // bit 7 = repeatSPSPPS, bit 8 = enableIntraRefresh, bit 17 = singleSliceIntraRefresh
+                hevc.bitflags |= (1 << 7) | (1 << 8) | (1 << 17);
+                hevc.idr_period = NVENC_INFINITE_GOPLENGTH;
+                hevc.intra_refresh_period = period;
+                hevc.intra_refresh_cnt = count;
+            } else if *codec_guid == NV_ENC_CODEC_AV1_GUID {
+                let av1 = &mut *self.encode_codec_config.av1;
+                // bit 5 = repeatSeqHdr, bit 6 = enableIntraRefresh
+                av1.bitflags |= (1 << 5) | (1 << 6);
+                av1.idr_period = NVENC_INFINITE_GOPLENGTH;
+                av1.intra_refresh_period = period;
+                av1.intra_refresh_count = count;
+            }
+        }
+    }
+}
 
 #[bitfields::bitfield(u32)]
 pub struct NVencInitializeParamsBitfields {

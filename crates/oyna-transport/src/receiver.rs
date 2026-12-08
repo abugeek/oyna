@@ -18,6 +18,16 @@ use crate::uplink::UplinkSealer;
 
 /// Keep enough inter-arrival samples for a stable p95 without unbounded growth.
 const GAP_WINDOW: usize = 256;
+const MAX_PENDING_REORDER_FRAMES: usize = 64;
+
+const fn is_frame_newer(a: u32, b: u32) -> bool {
+    let delta = a.wrapping_sub(b);
+    delta != 0 && delta < u32::MAX / 2
+}
+
+const fn is_frame_older(a: u32, b: u32) -> bool {
+    is_frame_newer(b, a)
+}
 /// Audio datagrams waiting for [`Receiver::take_audio`]. One second of 20 ms
 /// frames; the caller drains after every ingest.
 const AUDIO_INBOX: usize = 50;
@@ -55,8 +65,10 @@ pub struct Receiver {
     audio: VecDeque<AudioDatagram>,
     malformed_audio: u64,
     uplink: Option<UplinkSealer>,
+    uplink_nack_disabled: bool,
     uplink_unanswered: u32,
     uplink_unanswered_since: Option<Instant>,
+    decrypt_buf: Vec<u8>,
 }
 
 impl Receiver {
@@ -69,7 +81,7 @@ impl Receiver {
     /// Creates a receiver with platform-specific memory bounds.
     #[must_use]
     pub fn with_limits(session_id: u32, max_frames: usize, max_frame_size: usize) -> Self {
-        Self::build_unencrypted(session_id, max_frames, max_frame_size)
+        Self::build_inner(session_id, max_frames, max_frame_size, None, None)
     }
 
     /// Creates a receiver that only accepts authenticated OYN2 datagrams.
@@ -127,6 +139,30 @@ impl Receiver {
         )
     }
 
+    /// Creates an authenticated receiver with platform-specific memory bounds
+    /// and per-session keys (`SESSION_KEYS`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the derived media key is invalid.
+    pub fn with_limits_and_session_keys(
+        session_id: u32,
+        max_frames: usize,
+        max_frame_size: usize,
+        token: &[u8; 32],
+        nonce: &[u8; crate::crypto::SESSION_NONCE_LEN],
+    ) -> Result<Self, CryptoError> {
+        Self::build(
+            session_id,
+            max_frames,
+            max_frame_size,
+            Some(SessionKeys {
+                token,
+                nonce: Some(nonce),
+            }),
+        )
+    }
+
     fn build(
         session_id: u32,
         max_frames: usize,
@@ -145,7 +181,23 @@ impl Receiver {
                 None => UplinkSealer::from_token(session_id, keys.token),
             })
             .transpose()?;
-        Ok(Self {
+        Ok(Self::build_inner(
+            session_id,
+            max_frames,
+            max_frame_size,
+            cipher,
+            uplink,
+        ))
+    }
+
+    fn build_inner(
+        session_id: u32,
+        max_frames: usize,
+        max_frame_size: usize,
+        cipher: Option<MediaCipher>,
+        uplink: Option<UplinkSealer>,
+    ) -> Self {
+        Self {
             session_id,
             assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
             cipher,
@@ -160,29 +212,10 @@ impl Receiver {
             audio: VecDeque::new(),
             malformed_audio: 0,
             uplink,
+            uplink_nack_disabled: false,
             uplink_unanswered: 0,
             uplink_unanswered_since: None,
-        })
-    }
-
-    fn build_unencrypted(session_id: u32, max_frames: usize, max_frame_size: usize) -> Self {
-        Self {
-            session_id,
-            assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
-            cipher: None,
-            replay: ReplayWindow::default(),
-            last_arrival: None,
-            gaps_us: VecDeque::with_capacity(GAP_WINDOW),
-            started_at: None,
-            delays_us: VecDeque::with_capacity(GAP_WINDOW),
-            received_packets: 0,
-            lost_packets: 0,
-            nack_requests: 0,
-            audio: VecDeque::new(),
-            malformed_audio: 0,
-            uplink: None,
-            uplink_unanswered: 0,
-            uplink_unanswered_since: None,
+            decrypt_buf: Vec::with_capacity(crate::packet::MAX_DATAGRAM_SIZE),
         }
     }
 
@@ -201,17 +234,24 @@ impl Receiver {
         datagram: &[u8],
         now: Instant,
     ) -> Result<Option<CompletedFrame>, ReassemblyError> {
-        let decrypted = if let Some(cipher) = self.cipher.as_ref() {
-            Some(cipher.open(self.session_id, datagram)?)
-        } else {
-            None
-        };
-        if let Some((counter, original)) = decrypted {
-            if !self.replay.accept(counter) {
-                return Ok(None);
-            }
-            let (header, payload) = PacketHeader::parse(&original)?;
-            return self.ingest_media(header, payload, now);
+        if self.cipher.is_some() {
+            let mut buf = std::mem::take(&mut self.decrypt_buf);
+            let result = (|| {
+                let Some(cipher) = self.cipher.as_ref() else {
+                    return Ok(None);
+                };
+                let (counter, header, header_len) =
+                    cipher.open_into_parsed(self.session_id, datagram, &mut buf)?;
+                if !self.replay.accept(counter) {
+                    return Ok(None);
+                }
+                let payload = buf
+                    .get(header_len..)
+                    .ok_or(crate::packet::PacketError::TooShort(buf.len()))?;
+                self.ingest_media(header, payload, now)
+            })();
+            self.decrypt_buf = buf;
+            return result;
         }
 
         let (header, payload) = PacketHeader::parse(datagram)?;
@@ -292,6 +332,12 @@ impl Receiver {
         self.assembler.srtt()
     }
 
+    /// Smoothed NACK-to-repair round-trip time if observed recently.
+    #[must_use]
+    pub fn rtt_at(&self, now: Instant) -> Option<Duration> {
+        self.assembler.srtt_at(now)
+    }
+
     /// Returns NACKs whose grace period has expired.
     pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
         let requests = self.assembler.nack_candidates(now, policy);
@@ -330,13 +376,17 @@ impl Receiver {
     /// caller should send the returned bytes twice a few milliseconds apart;
     /// the host drops whichever copy arrives second.
     pub fn seal_uplink_nack(&mut self, encoded: &[u8], now: Instant) -> Option<Vec<u8>> {
+        if self.uplink_nack_disabled {
+            return None;
+        }
         let sealer = self.uplink.as_mut()?;
         if self.uplink_unanswered >= UPLINK_GIVE_UP_NACKS
             && self
                 .uplink_unanswered_since
                 .is_some_and(|since| now.saturating_duration_since(since) >= UPLINK_GIVE_UP_AFTER)
         {
-            self.uplink = None;
+            // Only disable UDP NACKs so low-latency UDP input continues working.
+            self.uplink_nack_disabled = true;
             return None;
         }
         let datagram = sealer.seal_encoded_nack(encoded).ok()?;
@@ -382,17 +432,12 @@ impl Receiver {
             return 0;
         }
         let k = (count / 4).max(1);
-        let start_sum: i64 = self.delays_us.iter().take(k).map(|&d| i64::from(d)).sum();
-        let end_sum: i64 = self
-            .delays_us
-            .iter()
-            .rev()
-            .take(k)
-            .map(|&d| i64::from(d))
-            .sum();
-        let k_i64 = i64::try_from(k).unwrap_or(1);
-        let d_start = start_sum / k_i64;
-        let d_end = end_sum / k_i64;
+        let mut start_samples: Vec<i32> = self.delays_us.iter().take(k).copied().collect();
+        let mut end_samples: Vec<i32> = self.delays_us.iter().rev().take(k).copied().collect();
+        start_samples.sort_unstable();
+        end_samples.sort_unstable();
+        let d_start = i64::from(start_samples.get(k / 2).copied().unwrap_or(0));
+        let d_end = i64::from(end_samples.get(k / 2).copied().unwrap_or(0));
         i32::try_from(d_end - d_start).unwrap_or(if d_end > d_start { i32::MAX } else { i32::MIN })
     }
 
@@ -478,6 +523,15 @@ impl FrameReorderer {
         self.grace = grace;
     }
 
+    /// Discards queued pending frames and waits for a fresh keyframe before
+    /// emitting any further inter-frames.
+    pub fn await_keyframe(&mut self) {
+        self.pending.clear();
+        self.next_frame_id = None;
+        self.pending_since = None;
+        self.waiting_for_keyframe = true;
+    }
+
     /// Inserts one completed frame and returns every frame now ready.
     pub fn push(&mut self, frame: CompletedFrame, now: Instant) -> ReorderOutput {
         let Some(next) = self.next_frame_id else {
@@ -499,19 +553,32 @@ impl FrameReorderer {
             return self.drain(now);
         };
 
-        if frame.frame_id < next {
+        if is_frame_older(frame.frame_id, next) {
             return ReorderOutput::default();
         }
         if frame.keyframe {
             self.waiting_for_keyframe = false;
             self.last_keyframe_request = None;
-            if frame.frame_id > next {
+            if is_frame_newer(frame.frame_id, next) {
                 // A fresh keyframe starts a new decodable GOP. Drop older
                 // pending frames that would keep the decoder stuck on a gap.
                 self.pending
-                    .retain(|frame_id, _| *frame_id >= frame.frame_id);
+                    .retain(|frame_id, _| !is_frame_older(*frame_id, frame.frame_id));
                 self.next_frame_id = Some(frame.frame_id);
             }
+        }
+        if !self.pending.contains_key(&frame.frame_id)
+            && self.pending.len() >= MAX_PENDING_REORDER_FRAMES
+        {
+            // Bounded reorder queue: if a massive gap piles up > 64 completed
+            // frames without draining, reset and request a fresh keyframe
+            // rather than growing memory without bound.
+            self.await_keyframe();
+            let request = self.keyframe_request_due(now);
+            return ReorderOutput {
+                frames: Vec::new(),
+                needs_keyframe: request,
+            };
         }
         self.pending.insert(frame.frame_id, frame);
         if self.pending_since.is_none() {
@@ -531,10 +598,13 @@ impl FrameReorderer {
         if !expired || self.pending.is_empty() {
             return ReorderOutput::default();
         }
+        let base = self.next_frame_id.unwrap_or(0);
         let Some(next_keyframe) = self
             .pending
             .iter()
-            .find_map(|(frame_id, frame)| frame.keyframe.then_some(*frame_id))
+            .filter(|(_, frame)| frame.keyframe)
+            .min_by_key(|(frame_id, _)| frame_id.wrapping_sub(base))
+            .map(|(frame_id, _)| *frame_id)
         else {
             self.pending.clear();
             self.next_frame_id = None;
@@ -546,12 +616,11 @@ impl FrameReorderer {
             };
         };
         self.pending
-            .retain(|frame_id, _| *frame_id >= next_keyframe);
+            .retain(|frame_id, _| !is_frame_older(*frame_id, next_keyframe));
         self.next_frame_id = Some(next_keyframe);
         self.waiting_for_keyframe = false;
-        let mut output = self.drain(now);
-        output.needs_keyframe = true;
-        output
+        self.last_keyframe_request = None;
+        self.drain(now)
     }
 
     /// True when a keyframe should be requested again: the first time, and then
@@ -623,7 +692,7 @@ mod tests {
     fn frame(frame_id: u32, keyframe: bool) -> CompletedFrame {
         CompletedFrame {
             frame_id,
-            pts_us: frame_id * 1_000,
+            pts_us: frame_id.wrapping_mul(1_000),
             keyframe,
             data: vec![frame_id as u8],
             input_seq: None,
@@ -1024,5 +1093,109 @@ mod tests {
         // Next report should reset to 0
         let next_report = receiver.report(start + Duration::from_millis(200));
         assert_eq!(next_report.delay_gradient_us, 0);
+    }
+
+    #[test]
+    fn flush_to_pending_keyframe_does_not_request_another_keyframe() {
+        let mut reorderer = FrameReorderer::with_grace(Duration::from_millis(5));
+        let now = Instant::now();
+        assert_eq!(reorderer.push(frame(1, true), now).frames.len(), 1);
+        assert_eq!(reorderer.push(frame(4, false), now).frames.len(), 0);
+        reorderer.pending.insert(3, frame(3, true));
+        let out = reorderer.flush(now + Duration::from_millis(5));
+        assert_eq!(
+            out.frames
+                .iter()
+                .map(|item| item.frame_id)
+                .collect::<Vec<_>>(),
+            vec![3, 4]
+        );
+        assert!(!out.needs_keyframe);
+    }
+
+    #[test]
+    fn await_keyframe_drops_inter_frames_until_next_idr() {
+        let mut reorderer = FrameReorderer::new();
+        let now = Instant::now();
+        assert_eq!(reorderer.push(frame(1, true), now).frames.len(), 1);
+
+        reorderer.await_keyframe();
+        assert_eq!(reorderer.push(frame(2, false), now).frames.len(), 0);
+
+        let resumed = reorderer.push(frame(3, true), now);
+        assert_eq!(
+            resumed
+                .frames
+                .iter()
+                .map(|item| item.frame_id)
+                .collect::<Vec<_>>(),
+            vec![3]
+        );
+    }
+
+    #[test]
+    fn unanswered_nacks_disable_udp_nacks_without_killing_udp_input() {
+        let token = [0x42u8; 32];
+        let nonce = [0x11u8; crate::SESSION_NONCE_LEN];
+        let mut receiver =
+            Receiver::with_limits_and_session_keys(7, 32, 16 * 1024 * 1024, &token, &nonce)
+                .unwrap();
+        let nack = crate::control::encode_nack(&crate::NackRequest {
+            frame_id: 1,
+            pts_us: 0,
+            fec_group_id: 0,
+            indices: vec![0],
+        })
+        .unwrap();
+        let start = Instant::now();
+        for i in 0..UPLINK_GIVE_UP_NACKS {
+            assert!(
+                receiver
+                    .seal_uplink_nack(&nack, start + Duration::from_millis(u64::from(i) * 10))
+                    .is_some()
+            );
+        }
+        // Past the give-up window, UDP NACKs stop...
+        assert!(
+            receiver
+                .seal_uplink_nack(&nack, start + UPLINK_GIVE_UP_AFTER + Duration::from_secs(1))
+                .is_none()
+        );
+        // ...but low-latency UDP input continues working!
+        assert!(receiver.seal_uplink_input(b"input-payload").is_some());
+    }
+
+    #[test]
+    fn frame_reorderer_handles_u32_wraparound_and_bounds_pending_queue() {
+        let mut reorderer = FrameReorderer::new();
+        let now = Instant::now();
+
+        // Start right before u32::MAX wraparound.
+        let out = reorderer.push(frame(u32::MAX - 1, true), now);
+        assert_eq!(out.frames.len(), 1);
+        assert_eq!(out.frames[0].frame_id, u32::MAX - 1);
+
+        // Frame 0 arrives before u32::MAX; must be held (newer across wrap), not dropped.
+        let out = reorderer.push(frame(0, false), now);
+        assert_eq!(out.frames.len(), 0);
+
+        // Arriving u32::MAX drains both u32::MAX and 0 in order!
+        let out = reorderer.push(frame(u32::MAX, false), now);
+        assert_eq!(
+            out.frames.iter().map(|f| f.frame_id).collect::<Vec<_>>(),
+            vec![u32::MAX, 0]
+        );
+
+        // Overflowing the pending queue past MAX_PENDING_REORDER_FRAMES resets
+        // and requests a fresh keyframe rather than growing without bound.
+        let mut requested = false;
+        for offset in 2u32..=(MAX_PENDING_REORDER_FRAMES as u32 + 5) {
+            let res = reorderer.push(frame(offset, false), now);
+            if res.needs_keyframe {
+                requested = true;
+            }
+            assert!(reorderer.pending.len() <= MAX_PENDING_REORDER_FRAMES);
+        }
+        assert!(requested);
     }
 }

@@ -1659,18 +1659,12 @@ void *oyna_native_video_win_create_composition(void *capture_window,
         CoUninitialize();
     }
 
-#ifdef OYNA_RIG_CAPTURABLE
-    wchar_t capturable[4] = {};
-    const bool allow_capture =
-        GetEnvironmentVariableW(L"OYNA_PRESENTER_CAPTURABLE", capturable, 4) > 0;
-    if (!allow_capture && handle->capture_window != nullptr) {
+    wchar_t private_flag[4] = {};
+    const bool exclude_capture =
+        GetEnvironmentVariableW(L"OYNA_PRESENTER_PRIVATE", private_flag, 4) > 0;
+    if (exclude_capture && handle->capture_window != nullptr) {
         SetWindowDisplayAffinity(handle->capture_window, 0x11);
     }
-#else
-    if (handle->capture_window != nullptr) {
-        SetWindowDisplayAffinity(handle->capture_window, 0x11);
-    }
-#endif
 
     handle->thread = std::thread(RenderLoop, handle);
     Log("composition surface %dx%d (codec=%d %dx%d@%d)", width, height, handle->codec,
@@ -1777,17 +1771,12 @@ void *oyna_native_video_win_create(void *parent_window,
         return nullptr;
     }
     SetWindowLongPtrW(handle->child, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handle));
-#ifdef OYNA_RIG_CAPTURABLE
-    // Debug build only: the QA rig may want the decoded frame in a screenshot.
-    wchar_t capturable[4] = {};
-    const bool allow_capture =
-        GetEnvironmentVariableW(L"OYNA_PRESENTER_CAPTURABLE", capturable, 4) > 0;
-    if (!allow_capture) {
+    wchar_t private_flag[4] = {};
+    const bool exclude_capture =
+        GetEnvironmentVariableW(L"OYNA_PRESENTER_PRIVATE", private_flag, 4) > 0;
+    if (exclude_capture) {
         SetWindowDisplayAffinity(handle->child, 0x11);
     }
-#else
-    SetWindowDisplayAffinity(handle->child, 0x11);
-#endif
     SetWindowPos(handle->child, HWND_TOP, handle->offset_x + x, handle->offset_y + y,
                  std::max(2, width), std::max(2, height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
     Log("native windows surface %dx%d at %d,%d (codec=%d %dx%d@%d)", width, height, x, y,
@@ -1879,6 +1868,7 @@ void oyna_native_video_win_configure(void *pointer,
     handle->stream_width = stream_width > 0 ? stream_width : handle->stream_width;
     handle->stream_height = stream_height > 0 ? stream_height : handle->stream_height;
     handle->fps = fps > 0 ? fps : handle->fps;
+    handle->processor.Reset();
     handle->reset_requested.store(true);
     handle->condition.notify_all();
 }

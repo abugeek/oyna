@@ -18,7 +18,7 @@ use oyna_transport::codec::{Codec, CodecSet};
 
 use crate::annexb::WireCodec;
 use crate::displays;
-use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder};
+use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder, QUALITY_MAX_FPS, constant_quality_for};
 use crate::sys;
 use crate::timeline::MediaTimeline;
 
@@ -184,6 +184,10 @@ impl DisplaySource for MacDisplaySource {
         u32::try_from(actual.round() as i64).ok()
     }
 
+    fn output_refresh_hz(&self, index: usize) -> Option<u16> {
+        displays::output_refresh_hz(index, self.match_refresh)
+    }
+
     fn open(
         &self,
         config: CaptureConfig,
@@ -269,9 +273,18 @@ struct SessionConfig {
     height: u32,
     fps: u32,
     bitrate_bps: u32,
+    /// Constant quality was requested. Whether the encoder uses it also
+    /// depends on the frame rate: see [`constant_quality_for`].
     quality: bool,
     quality_factor: f64,
     show_cursor: bool,
+}
+
+impl SessionConfig {
+    /// Whether this session's encoder runs constant-quality rate control.
+    fn constant_quality(&self) -> bool {
+        constant_quality_for(self.quality, self.fps)
+    }
 }
 
 /// The parts of `CaptureConfig` the capture thread shares with the callbacks.
@@ -598,15 +611,27 @@ fn run_capture(
                 shared.force_keyframe.store(true, Ordering::Relaxed);
             }
             Ok(Command::Fps(fps)) => {
-                // The Swift host only updates the capture interval; the encoder
-                // keeps the rate it was created with until the next restart.
+                // Only the capture interval changes, unless the new rate
+                // crosses QUALITY_MAX_FPS: then the encoder is swapped for one
+                // with the other rate control, without restarting capture.
                 let result = match &mut running.stream {
                     Some(stream) => stream.set_frame_rate(fps),
                     None => Ok(()),
                 };
                 if let Err(error) = result {
                     tracing::warn!(fps, %error, "could not change the capture frame rate");
+                    continue;
                 }
+                let next = SessionConfig {
+                    fps: fps.max(1),
+                    ..session
+                };
+                if next.constant_quality() != session.constant_quality()
+                    && let Err(error) = swap_encoder(next, &shared, &timeline, &mut running)
+                {
+                    tracing::warn!(fps, %error, "could not switch the encoder rate control");
+                }
+                session = next;
             }
             Ok(Command::Reconfigure(target)) => {
                 match reconfigure(session, &shared, &timeline, &mut running, target) {
@@ -647,17 +672,7 @@ fn start_session(
     timeline: &Arc<MediaTimeline>,
     sink: Arc<dyn FrameSink>,
 ) -> Result<Running, String> {
-    let encoder = Arc::new(Encoder::start(
-        session.codec,
-        session.width,
-        session.height,
-        session.fps,
-        session.bitrate_bps,
-        session.quality,
-        session.quality_factor,
-        Arc::clone(&sink),
-        Arc::clone(timeline),
-    )?);
+    let encoder = Arc::new(start_encoder(&session, Arc::clone(&sink), timeline)?);
     if let Ok(mut slot) = shared.encoder.lock() {
         *slot = Some(Arc::clone(&encoder));
     }
@@ -705,19 +720,17 @@ fn reconfigure(
         bitrate_bps: target.bitrate_bps.max(1_000),
         ..session
     };
+    // When only the bitrate ceiling changed, update VideoToolbox in place
+    // instead of tearing down ScreenCaptureKit and emitting an IDR burst.
+    if next.width == session.width && next.height == session.height {
+        if let Some(encoder) = &running.encoder {
+            encoder.set_bitrate_bps(next.bitrate_bps);
+        }
+        return Ok(next);
+    }
     // Build the replacement encoder first: if VideoToolbox cannot serve the new
     // size, the running session keeps going untouched.
-    let encoder = Arc::new(Encoder::start(
-        next.codec,
-        next.width,
-        next.height,
-        next.fps,
-        next.bitrate_bps,
-        next.quality,
-        next.quality_factor,
-        Arc::clone(&running.sink),
-        Arc::clone(timeline),
-    )?);
+    let encoder = Arc::new(start_encoder(&next, Arc::clone(&running.sink), timeline)?);
     if let Some(stream) = running.stream.take() {
         stream.stop();
     }
@@ -751,6 +764,67 @@ fn reconfigure(
             Err(error)
         }
     }
+}
+
+/// Creates the VideoToolbox encoder for `session`, with the rate control its
+/// frame rate allows.
+fn start_encoder(
+    session: &SessionConfig,
+    sink: Arc<dyn FrameSink>,
+    timeline: &Arc<MediaTimeline>,
+) -> Result<Encoder, String> {
+    let constant_quality = session.constant_quality();
+    if session.quality && !constant_quality {
+        tracing::info!(
+            fps = session.fps,
+            max_quality_fps = QUALITY_MAX_FPS,
+            "frame rate above the constant-quality limit; using the low-latency encoder"
+        );
+    }
+    Encoder::start(
+        session.codec,
+        session.width,
+        session.height,
+        session.fps,
+        session.bitrate_bps,
+        constant_quality,
+        session.quality_factor,
+        sink,
+        Arc::clone(timeline),
+    )
+}
+
+/// Replaces the encoder without restarting ScreenCaptureKit.
+///
+/// The slot is emptied before the old encoder is flushed, so no frame reaches
+/// the new encoder while the old one still emits: a late P-frame after the new
+/// IDR would corrupt the viewer's picture. Samples that arrive in the gap are
+/// skipped, and the forced keyframe re-encodes the cached frame if the screen
+/// is still.
+fn swap_encoder(
+    next: SessionConfig,
+    shared: &Arc<SessionShared>,
+    timeline: &Arc<MediaTimeline>,
+    running: &mut Running,
+) -> Result<(), String> {
+    let encoder = Arc::new(start_encoder(&next, Arc::clone(&running.sink), timeline)?);
+    if let Ok(mut slot) = shared.encoder.lock() {
+        *slot = None;
+    }
+    if let Some(previous) = running.encoder.take() {
+        previous.finish();
+    }
+    if let Ok(mut slot) = shared.encoder.lock() {
+        *slot = Some(Arc::clone(&encoder));
+    }
+    running.encoder = Some(encoder);
+    shared.force_keyframe.store(true, Ordering::Relaxed);
+    tracing::info!(
+        fps = next.fps,
+        constant_quality = next.constant_quality(),
+        "encoder swapped for the new frame rate"
+    );
+    Ok(())
 }
 
 fn even(value: u32) -> u32 {

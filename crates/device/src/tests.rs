@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{LOCKOUT, MAX_REJECTIONS, Permissions, Platform, StoreMode};
+use oyna_core::{DeviceKind, LOCKOUT, MAX_REJECTIONS, PairingTier, Permissions, Platform};
 use oyna_pairing::HostIdentity;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -24,7 +24,6 @@ fn dev(name: &str) -> Dev {
     let runtime = DeviceRuntime::open(
         dir.path(),
         Arc::new(MemoryKeyStore::new()),
-        StoreMode::Personal,
         name,
         Platform::Windows,
     )
@@ -45,7 +44,7 @@ struct Person {
 impl Person {
     fn new(answer: bool) -> Arc<Self> {
         Self::with_answer(if answer {
-            PairingAnswer::Accept
+            PairingAnswer::Accept(PairingTier::Mine)
         } else {
             PairingAnswer::Reject
         })
@@ -149,11 +148,17 @@ fn trusts(a: &Dev, b: &Dev) -> bool {
 #[tokio::test]
 async fn a_once_pairing_opens_a_session_but_stores_nothing() {
     for host_chooses_once in [true, false] {
-        let (host_dev, viewer) = (dev("Classroom panel"), dev("Student laptop"));
+        let (host_dev, viewer) = (dev("Study PC"), dev("Student laptop"));
         let (host_answer, viewer_answer) = if host_chooses_once {
-            (PairingAnswer::AcceptOnce, PairingAnswer::Accept)
+            (
+                PairingAnswer::Accept(PairingTier::Once),
+                PairingAnswer::Accept(PairingTier::Mine),
+            )
         } else {
-            (PairingAnswer::Accept, PairingAnswer::AcceptOnce)
+            (
+                PairingAnswer::Accept(PairingTier::Mine),
+                PairingAnswer::Accept(PairingTier::Once),
+            )
         };
         let host_person = Person::with_answer(host_answer);
         let viewer_person = Person::with_answer(viewer_answer);
@@ -208,15 +213,19 @@ async fn a_once_pairing_between_stored_devices_reports_once_and_keeps_trust() {
     host.open_pairing_offer();
     let (listener, address) = listen().await;
     let served = accept_one(&host, listener);
-    let (_, once) = pair_with_choice(
+    let (_, tier) = pair_with_choice(
         TcpStream::connect(address).await.unwrap(),
         &viewer.runtime,
-        &*Person::with_answer(PairingAnswer::AcceptOnce),
+        &*Person::with_answer(PairingAnswer::Accept(PairingTier::Once)),
     )
     .await
     .unwrap();
     served.await.unwrap().unwrap();
-    assert!(once, "the choice must be reported even for a stored host");
+    assert_eq!(
+        tier,
+        PairingTier::Once,
+        "the choice must be reported even for a stored host"
+    );
     assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
 }
 
@@ -396,7 +405,6 @@ async fn server_tickets_persist_across_host_restart_and_resume() {
         DeviceRuntime::open(
             dir.path(),
             Arc::clone(&keystore) as Arc<dyn oyna_core::KeyStore>,
-            StoreMode::Personal,
             "Study PC",
             Platform::Windows,
         )
@@ -446,22 +454,17 @@ async fn server_tickets_persist_across_host_restart_and_resume() {
     assert!(!session.resumed);
     drop((tls, session));
 
-    // Persist tickets to disk before restart
+    // Persist tickets to disk before restart (sealed, never plaintext JSON)
     host_runtime.persist_tickets(dir.path()).unwrap();
+    assert!(dir.path().join("tickets.sealed").exists());
+    assert!(!dir.path().join("tickets.json").exists());
     drop(host);
     drop(host_runtime);
 
-    // Re-open host runtime from disk
-    let restarted_host_runtime = Arc::new(
-        DeviceRuntime::open(
-            dir.path(),
-            keystore,
-            StoreMode::Personal,
-            "Study PC",
-            Platform::Windows,
-        )
-        .unwrap(),
-    );
+    // Re-open host runtime from disk; sealed file is consumed (single-use)
+    let restarted_host_runtime =
+        Arc::new(DeviceRuntime::open(dir.path(), keystore, "Study PC", Platform::Windows).unwrap());
+    assert!(!dir.path().join("tickets.sealed").exists());
     assert!(restarted_host_runtime.resumption().server_tickets() > 0);
     let restarted_host = Arc::new(HostAcceptor::new(
         Arc::clone(&restarted_host_runtime),
@@ -580,15 +583,71 @@ async fn a_viewer_refuses_a_host_it_does_not_know() {
 }
 
 #[tokio::test]
-async fn pairing_needs_an_open_offer() {
+async fn interactive_pairing_works_without_preopened_offer_while_keeping_ui_status_honest() {
     let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
     let host = host_of(&host_dev, &Person::new(true));
+    assert!(!host.pairing_offer_open());
+
     let (listener, address) = listen().await;
     let served = accept_one(&host, listener);
-    let result = pair_with(
+    let peer = pair_with(
         TcpStream::connect(address).await.unwrap(),
         &viewer.runtime,
         &*Person::new(true),
+    )
+    .await
+    .unwrap();
+    assert_eq!(peer.name, "Study PC");
+    assert_eq!(peer.platform, Platform::Windows);
+    assert!(matches!(
+        served.await.unwrap().unwrap(),
+        Accepted::Paired(_)
+    ));
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
+    // Interactive pairing must not falsely flip the manual/QR UI offer flag on.
+    assert!(!host.pairing_offer_open());
+
+    // Stored trust preserves the peer's platform.
+    let viewer_key: [u8; 32] = viewer.runtime.identity().public_key().try_into().unwrap();
+    let stored = host_dev
+        .runtime
+        .trust()
+        .lock()
+        .unwrap()
+        .device(&viewer_key)
+        .unwrap()
+        .clone();
+    assert_eq!(stored.platform, Platform::Windows);
+
+    // Explicit open/close updates pairing_offer_open honestly.
+    host.open_pairing_offer();
+    assert!(host.pairing_offer_open());
+    host.close_pairing_offer();
+    assert!(!host.pairing_offer_open());
+}
+
+#[tokio::test]
+async fn scan_pairing_still_needs_an_open_scan_offer() {
+    let (host_dev, phone) = (dev("Study PC"), dev("Aziza's iPhone"));
+    let host = host_of(&host_dev, &Person::new(true));
+
+    let payload = oyna_core::ScanPayload {
+        version: oyna_core::SCAN_PAYLOAD_VERSION,
+        offer_id: [1; oyna_core::OFFER_ID_LEN],
+        secret: oyna_core::ScanSecret([2; oyna_core::SECRET_LEN]),
+        key_tag: oyna_core::compute_key_tag(
+            &[2; oyna_core::SECRET_LEN],
+            host_dev.runtime.identity().public_key().try_into().unwrap(),
+        ),
+        addresses: vec!["127.0.0.1:5901".into()],
+    };
+
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let result = pair_with_scan(
+        TcpStream::connect(address).await.unwrap(),
+        &phone.runtime,
+        payload,
     )
     .await;
     assert!(result.is_err());
@@ -596,7 +655,7 @@ async fn pairing_needs_an_open_offer() {
         served.await.unwrap().unwrap_err(),
         DeviceError::NoOffer
     ));
-    assert!(!trusts(&host_dev, &viewer));
+    assert!(!trusts(&host_dev, &phone));
 }
 
 #[tokio::test]
@@ -712,9 +771,38 @@ async fn five_declined_attempts_lock_pairing_out() {
     .await;
     assert!(matches!(
         served.await.unwrap().unwrap_err(),
-        DeviceError::Offer(_)
+        DeviceError::Offer(oyna_core::GateError::LockedOut { .. })
     ));
     let _ = LOCKOUT;
+}
+
+#[tokio::test]
+async fn five_declined_attempts_without_preopened_offer_lock_pairing_out() {
+    let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
+    let host = host_of(&host_dev, &Person::new(false));
+    for _ in 0..MAX_REJECTIONS {
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let _ = pair_with(
+            TcpStream::connect(address).await.unwrap(),
+            &viewer.runtime,
+            &*Person::new(true),
+        )
+        .await;
+        assert!(served.await.unwrap().is_err());
+    }
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let _ = pair_with(
+        TcpStream::connect(address).await.unwrap(),
+        &viewer.runtime,
+        &*Person::new(true),
+    )
+    .await;
+    assert!(matches!(
+        served.await.unwrap().unwrap_err(),
+        DeviceError::Offer(oyna_core::GateError::LockedOut { .. })
+    ));
 }
 
 // ---- old pinned-code clients ----
@@ -864,10 +952,166 @@ fn a_remembered_visitor_can_look_and_control_but_not_share_clipboard_or_files() 
         .remember_one_off(visitor_key, "Guest", Platform::Unknown)
         .unwrap();
     let trust = host.runtime.trust().lock().unwrap();
+    let stored = trust.device(&visitor_key).unwrap();
+    assert_eq!(stored.kind, DeviceKind::Saved);
+    assert!(stored.ask_each_time);
     assert!(trust.allows(&visitor_key, Permissions::VIEW));
     assert!(trust.allows(&visitor_key, Permissions::CONTROL));
     assert!(!trust.allows(&visitor_key, Permissions::CLIPBOARD));
     assert!(!trust.allows(&visitor_key, Permissions::FILES));
+}
+
+#[test]
+fn a_remembered_visitor_cannot_sign_an_approval_or_introduction() {
+    let host = dev("Study PC");
+    let visitor = dev("Friend's laptop");
+    let other = dev("Other device");
+    let visitor_key = visitor.runtime.public_key();
+    let host_key = host.runtime.public_key();
+    let other_key = other.runtime.public_key();
+
+    // Host remembers visitor (Saved). Visitor treats host & other as Personal
+    // so it can produce signed introduction records targeting host.
+    host.runtime
+        .remember_one_off(visitor_key, "Friend's laptop", Platform::Windows)
+        .unwrap();
+    visitor
+        .runtime
+        .add_local_sibling(host_key, "Study PC", Platform::Windows)
+        .unwrap();
+    visitor
+        .runtime
+        .add_local_sibling(other_key, "Other device", Platform::Linux)
+        .unwrap();
+
+    let records = visitor.runtime.records_for(&host_key).unwrap();
+    assert_eq!(records.len(), 1);
+    let intro_err = host.runtime.apply_record(&records[0]).unwrap_err();
+    assert!(matches!(
+        intro_err,
+        DeviceError::Trust(oyna_core::TrustError::NotTrusted)
+    ));
+
+    // A Saved device cannot approve a headless visitor request.
+    let stranger_key = [99u8; 32];
+    let req = host
+        .runtime
+        .request_approval(stranger_key, "Stranger", Platform::Windows)
+        .unwrap();
+    let approval = visitor
+        .runtime
+        .approve_request(&req, Permissions::VIEW)
+        .unwrap();
+    let approve_err = host.runtime.apply_approval(&approval).unwrap_err();
+    assert!(matches!(
+        approve_err,
+        DeviceError::Trust(oyna_core::TrustError::NotTrusted)
+    ));
+}
+
+#[tokio::test]
+async fn pairing_tier_resolution_picks_minimum_choice() {
+    for (host_tier, viewer_tier, expected_tier, expected_kind) in [
+        (
+            PairingTier::Mine,
+            PairingTier::Saved,
+            PairingTier::Saved,
+            Some(DeviceKind::Saved),
+        ),
+        (
+            PairingTier::Saved,
+            PairingTier::Mine,
+            PairingTier::Saved,
+            Some(DeviceKind::Saved),
+        ),
+        (
+            PairingTier::Mine,
+            PairingTier::Mine,
+            PairingTier::Mine,
+            Some(DeviceKind::Personal),
+        ),
+        (
+            PairingTier::Saved,
+            PairingTier::Once,
+            PairingTier::Once,
+            None,
+        ),
+    ] {
+        let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
+        let host = host_of(
+            &host_dev,
+            &Person::with_answer(PairingAnswer::Accept(host_tier)),
+        );
+        host.open_pairing_offer();
+        let (listener, address) = listen().await;
+        let served = accept_one(&host, listener);
+        let (_, resolved) = pair_with_choice(
+            TcpStream::connect(address).await.unwrap(),
+            &viewer.runtime,
+            &*Person::with_answer(PairingAnswer::Accept(viewer_tier)),
+        )
+        .await
+        .unwrap();
+        served.await.unwrap().unwrap();
+        assert_eq!(resolved, expected_tier);
+
+        let viewer_key = viewer.runtime.public_key();
+        let host_key = host_dev.runtime.public_key();
+        if let Some(kind) = expected_kind {
+            assert_eq!(
+                host_dev
+                    .runtime
+                    .trust()
+                    .lock()
+                    .unwrap()
+                    .device(&viewer_key)
+                    .unwrap()
+                    .kind,
+                kind
+            );
+            assert_eq!(
+                viewer
+                    .runtime
+                    .trust()
+                    .lock()
+                    .unwrap()
+                    .device(&host_key)
+                    .unwrap()
+                    .kind,
+                kind
+            );
+        } else {
+            assert!(host_dev.runtime.is_once(&viewer_key));
+            assert!(viewer.runtime.is_once(&host_key));
+        }
+    }
+}
+
+#[test]
+fn device_name_persists_across_reopen_and_overrides_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let keystore: Arc<dyn oyna_core::KeyStore> = Arc::new(MemoryKeyStore::new());
+    let runtime = DeviceRuntime::open(
+        dir.path(),
+        Arc::clone(&keystore),
+        "Guessed PC",
+        Platform::Windows,
+    )
+    .unwrap();
+    assert!(!runtime.has_chosen_name());
+    assert_eq!(runtime.device_name(), "Guessed PC");
+    assert!(runtime.sign_name_update().unwrap().is_none());
+
+    runtime.set_device_name("Ali's Desktop").unwrap();
+    assert!(runtime.has_chosen_name());
+    assert_eq!(runtime.device_name(), "Ali's Desktop");
+    assert!(runtime.sign_name_update().unwrap().is_some());
+    drop(runtime);
+
+    let reopened =
+        DeviceRuntime::open(dir.path(), keystore, "Different Guess", Platform::Windows).unwrap();
+    assert!(reopened.has_chosen_name());
+    assert_eq!(reopened.device_name(), "Ali's Desktop");
 }
 
 /// A keystore whose unlock blocks until the test releases it, standing in for
@@ -918,7 +1162,6 @@ fn an_unlock_prompt_does_not_hold_the_trust_lock() {
                 entered: entered_tx,
                 release: Mutex::new(release_rx),
             }),
-            StoreMode::Personal,
             "Host",
             Platform::Windows,
         )

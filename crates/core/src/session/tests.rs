@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use rustls::{ClientConnection, ConnectionCommon, HandshakeKind, ServerConnection, SideData};
 
 use super::*;
-use crate::pairing::{Message, PairingError, PairingSession};
+use crate::pairing::{Message, PairingError, PairingSession, PairingTier};
 use crate::testing::MemoryKeyStore;
 
 struct Device {
@@ -261,9 +261,9 @@ fn pairing_runs_over_a_connection_between_strangers() {
     assert_eq!(initiator.confirmation(), responder.confirmation());
 
     // The key that signed the TLS handshake is the key pairing recorded.
-    let confirm_a = initiator.accept(&a.identity).unwrap();
+    let confirm_a = initiator.accept(&a.identity, PairingTier::Mine).unwrap();
     responder.handle(&b.identity, confirm_a).unwrap();
-    let confirm_b = responder.accept(&b.identity).unwrap();
+    let confirm_b = responder.accept(&b.identity, PairingTier::Mine).unwrap();
     initiator.handle(&a.identity, confirm_b).unwrap();
     assert_eq!(
         responder.paired_peer().unwrap().public_key,
@@ -297,7 +297,7 @@ fn a_relay_between_two_connections_cannot_pair_two_devices() {
         initiator.confirmation().unwrap().emblem_seed,
         responder.confirmation().unwrap().emblem_seed
     );
-    let confirm = initiator.accept(&a.identity).unwrap();
+    let confirm = initiator.accept(&a.identity, PairingTier::Mine).unwrap();
     assert_eq!(
         responder.handle(&b.identity, confirm).unwrap_err(),
         PairingError::BadSignature

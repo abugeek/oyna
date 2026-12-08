@@ -232,11 +232,51 @@ impl Encoder {
     }
 }
 
+/// The highest frame rate a session keeps constant-quality rate control at.
+pub(crate) const QUALITY_MAX_FPS: u32 = 60;
+
+/// Whether a session asking for constant quality gets it at `fps`.
+///
+/// VideoToolbox's low-latency encoder rejects `ConstantQualityFactor`, so
+/// quality mode runs on the plain hardware encoder, which holds some frames
+/// back. Measured on an M4 with frames paced in real time (2026-11-16,
+/// encode p50 / p90 in ms): 1440p120 H.264 quality 9.0 / 23.7 against
+/// low-latency VBR 8.8 / 9.2, and HEVC 5.5 / 18.5 against 9.8 / 10.2. At
+/// 1080p60 both stay inside one frame interval (H.264 quality 5.5 / 10.9,
+/// VBR 7.3 / 7.6), so quality mode keeps its sharper text there.
+pub(crate) fn constant_quality_for(quality: bool, fps: u32) -> bool {
+    quality && fps <= QUALITY_MAX_FPS
+}
+
 /// The rate control the Swift host uses for a `--rc` choice.
 fn rate_control(quality: bool) -> RateControl {
     if quality {
         RateControl::Quality
     } else {
         RateControl::Vbr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QUALITY_MAX_FPS, constant_quality_for};
+
+    #[test]
+    fn quality_is_kept_up_to_sixty_fps() {
+        assert!(constant_quality_for(true, 30));
+        assert!(constant_quality_for(true, QUALITY_MAX_FPS));
+    }
+
+    #[test]
+    fn high_frame_rates_use_the_low_latency_encoder() {
+        assert!(!constant_quality_for(true, QUALITY_MAX_FPS + 1));
+        assert!(!constant_quality_for(true, 120));
+        assert!(!constant_quality_for(true, 144));
+    }
+
+    #[test]
+    fn vbr_stays_vbr_at_any_frame_rate() {
+        assert!(!constant_quality_for(false, 30));
+        assert!(!constant_quality_for(false, 120));
     }
 }

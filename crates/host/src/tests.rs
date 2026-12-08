@@ -3360,7 +3360,6 @@ async fn session_issues_and_accepts_fast_resume_token() {
             peer_name: "test_viewer".to_string(),
             peer_key: [7u8; 32],
             is_owner: true,
-            is_room: false,
         };
         crate::session::serve_client_with_continuity(
             host_side,
@@ -3401,7 +3400,6 @@ async fn session_issues_and_accepts_fast_resume_token() {
             peer_name: "test_viewer".to_string(),
             peer_key: [7u8; 32],
             is_owner: true,
-            is_room: false,
         };
         crate::session::serve_client_with_continuity(
             host_side,
@@ -3462,7 +3460,6 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             peer_name: "ABUPC".to_string(),
             peer_key: [1u8; 32],
             is_owner: true,
-            is_room: false,
         };
         crate::admission::admit_and_serve_with_continuity(
             host_side1,
@@ -3515,7 +3512,6 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             peer_name: "iPad".to_string(),
             peer_key: [2u8; 32],
             is_owner: true,
-            is_room: false,
         };
         crate::admission::admit_and_serve_with_continuity(
             host_side2,
@@ -3559,7 +3555,6 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
             peer_name: "iPad".to_string(),
             peer_key: [2u8; 32],
             is_owner: true,
-            is_room: false,
         };
         crate::admission::admit_and_serve_with_continuity(
             host_side3,
@@ -3753,6 +3748,59 @@ async fn session_mutes_laptop_speakers_while_casting_and_restores_on_pill_toggle
 
     assert!(!mute_state.lock().expect("lock").muted);
     assert_eq!(mute_state.lock().expect("lock").restore_count, 3);
+}
+
+#[tokio::test]
+async fn session_both_audio_mode_never_mutes_host_when_speaker_mute_zero_precedes_audio_on() {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let mute_state = Arc::new(Mutex::new(TrackingMuteState::default()));
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.audio_mute = Some(Arc::new(TrackingAudioMute(Arc::clone(&mute_state))));
+    let backends = Arc::new(backends);
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    let _ = next_packet(&mut client).await;
+    let _ = next_packet(&mut client).await;
+
+    // Client sends CONTROL_SPEAKER_MUTE(0) before CONTROL_AUDIO(1) for "Both" output mode.
+    client
+        .write_all(&control(oyna_protocol::CONTROL_SPEAKER_MUTE, 0))
+        .await
+        .expect("speaker unmute");
+    client
+        .write_all(&control(oyna_protocol::CONTROL_AUDIO, 1))
+        .await
+        .expect("audio on");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    {
+        let guard = mute_state.lock().expect("lock");
+        assert!(!guard.muted);
+        assert_eq!(guard.mute_count, 0);
+    }
+
+    drop(client);
+    let _ = server.await;
 }
 
 #[tokio::test]
@@ -3950,6 +3998,8 @@ fn a_controller_only_guest_injects_its_pad_and_not_its_click() {
         &pads,
         &crate::input_tag::InputTag::new(),
         7,
+        "127.0.0.1:0".parse().expect("peer"),
+        false,
         access,
         &events,
         now,
@@ -4024,6 +4074,8 @@ fn a_viewer_with_control_still_applies_every_event_in_a_batch() {
         &pads,
         &crate::input_tag::InputTag::new(),
         7,
+        "127.0.0.1:0".parse().expect("peer"),
+        false,
         access,
         &events,
         now,
@@ -4040,4 +4092,429 @@ fn a_viewer_with_control_still_applies_every_event_in_a_batch() {
         "and still types"
     );
     assert_eq!(*updates.lock().expect("updates"), vec![(0, PAD_B)]);
+}
+
+#[tokio::test]
+async fn saved_device_ask_each_time_prompts_before_serving_and_respects_deny_or_view_only() {
+    use oyna_core::testing::MemoryKeyStore;
+    use oyna_core::{DeviceId, PairedPeer, Platform};
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let id = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("oyna-host-test-{tag}-{}-{id}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let dir = TempDir::new("saved-ask");
+    let runtime = Arc::new(
+        oyna_device::DeviceRuntime::open(
+            dir.path(),
+            Arc::new(MemoryKeyStore::new()),
+            "Host PC",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    let peer_key = [7u8; 32];
+    runtime
+        .remember_one_off(peer_key, "Friend PC", Platform::Windows)
+        .unwrap();
+
+    // Case 1: Deny refuses the Saved peer with ask_each_time = true.
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::decline());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+    let trust = crate::session::TrustSync {
+        runtime: Arc::clone(&runtime),
+        peer_key,
+        approvals: None,
+        is_mine: false,
+        ask_each_time: true,
+    };
+    let server = tokio::spawn(async move {
+        crate::admission::admit_and_serve_with_continuity(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            true,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            Some(&trust),
+            true,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+    });
+    client.write_all(&hello_packet()).await.unwrap();
+    let (ack_type, ack_payload) = read_packet(&mut client).await.unwrap();
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+    let ack = oyna_protocol::HelloAck::decode(&ack_payload).unwrap();
+    assert_eq!(ack.status, oyna_protocol::ACK_STATUS_BUSY);
+    drop(client);
+    let _ = server.await;
+
+    // Case 2: ViewOnly forces view-only for Saved peer with ask_each_time = true.
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(
+        &state,
+        FakePrompter {
+            viewer: ViewerDecision::ViewOnly,
+            ..FakePrompter::control()
+        },
+    );
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+    let trust = crate::session::TrustSync {
+        runtime: Arc::clone(&runtime),
+        peer_key,
+        approvals: None,
+        is_mine: false,
+        ask_each_time: true,
+    };
+    let server = tokio::spawn(async move {
+        crate::admission::admit_and_serve_with_continuity(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            true,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            Some(&trust),
+            true,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+    });
+    client.write_all(&hello_packet()).await.unwrap();
+    let (ack_type, ack_payload) = read_packet(&mut client).await.unwrap();
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+    let ack = oyna_protocol::HelloAck::decode(&ack_payload).unwrap();
+    assert_eq!(ack.status, 0);
+    // Input is ignored because ViewOnly was chosen on the prompt.
+    let click = oyna_protocol::mouse_packet(1, 50, 60, 0, 0, 0);
+    client.write_all(&click).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(state.pointers.lock().unwrap().is_empty());
+    drop(client);
+    let _ = server.await;
+    let _ = (PairedPeer {
+        public_key: peer_key,
+        device_id: DeviceId::from_public_key(&peer_key),
+        name: "x".into(),
+        platform: Platform::Windows,
+    },);
+}
+
+#[tokio::test]
+async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrade_tier() {
+    use oyna_core::testing::MemoryKeyStore;
+    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeAccept, TierUpgradeRequest};
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let id = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("oyna-host-test-{tag}-{}-{id}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let host_dir = TempDir::new("host-upgrade");
+    let host_runtime = Arc::new(
+        oyna_device::DeviceRuntime::open(
+            host_dir.path(),
+            Arc::new(MemoryKeyStore::new()),
+            "Host PC",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    let peer_dir = TempDir::new("peer-upgrade");
+    let peer_runtime = Arc::new(
+        oyna_device::DeviceRuntime::open(
+            peer_dir.path(),
+            Arc::new(MemoryKeyStore::new()),
+            "Peer Old Name",
+            Platform::Linux,
+        )
+        .unwrap(),
+    );
+    let mut peer_key = [0u8; 32];
+    peer_key.copy_from_slice(peer_runtime.identity().public_key());
+    host_runtime
+        .remember_one_off(peer_key, "Peer Old Name", Platform::Linux)
+        .unwrap();
+
+    let approvals = Arc::new(oyna_device::ApprovalHub::new(Arc::clone(&host_runtime)));
+    approvals
+        .request([55u8; 32], "Stranger", Platform::Windows)
+        .unwrap();
+
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(16_384);
+    let trust = crate::session::TrustSync {
+        runtime: Arc::clone(&host_runtime),
+        peer_key,
+        approvals: Some(Arc::clone(&approvals)),
+        is_mine: false,
+        ask_each_time: false,
+    };
+    let server = tokio::spawn(async move {
+        crate::admission::admit_and_serve_with_continuity(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            true,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            Some(&trust),
+            true,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+    });
+
+    client.write_all(&hello_packet()).await.unwrap();
+    // Read initial packets until Capabilities; confirm no TYPE_APPROVAL_REQUEST arrived.
+    let mut saw_approval_req = false;
+    for _ in 0..8 {
+        let Ok(Ok((pkt_type, _))) =
+            tokio::time::timeout(Duration::from_millis(150), read_packet(&mut client)).await
+        else {
+            break;
+        };
+        if pkt_type == oyna_protocol::TYPE_APPROVAL_REQUEST {
+            saw_approval_req = true;
+        }
+        if pkt_type == oyna_protocol::PacketType::Capabilities.wire_id() {
+            break;
+        }
+    }
+    assert!(
+        !saw_approval_req,
+        "Saved peer must not receive TYPE_APPROVAL_REQUEST"
+    );
+
+    // Send a signed NameUpdate from peer.
+    let update = NameUpdate::sign(peer_runtime.identity(), "Ali's Linux", 1).unwrap();
+    client
+        .write_all(&oyna_protocol::packet(
+            oyna_protocol::TYPE_NAME_UPDATE,
+            0,
+            &update.encode(),
+        ))
+        .await
+        .unwrap();
+
+    // Send a TierUpgradeRequest from peer and wait for TYPE_TIER_UPGRADE_ACCEPT.
+    let req = TierUpgradeRequest { nonce: [0x11; 16] };
+    client
+        .write_all(&oyna_protocol::packet(
+            oyna_protocol::TYPE_TIER_UPGRADE_REQUEST,
+            0,
+            &req.encode(),
+        ))
+        .await
+        .unwrap();
+
+    let mut accept_payload = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok((pkt_type, payload))) =
+            tokio::time::timeout(Duration::from_millis(200), read_packet(&mut client)).await
+            && pkt_type == oyna_protocol::TYPE_TIER_UPGRADE_ACCEPT
+        {
+            accept_payload = Some(payload);
+            break;
+        }
+    }
+    let accept = TierUpgradeAccept::decode(&accept_payload.expect("expected TierUpgradeAccept"))
+        .expect("decode accept");
+    let mut host_key = [0u8; 32];
+    host_key.copy_from_slice(host_runtime.identity().public_key());
+    assert!(accept.verify(&host_key, &peer_key));
+
+    let device = host_runtime
+        .trust()
+        .lock()
+        .unwrap()
+        .device(&peer_key)
+        .unwrap()
+        .clone();
+    assert_eq!(device.name, "Ali's Linux");
+    assert_eq!(device.kind, DeviceKind::Personal);
+
+    drop(client);
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn unsolicited_tier_upgrade_accept_cannot_self_promote_saved_peer() {
+    use oyna_core::testing::MemoryKeyStore;
+    use oyna_core::{DeviceKind, Platform, TierUpgradeAccept};
+
+    let pid = std::process::id();
+    let host_path = std::env::temp_dir().join(format!("oyna-host-unsolicited-h-{pid}"));
+    let peer_path = std::env::temp_dir().join(format!("oyna-host-unsolicited-p-{pid}"));
+    let _ = std::fs::remove_dir_all(&host_path);
+    let _ = std::fs::remove_dir_all(&peer_path);
+    std::fs::create_dir_all(&host_path).unwrap();
+    std::fs::create_dir_all(&peer_path).unwrap();
+
+    let host_runtime = Arc::new(
+        oyna_device::DeviceRuntime::open(
+            &host_path,
+            Arc::new(MemoryKeyStore::new()),
+            "Host",
+            Platform::Windows,
+        )
+        .unwrap(),
+    );
+    let peer_runtime = Arc::new(
+        oyna_device::DeviceRuntime::open(
+            &peer_path,
+            Arc::new(MemoryKeyStore::new()),
+            "Guest",
+            Platform::Android,
+        )
+        .unwrap(),
+    );
+    let mut peer_key = [0u8; 32];
+    peer_key.copy_from_slice(peer_runtime.identity().public_key());
+    let mut host_key = [0u8; 32];
+    host_key.copy_from_slice(host_runtime.identity().public_key());
+
+    host_runtime
+        .remember_one_off(peer_key, "Guest", Platform::Android)
+        .unwrap();
+
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(16_384);
+    let trust = crate::session::TrustSync {
+        runtime: Arc::clone(&host_runtime),
+        peer_key,
+        approvals: None,
+        is_mine: false,
+        ask_each_time: false,
+    };
+    let server = tokio::spawn(async move {
+        let _ = crate::admission::admit_and_serve_with_continuity(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            true,
+            MediaKeys::default(),
+            false,
+            false,
+            None,
+            Some(&trust),
+            true,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+    });
+
+    client.write_all(&hello_packet()).await.unwrap();
+    // Drain initial packets until Capabilities.
+    loop {
+        let (pkt_type, _) = read_packet(&mut client).await.unwrap();
+        if pkt_type == oyna_protocol::PacketType::Capabilities.wire_id() {
+            break;
+        }
+    }
+
+    // Adversary forges an unsolicited TierUpgradeAccept signed with its own key.
+    let forged = TierUpgradeAccept::sign(peer_runtime.identity(), &host_key, [0x99; 16]);
+    client
+        .write_all(&oyna_protocol::packet(
+            oyna_protocol::TYPE_TIER_UPGRADE_ACCEPT,
+            0,
+            &forged.encode(),
+        ))
+        .await
+        .unwrap();
+    client
+        .write_all(&oyna_protocol::control_packet(
+            oyna_protocol::CONTROL_REQUEST_CAPABILITIES,
+            0,
+        ))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_millis(500), read_packet(&mut client)).await;
+
+    let device = host_runtime
+        .trust()
+        .lock()
+        .unwrap()
+        .device(&peer_key)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        device.kind,
+        DeviceKind::Saved,
+        "unsolicited TierUpgradeAccept must never promote a Saved peer to Personal"
+    );
+
+    drop(client);
+    let _ = server.await;
+    let _ = std::fs::remove_dir_all(&host_path);
+    let _ = std::fs::remove_dir_all(&peer_path);
 }

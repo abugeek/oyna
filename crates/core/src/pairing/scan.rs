@@ -388,7 +388,8 @@ impl ScanOfferManager {
 
     /// Verifies a scan proof against the active offer slots.
     ///
-    /// On success, consumes the offer so it cannot be reused.
+    /// On success, consumes the offer so it cannot be reused and returns the
+    /// matching slot's 32-byte secret.
     /// On failure, records a rejection in the offer gate.
     pub fn verify_proof(
         &mut self,
@@ -396,7 +397,7 @@ impl ScanOfferManager {
         offer_id: &[u8; OFFER_ID_LEN],
         transcript: &[u8; 32],
         mac: &[u8; SCAN_PROOF_LEN],
-    ) -> Result<(), PairingError> {
+    ) -> Result<[u8; SECRET_LEN], PairingError> {
         if let Err(e) = self.gate.check(now) {
             return Err(match e {
                 GateError::Expired | GateError::Used | GateError::LockedOut { .. } => {
@@ -406,12 +407,12 @@ impl ScanOfferManager {
         }
 
         let secret = if *offer_id == self.current.offer_id {
-            Some(&self.current.secret)
+            Some(self.current.secret)
         } else if let Some(prev) = &self.previous {
             if *offer_id == prev.offer_id
                 && now.duration_since(self.current.created_at) <= ROTATION_GRACE
             {
-                Some(&prev.secret)
+                Some(prev.secret)
             } else {
                 None
             }
@@ -424,13 +425,18 @@ impl ScanOfferManager {
             return Err(PairingError::OfferUnavailable);
         };
 
-        if !verify_scan_proof(transcript, secret, mac) {
+        if !verify_scan_proof(transcript, &secret, mac) {
             self.gate.record_rejection(now);
             return Err(PairingError::WrongProof);
         }
 
         self.gate.consume();
-        Ok(())
+        Ok(secret)
+    }
+
+    /// Records a rejected pairing attempt against this scan offer's gate.
+    pub fn record_rejection(&mut self, now: Instant) {
+        self.gate.record_rejection(now);
     }
 
     /// The offer gate guarding this scan manager.
@@ -544,7 +550,21 @@ mod tests {
         let rotated_payload = mgr.current_payload();
         assert_ne!(initial_payload.offer_id, rotated_payload.offer_id);
 
+        // Verify current slot returns current secret
+        let mut mgr_current =
+            ScanOfferManager::new(start, host_pk, vec!["127.0.0.1:5901".into()], None).unwrap();
+        mgr_current.current = mgr.current.clone();
+        mgr_current.previous = mgr.previous.clone();
+        let rotated_proof = compute_scan_proof(&transcript, &rotated_payload.secret.0).unwrap();
+        assert_eq!(
+            mgr_current
+                .verify_proof(t_30, &rotated_payload.offer_id, &transcript, &rotated_proof)
+                .unwrap(),
+            rotated_payload.secret.0
+        );
+
         // Within 5s grace period (e.g. at 33s), the initial offer is still valid
+        // and returns the previous slot's secret (NOT the rotated current secret).
         let t_33 = start + Duration::from_secs(33);
         let mut mgr_clone =
             ScanOfferManager::new(start, host_pk, vec!["127.0.0.1:5901".into()], None).unwrap();
@@ -552,16 +572,17 @@ mod tests {
         mgr_clone.current = mgr.current.clone();
         mgr_clone.previous = mgr.previous.clone();
 
-        assert!(
+        assert_eq!(
             mgr_clone
-                .verify_proof(t_33, &initial_payload.offer_id, &transcript, &initial_proof,)
-                .is_ok()
+                .verify_proof(t_33, &initial_payload.offer_id, &transcript, &initial_proof)
+                .unwrap(),
+            initial_payload.secret.0
         );
 
         // But at 36s (after grace period), initial offer fails
         let t_36 = start + Duration::from_secs(36);
         assert!(
-            mgr.verify_proof(t_36, &initial_payload.offer_id, &transcript, &initial_proof,)
+            mgr.verify_proof(t_36, &initial_payload.offer_id, &transcript, &initial_proof)
                 .is_err()
         );
     }

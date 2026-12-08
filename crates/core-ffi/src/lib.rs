@@ -206,25 +206,46 @@ impl From<oc::Platform> for Platform {
     }
 }
 
-/// Whether this installation is a person's own device or a shared room panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum StoreMode {
-    Personal,
-    Room,
-}
-
 /// Which trust relationship a pairing creates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DeviceKind {
     Personal,
-    Room,
+    Saved,
 }
 
 impl From<oc::DeviceKind> for DeviceKind {
     fn from(k: oc::DeviceKind) -> Self {
         match k {
             oc::DeviceKind::Personal => Self::Personal,
-            oc::DeviceKind::Room => Self::Room,
+            oc::DeviceKind::Saved => Self::Saved,
+        }
+    }
+}
+
+/// Which trust tier the person chose when confirming a pairing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum PairingChoice {
+    Once,
+    Save,
+    Mine,
+}
+
+impl From<PairingChoice> for oc::PairingTier {
+    fn from(c: PairingChoice) -> Self {
+        match c {
+            PairingChoice::Once => Self::Once,
+            PairingChoice::Save => Self::Saved,
+            PairingChoice::Mine => Self::Mine,
+        }
+    }
+}
+
+impl From<oc::PairingTier> for PairingChoice {
+    fn from(t: oc::PairingTier) -> Self {
+        match t {
+            oc::PairingTier::Once => Self::Once,
+            oc::PairingTier::Saved => Self::Save,
+            oc::PairingTier::Mine => Self::Mine,
         }
     }
 }
@@ -236,10 +257,6 @@ pub struct Permissions {
     pub control: bool,
     pub clipboard: bool,
     pub files: bool,
-    /// Room pairings only.
-    pub cast: bool,
-    /// Room pairings only.
-    pub touch_back: bool,
 }
 
 impl From<Permissions> for oc::Permissions {
@@ -249,8 +266,6 @@ impl From<Permissions> for oc::Permissions {
             (p.control, oc::Permissions::CONTROL),
             (p.clipboard, oc::Permissions::CLIPBOARD),
             (p.files, oc::Permissions::FILES),
-            (p.cast, oc::Permissions::CAST),
-            (p.touch_back, oc::Permissions::TOUCH_BACK),
         ]
         .into_iter()
         .filter(|(set, _)| *set)
@@ -265,8 +280,6 @@ impl From<oc::Permissions> for Permissions {
             control: p.contains(oc::Permissions::CONTROL),
             clipboard: p.contains(oc::Permissions::CLIPBOARD),
             files: p.contains(oc::Permissions::FILES),
-            cast: p.contains(oc::Permissions::CAST),
-            touch_back: p.contains(oc::Permissions::TOUCH_BACK),
         }
     }
 }
@@ -303,6 +316,12 @@ pub struct TrustedDevice {
     pub added_at: u64,
     /// Public key of the device that introduced or approved this one.
     pub introduced_by: Option<Vec<u8>>,
+    /// For Saved devices, whether to raise the Allow prompt on each connect.
+    pub ask_each_time: bool,
+    /// Unix seconds when this device was last seen (0 = never).
+    pub last_seen: u64,
+    /// Optional local-only nickname overriding `name` in the UI.
+    pub nickname: Option<String>,
 }
 
 impl From<&oc::TrustedDevice> for TrustedDevice {
@@ -316,6 +335,9 @@ impl From<&oc::TrustedDevice> for TrustedDevice {
             permissions: d.permissions.into(),
             added_at: d.added_at,
             introduced_by: d.introduced_by.map(|k| k.to_vec()),
+            ask_each_time: d.ask_each_time,
+            last_seen: d.last_seen,
+            nickname: d.nickname.clone(),
         }
     }
 }
@@ -477,23 +499,28 @@ impl PairingHandle {
         Ok(lock(&self.session)?.confirmation().map(Confirmation::from))
     }
 
-    /// The person tapped "Trust this device" on the compare screen.
-    pub fn accept(&self) -> Result<Vec<u8>, CoreError> {
-        let result = lock(&self.session)?.accept(&self.identity);
+    /// The person accepted on the compare screen with `choice`.
+    pub fn accept(&self, choice: PairingChoice) -> Result<Vec<u8>, CoreError> {
+        let result = lock(&self.session)?.accept(&self.identity, choice.into());
         Ok(self.pairing(result)?.encode())
     }
 
-    /// The person tapped "Just this once": the codes match, but neither device
-    /// keeps the other. No unlock is asked when the pairing finishes.
-    pub fn accept_once(&self) -> Result<Vec<u8>, CoreError> {
-        let result = lock(&self.session)?.accept_once(&self.identity);
-        Ok(self.pairing(result)?.encode())
+    /// The resolved pairing tier once both people have confirmed: `min(local, peer)`.
+    pub fn tier(&self) -> Result<PairingChoice, CoreError> {
+        lock(&self.session)?
+            .tier()
+            .map(PairingChoice::from)
+            .ok_or_else(|| CoreError::Pairing("the pairing is not complete".into()))
     }
 
-    /// Whether either person chose "Just this once". Read it after the pairing
-    /// finished: the app then connects right away and does not list the device.
-    pub fn is_once(&self) -> Result<bool, CoreError> {
-        Ok(lock(&self.session)?.is_once())
+    /// This side's chosen pairing tier, if already selected.
+    pub fn local_tier(&self) -> Result<Option<PairingChoice>, CoreError> {
+        Ok(lock(&self.session)?.local_tier().map(PairingChoice::from))
+    }
+
+    /// The peer's signed pairing tier, once its `Confirm` has verified.
+    pub fn peer_tier(&self) -> Result<Option<PairingChoice>, CoreError> {
+        Ok(lock(&self.session)?.peer_tier().map(PairingChoice::from))
     }
 
     /// This screen only shows the code; the person types it on the other device.
@@ -518,6 +545,11 @@ impl PairingHandle {
     /// The paired device, once both people have accepted.
     pub fn paired_peer(&self) -> Result<Option<PairedPeer>, CoreError> {
         Ok(lock(&self.session)?.paired_peer().map(PairedPeer::from))
+    }
+
+    /// The peer's advertised device name, if known from the pairing messages.
+    pub fn peer_name(&self) -> Result<Option<String>, CoreError> {
+        Ok(lock(&self.session)?.peer_name().map(str::to_owned))
     }
 
     /// The scan proof message to send, if this is a scanner session that computed it.
@@ -653,15 +685,6 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
-fn hash_admin_pin(pin: &str, device_key: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(b"oyna-room-admin-pin-v1");
-    hasher.update(device_key);
-    hasher.update(pin.trim().as_bytes());
-    hasher.finalize().into()
-}
-
 // ---- the core ----
 
 /// Identity, trust and pairing for one installation.
@@ -670,8 +693,9 @@ pub struct Core {
     identity: Arc<oc::Identity>,
     trust: Arc<Mutex<oc::TrustStore>>,
     offer: SharedGate,
-    info: DeviceInfo,
+    info: Mutex<DeviceInfo>,
     listener: Mutex<Option<Arc<dyn DeviceEventListener>>>,
+    resumption: oc::Resumption,
     data_dir: String,
 }
 
@@ -708,12 +732,12 @@ impl Core {
 impl Core {
     /// Opens (or creates) this device's identity and trust store in `data_dir`.
     /// Key material is sealed through `key_store`; nothing secret is written in
-    /// the clear.
+    /// the clear. Uses any previously chosen device name from `data_dir`,
+    /// otherwise `device_name` as the fallback guess.
     #[uniffi::constructor]
     pub fn new(
         key_store: Arc<dyn PlatformKeyStore>,
         data_dir: String,
-        mode: StoreMode,
         device_name: String,
         platform: Platform,
     ) -> Result<Arc<Self>, CoreError> {
@@ -721,30 +745,45 @@ impl Core {
         let dir = std::path::Path::new(&data_dir);
         let identity = oc::Identity::load_or_create(&*adapter, dir)
             .map_err(|e| CoreError::KeyStore(e.to_string()))?;
-        let mode = match mode {
-            StoreMode::Personal => oc::StoreMode::Personal,
-            StoreMode::Room => oc::StoreMode::Room,
-        };
-        let trust =
-            oc::TrustStore::load_or_create(&identity, mode, adapter, dir).map_err(trust_error)?;
+        let trust = oc::TrustStore::load_or_create(&identity, adapter, dir).map_err(trust_error)?;
+        let resolved_name = oc::load_device_name(dir).unwrap_or(device_name);
         let info = DeviceInfo {
             public_key: identity.public_key().to_vec(),
             device_id: identity.device_id().as_bytes().to_vec(),
-            name: device_name,
+            name: resolved_name,
             platform,
         };
         Ok(Arc::new(Self {
             identity: Arc::new(identity),
             trust: Arc::new(Mutex::new(trust)),
             offer: Arc::new(Mutex::new(None)),
-            info,
+            info: Mutex::new(info),
             listener: Mutex::new(None),
+            resumption: oc::Resumption::new(),
             data_dir,
         }))
     }
 
     pub fn this_device(&self) -> DeviceInfo {
-        self.info.clone()
+        self.info
+            .lock()
+            .map_or_else(|e| e.into_inner().clone(), |i| i.clone())
+    }
+
+    pub fn device_name(&self) -> String {
+        self.this_device().name
+    }
+
+    pub fn set_device_name(&self, name: String) -> Result<(), CoreError> {
+        oc::save_device_name(std::path::Path::new(&self.data_dir), &name)
+            .map_err(|e| CoreError::InvalidArgument(e.to_string()))?;
+        lock(&self.info)?.name = name;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn has_chosen_name(&self) -> bool {
+        oc::has_chosen_name(std::path::Path::new(&self.data_dir))
     }
 
     /// Replaces the event listener; `None` removes it.
@@ -830,12 +869,33 @@ impl Core {
             .collect())
     }
 
-    pub fn room_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
+    pub fn my_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
         Ok(lock(&self.trust)?
-            .room_devices()
+            .my_devices()
             .iter()
             .map(TrustedDevice::from)
             .collect())
+    }
+
+    pub fn saved_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
+        Ok(lock(&self.trust)?
+            .saved_devices()
+            .iter()
+            .map(TrustedDevice::from)
+            .collect())
+    }
+
+    pub fn stale_my_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
+        Ok(lock(&self.trust)?
+            .stale_my_devices(now_secs(), oc::MY_DEVICES_REVIEW_AFTER.as_secs())
+            .iter()
+            .map(TrustedDevice::from)
+            .collect())
+    }
+
+    #[must_use]
+    pub fn my_devices_soft_cap(&self) -> u32 {
+        u32::try_from(oc::MY_DEVICES_SOFT_CAP).unwrap_or(8)
     }
 
     /// Whether `public_key` is trusted and holds every permission set in
@@ -903,10 +963,11 @@ impl Core {
         &self,
         channel_binding: Vec<u8>,
     ) -> Result<PairingStart, CoreError> {
+        let info = self.this_device();
         let (session, message) = oc::PairingSession::initiate_with_platform(
             &self.identity,
-            &self.info.name,
-            self.info.platform.into(),
+            &info.name,
+            info.platform.into(),
             key32(&channel_binding)?,
         )
         .map_err(|e| CoreError::Pairing(e.to_string()))?;
@@ -914,23 +975,32 @@ impl Core {
     }
 
     /// Starts a pairing as the device that was connected to, from the peer's
-    /// first message. Needs an open, unexpired offer that is not locked out.
+    /// first message. Automatically opens an offer gate if none is open or the
+    /// previous one expired or was used, while still enforcing lockouts.
     pub fn begin_pairing_responder(
         &self,
         channel_binding: Vec<u8>,
         commit: Vec<u8>,
     ) -> Result<PairingStart, CoreError> {
-        match lock(&self.offer)?.as_ref() {
-            None => return Err(CoreError::Offer("no pairing offer is open".into())),
-            Some(gate) => gate
-                .check(Instant::now())
-                .map_err(|e| CoreError::Offer(e.to_string()))?,
+        let now = Instant::now();
+        {
+            let mut offer = lock(&self.offer)?;
+            match offer.as_ref().map(|gate| gate.check(now)) {
+                None | Some(Err(oc::GateError::Expired | oc::GateError::Used)) => {
+                    *offer = Some(oc::OfferGate::new(now));
+                }
+                Some(Err(err @ oc::GateError::LockedOut { .. })) => {
+                    return Err(CoreError::Offer(err.to_string()));
+                }
+                Some(Ok(())) => {}
+            }
         }
         let commit = oc::Message::decode(&commit).map_err(|e| CoreError::Pairing(e.to_string()))?;
+        let info = self.this_device();
         let (session, message) = oc::PairingSession::respond_with_platform(
             &self.identity,
-            &self.info.name,
-            self.info.platform.into(),
+            &info.name,
+            info.platform.into(),
             key32(&channel_binding)?,
             commit,
         )
@@ -968,10 +1038,11 @@ impl Core {
     ) -> Result<PairingStart, CoreError> {
         let payload = oc::ScanPayload::parse(&payload_url)
             .map_err(|e| CoreError::InvalidArgument(e.to_string()))?;
+        let info = self.this_device();
         let (session, message) = oc::PairingSession::initiate_scan_with_platform(
             &self.identity,
-            &self.info.name,
-            self.info.platform.into(),
+            &info.name,
+            info.platform.into(),
             key32(&channel_binding)?,
             payload,
         )
@@ -979,41 +1050,75 @@ impl Core {
         Ok(self.start(session, &message, false))
     }
 
-    /// Stores the device a finished pairing produced. Asks the person to unlock
-    /// first. `peer_platform` comes from the app's own knowledge of the peer.
+    /// Stores the device a finished pairing produced using the resolved tier
+    /// (`Once`, `Saved`, or `Mine`). Asks the person to unlock first for
+    /// `Saved` and `Mine`. `peer_platform` comes from the app's own knowledge
+    /// of the peer.
     ///
-    /// A "Just this once" pairing ([`PairingHandle::is_once`]) is kept in memory
-    /// only, without an unlock: a host side has two minutes to see the
-    /// session start and should call [`Core::begin_once`] and
+    /// A "Just this once" pairing ([`PairingHandle::tier`] == `Once`) is kept
+    /// in memory only, without an unlock: a host side has two minutes to see
+    /// the session start and should call [`Core::begin_once`] and
     /// [`Core::end_once`] around it; a viewer side trusts the host for at most
     /// an hour.
     pub fn finish_pairing(
         &self,
         session: Arc<PairingHandle>,
-        kind: DeviceKind,
         peer_platform: Platform,
     ) -> Result<DeviceEvent, CoreError> {
-        let peer = lock(&session.session)?
-            .paired_peer()
-            .ok_or_else(|| CoreError::Pairing("the pairing is not complete".into()))?;
-        let kind = match kind {
-            DeviceKind::Personal => oc::DeviceKind::Personal,
-            DeviceKind::Room => oc::DeviceKind::Room,
+        let (peer, tier) = {
+            let guard = lock(&session.session)?;
+            let peer = guard
+                .paired_peer()
+                .ok_or_else(|| CoreError::Pairing("the pairing is not complete".into()))?;
+            let tier = guard
+                .tier()
+                .ok_or_else(|| CoreError::Pairing("the pairing tier is not resolved".into()))?;
+            (peer, tier)
         };
-        let once = lock(&session.session)?.is_once();
-        let event = if once {
-            let window = if session.responder {
-                oc::ONCE_START_WINDOW
-            } else {
-                oc::ONCE_LIFETIME
-            };
-            lock(&self.trust)?
-                .add_once(&peer, peer_platform.into(), now_secs(), window)
-                .map_err(trust_error)?
+        let resolved_platform = if peer.platform == oc::Platform::Unknown {
+            peer_platform.into()
         } else {
-            lock(&self.trust)?
-                .add_paired(&peer, peer_platform.into(), kind, now_secs())
-                .map_err(trust_error)?
+            peer.platform
+        };
+        let event = match tier {
+            oc::PairingTier::Once => {
+                let window = if session.responder {
+                    oc::ONCE_START_WINDOW
+                } else {
+                    oc::ONCE_LIFETIME
+                };
+                lock(&self.trust)?
+                    .add_once(&peer, resolved_platform, now_secs(), window)
+                    .map_err(trust_error)?
+            }
+            oc::PairingTier::Saved => {
+                let keystore = lock(&self.trust)?.keystore();
+                keystore
+                    .authenticate("Save this device")
+                    .map_err(|error| trust_error(oc::TrustError::from(error)))?;
+                lock(&self.trust)?
+                    .add_paired_without_prompt(
+                        &peer,
+                        resolved_platform,
+                        oc::DeviceKind::Saved,
+                        now_secs(),
+                    )
+                    .map_err(trust_error)?
+            }
+            oc::PairingTier::Mine => {
+                let keystore = lock(&self.trust)?.keystore();
+                keystore
+                    .authenticate("Add to My Devices")
+                    .map_err(|error| trust_error(oc::TrustError::from(error)))?;
+                lock(&self.trust)?
+                    .add_paired_without_prompt(
+                        &peer,
+                        resolved_platform,
+                        oc::DeviceKind::Personal,
+                        now_secs(),
+                    )
+                    .map_err(trust_error)?
+            }
         };
         if let Some(gate) = lock(&self.offer)?.as_mut() {
             gate.consume();
@@ -1021,7 +1126,7 @@ impl Core {
         Ok(self.announce(event))
     }
 
-    // -- permissions and removal --
+    // -- permissions, device tier management, and removal --
 
     pub fn set_permissions(
         &self,
@@ -1030,6 +1135,40 @@ impl Core {
     ) -> Result<(), CoreError> {
         lock(&self.trust)?
             .set_permissions(&key32(&public_key)?, permissions.into())
+            .map_err(trust_error)
+    }
+
+    pub fn promote_to_mine(&self, public_key: Vec<u8>) -> Result<DeviceEvent, CoreError> {
+        let key = key32(&public_key)?;
+        let keystore = lock(&self.trust)?.keystore();
+        keystore
+            .authenticate("Add to My Devices")
+            .map_err(|error| trust_error(oc::TrustError::from(error)))?;
+        let event = lock(&self.trust)?
+            .promote_to_mine_without_prompt(&key)
+            .map_err(trust_error)?;
+        Ok(self.announce(event))
+    }
+
+    pub fn remove_saved_device(&self, public_key: Vec<u8>) -> Result<(), CoreError> {
+        lock(&self.trust)?
+            .remove_saved_device(&key32(&public_key)?)
+            .map_err(trust_error)
+    }
+
+    pub fn set_ask_each_time(&self, public_key: Vec<u8>, ask: bool) -> Result<(), CoreError> {
+        lock(&self.trust)?
+            .set_ask_each_time(&key32(&public_key)?, ask)
+            .map_err(trust_error)
+    }
+
+    pub fn set_device_nickname(
+        &self,
+        public_key: Vec<u8>,
+        nickname: Option<String>,
+    ) -> Result<(), CoreError> {
+        lock(&self.trust)?
+            .set_nickname(&key32(&public_key)?, nickname)
             .map_err(trust_error)
     }
 
@@ -1056,73 +1195,6 @@ impl Core {
         Ok(record.encode())
     }
 
-    pub fn forget_room_device(&self, public_key: Vec<u8>) -> Result<(), CoreError> {
-        lock(&self.trust)?
-            .forget_room_device(&key32(&public_key)?)
-            .map_err(trust_error)
-    }
-
-    /// Forgets every room pairing; the app asks for the room admin PIN first.
-    pub fn clear_room_devices(&self) -> Result<u64, CoreError> {
-        let removed = lock(&self.trust)?
-            .clear_room_devices()
-            .map_err(trust_error)?;
-        Ok(removed as u64)
-    }
-
-    /// Sets or updates the room admin PIN (Phase 2 D3).
-    /// Requires at least 4 characters.
-    pub fn set_admin_pin(&self, pin: String) -> Result<(), CoreError> {
-        let trimmed = pin.trim();
-        if trimmed.len() < 4 {
-            return Err(CoreError::InvalidArgument(
-                "PIN must be at least 4 digits".into(),
-            ));
-        }
-        let hash = hash_admin_pin(trimmed, self.identity.public_key());
-        let pin_path = std::path::Path::new(&self.data_dir).join("admin_pin.hash");
-        std::fs::write(&pin_path, hash)
-            .map_err(|e| CoreError::KeyStore(format!("could not write admin PIN: {e}")))?;
-        Ok(())
-    }
-
-    /// Verifies the room admin PIN (Phase 2 D3).
-    /// If no PIN has been set yet, returns true for default "0000" or empty string.
-    pub fn verify_admin_pin(&self, pin: String) -> Result<bool, CoreError> {
-        let pin_path = std::path::Path::new(&self.data_dir).join("admin_pin.hash");
-        if !pin_path.exists() {
-            let trimmed = pin.trim();
-            return Ok(trimmed == "0000" || trimmed.is_empty());
-        }
-        let stored = std::fs::read(&pin_path)
-            .map_err(|e| CoreError::KeyStore(format!("could not read admin PIN: {e}")))?;
-        let expected = hash_admin_pin(pin.trim(), self.identity.public_key());
-        Ok(stored == expected)
-    }
-
-    /// Returns whether an explicit room admin PIN has been set (Phase 2 D3).
-    pub fn has_admin_pin(&self) -> bool {
-        std::path::Path::new(&self.data_dir)
-            .join("admin_pin.hash")
-            .exists()
-    }
-
-    /// Changes the room admin PIN, requiring the current PIN first (Phase 2 D3).
-    pub fn change_admin_pin(&self, current_pin: String, new_pin: String) -> Result<(), CoreError> {
-        if !self.verify_admin_pin(current_pin)? {
-            return Err(CoreError::Denied);
-        }
-        self.set_admin_pin(new_pin)
-    }
-
-    /// Forgets every room pairing after verifying the room admin PIN (Phase 2 D3).
-    pub fn clear_room_devices_with_pin(&self, pin: String) -> Result<u64, CoreError> {
-        if !self.verify_admin_pin(pin)? {
-            return Err(CoreError::Denied);
-        }
-        self.clear_room_devices()
-    }
-
     // -- introductions --
 
     /// Signed introductions of this device's other devices for `peer_key`, plus
@@ -1144,9 +1216,12 @@ impl Core {
         if !pending {
             return Ok(Vec::new());
         }
-        keystore
-            .authenticate("Introduce your devices")
-            .map_err(|error| CoreError::KeyStore(error.to_string()))?;
+        if let Err(error) = keystore.authenticate("Introduce your devices") {
+            if let Ok(mut store) = self.trust.lock() {
+                store.mark_introductions_declined(&key);
+            }
+            return Err(CoreError::KeyStore(error.to_string()));
+        }
         let records = lock(&self.trust)?
             .records_for_without_prompt(&key, &self.identity, now_secs())
             .map_err(trust_error)?;
@@ -1204,9 +1279,10 @@ impl Core {
         platform: Platform,
     ) -> Result<DeviceEvent, CoreError> {
         let key = key32(&peer_key)?;
-        lock(&self.trust)?
-            .authenticate("Remember this device")
-            .map_err(trust_error)?;
+        let keystore = lock(&self.trust)?.keystore();
+        keystore
+            .authenticate("Save this device")
+            .map_err(|error| trust_error(oc::TrustError::from(error)))?;
         let peer = oc::PairedPeer {
             public_key: key,
             device_id: oc::DeviceId::from_public_key(&key),
@@ -1214,7 +1290,7 @@ impl Core {
             platform: platform.into(),
         };
         let event = lock(&self.trust)?
-            .add_paired_without_prompt(&peer, platform.into(), oc::DeviceKind::Personal, now_secs())
+            .add_paired_without_prompt(&peer, platform.into(), oc::DeviceKind::Saved, now_secs())
             .map_err(trust_error)?;
         Ok(self.announce(event))
     }
@@ -1275,10 +1351,11 @@ impl Core {
             pinned_fingerprint: key32(&pinned_fingerprint)?,
             binding: key32(&binding)?,
         };
+        let info = self.this_device();
         let hello = oc::UpgradeHello::new(
             &self.identity,
-            &self.info.name,
-            self.info.platform.into(),
+            &info.name,
+            info.platform.into(),
             role.into(),
             &channel,
         )
@@ -1325,7 +1402,8 @@ impl Core {
             oc::PeerVerification::Trusted(Arc::clone(&self.trust) as Arc<dyn oc::PeerPolicy>)
         };
         let session =
-            oc::StreamSession::client(&self.identity, peers, pairing).map_err(session_error)?;
+            oc::StreamSession::client_with(&self.identity, peers, pairing, &self.resumption)
+                .map_err(session_error)?;
         Ok(Arc::new(TlsSession {
             inner: Mutex::new(session),
         }))
@@ -1370,8 +1448,13 @@ impl Core {
         client_hello: Vec<u8>,
     ) -> Result<Arc<TlsSession>, CoreError> {
         let trusted = Arc::clone(&self.trust) as Arc<dyn oc::PeerPolicy>;
-        match oc::StreamSession::server(&self.identity, trusted, &client_hello)
-            .map_err(session_error)?
+        match oc::StreamSession::server_with(
+            &self.identity,
+            trusted,
+            &client_hello,
+            &self.resumption,
+        )
+        .map_err(session_error)?
         {
             Some(session) => Ok(Arc::new(TlsSession {
                 inner: Mutex::new(session),
@@ -1497,165 +1580,7 @@ impl std::fmt::Debug for PairingHandle {
 impl std::fmt::Debug for Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Core")
-            .field("device", &self.info.name)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Current state of the room panel (Phase 2 D2/D3/D4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum RoomPanelState {
-    /// Full-screen idle card: room name, "Cast from Oyna on your laptop".
-    Idle,
-    /// Actively receiving and displaying a cast session from a laptop.
-    Casting,
-    /// Second caster handshake: another laptop requested to cast; panel prompt shown.
-    PromptingSwitch,
-}
-
-/// Metadata about a laptop casting to this room panel.
-#[derive(Clone, Debug, uniffi::Record)]
-pub struct RoomCasterInfo {
-    pub name: String,
-    pub public_key: Vec<u8>,
-    pub device_id: Vec<u8>,
-    pub platform: Platform,
-}
-
-/// Configuration for the Android room panel service (Phase 2 D2/D3).
-#[derive(Clone, Debug, uniffi::Record)]
-pub struct RoomPanelConfig {
-    pub room_name: String,
-    pub port: u16,
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub require_pin_for_pairing: bool,
-}
-
-/// Coordinates room panel state, dial-and-serve sessions, and second-caster switching (Phase 2 D2/D3/D4).
-#[derive(uniffi::Object)]
-pub struct RoomPanelSession {
-    core: Arc<Core>,
-    config: Mutex<RoomPanelConfig>,
-    state: Mutex<RoomPanelState>,
-    active_caster: Mutex<Option<RoomCasterInfo>>,
-    pending_caster: Mutex<Option<RoomCasterInfo>>,
-}
-
-#[uniffi::export]
-impl RoomPanelSession {
-    #[uniffi::constructor]
-    pub fn new(core: Arc<Core>, config: RoomPanelConfig) -> Self {
-        Self {
-            core,
-            config: Mutex::new(config),
-            state: Mutex::new(RoomPanelState::Idle),
-            active_caster: Mutex::new(None),
-            pending_caster: Mutex::new(None),
-        }
-    }
-
-    /// The room's current state (Idle, Casting, or PromptingSwitch).
-    pub fn state(&self) -> RoomPanelState {
-        lock(&self.state).map_or(RoomPanelState::Idle, |s| *s)
-    }
-
-    /// Information about the current active caster, if any.
-    pub fn active_caster(&self) -> Option<RoomCasterInfo> {
-        lock(&self.active_caster).ok().and_then(|c| c.clone())
-    }
-
-    /// Information about the pending caster waiting on switch approval, if any.
-    pub fn pending_caster(&self) -> Option<RoomCasterInfo> {
-        lock(&self.pending_caster).ok().and_then(|c| c.clone())
-    }
-
-    /// The configured room name.
-    pub fn room_name(&self) -> String {
-        lock(&self.config).map_or_else(|_| "Room".into(), |c| c.room_name.clone())
-    }
-
-    /// Update the room name (e.g. after admin changes settings).
-    pub fn set_room_name(&self, name: String) -> Result<(), CoreError> {
-        lock(&self.config)?.room_name = name;
-        Ok(())
-    }
-
-    /// Verifies the room admin PIN.
-    pub fn verify_admin_pin(&self, pin: String) -> Result<bool, CoreError> {
-        self.core.verify_admin_pin(pin)
-    }
-
-    /// Updates the room admin PIN.
-    pub fn set_admin_pin(&self, pin: String) -> Result<(), CoreError> {
-        self.core.set_admin_pin(pin)
-    }
-
-    /// Forgets all room devices after verifying the admin PIN.
-    pub fn clear_room_pairings(&self, pin: String) -> Result<u64, CoreError> {
-        self.core.clear_room_devices_with_pin(pin)
-    }
-
-    /// Handles an incoming cast connection attempt from a peer.
-    /// If idle, admits the caster and returns true.
-    /// If already casting, enters PromptingSwitch state (Phase 2 D4) and returns false (prompt pending).
-    pub fn on_cast_requested(&self, caster: RoomCasterInfo) -> Result<bool, CoreError> {
-        let mut state = lock(&self.state)?;
-        match *state {
-            RoomPanelState::Idle => {
-                *state = RoomPanelState::Casting;
-                *lock(&self.active_caster)? = Some(caster);
-                *lock(&self.pending_caster)? = None;
-                Ok(true)
-            }
-            RoomPanelState::Casting | RoomPanelState::PromptingSwitch => {
-                *state = RoomPanelState::PromptingSwitch;
-                *lock(&self.pending_caster)? = Some(caster);
-                Ok(false)
-            }
-        }
-    }
-
-    /// Confirms or declines a switch to a second caster (Phase 2 D4).
-    /// If accepted, replaces the active caster with the pending caster.
-    /// Returns the new active caster if accepted, or None if declined.
-    pub fn confirm_cast_switch(&self, accept: bool) -> Result<Option<RoomCasterInfo>, CoreError> {
-        let mut state = lock(&self.state)?;
-        let mut active = lock(&self.active_caster)?;
-        let mut pending = lock(&self.pending_caster)?;
-
-        if accept {
-            if let Some(new_caster) = pending.take() {
-                *active = Some(new_caster.clone());
-                *state = RoomPanelState::Casting;
-                return Ok(Some(new_caster));
-            }
-        } else {
-            *pending = None;
-            if active.is_some() {
-                *state = RoomPanelState::Casting;
-            } else {
-                *state = RoomPanelState::Idle;
-            }
-        }
-        Ok(None)
-    }
-
-    /// Ends the current cast session and returns to Idle.
-    pub fn end_cast(&self) -> Result<(), CoreError> {
-        *lock(&self.state)? = RoomPanelState::Idle;
-        *lock(&self.active_caster)? = None;
-        *lock(&self.pending_caster)? = None;
-        Ok(())
-    }
-}
-
-impl std::fmt::Debug for RoomPanelSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RoomPanelSession")
-            .field("room_name", &self.room_name())
-            .field("state", &self.state())
+            .field("device", &self.device_name())
             .finish_non_exhaustive()
     }
 }
@@ -1696,7 +1621,6 @@ mod tests {
         let core = Core::new(
             Arc::new(TestStore(oc::testing::MemoryKeyStore::new())),
             dir.path().to_string_lossy().into_owned(),
-            StoreMode::Personal,
             name.to_string(),
             Platform::Linux,
         )
@@ -1832,7 +1756,6 @@ mod tests {
                     release: std::sync::Mutex::new(release_rx),
                 }),
                 dir.path().to_string_lossy().into_owned(),
-                StoreMode::Personal,
                 "Mac mini".to_string(),
                 Platform::MacOs,
             )
@@ -1939,20 +1862,23 @@ mod tests {
         );
 
         // accept -> accept -> finish
-        let confirm = initiator.session.accept().unwrap();
+        let confirm = initiator.session.accept(PairingChoice::Mine).unwrap();
         let confirm = exchange(&client, &server, confirm);
         responder.session.handle_message(confirm).unwrap();
-        let confirm = responder.session.accept().unwrap();
+        let confirm = responder.session.accept(PairingChoice::Mine).unwrap();
         let confirm = exchange(&server, &client, confirm);
         initiator.session.handle_message(confirm).unwrap();
+        assert_eq!(initiator.session.tier().unwrap(), PairingChoice::Mine);
+        assert_eq!(responder.session.tier().unwrap(), PairingChoice::Mine);
 
         viewer
-            .finish_pairing(initiator.session, DeviceKind::Personal, Platform::Linux)
+            .finish_pairing(initiator.session, Platform::Linux)
             .unwrap();
-        host.finish_pairing(responder.session, DeviceKind::Personal, Platform::Linux)
+        host.finish_pairing(responder.session, Platform::Linux)
             .unwrap();
         assert_eq!(viewer.trusted_devices().unwrap().len(), 1);
         assert_eq!(host.trusted_devices().unwrap().len(), 1);
+        assert_eq!(host.my_devices().unwrap().len(), 1);
 
         // The next connection is a normal device session: no code, no pairing.
         let (client, server) = connect(&viewer, &host, false);
@@ -1966,8 +1892,8 @@ mod tests {
 
     #[test]
     fn ffi_once_pairing_connects_but_lists_nothing() {
-        let (viewer, _viewer_dir) = device("Student phone");
-        let (host, _host_dir) = device("Classroom panel");
+        let (viewer, _viewer_dir) = device("Phone");
+        let (host, _host_dir) = device("Study PC");
         host.open_pairing_offer().unwrap();
 
         let (client, server) = connect(&viewer, &host, true);
@@ -1983,20 +1909,20 @@ mod tests {
         let reveal = exchange(&client, &server, reveal);
         responder.session.handle_message(reveal).unwrap();
 
-        // The phone says "Just this once"; the panel says "Trust".
-        let confirm = initiator.session.accept_once().unwrap();
+        // The phone says "Just this once"; the panel says "Save".
+        let confirm = initiator.session.accept(PairingChoice::Once).unwrap();
         let confirm = exchange(&client, &server, confirm);
         responder.session.handle_message(confirm).unwrap();
-        let confirm = responder.session.accept().unwrap();
+        let confirm = responder.session.accept(PairingChoice::Save).unwrap();
         let confirm = exchange(&server, &client, confirm);
         initiator.session.handle_message(confirm).unwrap();
-        assert!(initiator.session.is_once().unwrap());
-        assert!(responder.session.is_once().unwrap());
+        assert_eq!(initiator.session.tier().unwrap(), PairingChoice::Once);
+        assert_eq!(responder.session.tier().unwrap(), PairingChoice::Once);
 
         viewer
-            .finish_pairing(initiator.session, DeviceKind::Personal, Platform::Linux)
+            .finish_pairing(initiator.session, Platform::Linux)
             .unwrap();
-        host.finish_pairing(responder.session, DeviceKind::Personal, Platform::Linux)
+        host.finish_pairing(responder.session, Platform::Linux)
             .unwrap();
         assert_eq!(viewer.trusted_devices().unwrap().len(), 0);
         assert_eq!(host.trusted_devices().unwrap().len(), 0);
@@ -2083,11 +2009,9 @@ mod tests {
             control: true,
             clipboard: true,
             files: true,
-            cast: true,
-            touch_back: true,
         };
         let core: oc::Permissions = all.into();
-        assert_eq!(core.bits(), 63);
+        assert_eq!(core.bits(), 15);
         assert_eq!(Permissions::from(core), all);
         let none: oc::Permissions = Permissions::default().into();
         assert!(none.is_empty());
@@ -2103,93 +2027,155 @@ mod tests {
     }
 
     #[test]
-    fn room_admin_pin_lifecycle() {
-        let (core, _dir) = device("Room 204");
-        assert!(!core.has_admin_pin());
-        // Default pin before configuration: "0000" or empty
-        assert!(core.verify_admin_pin("0000".into()).unwrap());
-        assert!(core.verify_admin_pin(String::new()).unwrap());
-        assert!(!core.verify_admin_pin("1234".into()).unwrap());
+    fn ffi_saved_device_management_and_device_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore(oc::testing::MemoryKeyStore::new()));
+        let core = Core::new(
+            Arc::clone(&store) as Arc<dyn PlatformKeyStore>,
+            dir.path().to_string_lossy().into_owned(),
+            "Fallback Name".into(),
+            Platform::Linux,
+        )
+        .unwrap();
+        assert!(!core.has_chosen_name());
+        assert_eq!(core.device_name(), "Fallback Name");
+        assert_eq!(core.my_devices_soft_cap(), 8);
 
-        // Setting a short pin fails
-        assert!(core.set_admin_pin("12".into()).is_err());
+        core.set_device_name("Ali's Phone".into()).unwrap();
+        assert!(core.has_chosen_name());
+        assert_eq!(core.device_name(), "Ali's Phone");
+        drop(core);
 
-        // Set admin pin
-        core.set_admin_pin("4321".into()).unwrap();
-        assert!(core.has_admin_pin());
-        assert!(core.verify_admin_pin("4321".into()).unwrap());
-        assert!(!core.verify_admin_pin("0000".into()).unwrap());
-        assert!(!core.verify_admin_pin("wrong".into()).unwrap());
+        // Reopening loads the saved device name rather than the fallback.
+        let reopened = Core::new(
+            store,
+            dir.path().to_string_lossy().into_owned(),
+            "Ignored Guess".into(),
+            Platform::Android,
+        )
+        .unwrap();
+        assert_eq!(reopened.device_name(), "Ali's Phone");
 
-        // Changing pin requires correct current pin
-        assert!(
-            core.change_admin_pin("wrong".into(), "9999".into())
-                .is_err()
+        let peer = vec![4u8; 32];
+        reopened
+            .remember_one_off(peer.clone(), "Friend's Laptop".into(), Platform::Windows)
+            .unwrap();
+        assert_eq!(reopened.saved_devices().unwrap().len(), 1);
+        assert_eq!(reopened.my_devices().unwrap().len(), 0);
+        assert!(reopened.saved_devices().unwrap()[0].ask_each_time);
+
+        reopened.set_ask_each_time(peer.clone(), false).unwrap();
+        assert!(!reopened.saved_devices().unwrap()[0].ask_each_time);
+
+        reopened
+            .set_device_nickname(peer.clone(), Some("Work PC".into()))
+            .unwrap();
+        assert_eq!(
+            reopened.saved_devices().unwrap()[0].nickname.as_deref(),
+            Some("Work PC")
         );
-        core.change_admin_pin("4321".into(), "9999".into()).unwrap();
-        assert!(core.verify_admin_pin("9999".into()).unwrap());
-        assert!(!core.verify_admin_pin("4321".into()).unwrap());
+
+        reopened.promote_to_mine(peer.clone()).unwrap();
+        assert_eq!(reopened.saved_devices().unwrap().len(), 0);
+        assert_eq!(reopened.my_devices().unwrap().len(), 1);
+        assert_eq!(reopened.my_devices().unwrap()[0].kind, DeviceKind::Personal);
+
+        let peer2 = vec![5u8; 32];
+        reopened
+            .remember_one_off(peer2.clone(), "Guest".into(), Platform::Linux)
+            .unwrap();
+        reopened.remove_saved_device(peer2).unwrap();
+        assert_eq!(reopened.saved_devices().unwrap().len(), 0);
     }
 
     #[test]
-    fn room_panel_session_state_and_switching() {
-        let (core, _dir) = device("Room 204");
-        let config = RoomPanelConfig {
-            room_name: "Room 204".into(),
-            port: 5901,
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            require_pin_for_pairing: true,
-        };
-        let panel = RoomPanelSession::new(core, config);
-        assert_eq!(panel.state(), RoomPanelState::Idle);
-        assert_eq!(panel.room_name(), "Room 204");
+    fn ffi_begin_pairing_responder_works_without_preopened_offer_and_locks_out_after_five_rejections()
+     {
+        let (viewer, _viewer_dir) = device("Phone");
+        let (host, _host_dir) = device("Study PC");
 
-        let laptop1 = RoomCasterInfo {
-            name: "Alice's Laptop".into(),
-            public_key: vec![1u8; 32],
-            device_id: vec![1u8; 8],
-            platform: Platform::MacOs,
-        };
+        // First interactive pairing succeeds without open_pairing_offer().
+        let (client, server) = connect(&viewer, &host, true);
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let responder = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap();
+        let response = exchange(&server, &client, responder.message.clone());
+        let reveal = initiator.session.handle_message(response).unwrap().unwrap();
+        let reveal = exchange(&client, &server, reveal);
+        assert!(responder.session.handle_message(reveal).unwrap().is_none());
+        let confirm = initiator.session.accept(PairingChoice::Save).unwrap();
+        let confirm = exchange(&client, &server, confirm);
+        responder.session.handle_message(confirm).unwrap();
+        let confirm = responder.session.accept(PairingChoice::Mine).unwrap();
+        let confirm = exchange(&server, &client, confirm);
+        initiator.session.handle_message(confirm).unwrap();
+        assert_eq!(responder.session.tier().unwrap(), PairingChoice::Save);
+        host.finish_pairing(responder.session, Platform::Linux)
+            .unwrap();
+        assert_eq!(host.saved_devices().unwrap().len(), 1);
 
-        // Laptop 1 starts casting
-        let admitted = panel.on_cast_requested(laptop1.clone()).unwrap();
-        assert!(admitted);
-        assert_eq!(panel.state(), RoomPanelState::Casting);
-        assert_eq!(panel.active_caster().unwrap().name, "Alice's Laptop");
-        assert!(panel.pending_caster().is_none());
+        // Five rejections trigger lockout even without an explicit open_pairing_offer().
+        for _ in 0..oc::MAX_REJECTIONS {
+            let (client, server) = connect(&viewer, &host, true);
+            let initiator = viewer
+                .begin_pairing_initiator(client.pairing_binding().unwrap())
+                .unwrap();
+            let commit = exchange(&client, &server, initiator.message.clone());
+            let responder = host
+                .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+                .unwrap();
+            let _ = responder.session.reject().unwrap();
+        }
 
-        // Laptop 2 attempts to cast while Laptop 1 is casting -> enters PromptingSwitch
-        let laptop2 = RoomCasterInfo {
-            name: "Bob's Surface".into(),
-            public_key: vec![2u8; 32],
-            device_id: vec![2u8; 8],
-            platform: Platform::Windows,
-        };
-        let admitted2 = panel.on_cast_requested(laptop2.clone()).unwrap();
-        assert!(!admitted2, "second caster is not admitted immediately");
-        assert_eq!(panel.state(), RoomPanelState::PromptingSwitch);
-        assert_eq!(panel.pending_caster().unwrap().name, "Bob's Surface");
-        assert_eq!(panel.active_caster().unwrap().name, "Alice's Laptop");
+        let (client, server) = connect(&viewer, &host, true);
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let err = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Offer(_)));
+    }
 
-        // Panel declines switch -> remains casting Laptop 1
-        panel.confirm_cast_switch(false).unwrap();
-        assert_eq!(panel.state(), RoomPanelState::Casting);
-        assert_eq!(panel.active_caster().unwrap().name, "Alice's Laptop");
-        assert!(panel.pending_caster().is_none());
+    #[test]
+    fn ffi_trusted_session_supports_tls_resumption() {
+        let (viewer, _viewer_dir) = device("Phone");
+        let (host, _host_dir) = device("PC");
 
-        // Laptop 2 attempts again and panel accepts switch -> switches to Laptop 2
-        panel.on_cast_requested(laptop2.clone()).unwrap();
-        assert_eq!(panel.state(), RoomPanelState::PromptingSwitch);
-        let switched = panel.confirm_cast_switch(true).unwrap().unwrap();
-        assert_eq!(switched.name, "Bob's Surface");
-        assert_eq!(panel.state(), RoomPanelState::Casting);
-        assert_eq!(panel.active_caster().unwrap().name, "Bob's Surface");
+        // Pair the two devices first.
+        let (client, server) = connect(&viewer, &host, true);
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let responder = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap();
+        let response = exchange(&server, &client, responder.message.clone());
+        let reveal = initiator.session.handle_message(response).unwrap().unwrap();
+        let reveal = exchange(&client, &server, reveal);
+        assert!(responder.session.handle_message(reveal).unwrap().is_none());
+        let confirm = initiator.session.accept(PairingChoice::Mine).unwrap();
+        let confirm = exchange(&client, &server, confirm);
+        responder.session.handle_message(confirm).unwrap();
+        let confirm = responder.session.accept(PairingChoice::Mine).unwrap();
+        let confirm = exchange(&server, &client, confirm);
+        initiator.session.handle_message(confirm).unwrap();
+        viewer
+            .finish_pairing(initiator.session, Platform::Windows)
+            .unwrap();
+        host.finish_pairing(responder.session, Platform::Android)
+            .unwrap();
 
-        // End cast -> returns to Idle
-        panel.end_cast().unwrap();
-        assert_eq!(panel.state(), RoomPanelState::Idle);
-        assert!(panel.active_caster().is_none());
+        // First trusted session exchanges a resumption ticket; second resumes cleanly.
+        let (c1, s1) = connect(&viewer, &host, false);
+        assert_eq!(exchange(&c1, &s1, b"first".to_vec()), b"first");
+        let (c2, s2) = connect(&viewer, &host, false);
+        assert_eq!(exchange(&c2, &s2, b"second".to_vec()), b"second");
     }
 }

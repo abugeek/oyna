@@ -76,7 +76,6 @@ mod input_udp;
 pub mod latency;
 mod metrics;
 pub mod power;
-pub mod qos_windows;
 mod quality;
 pub mod resume;
 mod session;
@@ -85,7 +84,6 @@ mod tcp_reader;
 pub mod touch_pad;
 mod udp_reader;
 pub mod wake;
-pub mod wifi_windows;
 
 pub use audio_target::{AudioTarget, JitterWindow};
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};

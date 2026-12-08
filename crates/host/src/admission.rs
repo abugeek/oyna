@@ -68,6 +68,10 @@ pub struct ViewerAccess {
     /// pads are injected and everything else is refused, whatever the rest of
     /// the access says.
     controller_only: bool,
+    /// Whether this session is permitted to read or write the host clipboard.
+    /// Defaults to `true` for legacy/pinned sessions; cleared for device
+    /// sessions whose peer record omits [`oyna_core::Permissions::CLIPBOARD`].
+    clipboard: bool,
 }
 
 impl ViewerAccess {
@@ -80,7 +84,20 @@ impl ViewerAccess {
             files: false,
             one_off: false,
             controller_only: false,
+            clipboard: true,
         }
+    }
+
+    /// Denies clipboard read/write for this session (e.g. a Saved device or a
+    /// Personal device whose `CLIPBOARD` permission was revoked).
+    pub fn deny_clipboard(&mut self) {
+        self.clipboard = false;
+    }
+
+    /// Whether clipboard access is granted by the peer's permission set.
+    #[must_use]
+    pub const fn clipboard_granted(self) -> bool {
+        self.clipboard
     }
 
     /// Whether the viewer is watch-only.
@@ -241,12 +258,9 @@ pub async fn authorize_viewer(
 }
 
 /// Rejects the viewer when over the limit or refused by the host user,
-/// otherwise serves it. The caller keeps the viewer slot until this returns.
-#[allow(
-    dead_code,
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools
-)]
+/// otherwise serves it. Test-only shorthand for [`admit_and_serve_with_continuity`].
+#[cfg(test)]
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) async fn admit_and_serve<S>(
     stream: S,
     peer: SocketAddr,
@@ -315,123 +329,59 @@ where
     if !has_slot {
         if let (Some(coord), Some(info)) = (coordinator, session_info.as_ref()) {
             if let Some(current) = coord.current_holder() {
-                let is_room_session = current.is_room || info.is_room;
-                if is_room_session {
+                let has_control = !force_view_only;
+                let can_takeover = has_control && (info.is_owner || !current.is_owner);
+                if can_takeover {
                     let (kind, payload) = match read_packet(&mut stream).await {
                         Ok(p) => p,
-                        Err(e) => return Err(format!("read hello for room cast switch: {e}")),
+                        Err(e) => return Err(format!("read hello for takeover check: {e}")),
                     };
-                    if kind == TYPE_HELLO
-                        && let Some(hello) = Hello::parse(&payload)
-                    {
-                        // Phase 2 D4: Room mode casting switch.
-                        coord.notify_active(&format!("{} wants to cast", info.peer_name));
-                        let confirmed = backends
-                            .prompter
-                            .confirm_cast_switch(&info.peer_name, &current.peer_name)
-                            .await;
-                        if confirmed {
-                            tracing::info!(
-                                %peer,
-                                requester = %info.peer_name,
-                                current = %current.peer_name,
-                                "room panel confirmed cast switch to second caster (Phase 2 D4)"
-                            );
-                            if coord.try_takeover_room(&info.peer_name).is_ok() {
-                                let slots = AdmissionPolicy::from_config(config).slots();
-                                let mut acquired_slot = None;
-                                for _ in 0..50 {
-                                    tokio::time::sleep(Duration::from_millis(20)).await;
-                                    if let Some(av) = active_viewers
-                                        && let Some(s) = ViewerSlot::acquire(av, slots)
-                                    {
-                                        acquired_slot = Some(s);
-                                        break;
+                    if kind == TYPE_HELLO {
+                        if let Some(hello) = Hello::parse(&payload) {
+                            if hello.is_takeover() {
+                                tracing::info!(
+                                    %peer,
+                                    requester = %info.peer_name,
+                                    holder = %current.peer_name,
+                                    "initiating session takeover (Phase 2 D9 / SC3)"
+                                );
+                                if coord.try_takeover(&info.peer_name, info.is_owner).is_ok() {
+                                    let slots = AdmissionPolicy::from_config(config).slots();
+                                    let mut acquired_slot = None;
+                                    for _ in 0..50 {
+                                        tokio::time::sleep(Duration::from_millis(20)).await;
+                                        if let Some(av) = active_viewers
+                                            && let Some(s) = ViewerSlot::acquire(av, slots)
+                                        {
+                                            acquired_slot = Some(s);
+                                            break;
+                                        }
                                     }
-                                }
-                                if let Some(s) = acquired_slot {
-                                    _acquired_slot = Some(s);
-                                    initial_hello = Some(hello);
-                                } else {
-                                    return reject_busy(stream, peer).await;
-                                }
-                            } else {
-                                return reject_busy(stream, peer).await;
-                            }
-                        } else {
-                            tracing::info!(
-                                %peer,
-                                requester = %info.peer_name,
-                                "room panel declined cast switch"
-                            );
-                            let ack = oyna_protocol::hello_ack_in_use(&current.peer_name);
-                            let _ = stream.write_all(&ack).await;
-                            let _ = stream.flush().await;
-                            return Ok(());
-                        }
-                    } else {
-                        return reject_busy(stream, peer).await;
-                    }
-                } else {
-                    let has_control = !force_view_only;
-                    let can_takeover = has_control
-                        && !info.is_room
-                        && !current.is_room
-                        && (info.is_owner || !current.is_owner);
-                    if can_takeover {
-                        let (kind, payload) = match read_packet(&mut stream).await {
-                            Ok(p) => p,
-                            Err(e) => return Err(format!("read hello for takeover check: {e}")),
-                        };
-                        if kind == TYPE_HELLO {
-                            if let Some(hello) = Hello::parse(&payload) {
-                                if hello.is_takeover() {
-                                    tracing::info!(
-                                        %peer,
-                                        requester = %info.peer_name,
-                                        holder = %current.peer_name,
-                                        "initiating session takeover (Phase 2 D9 / SC3)"
-                                    );
-                                    if coord.try_takeover(&info.peer_name, info.is_owner).is_ok() {
-                                        let slots = AdmissionPolicy::from_config(config).slots();
-                                        let mut acquired_slot = None;
-                                        for _ in 0..50 {
-                                            tokio::time::sleep(Duration::from_millis(20)).await;
-                                            if let Some(av) = active_viewers
-                                                && let Some(s) = ViewerSlot::acquire(av, slots)
-                                            {
-                                                acquired_slot = Some(s);
-                                                break;
-                                            }
-                                        }
-                                        if let Some(s) = acquired_slot {
-                                            _acquired_slot = Some(s);
-                                            initial_hello = Some(hello);
-                                        } else {
-                                            return reject_busy(stream, peer).await;
-                                        }
+                                    if let Some(s) = acquired_slot {
+                                        _acquired_slot = Some(s);
+                                        initial_hello = Some(hello);
                                     } else {
                                         return reject_busy(stream, peer).await;
                                     }
                                 } else {
-                                    tracing::info!(
-                                        %peer,
-                                        holder = %current.peer_name,
-                                        "host in use; replying with in_use status"
-                                    );
-                                    let ack = oyna_protocol::hello_ack_in_use(&current.peer_name);
-                                    stream
-                                        .write_all(&ack)
-                                        .await
-                                        .map_err(|e| format!("write in_use ack: {e}"))?;
-                                    stream
-                                        .flush()
-                                        .await
-                                        .map_err(|e| format!("flush in_use ack: {e}"))?;
-                                    return Ok(());
+                                    return reject_busy(stream, peer).await;
                                 }
                             } else {
-                                return reject_busy(stream, peer).await;
+                                tracing::info!(
+                                    %peer,
+                                    holder = %current.peer_name,
+                                    "host in use; replying with in_use status"
+                                );
+                                let ack = oyna_protocol::hello_ack_in_use(&current.peer_name);
+                                stream
+                                    .write_all(&ack)
+                                    .await
+                                    .map_err(|e| format!("write in_use ack: {e}"))?;
+                                stream
+                                    .flush()
+                                    .await
+                                    .map_err(|e| format!("flush in_use ack: {e}"))?;
+                                return Ok(());
                             }
                         } else {
                             return reject_busy(stream, peer).await;
@@ -439,6 +389,8 @@ where
                     } else {
                         return reject_busy(stream, peer).await;
                     }
+                } else {
+                    return reject_busy(stream, peer).await;
                 }
             } else {
                 return reject_busy(stream, peer).await;
@@ -448,8 +400,13 @@ where
         }
     }
 
-    let policy = if trusted {
+    let ask_each_time = trust.is_some_and(|t| t.ask_each_time);
+    let policy = if trusted && !ask_each_time {
         AdmissionPolicy::for_trusted(config)
+    } else if trusted {
+        let mut policy = AdmissionPolicy::for_trusted(config);
+        policy.require_consent = true;
+        policy
     } else {
         AdmissionPolicy::from_config(config)
     };
@@ -467,6 +424,15 @@ where
     }
     if files {
         access.grant_files();
+    }
+    if let Some(t) = trust
+        && let Ok(guard) = t.runtime.trust().lock()
+        && let Some(device) = guard.device(&t.peer_key)
+        && !device
+            .permissions
+            .contains(oyna_core::Permissions::CLIPBOARD)
+    {
+        access.deny_clipboard();
     }
     if let Some(delay) = control_delay {
         access.delay_control(delay);

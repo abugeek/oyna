@@ -19,8 +19,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use oyna_core::Platform;
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{Platform, StoreMode};
 use oyna_device::DeviceRuntime;
 use oyna_viewer::{
     Auth, ConnectRequest, FileTransferListener, MediaTransport, SessionSink, TransferOutcome,
@@ -57,7 +57,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let device = Arc::new(DeviceRuntime::open(
         directory.path(),
         Arc::new(MemoryKeyStore::new()),
-        StoreMode::Personal,
         "Rig visitor",
         Platform::Unknown,
     )?);

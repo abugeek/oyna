@@ -26,14 +26,15 @@ use std::time::Duration;
 
 use crate::capture::{host_monotonic_us, qpc_us};
 use crate::opus::{self, OpusFrameEncoder};
-use crate::protocol::AudioMode;
+use oyna_protocol::AudioMode;
 use oyna_transport::AudioFormat;
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Media::Audio::{
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, DEVICE_STATE_ACTIVE,
-    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    eConsole, eMultimedia, eRender,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, eConsole, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
@@ -41,8 +42,10 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::core::IUnknown;
+use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
 
-use crate::protocol;
+use oyna_protocol as protocol;
 
 const OUTPUT_RATE: u32 = 48_000;
 const OUTPUT_CHANNELS: u16 = 2;
@@ -55,6 +58,10 @@ const CHUNK_FRAMES: usize = 960;
 /// same bitrate, so it is only worth it in game mode.
 const GAME_CHUNK_FRAMES: usize = 480;
 const CHUNK_BYTES: usize = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
+/// WASAPI `AUDCLNT_BUFFERFLAGS_SILENT`: buffer bytes must be treated as silence.
+const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
+/// Number of consecutive silent chunks before a fallback endpoint yields ownership.
+const SILENCE_HANDOFF_CHUNKS: u32 = 100;
 /// If the capture thread wakes after a long stall, re-anchor instead of
 /// emitting a burst of stale timestamps that the client would drop. The
 /// anchor is the endpoint's render time now, so this also bounds how far a
@@ -266,6 +273,22 @@ fn looks_virtual(name: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+/// Names that indicate a USB microphone monitoring output rather than system speakers.
+fn looks_microphone_monitor(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["microphone", "mic)", "mic ", "hands-free"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
+/// Returns true when a 16-bit LE PCM chunk carries audible signal above quantization/dither noise.
+fn chunk_has_signal(pcm_le: &[u8]) -> bool {
+    let (samples, _) = pcm_le.as_chunks::<2>();
+    samples
+        .iter()
+        .any(|bytes| i16::from_le_bytes(*bytes).unsigned_abs() > 64)
+}
+
 /// Friendly name from the endpoint's property store, or `None`.
 fn endpoint_name(device: &IMMDevice) -> Option<String> {
     unsafe {
@@ -290,29 +313,40 @@ fn device_id(device: &IMMDevice) -> String {
     }
 }
 
-/// Every active render endpoint, physical ones first.
+/// Active render endpoints to monitor, returning `(device, is_default)` pairs.
 ///
-/// A virtual mixer (SteelSeries Sonar, NVIDIA Broadcast, VoiceMeeter) can be
-/// the default endpoint and still leave WASAPI loopback empty. Opening all of
-/// them and letting the first one that actually produces packets own the
-/// session finds the endpoint the mixer writes to.
-fn render_devices(enumerator: &IMMDeviceEnumerator) -> Result<Vec<IMMDevice>, String> {
-    let mut devices: Vec<IMMDevice> = Vec::new();
+/// When Windows' default playback device is a physical speaker/headphone output,
+/// return ONLY that endpoint so USB microphone monitoring jacks (like
+/// `Speakers (fifine Microphone)`) or unused HDMI monitors can never hijack
+/// system audio capture. Only fall back to enumerating physical/mixer candidates
+/// when the default endpoint itself is a virtual mixer or unavailable.
+fn render_devices(enumerator: &IMMDeviceEnumerator) -> Result<Vec<(IMMDevice, bool)>, String> {
+    let mut devices: Vec<(IMMDevice, bool)> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
-    let mut push = |device: IMMDevice| {
-        let id = device_id(&device);
-        if !ids.contains(&id) {
-            ids.push(id);
-            devices.push(device);
-        }
-    };
-    if let Ok(default) = unsafe {
+    let default_device = unsafe {
         enumerator
             .GetDefaultAudioEndpoint(eRender, eMultimedia)
             .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
-    } {
-        push(default);
+            .ok()
+    };
+
+    if let Some(default) = default_device {
+        let default_name = endpoint_name(&default).unwrap_or_default();
+        if !looks_virtual(&default_name) {
+            tracing::info!(
+                endpoint = %default_name,
+                "using physical default audio render endpoint exclusively"
+            );
+            return Ok(vec![(default, true)]);
+        }
+        tracing::info!(
+            endpoint = %default_name,
+            "default audio endpoint is virtual; searching active physical endpoints too"
+        );
+        ids.push(device_id(&default));
+        devices.push((default, true));
     }
+
     unsafe {
         let collection = enumerator
             .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
@@ -322,18 +356,32 @@ fn render_devices(enumerator: &IMMDeviceEnumerator) -> Result<Vec<IMMDevice>, St
             .map_err(|error| format!("count render endpoints: {error}"))?;
         for index in 0..count {
             if let Ok(device) = collection.Item(index) {
-                push(device);
+                let id = device_id(&device);
+                if ids.contains(&id) {
+                    continue;
+                }
+                let name = endpoint_name(&device).unwrap_or_default();
+                if looks_microphone_monitor(&name) {
+                    tracing::info!(
+                        endpoint = %name,
+                        "skipping microphone monitor render endpoint"
+                    );
+                    continue;
+                }
+                ids.push(id);
+                devices.push((device, false));
             }
         }
     }
-    devices.sort_by_key(|device| looks_virtual(&endpoint_name(device).unwrap_or_default()));
+    devices.sort_by_key(|(device, _)| looks_virtual(&endpoint_name(device).unwrap_or_default()));
     devices.truncate(6);
     if devices.is_empty() {
         return Err("no active render endpoint".to_string());
     }
-    for device in &devices {
+    for (device, is_default) in &devices {
         tracing::info!(
             endpoint = %endpoint_name(device).unwrap_or_default(),
+            is_default = *is_default,
             "audio render endpoint candidate"
         );
     }
@@ -415,8 +463,8 @@ fn capture_pipelines(bitrate_bps: i32) -> Result<Vec<CapturePipeline>, String> {
         let devices = render_devices(&enumerator)?;
         let mut pipelines = Vec::new();
         let mut errors = Vec::new();
-        for device in devices {
-            match CapturePipeline::new(device, bitrate_bps) {
+        for (device, is_default) in devices {
+            match CapturePipeline::new(device, is_default, bitrate_bps) {
                 Ok(pipeline) => pipelines.push(pipeline),
                 Err(error) => errors.push(error),
             }
@@ -427,17 +475,28 @@ fn capture_pipelines(bitrate_bps: i32) -> Result<Vec<CapturePipeline>, String> {
                 errors.join("; ")
             ));
         }
+        if pipelines.len() == 1 {
+            pipelines[0].owns_audio = true;
+        }
         Ok(pipelines)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EndpointRole {
+    PhysicalDefault,
+    Fallback,
 }
 
 /// One endpoint's loopback client and the state of its 20 ms chunking.
 struct CapturePipeline {
     name: String,
+    role: EndpointRole,
     client: IAudioClient,
     capture: IAudioCaptureClient,
     mix: MixFormat,
     pending: Vec<u8>,
+    silence_scratch: Vec<u8>,
     clock: AudioPtsClock,
     resampler: AudioResampler,
     opus: OpusStream,
@@ -449,15 +508,30 @@ struct CapturePipeline {
     opus_errors: u64,
     last_log_us: u64,
     streak: u32,
+    silent_chunks: u32,
     owns_audio: bool,
     /// Samples per channel in one chunk: 960 in desk mode, 480 in game mode.
     chunk_frames: usize,
     /// Whether the session is in game mode, as the last poll saw it.
     game: bool,
+    /// Optional Win32 auto-reset event signalled by WASAPI when a new loopback
+    /// buffer is ready (`AUDCLNT_STREAMFLAGS_EVENTCALLBACK`).
+    event: *mut std::ffi::c_void,
+}
+
+impl Drop for CapturePipeline {
+    fn drop(&mut self) {
+        if !self.event.is_null() {
+            unsafe {
+                CloseHandle(self.event);
+            }
+            self.event = std::ptr::null_mut();
+        }
+    }
 }
 
 impl CapturePipeline {
-    fn new(device: IMMDevice, bitrate_bps: i32) -> Result<Self, String> {
+    fn new(device: IMMDevice, is_default: bool, bitrate_bps: i32) -> Result<Self, String> {
         let name = endpoint_name(&device).unwrap_or_default();
         unsafe {
             let client: IAudioClient = device
@@ -490,28 +564,63 @@ impl CapturePipeline {
                 block_align: usize::from(block_align),
                 is_float,
             };
-            client
-                .Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    AUDCLNT_STREAMFLAGS_LOOPBACK,
-                    1_000_000,
-                    0,
-                    format_ptr,
-                    None,
-                )
-                .map_err(|error| format!("{name}: initialize loopback capture: {error}"))?;
+            // Prefer event-driven loopback capture so the thread wakes within
+            // microseconds of WASAPI committing a buffer. Fall back to polling
+            // if a driver rejects EVENTCALLBACK on loopback.
+            let mut event = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
+            let initialized = if !event.is_null()
+                && client
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                        1_000_000,
+                        0,
+                        format_ptr,
+                        None,
+                    )
+                    .is_ok()
+                && client.SetEventHandle(HANDLE(event)).is_ok()
+            {
+                true
+            } else {
+                if !event.is_null() {
+                    CloseHandle(event);
+                    event = std::ptr::null_mut();
+                }
+                false
+            };
+            if !initialized {
+                client
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        AUDCLNT_STREAMFLAGS_LOOPBACK,
+                        1_000_000,
+                        0,
+                        format_ptr,
+                        None,
+                    )
+                    .map_err(|error| format!("{name}: initialize loopback capture: {error}"))?;
+            }
             let capture: IAudioCaptureClient = client
                 .GetService()
                 .map_err(|error| format!("{name}: get audio capture service: {error}"))?;
             client
                 .Start()
                 .map_err(|error| format!("{name}: start audio capture: {error}"))?;
+            let role = if is_default && !looks_virtual(&name) {
+                EndpointRole::PhysicalDefault
+            } else {
+                EndpointRole::Fallback
+            };
+            let owns_audio = role == EndpointRole::PhysicalDefault;
             Ok(Self {
                 name,
+                role,
                 client,
                 capture,
                 mix,
                 pending: Vec::with_capacity(CHUNK_BYTES * 2),
+                silence_scratch: Vec::new(),
                 clock: AudioPtsClock::default(),
                 resampler: AudioResampler::default(),
                 opus: OpusStream::new(bitrate_bps),
@@ -523,9 +632,11 @@ impl CapturePipeline {
                 opus_errors: 0,
                 last_log_us: 0,
                 streak: 0,
-                owns_audio: false,
+                silent_chunks: 0,
+                owns_audio,
                 chunk_frames: CHUNK_FRAMES,
                 game: false,
+                event,
             })
         }
     }
@@ -535,12 +646,15 @@ impl CapturePipeline {
     #[allow(clippy::too_many_lines)]
     fn poll(
         &mut self,
+        idx: usize,
+        total_pipelines: usize,
         output: &AudioOutput,
         mode: &AtomicU8,
         game: &AtomicBool,
         stop: &AtomicBool,
         epoch_us: &AtomicU64,
-        claim: &AtomicBool,
+        owner: &mut Option<usize>,
+        other_has_signal: bool,
     ) -> bool {
         let mut packet_frames = match unsafe { self.capture.GetNextPacketSize() } {
             Ok(frames) => frames,
@@ -610,12 +724,14 @@ impl CapturePipeline {
                 self.pending_anchor_us = None;
                 self.resampler.reset();
             } else if frames > 0 {
-                let bytes = if data.is_null() {
-                    &[][..]
+                let silent_buffer = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data.is_null();
+                let needed_bytes = frames as usize * self.mix.block_align;
+                let bytes = if silent_buffer {
+                    self.silence_scratch.clear();
+                    self.silence_scratch.resize(needed_bytes, 0);
+                    &self.silence_scratch[..]
                 } else {
-                    unsafe {
-                        std::slice::from_raw_parts(data, frames as usize * self.mix.block_align)
-                    }
+                    unsafe { std::slice::from_raw_parts(data, needed_bytes) }
                 };
                 let was_empty = self.pending.is_empty();
                 self.resampler.append_resampled(
@@ -636,26 +752,32 @@ impl CapturePipeline {
                 let chunk_bytes = self.chunk_frames * OUTPUT_CHANNELS as usize * 2;
                 let chunk_duration_us =
                     self.chunk_frames as u64 * 1_000_000 / u64::from(OUTPUT_RATE);
+                let is_physical_default = self.role == EndpointRole::PhysicalDefault;
                 while self.pending.len() >= chunk_bytes {
                     let pcm: Vec<u8> = self.pending.drain(..chunk_bytes).collect();
-                    if !self.owns_audio {
-                        if claim.load(Ordering::Relaxed) {
-                            self.streak = 0;
-                            continue;
-                        }
-                        self.streak = self.streak.saturating_add(1);
-                        if self.streak < 5 {
-                            continue;
-                        }
-                        if claim
-                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                            .is_err()
-                        {
-                            self.streak = 0;
-                            continue;
-                        }
-                        self.owns_audio = true;
+                    let has_signal = !silent_buffer && chunk_has_signal(&pcm);
+                    let was_owner = self.owns_audio;
+                    let should_send = update_audio_ownership(
+                        idx,
+                        total_pipelines,
+                        is_physical_default,
+                        has_signal,
+                        &mut self.streak,
+                        &mut self.silent_chunks,
+                        &mut self.owns_audio,
+                        owner,
+                        other_has_signal,
+                    );
+                    if !was_owner && self.owns_audio {
                         tracing::info!(endpoint = %self.name, "audio: endpoint is producing the mix");
+                    } else if was_owner && !self.owns_audio {
+                        tracing::info!(
+                            endpoint = %self.name,
+                            "audio: yielding silent fallback endpoint"
+                        );
+                    }
+                    if !should_send {
+                        continue;
                     }
                     let epoch = epoch_us.load(Ordering::Relaxed);
                     let now = host_monotonic_us().saturating_sub(epoch);
@@ -729,6 +851,53 @@ impl CapturePipeline {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn update_audio_ownership(
+    pipeline_idx: usize,
+    total_pipelines: usize,
+    is_physical_default: bool,
+    has_signal: bool,
+    streak: &mut u32,
+    silent_chunks: &mut u32,
+    owns_audio: &mut bool,
+    owner: &mut Option<usize>,
+    other_has_signal: bool,
+) -> bool {
+    if has_signal {
+        *silent_chunks = 0;
+        *streak = streak.saturating_add(1);
+    } else {
+        *silent_chunks = silent_chunks.saturating_add(1);
+        *streak = 0;
+    }
+
+    if total_pipelines <= 1 {
+        *owner = Some(pipeline_idx);
+        *owns_audio = true;
+        return true;
+    }
+
+    if *owner == Some(pipeline_idx) {
+        if !is_physical_default && other_has_signal && *silent_chunks >= SILENCE_HANDOFF_CHUNKS {
+            *owner = None;
+            *owns_audio = false;
+            *streak = 0;
+            return false;
+        }
+        *owns_audio = true;
+        return true;
+    }
+
+    if owner.is_none() && (is_physical_default || *streak >= 3) {
+        *owner = Some(pipeline_idx);
+        *owns_audio = true;
+        return true;
+    }
+
+    *owns_audio = false;
+    false
+}
+
 fn run_capture(
     mut pipelines: Vec<CapturePipeline>,
     output: &AudioOutput,
@@ -737,14 +906,55 @@ fn run_capture(
     stop: &AtomicBool,
     epoch_us: &AtomicU64,
 ) {
-    let claim = AtomicBool::new(false);
+    let total_pipelines = pipelines.len();
+    let mut owner = pipelines.iter().position(|pipeline| pipeline.owns_audio);
+    let events: Vec<*mut std::ffi::c_void> = pipelines
+        .iter()
+        .map(|pipeline| pipeline.event)
+        .filter(|event| !event.is_null())
+        .take(64)
+        .collect();
+    if !events.is_empty() {
+        tracing::info!(
+            event_endpoints = events.len(),
+            total_pipelines,
+            "audio: event-driven WASAPI loopback active"
+        );
+    }
     while !stop.load(Ordering::Relaxed) {
         let mut saw = false;
-        for pipeline in &mut pipelines {
-            saw |= pipeline.poll(output, mode, game, stop, epoch_us, &claim);
+        for idx in 0..total_pipelines {
+            let other_has_signal = pipelines
+                .iter()
+                .enumerate()
+                .any(|(other_idx, candidate)| other_idx != idx && candidate.streak >= 3);
+            saw |= pipelines[idx].poll(
+                idx,
+                total_pipelines,
+                output,
+                mode,
+                game,
+                stop,
+                epoch_us,
+                &mut owner,
+                other_has_signal,
+            );
         }
         if !saw {
-            thread::sleep(Duration::from_millis(5));
+            if events.is_empty() {
+                thread::sleep(Duration::from_millis(2));
+            } else {
+                // Instant wakeup when WASAPI commits a render packet; 5 ms
+                // ceiling keeps non-event/silent endpoints responsive.
+                unsafe {
+                    WaitForMultipleObjects(
+                        u32::try_from(events.len()).unwrap_or(1),
+                        events.as_ptr(),
+                        0,
+                        5,
+                    );
+                }
+            }
         }
     }
     for pipeline in &pipelines {
@@ -1178,5 +1388,98 @@ mod tests {
         assert!(!looks_virtual(
             "MAG 275QF X30 (NVIDIA High Definition Audio)"
         ));
+    }
+
+    #[test]
+    fn microphone_monitors_are_filtered_from_fallback_candidates() {
+        assert!(looks_microphone_monitor("Speakers (fifine Microphone)"));
+        assert!(looks_microphone_monitor("Headphones (Blue Yeti Mic)"));
+        assert!(looks_microphone_monitor("USB Mic Monitor Output"));
+        assert!(looks_microphone_monitor("Headset Hands-Free AG Audio"));
+        assert!(!looks_microphone_monitor(
+            "Speakers (Realtek High Definition Audio)"
+        ));
+        assert!(!looks_microphone_monitor(
+            "MAG 275QF X30 (NVIDIA High Definition Audio)"
+        ));
+    }
+
+    #[test]
+    fn chunk_signal_detection_filters_dither_and_silence() {
+        let silent = vec![0u8; 64];
+        assert!(!chunk_has_signal(&silent));
+
+        let mut dither_only = Vec::new();
+        for sample in [-2i16, 1, 0, -1, 2, -2] {
+            dither_only.extend_from_slice(&sample.to_le_bytes());
+        }
+        assert!(!chunk_has_signal(&dither_only));
+
+        let mut active = silent;
+        active[16..18].copy_from_slice(&120i16.to_le_bytes());
+        assert!(chunk_has_signal(&active));
+    }
+
+    #[test]
+    fn ownership_prefers_signal_and_never_claims_on_silence() {
+        let mut owner = None;
+        let mut streak_a = 0;
+        let mut silent_a = 0;
+        let mut owns_a = false;
+
+        // 10 consecutive silent packets must never let a monitoring jack claim ownership.
+        for _ in 0..10 {
+            assert!(!update_audio_ownership(
+                0,
+                2,
+                false,
+                false,
+                &mut streak_a,
+                &mut silent_a,
+                &mut owns_a,
+                &mut owner,
+                false,
+            ));
+        }
+        assert_eq!(owner, None);
+
+        // 3 consecutive real-signal chunks claim ownership.
+        let mut streak_b = 0;
+        let mut silent_b = 0;
+        let mut owns_b = false;
+        assert!(!update_audio_ownership(
+            1,
+            2,
+            false,
+            true,
+            &mut streak_b,
+            &mut silent_b,
+            &mut owns_b,
+            &mut owner,
+            false,
+        ));
+        assert!(!update_audio_ownership(
+            1,
+            2,
+            false,
+            true,
+            &mut streak_b,
+            &mut silent_b,
+            &mut owns_b,
+            &mut owner,
+            false,
+        ));
+        assert!(update_audio_ownership(
+            1,
+            2,
+            false,
+            true,
+            &mut streak_b,
+            &mut silent_b,
+            &mut owns_b,
+            &mut owner,
+            false,
+        ));
+        assert_eq!(owner, Some(1));
     }
 }

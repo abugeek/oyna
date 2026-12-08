@@ -8,7 +8,8 @@
 use alloc::vec::Vec;
 
 use crate::ProtocolError;
-use crate::header::{PacketType, packet};
+use crate::header::{HEADER_SIZE, MAGIC, PacketType};
+use crate::wire::{read_u16, read_u32, read_u64};
 
 /// Size of the common audio header before the body.
 pub const AUDIO_HEADER_SIZE: usize = 16;
@@ -148,21 +149,28 @@ impl AudioHeader {
     }
 }
 
-/// Encode a PCM audio packet.
+/// Encode a PCM audio packet in a single allocation.
 #[must_use]
 pub fn audio_packet(pts_us: u64, sample_rate: u32, channels: u8, pcm: &[u8]) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(AUDIO_HEADER_SIZE + pcm.len());
-    payload.extend_from_slice(&pts_us.to_be_bytes());
-    payload.extend_from_slice(&sample_rate.to_be_bytes());
-    payload.push(channels);
-    payload.push(AUDIO_ENCODING_PCM);
-    payload.extend_from_slice(&0u16.to_be_bytes());
-    payload.extend_from_slice(pcm);
-    packet(PacketType::Audio.wire_id(), 0, &payload)
+    let payload_len = AUDIO_HEADER_SIZE + pcm.len();
+    let mut out = Vec::with_capacity(HEADER_SIZE + payload_len);
+    out.extend_from_slice(&MAGIC);
+    out.push(PacketType::Audio.wire_id());
+    out.push(0);
+    out.extend_from_slice(&[0u8; 6]);
+    out.extend_from_slice(&u32::try_from(payload_len).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(&pts_us.to_be_bytes());
+    out.extend_from_slice(&sample_rate.to_be_bytes());
+    out.push(channels);
+    out.push(AUDIO_ENCODING_PCM);
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(pcm);
+    out
 }
 
 /// OYN1 type 13 with encoding 2: the audio header with the samples per frame
-/// in bytes 14-15, then `u16` length-prefixed Opus packets.
+/// in bytes 14-15, then `u16` length-prefixed Opus packets, encoded in a single
+/// allocation.
 #[must_use]
 pub fn opus_audio_packet(
     pts_us: u64,
@@ -171,18 +179,28 @@ pub fn opus_audio_packet(
     samples_per_frame: u16,
     frames: &[&[u8]],
 ) -> Vec<u8> {
-    let body: usize = frames.iter().map(|frame| 2 + frame.len()).sum();
-    let mut payload = Vec::with_capacity(AUDIO_HEADER_SIZE + body);
-    payload.extend_from_slice(&pts_us.to_be_bytes());
-    payload.extend_from_slice(&sample_rate.to_be_bytes());
-    payload.push(channels);
-    payload.push(AUDIO_ENCODING_OPUS);
-    payload.extend_from_slice(&samples_per_frame.to_be_bytes());
+    let body: usize = frames
+        .iter()
+        .map(|frame| 2 + frame.len().min(usize::from(u16::MAX)))
+        .sum();
+    let payload_len = AUDIO_HEADER_SIZE + body;
+    let mut out = Vec::with_capacity(HEADER_SIZE + payload_len);
+    out.extend_from_slice(&MAGIC);
+    out.push(PacketType::Audio.wire_id());
+    out.push(0);
+    out.extend_from_slice(&[0u8; 6]);
+    out.extend_from_slice(&u32::try_from(payload_len).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(&pts_us.to_be_bytes());
+    out.extend_from_slice(&sample_rate.to_be_bytes());
+    out.push(channels);
+    out.push(AUDIO_ENCODING_OPUS);
+    out.extend_from_slice(&samples_per_frame.to_be_bytes());
     for frame in frames {
-        payload.extend_from_slice(&u16::try_from(frame.len()).unwrap_or(u16::MAX).to_be_bytes());
-        payload.extend_from_slice(frame);
+        let clamped_len = frame.len().min(usize::from(u16::MAX));
+        out.extend_from_slice(&u16::try_from(clamped_len).unwrap_or(u16::MAX).to_be_bytes());
+        out.extend_from_slice(frame.get(..clamped_len).unwrap_or_default());
     }
-    packet(PacketType::Audio.wire_id(), 0, &payload)
+    out
 }
 
 /// Split an Opus body into its length-prefixed packets.
@@ -236,24 +254,6 @@ fn short(payload: &[u8]) -> ProtocolError {
         needed: AUDIO_HEADER_SIZE,
         actual: payload.len(),
     }
-}
-
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset + 2)?;
-    let value: [u8; 2] = slice.try_into().ok()?;
-    Some(u16::from_be_bytes(value))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_be_bytes(value))
-}
-
-fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    let slice = bytes.get(offset..offset + 8)?;
-    let value: [u8; 8] = slice.try_into().ok()?;
-    Some(u64::from_be_bytes(value))
 }
 
 #[cfg(test)]

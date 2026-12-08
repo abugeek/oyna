@@ -1,9 +1,9 @@
 //! Reverse dial-out path integration tests (Phase 2 D1 / Track A).
 //!
-//! In classroom and enterprise environments where laptops block inbound ports,
-//! the laptop dials out to the classroom panel (viewer) over mutual TLS,
-//! authenticates with its device identity, and then reverses roles: the laptop
-//! serves the stream while the panel acts as the viewer and sends touch/pen back.
+//! Where laptops block inbound ports, the laptop dials out to the peer (viewer)
+//! over mutual TLS, authenticates with its device identity, and then reverses
+//! roles: the laptop serves the stream while the peer acts as the viewer and
+//! sends touch/pen back.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{DeviceId, DeviceKind, PairedPeer, Permissions, Platform, StoreMode};
+use oyna_core::{DeviceId, DeviceKind, PairedPeer, PairingTier, Permissions, Platform};
 use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
 use oyna_viewer::{ConnectRequest, ViewerRuntime};
 
@@ -27,7 +27,7 @@ impl PairingPrompt for AcceptCodes {
         &'a self,
         _request: PairingRequest,
     ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
-        Box::pin(async { PairingAnswer::Accept })
+        Box::pin(async { PairingAnswer::Accept(PairingTier::Mine) })
     }
 }
 
@@ -36,7 +36,6 @@ fn runtime(directory: &Path, name: &str) -> Arc<DeviceRuntime> {
         DeviceRuntime::open(
             directory,
             Arc::new(MemoryKeyStore::new()),
-            StoreMode::Personal,
             name,
             Platform::Unknown,
         )
@@ -59,24 +58,24 @@ async fn reverse_dial_out_laptop_serves_panel_displays_and_injects_touch() {
     let laptop_dir = tempfile::tempdir().expect("laptop dir");
     let panel_dir = tempfile::tempdir().expect("panel dir");
 
-    let laptop_runtime = runtime(laptop_dir.path(), "Student Laptop");
-    let panel_runtime = runtime(panel_dir.path(), "Classroom Panel");
+    let laptop_runtime = runtime(laptop_dir.path(), "Laptop");
+    let panel_runtime = runtime(panel_dir.path(), "Display Panel");
 
-    // Establish mutual trust with Room permissions (Phase 2 D1: Permissions::ROOM).
-    let laptop_peer = peer_of(&laptop_runtime, "Student Laptop");
-    let panel_peer = peer_of(&panel_runtime, "Classroom Panel");
+    // Establish mutual trust.
+    let laptop_peer = peer_of(&laptop_runtime, "Laptop");
+    let panel_peer = peer_of(&panel_runtime, "Display Panel");
 
     panel_runtime
         .trust()
         .lock()
         .unwrap()
-        .add_paired(&laptop_peer, Platform::Unknown, DeviceKind::Room, 1)
+        .add_paired(&laptop_peer, Platform::Unknown, DeviceKind::Personal, 1)
         .expect("panel trusts laptop");
     laptop_runtime
         .trust()
         .lock()
         .unwrap()
-        .add_paired(&panel_peer, Platform::Unknown, DeviceKind::Room, 1)
+        .add_paired(&panel_peer, Platform::Unknown, DeviceKind::Personal, 1)
         .expect("laptop trusts panel");
 
     // The Panel listens for incoming dial-outs from laptops on a fixed port.
@@ -199,12 +198,12 @@ async fn reverse_dial_out_rejected_if_not_authorized_for_casting() {
     let laptop_dir = tempfile::tempdir().expect("laptop dir");
     let panel_dir = tempfile::tempdir().expect("panel dir");
 
-    let laptop_runtime = runtime(laptop_dir.path(), "Student Laptop");
-    let panel_runtime = runtime(panel_dir.path(), "Classroom Panel");
+    let laptop_runtime = runtime(laptop_dir.path(), "Laptop");
+    let panel_runtime = runtime(panel_dir.path(), "Display Panel");
 
     // Establish mutual trust with Permissions::NONE (unauthorized for casting).
-    let laptop_peer = peer_of(&laptop_runtime, "Student Laptop");
-    let panel_peer = peer_of(&panel_runtime, "Classroom Panel");
+    let laptop_peer = peer_of(&laptop_runtime, "Laptop");
+    let panel_peer = peer_of(&panel_runtime, "Display Panel");
 
     panel_runtime
         .trust()
@@ -224,7 +223,7 @@ async fn reverse_dial_out_rejected_if_not_authorized_for_casting() {
         .trust()
         .lock()
         .unwrap()
-        .add_paired(&panel_peer, Platform::Unknown, DeviceKind::Room, 1)
+        .add_paired(&panel_peer, Platform::Unknown, DeviceKind::Personal, 1)
         .expect("laptop trusts panel");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

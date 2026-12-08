@@ -34,6 +34,9 @@ pub(crate) fn ensure_parameter_sets(
         return ensure_av1_sequence_header(cache, data, keyframe);
     }
     let units = parameter_set_ranges(data, codec_id);
+    if !keyframe && units.is_empty() {
+        return None;
+    }
     let mut cache = cache.lock().ok()?;
     let required: &[u8] = if codec_id == codec::WIRE_HEVC {
         &[32, 33, 34]
@@ -76,15 +79,17 @@ fn ensure_av1_sequence_header(
     data: &[u8],
     keyframe: bool,
 ) -> Option<Vec<u8>> {
-    let mut cache = cache.lock().ok()?;
     let key = (codec::WIRE_AV1, av1::OBU_SEQUENCE_HEADER);
     if let Some(header) = av1::find_sequence_header(data) {
-        cache.insert(key, header.to_vec());
+        if let Ok(mut cache) = cache.lock() {
+            cache.insert(key, header.to_vec());
+        }
         return None;
     }
     if !keyframe {
         return None;
     }
+    let cache = cache.lock().ok()?;
     let header = cache.get(&key)?;
     av1::insert_sequence_header(data, header)
 }

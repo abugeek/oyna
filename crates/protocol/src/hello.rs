@@ -453,17 +453,7 @@ fn no_room(kind: &'static str, needed: usize, payload: &[u8]) -> ProtocolError {
     }
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset + 2)?;
-    let value: [u8; 2] = slice.try_into().ok()?;
-    Some(u16::from_be_bytes(value))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_be_bytes(value))
-}
+use crate::wire::{read_u16, read_u32};
 
 fn read_f32(bytes: &[u8], offset: usize) -> Option<f32> {
     read_u32(bytes, offset).map(f32::from_bits)

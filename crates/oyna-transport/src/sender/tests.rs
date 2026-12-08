@@ -596,3 +596,63 @@ fn delay_gradient_stamps_departure_time_on_media_packets() {
     assert!(header.send_time_us.is_some());
     assert_eq!(payload, &frame_data[..]);
 }
+
+#[test]
+fn audio_is_not_blocked_by_slow_paced_video_frame() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 99,
+        peer: sink.local_addr().unwrap(),
+        // Low bitrate so a 32 KB frame takes ~130 ms to pace out.
+        target_bitrate_bps: 1_000_000,
+        data_shards: 10,
+        parity_shards: 2,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 512,
+        heartbeat_interval: Duration::from_secs(60),
+        delay_gradient: false,
+    })
+    .unwrap();
+
+    // Send a large video frame that requires pacing across ~130 ms.
+    let big_frame = vec![7u8; 32 * 1024];
+    sender.send_frame(&big_frame, 1_000, false).unwrap();
+    // Immediately queue an audio frame after it.
+    let format = crate::audio::AudioFormat {
+        sample_rate: 48_000,
+        channels: 2,
+        frame_duration_us: 20_000,
+    };
+    sender.send_audio(&[1u8; 64], 2_000, format).unwrap();
+
+    // The audio packet must arrive well before the 130 ms video pacing finishes.
+    let start = Instant::now();
+    let mut buffer = [0u8; 2048];
+    let mut audio_elapsed = None;
+    for _ in 0..128 {
+        let (length, _) = sink.recv_from(&mut buffer).unwrap();
+        let (header, _) = PacketHeader::parse(&buffer[..length]).unwrap();
+        if header.packet_type == PacketType::Audio {
+            audio_elapsed = Some(start.elapsed());
+            break;
+        }
+    }
+    let elapsed = audio_elapsed.expect("audio packet should arrive promptly");
+    assert!(
+        elapsed < Duration::from_millis(40),
+        "audio was blocked behind video pacing: {elapsed:?}"
+    );
+}
+
+#[test]
+fn adaptive_tail_grace_exceeds_parity_spread() {
+    let policy = crate::nack::NackPolicy::adaptive(Some(Duration::from_millis(20)));
+    assert!(
+        policy.tail_grace > PARITY_SPREAD,
+        "adaptive tail_grace ({:?}) must exceed PARITY_SPREAD ({:?}) so deferred FEC parity is not prematurely NACKed",
+        policy.tail_grace,
+        PARITY_SPREAD
+    );
+}

@@ -397,7 +397,6 @@ async fn serve_once_session(
         peer_name: session.peer.name.clone(),
         peer_key: key,
         is_owner: false,
-        is_room: false,
     };
     let stream_secrets = per_stream_secrets(|stream_id| session.stream_keys(stream_id));
     tokio::time::timeout(
@@ -440,20 +439,17 @@ async fn handle_connection(
     coordinator: Arc<SessionCoordinator>,
     resume_tokens: Arc<ResumeTokenStore>,
 ) -> Result<(), String> {
-    // Reserve a slot before the TLS/hello exchange so clients beyond the cap
-    // cannot race the others into the capture/encoder setup.
-    let slot = ViewerSlot::acquire(
-        &active_viewers,
-        crate::admission::AdmissionPolicy::from_config(config).slots(),
-    );
+    let slots = crate::admission::AdmissionPolicy::from_config(config).slots();
 
     if let Some(device) = config.device.clone() {
         return match device.accept(stream).await {
             Ok(Accepted::Session(session)) => {
+                // Acquire the viewer slot only *after* TLS authentication
+                // succeeds so an unauthenticated TCP connection stalling the
+                // handshake or pairing flow cannot exhaust `max_viewers`.
+                let slot = ViewerSlot::acquire(&active_viewers, slots);
                 let permissions = session.peer.permissions;
-                if !permissions.contains(Permissions::VIEW)
-                    && !permissions.contains(Permissions::CAST)
-                {
+                if !permissions.contains(Permissions::VIEW) {
                     tracing::warn!(%peer, device = %device_tag(&session.peer.public_key), "trusted device may not view this screen");
                     return Err("the device lacks the view permission".to_string());
                 }
@@ -476,6 +472,7 @@ async fn handle_connection(
                     %peer,
                     device = %device_tag(&session.peer.public_key),
                     ?permissions,
+                    kind = ?session.peer.kind,
                     "trusted device authenticated"
                 );
                 let view_only = !permissions.contains(Permissions::CONTROL);
@@ -483,16 +480,19 @@ async fn handle_connection(
                 // authenticated device session can ask for it. A device without
                 // `control` is watch-only here, which also blocks files.
                 let files = permissions.contains(Permissions::FILES);
+                let is_mine = session.peer.is_mine();
+                let ask_each_time = session.peer.is_saved() && session.peer.ask_each_time;
                 let trust = TrustSync {
                     runtime: Arc::clone(device.runtime()),
                     peer_key: session.peer.public_key,
                     approvals: config.approvals.clone(),
+                    is_mine,
+                    ask_each_time,
                 };
                 let session_info = ActiveSessionInfo {
                     peer_name: session.peer.name.clone(),
                     peer_key: session.peer.public_key,
-                    is_owner: session.peer.kind == oyna_core::DeviceKind::Personal,
-                    is_room: session.peer.kind == oyna_core::DeviceKind::Room,
+                    is_owner: is_mine,
                 };
                 // Plan 16 MD2: the extra display streams seal with keys from
                 // this connection's exporter. Deriving them now, while the
@@ -541,17 +541,14 @@ async fn handle_connection(
                         .and_then(|t| t.device(&upgraded.public_key).cloned());
                     let is_owner = trusted
                         .as_ref()
-                        .is_some_and(|d| d.kind == oyna_core::DeviceKind::Personal);
-                    let is_room = trusted
-                        .as_ref()
-                        .is_some_and(|d| d.kind == oyna_core::DeviceKind::Room);
+                        .is_some_and(oyna_core::TrustedDevice::is_mine);
                     ActiveSessionInfo {
                         peer_name: upgraded.name.clone(),
                         peer_key: upgraded.public_key,
                         is_owner,
-                        is_room,
                     }
                 });
+                let slot = ViewerSlot::acquire(&active_viewers, slots);
                 admit_and_serve_with_continuity(
                     legacy.stream,
                     peer,
@@ -585,28 +582,30 @@ async fn handle_connection(
             }
             Ok(Accepted::OneOff(one)) => {
                 tracing::info!(%peer, "one-off access request from an unknown device");
-                // A one-off prompt can wait 25 s for the person (or two
-                // minutes on a headless host). Do not hold a viewer slot for
-                // that wait: a few killed clients would otherwise exhaust the
-                // cap and make a later trusted session look busy.
-                drop(slot);
-                let slots = crate::admission::AdmissionPolicy::from_config(config).slots();
                 // A one-off visitor's connection has an exporter too, so its
                 // extra streams can be sealed the same way. It still needs
                 // control to open one, and that is checked per request.
                 let one_stream_secrets = per_stream_secrets(|stream_id| one.stream_keys(stream_id));
                 // Phase 3 plan 03 (P3): read the hello before asking, so the
                 // prompt can say what the visitor wants to do. The session then
-                // takes this hello instead of reading a second one.
+                // takes this hello instead of reading a second one. Bound the
+                // read with `AUTH_TIMEOUT` so a silent unauthenticated peer
+                // cannot hold the task open indefinitely.
                 let mut one = one;
-                let hello = match crate::session::read_packet(&mut one.stream).await {
-                    Ok((kind, payload)) if kind == oyna_protocol::TYPE_HELLO => {
+                let hello = match tokio::time::timeout(
+                    AUTH_TIMEOUT,
+                    crate::session::read_packet(&mut one.stream),
+                )
+                .await
+                {
+                    Ok(Ok((kind, payload))) if kind == oyna_protocol::TYPE_HELLO => {
                         oyna_protocol::Hello::parse(&payload)
                     }
-                    Ok((kind, _)) => {
+                    Ok(Ok((kind, _))) => {
                         return Err(format!("expected hello, got packet type {kind}"));
                     }
-                    Err(error) => return Err(format!("read hello: {error}")),
+                    Ok(Err(error)) => return Err(format!("read hello: {error}")),
+                    Err(_) => return Err("one-off hello timed out".to_string()),
                 };
                 let controller_only = hello.as_ref().is_some_and(|h| h.is_controller_only());
                 let mut allow_control = false;
@@ -731,6 +730,7 @@ async fn handle_connection(
             Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
             Err(_) => return Err("paired handshake timed out".to_string()),
         };
+        let slot = ViewerSlot::acquire(&active_viewers, slots);
         admit_and_serve_with_continuity(
             stream,
             peer,
@@ -756,6 +756,7 @@ async fn handle_connection(
         )
         .await
     } else {
+        let slot = ViewerSlot::acquire(&active_viewers, slots);
         admit_and_serve_with_continuity(
             stream,
             peer,
@@ -778,11 +779,11 @@ async fn handle_connection(
     }
 }
 
-/// Dials a remote panel/viewer and serves this host's screen and audio to it (Phase 2 D1).
+/// Dials a remote viewer and serves this host's screen and audio to it (Phase 2 D1).
 ///
-/// In classroom and enterprise environments where laptops block inbound connections,
-/// the laptop dials out to the panel over mutual TLS, authenticates with its device identity,
-/// and then reverses roles: the laptop serves the stream on that connection.
+/// Where a host cannot accept inbound connections, it dials out to the viewer
+/// over mutual TLS, authenticates with its device identity, and then reverses
+/// roles: the host serves the stream on that connection.
 pub async fn dial_and_serve(
     target: SocketAddr,
     config: Arc<EngineConfig>,
@@ -842,16 +843,22 @@ pub async fn dial_and_serve_with_shutdown(
         } => return Ok(()),
     };
 
-    let permissions = device
+    let peer_device = device
         .runtime()
         .trust()
         .lock()
         .map_err(|e| format!("trust store poisoned: {e}"))?
         .device(&secrets.host_key)
-        .map_or(Permissions::ROOM, |d| d.permissions);
+        .cloned();
+    let permissions = peer_device
+        .as_ref()
+        .map_or(Permissions::NONE, |d| d.permissions);
+    let is_mine = peer_device
+        .as_ref()
+        .is_some_and(oyna_core::TrustedDevice::is_mine);
 
-    if !permissions.contains(Permissions::CAST) && !permissions.contains(Permissions::VIEW) {
-        return Err(format!("peer is not authorized for casting: {target}"));
+    if !permissions.contains(Permissions::VIEW) {
+        return Err(format!("peer is not authorized for viewing: {target}"));
     }
 
     tracing::info!(%target, "dial-and-serve mutual TLS established; serving stream");
@@ -860,6 +867,8 @@ pub async fn dial_and_serve_with_shutdown(
         runtime: Arc::clone(device.runtime()),
         peer_key: secrets.host_key,
         approvals: config.approvals.clone(),
+        is_mine,
+        ask_each_time: false,
     };
 
     let keys = MediaKeys {
@@ -868,9 +877,14 @@ pub async fn dial_and_serve_with_shutdown(
         streams: None,
     };
 
-    let allow_control =
-        permissions.contains(Permissions::TOUCH_BACK) || permissions.contains(Permissions::CONTROL);
-    let access = ViewerAccess::new(!allow_control, Instant::now());
+    let allow_control = !config.view_only && permissions.contains(Permissions::CONTROL);
+    let mut access = ViewerAccess::new(!allow_control, Instant::now());
+    if permissions.contains(Permissions::FILES) {
+        access.grant_files();
+    }
+    if !permissions.contains(Permissions::CLIPBOARD) {
+        access.deny_clipboard();
+    }
 
     tokio::select! {
         res = session::serve_client(tls, target, &config, &backends, access, keys, Some(&trust)) => {

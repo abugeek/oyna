@@ -7,39 +7,36 @@
 //! refusal status maps to a [`ViewerError`] whose text the existing
 //! `ui/src/lib/connectError.ts` still recognises.
 
-use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use oyna_device::{
-    Accepted, DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
-    connect_legacy, connect_once, connect_session,
-};
-use oyna_pairing::{PairingKey, open_paired};
+use oyna_device::{DeviceRuntime, HostAcceptor, connect_once};
+use oyna_pairing::PairingKey;
 use oyna_protocol::{
     ACK_STATUS_UNSUPPORTED, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_PRECONNECT,
-    HELLO_FLAG_ROLE_REVERSE, HELLO_SESSION_KEYS, Hello, HelloAck, SESSION_NONCE_LEN, TYPE_ACK,
+    HELLO_FLAG_ROLE_REVERSE, HELLO_SESSION_KEYS, Hello, HelloAck, TYPE_ACK,
 };
+use oyna_transport::UPLINK_NACK;
 use oyna_transport::codec::{self, Codec, CodecSet};
-use oyna_transport::{Receiver, UPLINK_NACK};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UdpSocket};
 
 use crate::error::{Rejection, ViewerError};
 use crate::resume::ResumePolicy;
-use crate::session::{self, BoxedStream, OpenedSession, SessionHandle, UdpSession};
+use crate::session::{self, OpenedSession, SessionHandle, UdpSession};
 use crate::sink::{InputSpace, MediaTransport, SessionSink, StreamInfo};
 use crate::tcp_reader::read_hello_ack;
 
-/// How long a TCP connection may take.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the host may take to answer `hello`.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-/// A one-off request may wait for a person to approve it on another device, so
-/// it gets the approval lifetime instead of the normal budget.
-const ONE_OFF_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(150);
-/// How long the long-code TLS handshake may take, matching the Tauri client.
-const PINNED_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(test)]
+mod tests;
+mod transport;
+
+use transport::{
+    Connected, HANDSHAKE_TIMEOUT, ONE_OFF_HANDSHAKE_TIMEOUT, OpenError, PreconnectPool,
+    PreconnectedEntry, RejectPairingPrompt, SHARED_PRECONNECT_POOL, accept_cast_transport,
+    connect_device, connect_pinned, connect_plain, connect_tcp, new_receiver, new_session_id,
+    point_extent, punch,
+};
 
 /// How the viewer authenticates the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,37 +162,6 @@ impl ConnectRequest {
             preconnect: false,
             role_reverse: true,
             controller_only: false,
-        }
-    }
-}
-
-/// A pre-connected standby session awaiting activation.
-pub(crate) struct PreconnectedEntry {
-    pub(crate) key: (String, u16),
-    pub(crate) session: OpenedSession,
-    pub(crate) created_at: std::time::Instant,
-}
-
-#[derive(Default)]
-pub(crate) struct PreconnectPool {
-    entry: std::sync::Mutex<Option<PreconnectedEntry>>,
-}
-
-static SHARED_PRECONNECT_POOL: std::sync::LazyLock<Arc<PreconnectPool>> =
-    std::sync::LazyLock::new(|| Arc::new(PreconnectPool::default()));
-
-impl std::fmt::Debug for PreconnectPool {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreconnectPool").finish_non_exhaustive()
-    }
-}
-
-impl PreconnectPool {
-    pub(crate) fn cancel(&self) {
-        if let Ok(mut guard) = self.entry.lock()
-            && let Some(_entry) = guard.take()
-        {
-            tracing::debug!("cancelled pre-connected session");
         }
     }
 }
@@ -525,7 +491,7 @@ impl ViewerRuntime {
         let authenticated = connected.media_token.is_some();
         let peer_ip = connected.peer_ip;
 
-        let wifi_guard = crate::wifi_windows::enable_media_streaming_mode();
+        let wifi_guard = oyna_transport::wifi_windows::enable_media_streaming_mode();
 
         let (udp_socket, udp_port, session_id) = if request.media == MediaTransport::Udp {
             let socket = UdpSocket::bind(("0.0.0.0", 0))
@@ -535,6 +501,11 @@ impl ViewerRuntime {
                     source,
                 })
                 .map_err(OpenError::Failed)?;
+            if let Err(error) =
+                socket2::SockRef::from(&socket).set_recv_buffer_size(2 * 1024 * 1024)
+            {
+                tracing::debug!(%error, "could not raise UDP receive buffer size");
+            }
             let port = socket
                 .local_addr()
                 .map_err(|source| ViewerError::Connect {
@@ -754,10 +725,10 @@ impl ViewerRuntime {
                 let qos_guard = match (peer_ip, ack.udp_source_port) {
                     (Some(ip), port) if port != 0 => {
                         let dest = std::net::SocketAddr::new(ip, port);
-                        crate::qos_windows::apply_qwave_marking(
+                        oyna_transport::qos_windows::apply_qwave_marking(
                             &socket,
                             dest,
-                            crate::qos_windows::QosTrafficType::AudioVideo,
+                            oyna_transport::qos_windows::QosTrafficType::AudioVideo,
                         )
                     }
                     _ => None,
@@ -802,40 +773,10 @@ impl ViewerRuntime {
                         action: "a trusted-device session",
                     });
                 };
-                match connect_device(address, runtime).await {
-                    Ok(connected) => Ok(connected),
-                    Err(device_error) => {
-                        tracing::debug!(
-                            error = %device_error,
-                            "no device session; trying the plain protocol"
-                        );
-                        match connect_plain(address).await {
-                            Ok(connected) => Ok(connected),
-                            // A host that is asleep or unreachable fails both
-                            // paths with a transport error. Reporting
-                            // "authentication failed" would hide that, and
-                            // wake-then-connect would treat it as permanent.
-                            Err(plain_error)
-                                if matches!(
-                                    device_error,
-                                    ViewerError::Connect { .. } | ViewerError::Timeout { .. }
-                                ) =>
-                            {
-                                tracing::debug!(
-                                    %plain_error,
-                                    "the plain fallback failed too; reporting the transport error"
-                                );
-                                Err(device_error)
-                            }
-                            Err(plain_error) => Err(ViewerError::Authentication {
-                                address: address.to_owned(),
-                                detail: format!(
-                                    "device session: {device_error}; plain: {plain_error}"
-                                ),
-                            }),
-                        }
-                    }
-                }
+                // Security invariant (SEC1/SEC2): an authenticated device
+                // session must fail closed rather than silently downgrading to
+                // unencrypted plaintext TCP.
+                connect_device(address, runtime).await
             }
             Auth::OneOff => {
                 let Some(runtime) = self.device.as_ref() else {
@@ -864,309 +805,5 @@ impl ViewerRuntime {
                 })
             }
         }
-    }
-}
-
-struct RejectPairingPrompt;
-
-impl PairingPrompt for RejectPairingPrompt {
-    fn confirm<'a>(
-        &'a self,
-        _request: PairingRequest,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PairingAnswer> + Send + 'a>> {
-        Box::pin(async { PairingAnswer::Reject })
-    }
-}
-
-async fn accept_cast_transport(
-    acceptor: &HostAcceptor,
-    stream: TcpStream,
-    address: &str,
-) -> Result<Connected, ViewerError> {
-    let accepted = acceptor
-        .accept(stream)
-        .await
-        .map_err(|error| ViewerError::Authentication {
-            address: address.to_string(),
-            detail: error.to_string(),
-        })?;
-
-    match accepted {
-        Accepted::Session(session) => {
-            let permissions = session.peer.permissions;
-            if !permissions.contains(oyna_core::Permissions::CAST)
-                && !permissions.contains(oyna_core::Permissions::VIEW)
-            {
-                return Err(ViewerError::Authentication {
-                    address: address.to_string(),
-                    detail: format!("peer {} is not authorized for casting", session.peer.name),
-                });
-            }
-            let peer_ip = session.stream.get_ref().0.peer_addr().ok().map(|p| p.ip());
-            Ok(Connected {
-                stream: Box::new(session.stream),
-                peer_ip,
-                host_key: Some(session.peer.public_key),
-                media_token: Some(session.media_secret),
-                media_nonce: Some(session.media_nonce),
-                encrypted: true,
-                tls_resumed: session.resumed,
-            })
-        }
-        Accepted::OneOff(one_off) => {
-            let peer_ip = one_off.stream.get_ref().0.peer_addr().ok().map(|p| p.ip());
-            Ok(Connected {
-                stream: Box::new(one_off.stream),
-                peer_ip,
-                host_key: None,
-                media_token: Some(one_off.media_secret),
-                media_nonce: Some(one_off.media_nonce),
-                encrypted: true,
-                tls_resumed: false,
-            })
-        }
-        Accepted::Paired(_) | Accepted::Legacy(_) => Err(ViewerError::Authentication {
-            address: address.to_string(),
-            detail: "unexpected connection type during cast accept".to_string(),
-        }),
-    }
-}
-
-/// A connected control stream plus what authentication derived.
-struct Connected {
-    stream: BoxedStream,
-    /// Peer address before TLS, for the OYN2 punch.
-    peer_ip: Option<IpAddr>,
-    /// The host's device key, when this is a mutually authenticated device
-    /// session. It is what a `wake` capability is stored against.
-    host_key: Option<[u8; 32]>,
-    /// Takes the pairing token's place in the media key derivation.
-    media_token: Option<[u8; 32]>,
-    /// The exporter nonce for a device session.
-    media_nonce: Option<[u8; SESSION_NONCE_LEN]>,
-    /// Whether the control stream is TLS.
-    encrypted: bool,
-    /// Whether this session resumed via a TLS 1.3 session ticket.
-    tls_resumed: bool,
-}
-
-enum OpenError {
-    /// The host answered `unsupported`; another codec may work.
-    Unsupported,
-    Failed(ViewerError),
-}
-
-async fn connect_tcp(address: &str) -> Result<TcpStream, ViewerError> {
-    let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
-        .await
-        .map_err(|_| ViewerError::Timeout {
-            address: address.to_owned(),
-        })?
-        .map_err(|source| ViewerError::Connect {
-            address: address.to_owned(),
-            source,
-        })?;
-    stream
-        .set_nodelay(true)
-        .map_err(|source| ViewerError::Connect {
-            address: address.to_owned(),
-            source,
-        })?;
-    Ok(stream)
-}
-
-async fn connect_plain(address: &str) -> Result<Connected, ViewerError> {
-    let stream = connect_tcp(address).await?;
-    let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
-    Ok(Connected {
-        stream: Box::new(stream),
-        peer_ip,
-        host_key: None,
-        media_token: None,
-        media_nonce: None,
-        encrypted: false,
-        tls_resumed: false,
-    })
-}
-
-async fn connect_device(
-    address: &str,
-    runtime: &Arc<DeviceRuntime>,
-) -> Result<Connected, ViewerError> {
-    let stream = connect_tcp(address).await?;
-    let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
-    let (tls, secrets) =
-        connect_session(stream, runtime)
-            .await
-            .map_err(|error| ViewerError::Authentication {
-                address: address.to_owned(),
-                detail: error.to_string(),
-            })?;
-    Ok(Connected {
-        stream: Box::new(tls),
-        peer_ip,
-        host_key: Some(secrets.host_key),
-        media_token: Some(secrets.media_secret),
-        media_nonce: Some(secrets.media_nonce),
-        encrypted: true,
-        tls_resumed: secrets.resumed,
-    })
-}
-
-/// The long pairing code. With an identity, the exchange also upgrades the host
-/// to a device, which is what the Tauri client does.
-async fn connect_pinned(
-    address: &str,
-    key: &PairingKey,
-    device: Option<&Arc<DeviceRuntime>>,
-) -> Result<Connected, ViewerError> {
-    if let Some(runtime) = device {
-        // The upgrade path may need two connections (it probes `OPA2` before
-        // falling back to the plain code), so it gets the handshake budget
-        // rather than the single-handshake one.
-        let (tls, upgraded) = tokio::time::timeout(
-            HANDSHAKE_TIMEOUT,
-            connect_legacy(|| TcpStream::connect(address.to_owned()), key, runtime),
-        )
-        .await
-        .map_err(|_| ViewerError::Timeout {
-            address: address.to_owned(),
-        })?
-        .map_err(|error| ViewerError::Authentication {
-            address: address.to_owned(),
-            detail: error.to_string(),
-        })?;
-        if let Some(peer) = upgraded {
-            tracing::info!(device = %peer.name, "long code upgraded to a device identity");
-        } else {
-            tracing::info!("paired with the long code; the host cannot upgrade yet");
-        }
-        let peer_ip = tls.get_ref().0.peer_addr().ok().map(|peer| peer.ip());
-        return Ok(Connected {
-            stream: Box::new(tls),
-            peer_ip,
-            host_key: None,
-            media_token: Some(*key.token()),
-            media_nonce: None,
-            encrypted: true,
-            tls_resumed: false,
-        });
-    }
-
-    let stream = connect_tcp(address).await?;
-    let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
-    let tls = tokio::time::timeout(PINNED_TIMEOUT, open_paired(stream, key))
-        .await
-        .map_err(|_| ViewerError::Timeout {
-            address: address.to_owned(),
-        })?
-        .map_err(|error| ViewerError::Authentication {
-            address: address.to_owned(),
-            detail: error.to_string(),
-        })?;
-    Ok(Connected {
-        stream: Box::new(tls),
-        peer_ip,
-        host_key: None,
-        media_token: Some(*key.token()),
-        media_nonce: None,
-        encrypted: true,
-        tls_resumed: false,
-    })
-}
-
-/// A port and session id the host's OYN2 sender will talk to.
-fn new_session_id() -> u32 {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.subsec_nanos());
-    (nanos ^ std::process::id().rotate_left(16)) | 1
-}
-
-/// Opens the client's media socket's return path through NATs and APs that drop
-/// unsolicited datagrams. A host on the LAN needs no punch, and a failed one
-/// must not stop the session: OYN2 will report its own trouble.
-async fn punch(socket: &UdpSocket, peer_ip: Option<IpAddr>, source_port: u16) {
-    let (Some(ip), true) = (peer_ip, source_port != 0) else {
-        return;
-    };
-    let target = std::net::SocketAddr::new(ip, source_port);
-    for _ in 0..3 {
-        if let Err(error) = socket.send_to(&[0u8], target).await {
-            tracing::warn!(%error, %target, "UDP punch failed");
-            return;
-        }
-    }
-    tracing::info!(%target, "UDP punch sent from the media socket");
-}
-
-fn new_receiver(
-    session_id: u32,
-    token: Option<[u8; 32]>,
-    nonce: Option<[u8; SESSION_NONCE_LEN]>,
-) -> Result<Receiver, oyna_transport::CryptoError> {
-    match (token, nonce) {
-        (Some(token), Some(nonce)) => Receiver::with_session_keys(session_id, &token, &nonce),
-        (Some(token), None) => Receiver::with_token(session_id, &token),
-        (None, _) => Ok(Receiver::new(session_id)),
-    }
-}
-
-/// `helloAck` carries the desktop size as `f32`; a legacy or zero value falls
-/// back to the video size, as `StreamDescription` does.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn point_extent(reported: f32, fallback: u16) -> f32 {
-    if reported.is_finite() && reported > 0.5 && reported < f32::from(u16::MAX) {
-        reported.round()
-    } else {
-        f32::from(fallback)
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_single_codec_hello_matches_the_tauri_fifteen_byte_payload() {
-        let request = ConnectRequest::new("host", 5901);
-        let (desired, mask) = request.codec.hello_codecs();
-        let hello = Hello {
-            version: 1,
-            codec: desired,
-            flags: 0,
-            width: request.width,
-            height: request.height,
-            fps: request.fps,
-            bitrate_kbps: request.bitrate_kbps,
-            quality: request.quality,
-            codec_mask: mask,
-            udp_port: None,
-            udp_session: None,
-        };
-        let payload = hello.encode_payload();
-        // version 1, H.264, no flags, 1920x1080, 60 fps, 20000 kbps, quality 72.
-        assert_eq!(
-            payload,
-            vec![
-                0, 1, 1, 0, 0x07, 0x80, 0x04, 0x38, 0, 60, 0, 0, 0x4e, 0x20, 72
-            ]
-        );
-        assert_eq!(hello.packet()[4], oyna_protocol::TYPE_HELLO);
-    }
-
-    #[test]
-    fn an_offered_set_asks_for_av1_first_and_carries_the_mask() {
-        let (desired, mask) = CodecRequest::Offer(CodecSet::ALL).hello_codecs();
-        assert_eq!(desired, Codec::Av1.wire_id());
-        assert_eq!(mask, Some(0b111));
-    }
-
-    #[test]
-    fn a_zero_point_size_falls_back_to_the_video_size() {
-        assert_eq!(point_extent(0.0, 1280), 1280.0);
-        assert_eq!(point_extent(f32::NAN, 720), 720.0);
-        assert_eq!(point_extent(2560.4, 1280), 2560.0);
     }
 }

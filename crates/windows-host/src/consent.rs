@@ -51,20 +51,24 @@ pub const ANSWER_VIEW_ONLY: i32 = 1;
 pub const ANSWER_CONTROL: i32 = 2;
 /// Shell answer to [`ShellPrompt::Pairing`]: the codes differ.
 pub const ANSWER_NO: i32 = 0;
-/// Shell answer to [`ShellPrompt::Pairing`]: the codes match; trust the device
-/// from now on.
+/// Shell answer to [`ShellPrompt::Pairing`]: the codes match; save the device
+/// one-to-one.
 pub const ANSWER_YES: i32 = 1;
 /// Shell answer to [`ShellPrompt::Pairing`]: the codes match, but for this
 /// visit only. Nothing is stored and no unlock is asked.
 pub const ANSWER_ONCE: i32 = 2;
+/// Shell answer to [`ShellPrompt::Pairing`]: the codes match; add to My Devices.
+pub const ANSWER_MINE: i32 = 3;
 
 /// What the person at this PC said about a pairing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairingReply {
     /// The codes differ, or nobody answered.
     Reject,
-    /// The codes match: trust the device from now on.
-    Trust,
+    /// The codes match: save the device one-to-one.
+    Saved,
+    /// The codes match: add the device to My Devices.
+    Mine,
     /// The codes match: let it in "Just this once".
     Once,
 }
@@ -320,7 +324,8 @@ pub fn ask_pairing(
         colors: *colors,
     };
     match ask_shell(&prompt, PAIRING_TIMEOUT) {
-        ShellOutcome::Answered(ANSWER_YES) => return PairingReply::Trust,
+        ShellOutcome::Answered(ANSWER_YES) => return PairingReply::Saved,
+        ShellOutcome::Answered(ANSWER_MINE) => return PairingReply::Mine,
         ShellOutcome::Answered(ANSWER_ONCE) => return PairingReply::Once,
         ShellOutcome::Answered(_) => return PairingReply::Reject,
         ShellOutcome::TimedOut => {
@@ -370,7 +375,7 @@ pub fn ask_pairing(
 
     if let Ok(answer) = rx.recv_timeout(PAIRING_TIMEOUT) {
         if answer == IDYES {
-            PairingReply::Trust
+            PairingReply::Saved
         } else {
             PairingReply::Reject
         }

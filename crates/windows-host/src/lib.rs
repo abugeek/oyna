@@ -5,7 +5,6 @@
 #[cfg(target_os = "windows")]
 pub mod audio;
 pub mod audio_output;
-pub mod av1;
 #[cfg(target_os = "windows")]
 pub mod backend;
 #[cfg(target_os = "windows")]
@@ -32,11 +31,11 @@ pub mod matched_session;
 pub use oyna_host_engine::opus;
 #[cfg(target_os = "windows")]
 pub mod pause;
-pub mod protocol;
+#[cfg(target_os = "windows")]
+pub mod shm_ring;
 pub mod topology;
 pub mod virtual_display;
 pub mod wake;
-pub mod wifi;
 #[cfg(target_os = "windows")]
 pub mod wmf;
 
@@ -57,6 +56,7 @@ pub struct WgcWorkerArgs {
     pub height: u32,
     pub epoch_us: u64,
     pub worker_port: u16,
+    pub worker_shm: Option<String>,
     pub encode_quality: bool,
 }
 
@@ -74,6 +74,7 @@ pub fn parse_wgc_worker_args() -> Option<WgcWorkerArgs> {
         height: 1080,
         epoch_us: 0,
         worker_port: 0,
+        worker_shm: None,
         encode_quality: false,
     };
     let mut iter = arguments.into_iter();
@@ -118,6 +119,11 @@ pub fn parse_wgc_worker_args() -> Option<WgcWorkerArgs> {
             "--worker-port" => {
                 if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
                     args.worker_port = parsed;
+                }
+            }
+            "--worker-shm" => {
+                if let Some(name) = value() {
+                    args.worker_shm = Some(name);
                 }
             }
             "--encode-quality" => args.encode_quality = true,

@@ -7,7 +7,7 @@
 
 use crate::{
     AudioJitter, CompletedFrame, FrameReorderer, NackPolicy, Receiver, ReleasedAudio,
-    encode_feedback, encode_nack,
+    ReorderOutput, encode_feedback, encode_nack,
 };
 use std::{
     collections::VecDeque,
@@ -96,6 +96,20 @@ impl ReceiverHandle {
                 channels,
                 encoding,
             });
+        }
+    }
+
+    fn push_ready_frames(&mut self, output: ReorderOutput) {
+        self.keyframe |= output.needs_keyframe;
+        if output.frames.iter().any(|frame| frame.keyframe) {
+            // A fresh IDR answers any request still waiting to be sent.
+            self.keyframe = false;
+        }
+        self.frames.extend(output.frames);
+        if self.frames.len() > MAX_READY_FRAMES {
+            self.frames.clear();
+            self.reorderer.await_keyframe();
+            self.keyframe = true;
         }
     }
 }
@@ -232,7 +246,13 @@ pub unsafe extern "C" fn opv2_receiver_new_authenticated_session(
     // SAFETY: The caller supplies 16 readable bytes at `nonce` (checked non-null above).
     session_nonce
         .copy_from_slice(unsafe { slice::from_raw_parts(nonce, crate::SESSION_NONCE_LEN) });
-    let Ok(receiver) = Receiver::with_session_keys(session_id, &key, &session_nonce) else {
+    let Ok(receiver) = Receiver::with_limits_and_session_keys(
+        session_id,
+        MAX_INCOMPLETE_FRAMES,
+        16 * 1024 * 1024,
+        &key,
+        &session_nonce,
+    ) else {
         return std::ptr::null_mut();
     };
     Box::into_raw(Box::new(ReceiverHandle::new(receiver))).cast()
@@ -259,21 +279,30 @@ pub unsafe extern "C" fn opv2_receiver_ingest(
     match result {
         Ok(Some(frame)) => {
             let output = receiver.reorderer.push(frame, now);
-            receiver.keyframe |= output.needs_keyframe;
-            if output.frames.iter().any(|frame| frame.keyframe) {
-                // A fresh IDR answers any request still waiting to be sent.
-                receiver.keyframe = false;
-            }
-            receiver.frames.extend(output.frames);
-            if receiver.frames.len() > MAX_READY_FRAMES {
-                receiver.frames.clear();
-                receiver.keyframe = true;
-            }
+            receiver.push_ready_frames(output);
             0
         }
         Ok(None) => 0,
         Err(_) => -1,
     }
+}
+
+/// Returns a bitmask of ready output queues (`1` = video ready, `2` = audio ready)
+/// so JNI callers can skip redundant `pop`/`popAudio` crossings on intermediate
+/// fragments (~93% of UDP datagrams).
+///
+/// # Safety
+/// Handle must be live and exclusively accessed.
+#[cfg(feature = "android-jni")]
+pub(crate) unsafe fn opv2_receiver_ready_flags(handle: *mut c_void) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller supplies a live exclusive handle.
+    let receiver = unsafe { &*handle.cast::<ReceiverHandle>() };
+    let video = i32::from(!receiver.frames.is_empty());
+    let audio = i32::from(!receiver.audio_ready.is_empty()) << 1;
+    video | audio
 }
 
 /// # Safety
@@ -382,11 +411,10 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
     // SAFETY: The caller owns this live handle exclusively.
     let receiver = unsafe { &mut *handle.cast::<ReceiverHandle>() };
     let now = Instant::now();
-    let rtt = receiver.receiver.rtt();
+    let rtt = receiver.receiver.rtt_at(now);
     receiver.reorderer.set_grace(reorder_grace(rtt));
     let output = receiver.reorderer.flush(now);
-    receiver.frames.extend(output.frames);
-    receiver.keyframe |= output.needs_keyframe;
+    receiver.push_ready_frames(output);
     for nack in receiver.receiver.nack_candidates(
         now,
         NackPolicy::adaptive(rtt).within_frame(receiver.frame_interval),
@@ -479,7 +507,7 @@ pub unsafe extern "C" fn opv2_receiver_repair_rtt_us(handle: *mut c_void) -> u32
     let receiver = unsafe { &*handle.cast::<ReceiverHandle>() };
     receiver
         .receiver
-        .rtt()
+        .rtt_at(Instant::now())
         .map_or(0, |rtt| u32::try_from(rtt.as_micros()).unwrap_or(u32::MAX))
 }
 
@@ -525,7 +553,7 @@ pub unsafe extern "C" fn opv2_receiver_seal_nack(
 }
 
 /// # Safety
-/// Handle must be live and exclusively accessed; out must have at least 28 bytes.
+/// Handle must be live and exclusively accessed; out must have at least 32 bytes (`EXTENDED_FEEDBACK_SIZE`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_report(
     handle: *mut c_void,
@@ -727,6 +755,48 @@ mod tests {
             assert_eq!(opv2_receiver_ingest(handle, std::ptr::null(), 0), -1);
             assert_eq!(opv2_receiver_ingest(handle, [1].as_ptr(), 1), -1);
             assert_eq!(opv2_receiver_pop(handle, std::ptr::null_mut()), -1);
+            opv2_receiver_free(handle);
+        }
+    }
+
+    #[test]
+    fn ready_queue_overflow_blocks_inter_frames_until_idr() {
+        let handle = opv2_receiver_new(5);
+        // SAFETY: Test exclusively owns the live handle.
+        unsafe {
+            let state = &mut *handle.cast::<ReceiverHandle>();
+            let now = Instant::now();
+            let make_frame = |frame_id: u32, keyframe: bool| CompletedFrame {
+                frame_id,
+                pts_us: frame_id * 16_667,
+                keyframe,
+                data: vec![1, 2, 3],
+                input_seq: None,
+            };
+
+            let overflow_frames: Vec<CompletedFrame> = (1..=MAX_READY_FRAMES + 1)
+                .map(|idx| make_frame(idx as u32, idx == 1))
+                .collect();
+            state.push_ready_frames(ReorderOutput {
+                frames: overflow_frames,
+                needs_keyframe: false,
+            });
+            assert_eq!(state.frames.len(), 0);
+            assert!(state.keyframe);
+
+            let after_overflow = state
+                .reorderer
+                .push(make_frame((MAX_READY_FRAMES + 2) as u32, false), now);
+            state.push_ready_frames(after_overflow);
+            assert_eq!(state.frames.len(), 0);
+
+            let next_idr = state
+                .reorderer
+                .push(make_frame((MAX_READY_FRAMES + 3) as u32, true), now);
+            state.push_ready_frames(next_idr);
+            assert_eq!(state.frames.len(), 1);
+            assert!(!state.keyframe);
+
             opv2_receiver_free(handle);
         }
     }

@@ -829,7 +829,8 @@ fn request_from(config: &ViewerConfig) -> Result<ConnectRequest, ViewerFailure> 
 /// A host found on the local network.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DiscoveredHost {
-    /// The neutral label the host advertises.
+    /// The neutral label the host advertises, or the trusted device's real
+    /// name when resolved against an open trust store.
     pub name: String,
     /// IPv4 or IPv6 address, as text.
     pub host: String,
@@ -839,15 +840,35 @@ pub struct DiscoveredHost {
     pub role: String,
     /// `pinned-tls13`, `legacy` or `unknown`.
     pub security: String,
+    /// Whether this host matched a trusted device's `rid` during discovery.
+    pub paired: bool,
 }
 
 /// One mDNS scan round. Blocks for `timeout_ms` (1.4 s is the app default).
 #[uniffi::export]
 pub fn discover_hosts(timeout_ms: u64) -> Vec<DiscoveredHost> {
-    oyna_bonjour_discovery::scan_oyna_hosts(timeout_ms.clamp(200, 10_000))
-        .into_iter()
-        .map(DiscoveredHost::from)
-        .collect()
+    let mut hosts = oyna_bonjour_discovery::scan_oyna_hosts(timeout_ms.clamp(200, 10_000));
+    let trusted: Vec<_> = {
+        let runtimes = runtime_map();
+        runtimes
+            .values()
+            .flat_map(|(runtime, _)| match keystore::list_devices(runtime) {
+                Ok(devices) => devices,
+                Err(message) => {
+                    tracing::warn!(%message, "failed to list trusted devices for discovery");
+                    Vec::new()
+                }
+            })
+            .collect()
+    };
+    if !trusted.is_empty() {
+        let _resolved = oyna_bonjour_discovery::resolve_trusted_hosts(
+            &mut hosts,
+            &trusted,
+            std::time::SystemTime::now(),
+        );
+    }
+    hosts.into_iter().map(DiscoveredHost::from).collect()
 }
 
 /// Speculatively pre-connects to a host on hover while on mains power (Phase 2 D8).
@@ -885,6 +906,7 @@ impl From<OynaHost> for DiscoveredHost {
             port: host.port,
             role: host.role,
             security: host.security,
+            paired: host.paired,
         }
     }
 }
@@ -892,8 +914,10 @@ impl From<OynaHost> for DiscoveredHost {
 /// The pairing comparison, driven by the Mac app's window.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum PairingChoice {
-    /// The codes match: trust the host from now on.
-    Accept,
+    /// The codes match: save the host one-to-one.
+    AcceptSaved,
+    /// The codes match: add the host to My Devices.
+    AcceptMine,
     /// The codes match, for this visit only: nothing is stored.
     AcceptOnce,
     /// They do not match, or the person cancelled.
@@ -907,8 +931,10 @@ pub enum PairingChoice {
 /// The same status values `oyna-win-ffi` uses.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum PairingOutcome {
-    /// The host is now in this Mac's trust store.
+    /// The host was saved one-to-one in this Mac's trust store.
     Paired,
+    /// The host was added to My Devices in this Mac's trust store.
+    PairedMine,
     /// Either person chose "Just this once": the host is trusted for this
     /// visit only and is not in the trust store. Connect now; the next visit
     /// needs a new code.
@@ -942,8 +968,9 @@ impl PairingShared {
     fn answer(&self, choice: PairingChoice) {
         tracing::info!(choice = ?choice, "viewer pairing: answer");
         let answer = match choice {
-            PairingChoice::Accept => PairingAnswer::Accept,
-            PairingChoice::AcceptOnce => PairingAnswer::AcceptOnce,
+            PairingChoice::AcceptSaved => PairingAnswer::Accept(oyna_core::PairingTier::Saved),
+            PairingChoice::AcceptMine => PairingAnswer::Accept(oyna_core::PairingTier::Mine),
+            PairingChoice::AcceptOnce => PairingAnswer::Accept(oyna_core::PairingTier::Once),
             PairingChoice::Reject => PairingAnswer::Reject,
             PairingChoice::ShowOnly => PairingAnswer::ShowOnly,
             PairingChoice::EnterCode { code } => PairingAnswer::EnterCode(code),
@@ -1070,12 +1097,12 @@ impl ViewerPairing {
                     }
                 };
             match oyna_device::pair_with_choice(stream, &device, &*bridge).await {
-                Ok((peer, once)) => {
-                    tracing::info!(device = %peer.name, once, "paired with a host");
-                    shared.events.on_result(if once {
-                        PairingOutcome::PairedOnce
-                    } else {
-                        PairingOutcome::Paired
+                Ok((peer, tier)) => {
+                    tracing::info!(device = %peer.name, ?tier, "paired with a host");
+                    shared.events.on_result(match tier {
+                        oyna_core::PairingTier::Once => PairingOutcome::PairedOnce,
+                        oyna_core::PairingTier::Saved => PairingOutcome::Paired,
+                        oyna_core::PairingTier::Mine => PairingOutcome::PairedMine,
                     });
                 }
                 Err(oyna_device::DeviceError::Declined) => {

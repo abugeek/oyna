@@ -5,7 +5,8 @@
 //! state machine does not wait for a missing tail packet to learn the group
 //! shape.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -50,7 +51,7 @@ struct GroupState {
     base_fragment_index: u16,
     data_count: u8,
     parity_count: u8,
-    data: BTreeMap<u8, Vec<u8>>,
+    data_indices: BTreeSet<u8>,
     parity: BTreeMap<u8, Vec<u8>>,
     complete: bool,
     last_packet_at: Instant,
@@ -87,6 +88,9 @@ struct MissingFrame {
 const MAX_TRACKED_GAP: u32 = 64;
 /// How long an unseen frame stays eligible for a whole-frame NACK.
 const MISSING_FRAME_TTL: Duration = Duration::from_millis(500);
+/// Upper bound on cached `(k, m)` Reed-Solomon decoders to prevent an
+/// adversarial peer from triggering up to 32,385 O(k^3) matrix allocations.
+const MAX_CACHED_DECODERS: usize = 32;
 
 /// Reassembles one sender session.
 #[derive(Debug)]
@@ -100,8 +104,10 @@ pub struct FrameAssembler {
     highest_frame_id: Option<u32>,
     missing: BTreeMap<u32, MissingFrame>,
     srtt: Option<Duration>,
+    srtt_updated_at: Option<Instant>,
     fec_recovered: u32,
     newly_missing: u32,
+    decoders: HashMap<(u8, u8), FecDecoder>,
 }
 
 impl FrameAssembler {
@@ -127,8 +133,10 @@ impl FrameAssembler {
             highest_frame_id: None,
             missing: BTreeMap::new(),
             srtt: None,
+            srtt_updated_at: None,
             fec_recovered: 0,
             newly_missing: 0,
+            decoders: HashMap::new(),
         }
     }
 
@@ -159,12 +167,26 @@ impl FrameAssembler {
         self.srtt
     }
 
-    fn sample_rtt(&mut self, sample: Duration) {
+    /// Smoothed NACK-to-repair round-trip time if observed recently (within
+    /// 5 seconds). Once the link recovers to 0% loss, an old repair spike must
+    /// expire instead of poisoning ABR forever.
+    #[must_use]
+    pub fn srtt_at(&self, now: Instant) -> Option<Duration> {
+        const SRTT_MAX_AGE: Duration = Duration::from_secs(5);
+        let updated = self.srtt_updated_at?;
+        if now.saturating_duration_since(updated) > SRTT_MAX_AGE {
+            return None;
+        }
+        self.srtt
+    }
+
+    fn sample_rtt(&mut self, sample: Duration, now: Instant) {
         let sample = sample.min(Duration::from_secs(1));
         self.srtt = Some(match self.srtt {
             None => sample,
             Some(current) => (current * 7 + sample) / 8,
         });
+        self.srtt_updated_at = Some(now);
     }
 
     /// Records `frame_id` and remembers any ids it skipped over as missing.
@@ -233,7 +255,7 @@ impl FrameAssembler {
             && header.is_retransmit()
             && let Some(asked) = missing.last_nack_at
         {
-            self.sample_rtt(now.saturating_duration_since(asked));
+            self.sample_rtt(now.saturating_duration_since(asked), now);
         }
         self.note_frame_id(header.frame_id, now);
 
@@ -306,6 +328,14 @@ impl FrameAssembler {
             rtt_sample = Some(now.saturating_duration_since(asked));
         }
 
+        if !frame.groups.contains_key(&header.fec_group_id)
+            && frame.groups.len() >= usize::from(frame.fragment_count)
+        {
+            return Err(ReassemblyError::InvalidGroup(
+                "too many FEC groups for frame fragment count",
+            ));
+        }
+
         let group = frame
             .groups
             .entry(header.fec_group_id)
@@ -313,10 +343,10 @@ impl FrameAssembler {
                 base_fragment_index,
                 data_count: header.fec_data_count,
                 parity_count: header.fec_parity_count,
-                data: BTreeMap::new(),
+                data_indices: BTreeSet::new(),
                 parity: BTreeMap::new(),
                 complete: false,
-                last_packet_at: Instant::now(),
+                last_packet_at: now,
                 last_nack_at: None,
                 nack_requests: 0,
             });
@@ -336,7 +366,7 @@ impl FrameAssembler {
         }
         if group.complete {
             if let Some(sample) = rtt_sample {
-                self.sample_rtt(sample);
+                self.sample_rtt(sample, now);
             }
             return Ok(Ingest::Duplicate);
         }
@@ -351,18 +381,14 @@ impl FrameAssembler {
                 return Ok(Ingest::Duplicate);
             }
         } else {
-            if group
-                .data
-                .insert(header.fec_index, payload.to_vec())
-                .is_some()
-            {
+            if !group.data_indices.insert(header.fec_index) {
                 return Ok(Ingest::Duplicate);
             }
             let global_index = base_fragment_index + u16::from(header.fec_index);
             frame.data.insert(global_index, payload.to_vec());
         }
 
-        let (base, recovered) = complete_group(frame, header.fec_group_id)?;
+        let (base, recovered) = complete_group(frame, header.fec_group_id, &mut self.decoders)?;
         self.fec_recovered = self
             .fec_recovered
             .saturating_add(u32::try_from(recovered.len()).unwrap_or(u32::MAX));
@@ -371,7 +397,7 @@ impl FrameAssembler {
         }
         let complete = frame.data.len() == usize::from(frame.fragment_count);
         if let Some(sample) = rtt_sample {
-            self.sample_rtt(sample);
+            self.sample_rtt(sample, now);
         }
 
         if complete {
@@ -456,8 +482,13 @@ impl FrameAssembler {
                 .values()
                 .map(|group| usize::from(group.data_count))
                 .sum();
+            let tail_grace = if frame.fragment_count > 12 {
+                policy.tail_grace.max(Duration::from_millis(10))
+            } else {
+                policy.tail_grace
+            };
             if covered < usize::from(frame.fragment_count)
-                && now.saturating_duration_since(frame.updated_at) >= policy.tail_grace
+                && now.saturating_duration_since(frame.updated_at) >= tail_grace
             {
                 if frame.nack_requests < policy.max_requests
                     && frame.last_nack_at.is_none_or(|last| {
@@ -478,27 +509,11 @@ impl FrameAssembler {
                     continue;
                 }
                 let data_count = usize::from(group.data_count);
-                let present = group.data.len() + group.parity.len();
+                let present = group.data_indices.len() + group.parity.len();
                 if present >= data_count {
                     continue;
                 }
-
-                let missing: Vec<u8> = (0..data_count)
-                    .filter_map(|index| {
-                        let index = u8::try_from(index).ok()?;
-                        (!group.data.contains_key(&index)).then_some(index)
-                    })
-                    .collect();
-                if missing.is_empty() {
-                    continue;
-                }
-
-                let grace = if missing.len() > usize::from(group.parity_count) {
-                    policy.reorder_grace
-                } else {
-                    policy.tail_grace
-                };
-                if now.saturating_duration_since(group.last_packet_at) < grace {
+                if group.nack_requests >= policy.max_requests {
                     continue;
                 }
                 if let Some(last) = group.last_nack_at
@@ -506,15 +521,33 @@ impl FrameAssembler {
                 {
                     continue;
                 }
-                if group.nack_requests >= policy.max_requests {
+                let missing_count = data_count.saturating_sub(group.data_indices.len());
+                if missing_count == 0 {
+                    continue;
+                }
+                let grace = if missing_count > usize::from(group.parity_count) {
+                    policy.reorder_grace
+                } else {
+                    policy.tail_grace
+                };
+                if now.saturating_duration_since(group.last_packet_at) < grace {
                     continue;
                 }
 
-                let needed = data_count.saturating_sub(present).min(missing.len());
+                let needed = data_count.saturating_sub(present).min(missing_count);
                 if needed == 0 {
                     continue;
                 }
-                let indices: Vec<u8> = missing.into_iter().take(needed).collect();
+                let indices: Vec<u8> = (0..data_count)
+                    .filter_map(|index| {
+                        let index = u8::try_from(index).ok()?;
+                        (!group.data_indices.contains(&index)).then_some(index)
+                    })
+                    .take(needed)
+                    .collect();
+                if indices.is_empty() {
+                    continue;
+                }
                 if group.nack_requests == 0 {
                     newly = newly.saturating_add(u32::try_from(indices.len()).unwrap_or(u32::MAX));
                 }
@@ -544,6 +577,7 @@ type RecoveredShards = Vec<(u8, Vec<u8>)>;
 fn complete_group(
     frame: &mut FrameState,
     group_id: u16,
+    decoders: &mut HashMap<(u8, u8), FecDecoder>,
 ) -> Result<(u16, RecoveredShards), ReassemblyError> {
     let group = frame
         .groups
@@ -552,21 +586,31 @@ fn complete_group(
     let base = group.base_fragment_index;
     let data_count = usize::from(group.data_count);
 
-    if group.data.len() == data_count {
+    if group.data_indices.len() == data_count {
         group.complete = true;
         group.parity.clear();
         return Ok((base, Vec::new()));
     }
 
-    if group.data.len() + group.parity.len() < data_count {
+    if group.data_indices.len() + group.parity.len() < data_count {
         return Ok((base, Vec::new()));
     }
 
     let config = FecConfig::new(group.data_count, group.parity_count)?;
-    let decoder = FecDecoder::new(config)?;
+    let key = (group.data_count, group.parity_count);
+    if !decoders.contains_key(&key) && decoders.len() >= MAX_CACHED_DECODERS {
+        decoders.clear();
+    }
+    let decoder = match decoders.entry(key) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(FecDecoder::new(config)?),
+    };
     let mut shards: Vec<Option<Vec<u8>>> = vec![None; config.total_shards()];
-    for (index, shard) in &group.data {
-        if let Some(slot) = shards.get_mut(usize::from(*index)) {
+    for &index in &group.data_indices {
+        let global_index = base + u16::from(index);
+        if let Some(shard) = frame.data.get(&global_index)
+            && let Some(slot) = shards.get_mut(usize::from(index))
+        {
             *slot = Some(shard.clone());
         }
     }
@@ -582,7 +626,7 @@ fn complete_group(
     for index in 0..data_count {
         let index_u8 = u8::try_from(index)
             .map_err(|_| ReassemblyError::InvalidGroup("data index exceeds u8"))?;
-        if !group.data.contains_key(&index_u8) {
+        if !group.data_indices.contains(&index_u8) {
             let shard = shards
                 .get_mut(index)
                 .and_then(Option::take)
@@ -592,7 +636,7 @@ fn complete_group(
     }
 
     group.complete = true;
-    group.data.clear();
+    group.data_indices.clear();
     group.parity.clear();
     Ok((base, recovered))
 }
@@ -764,6 +808,13 @@ mod tests {
             other => panic!("expected the repaired frame, got {other:?}"),
         }
         assert!(assembler.srtt().is_some());
+        assert!(assembler.srtt_at(Instant::now()).is_some());
+        assert!(
+            assembler
+                .srtt_at(Instant::now() + Duration::from_secs(6))
+                .is_none(),
+            "stale repair RTT must expire once the link is clean"
+        );
         let after = Instant::now() + Duration::from_secs(1);
         assert_eq!(
             assembler.nack_candidates(after, policy),
@@ -1043,5 +1094,87 @@ mod tests {
             assembler.nack_candidates(Instant::now() + Duration::from_millis(700), policy),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn lost_packet_is_counted_once_across_arbitrary_nack_retries() {
+        // Generalized regression for commit 58bdbb58c: regardless of
+        // `max_requests` (1..=8), `take_newly_missing` must count each missing
+        // shard once, never once per NACK retry.
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let header = header(packet);
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && matches!(header.fec_index, 0 | 1 | 3))
+            })
+            .collect();
+
+        for max_requests in 1u8..=8 {
+            let mut assembler = FrameAssembler::new(SESSION);
+            assert!(!matches!(feed_all(&mut assembler, &kept), Ingest::Frame(_)));
+            let policy = NackPolicy::new(
+                Duration::from_millis(10),
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+                max_requests,
+            )
+            .unwrap();
+            let base = Instant::now();
+            let mut total_emitted_requests = 0usize;
+            let mut total_newly_missing = 0u32;
+            for step in 1..=u64::from(max_requests) + 2 {
+                let reqs =
+                    assembler.nack_candidates(base + Duration::from_millis(step * 25), policy);
+                total_emitted_requests += reqs.len();
+                total_newly_missing += assembler.take_newly_missing();
+            }
+            assert_eq!(total_emitted_requests, usize::from(max_requests));
+            assert_eq!(
+                total_newly_missing, 1,
+                "max_requests={max_requests} must still count the 1 missing shard once"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_excessive_fec_groups_on_a_single_frame() {
+        let mut assembler = FrameAssembler::new(SESSION);
+        let payload = [0xAB; 8];
+        // A frame with fragment_count = 2 can have at most 2 distinct FEC groups.
+        for group_id in 0u16..3 {
+            let hdr = PacketHeader {
+                packet_type: PacketType::Parity,
+                flags: PacketFlags::FEC_PARITY,
+                session_id: SESSION,
+                sequence: u32::from(group_id),
+                frame_id: 99,
+                pts_us: 0,
+                frame_size: 16,
+                fragment_index: 0,
+                fragment_count: 2,
+                fec_group_id: group_id,
+                fec_index: 1,
+                fec_data_count: 1,
+                fec_parity_count: 1,
+                payload_len: 8,
+                frame_checksum: 0,
+                send_time_us: None,
+                input_seq: None,
+            };
+            let datagram = hdr.encode(&payload).unwrap();
+            let res = assembler.ingest_datagram(&datagram);
+            if group_id < 2 {
+                assert!(res.is_ok(), "group {group_id} should be accepted");
+            } else {
+                assert!(
+                    matches!(res, Err(ReassemblyError::InvalidGroup(_))),
+                    "group {group_id} exceeds fragment_count and must be rejected"
+                );
+            }
+        }
     }
 }

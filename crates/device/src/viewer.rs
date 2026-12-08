@@ -4,9 +4,9 @@ use std::future::Future;
 use std::time::Duration;
 
 use oyna_core::{
-    Message, PairedPeer, PairingSession, PeerVerification, SESSION_NONCE_LEN, client_config,
-    once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key, server_name,
-    session_keys,
+    Message, PairedPeer, PairingSession, PairingTier, PeerVerification, SESSION_NONCE_LEN,
+    client_config, once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key,
+    server_name, session_keys,
 };
 use oyna_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
 use tokio::net::TcpStream;
@@ -115,7 +115,7 @@ pub async fn pair_with(
     Ok(pair_with_choice(stream, runtime, prompt).await?.0)
 }
 
-/// [`pair_with`], also saying whether either person chose "Just this once".
+/// [`pair_with`], also returning the resolved [`PairingTier`].
 ///
 /// Use this, not [`DeviceRuntime::is_once`], to decide what the app does
 /// next: a host that was already stored keeps its stored trust after a
@@ -124,7 +124,7 @@ pub async fn pair_with_choice(
     stream: TcpStream,
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
-) -> Result<(PairedPeer, bool), DeviceError> {
+) -> Result<(PairedPeer, PairingTier), DeviceError> {
     tokio::time::timeout(PAIRING_TIMEOUT, run_pairing(stream, runtime, prompt))
         .await
         .map_err(|_| DeviceError::Timeout)?
@@ -134,7 +134,7 @@ async fn run_pairing(
     stream: TcpStream,
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
-) -> Result<(PairedPeer, bool), DeviceError> {
+) -> Result<(PairedPeer, PairingTier), DeviceError> {
     let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
     let mut tls = TlsConnector::from(config)
         .connect(pairing_server_name(), stream)
@@ -145,9 +145,10 @@ async fn run_pairing(
     let binding = pairing_channel_binding(&**connection)?;
 
     let identity = runtime.identity();
+    let runtime_name = runtime.name();
     let (mut session, commit) = PairingSession::initiate_with_platform(
         identity,
-        runtime.name(),
+        &runtime_name,
         runtime.platform(),
         binding,
     )?;
@@ -166,14 +167,14 @@ async fn run_pairing(
     frame::write(&mut tls, &reveal.encode()).await?;
     tracing::debug!("pairing reveal sent");
 
-    let (peer, once) = confirm_and_finish(&mut tls, &mut session, runtime, prompt).await?;
-    tracing::debug!(peer = %peer.name, once, "pairing confirmed; keeping the device");
+    let (peer, tier) = confirm_and_finish(&mut tls, &mut session, runtime, prompt).await?;
+    tracing::debug!(peer = %peer.name, ?tier, "pairing confirmed; keeping the device");
     // The viewer does not report its sessions to the trust store, so a
     // one-time host stays trusted here for the whole one-time lifetime; the
     // host decides when the visit is over.
-    keep_paired(runtime, &peer, once, oyna_core::ONCE_LIFETIME)?;
+    keep_paired(runtime, &peer, tier, oyna_core::ONCE_LIFETIME)?;
     tracing::debug!(peer = %peer.name, "paired device kept");
-    Ok((peer, once))
+    Ok((peer, tier))
 }
 
 /// Pairs with a host using scan to pair. The phone read `payload` from the QR code.
@@ -202,9 +203,10 @@ async fn run_scan_pairing(
     let binding = pairing_channel_binding(&**connection)?;
 
     let identity = runtime.identity();
+    let runtime_name = runtime.name();
     let (mut session, commit) = PairingSession::initiate_scan_with_platform(
         identity,
-        runtime.name(),
+        &runtime_name,
         runtime.platform(),
         binding,
         payload,
@@ -239,7 +241,8 @@ async fn run_scan_pairing(
     let peer = session
         .paired_peer()
         .ok_or(DeviceError::Protocol("pairing not finished"))?;
-    keep_paired(runtime, &peer, session.is_once(), oyna_core::ONCE_LIFETIME)?;
+    let tier = session.tier().unwrap_or(PairingTier::Saved);
+    keep_paired(runtime, &peer, tier, oyna_core::ONCE_LIFETIME)?;
     Ok(peer)
 }
 
@@ -255,9 +258,10 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = std::io::Result<TcpStream>>,
 {
+    let runtime_name = runtime.name();
     let me = UpgradeIdentity {
         identity: runtime.identity().as_ref(),
-        name: runtime.name(),
+        name: &runtime_name,
         platform: runtime.platform(),
     };
     let (tls, outcome) = open_paired_auto(connect, key, Some(&me)).await?;

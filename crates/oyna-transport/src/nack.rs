@@ -94,7 +94,7 @@ impl NackPolicy {
             .clamp(Duration::from_millis(12), Duration::from_millis(80));
         Self {
             reorder_grace: Duration::from_millis(4),
-            tail_grace: Duration::from_millis(4),
+            tail_grace: Duration::from_millis(7),
             min_interval: retry,
             max_requests: 4,
         }

@@ -11,6 +11,9 @@ use oyna_protocol::RESUME_TOKEN_LEN;
 
 /// How long a resume token stays valid after creation (60 s per plan 18 / SC2).
 pub const RESUME_TOKEN_LIFETIME: Duration = Duration::from_secs(60);
+/// Maximum retained in-memory resume tokens to prevent unbounded growth under
+/// rapid reconnect churn.
+const MAX_RESUME_TOKENS: usize = 64;
 
 #[derive(Debug, Clone)]
 struct RetainedSession {
@@ -33,7 +36,6 @@ impl ResumeTokenStore {
 
     /// Issue a new random 32-byte resume token for `peer_key`.
     pub fn issue(&self, peer_key: [u8; 32]) -> [u8; RESUME_TOKEN_LEN] {
-        self.prune();
         let mut token = [0u8; RESUME_TOKEN_LEN];
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut token);
         let retained = RetainedSession {
@@ -41,14 +43,25 @@ impl ResumeTokenStore {
             created_at: Instant::now(),
         };
         let mut lock = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        lock.retain(|_, v| v.created_at.elapsed() <= RESUME_TOKEN_LIFETIME);
+        while lock.len() >= MAX_RESUME_TOKENS {
+            let Some(oldest) = lock
+                .iter()
+                .min_by_key(|(_, v)| v.created_at)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            lock.remove(&oldest);
+        }
         lock.insert(token, retained);
         token
     }
 
     /// Consume a token for `peer_key` (single use). Returns true if valid and matching.
     pub fn verify_and_consume(&self, token: &[u8; RESUME_TOKEN_LEN], peer_key: &[u8; 32]) -> bool {
-        self.prune();
         let mut lock = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        lock.retain(|_, v| v.created_at.elapsed() <= RESUME_TOKEN_LIFETIME);
         if let Some(retained) = lock.get(token)
             && retained.peer_key == *peer_key
             && retained.created_at.elapsed() <= RESUME_TOKEN_LIFETIME
@@ -57,11 +70,6 @@ impl ResumeTokenStore {
             return true;
         }
         false
-    }
-
-    fn prune(&self) {
-        let mut lock = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
-        lock.retain(|_, v| v.created_at.elapsed() <= RESUME_TOKEN_LIFETIME);
     }
 }
 

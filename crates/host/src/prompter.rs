@@ -88,16 +88,4 @@ pub trait HostPrompter: Send + Sync {
     fn confirm_files(&self, _peer: SocketAddr, _files: &[FilePrompt]) -> PromptFuture<'_, bool> {
         Box::pin(async { false })
     }
-
-    /// Asks the room panel/host whether a second caster may replace the current caster (Phase 2 D4).
-    ///
-    /// The panel prompts "{requester} wants to cast" and on confirmation switches the active cast.
-    /// Default implementation returns `false` (no prompt shown / refused).
-    fn confirm_cast_switch(
-        &self,
-        _requester_name: &str,
-        _current_name: &str,
-    ) -> PromptFuture<'_, bool> {
-        Box::pin(async { false })
-    }
 }

@@ -13,9 +13,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
+ring = "0.17"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 windows = { version = "0.62.2", features = ["Foundation", "Security_Credentials_UI"] }
 

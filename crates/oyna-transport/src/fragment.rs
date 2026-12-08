@@ -40,8 +40,11 @@ pub struct Fragmenter {
     next_group_id: u16,
     /// Reed-Solomon encoders reused per `(k, m)` group shape.
     encoders: HashMap<(u8, u8), FecEncoder>,
-    /// `K + M` shard buffers reused across groups.
-    shard_buffers: Vec<Vec<u8>>,
+    /// `M` parity buffers reused across groups (data shards are borrowed
+    /// directly from the frame buffer via `encode_sep`).
+    parity_buffers: Vec<Vec<u8>>,
+    /// Reusable zero-padded buffer for at most one short trailing data shard.
+    tail_pad: Vec<u8>,
     enable_send_time: bool,
 }
 
@@ -76,7 +79,8 @@ impl Fragmenter {
             next_sequence: 0,
             next_group_id: 0,
             encoders: HashMap::new(),
-            shard_buffers: Vec::new(),
+            parity_buffers: Vec::new(),
+            tail_pad: Vec::new(),
             enable_send_time: false,
         })
     }
@@ -95,13 +99,17 @@ impl Fragmenter {
 
     /// Enables or disables stamping departure timestamps on media packets (OYN2).
     pub fn enable_send_time(&mut self, enable: bool) {
-        if self.enable_send_time != enable {
-            self.enable_send_time = enable;
-            if enable && self.payload_size > 4 {
-                self.payload_size = self.payload_size.saturating_sub(4);
-            } else if !enable {
-                self.payload_size = self.payload_size.saturating_add(4);
+        if self.enable_send_time == enable {
+            return;
+        }
+        if enable {
+            if self.payload_size > 4 {
+                self.payload_size -= 4;
+                self.enable_send_time = true;
             }
+        } else {
+            self.payload_size = self.payload_size.saturating_add(4);
+            self.enable_send_time = false;
         }
     }
 
@@ -152,35 +160,42 @@ impl Fragmenter {
             .map_err(|_| FragmentError::FrameTooLarge(frame.data.len()))?;
         let checksum = frame_checksum(frame.data);
 
-        let mut packets = Vec::new();
-        let mut fragment_base: u16 = 0;
         let group_data_size = payload_size * usize::from(self.config.data_shards);
         if group_data_size == 0 {
             return Err(FragmentError::DatagramTooSmall(payload_size));
         }
+        let group_count = frame.data.len().div_ceil(group_data_size);
+        let estimated_packets = usize::from(fragment_count)
+            .saturating_add(group_count.saturating_mul(usize::from(self.config.parity_shards)));
+        let mut packets = Vec::with_capacity(estimated_packets);
+        let mut fragment_base: u16 = 0;
 
         for group in frame.data.chunks(group_data_size) {
             let data_count = u8::try_from(group.len().div_ceil(payload_size))
                 .map_err(|_| FragmentError::TooManyFragments)?;
             let parity_count = self.config.parity_shards;
-            let total_shards = usize::from(data_count) + usize::from(parity_count);
+            let parity_len = usize::from(parity_count);
             let shard_len = group.len().min(payload_size);
-            if self.shard_buffers.len() < total_shards {
-                self.shard_buffers.resize_with(total_shards, Vec::new);
+            if self.parity_buffers.len() < parity_len {
+                self.parity_buffers.resize_with(parity_len, Vec::new);
             }
-            if let Some(shards) = self.shard_buffers.get_mut(..total_shards) {
-                for shard in shards {
-                    shard.clear();
-                    shard.resize(shard_len, 0);
-                }
+            let remainder = group.len() % payload_size;
+            let has_short_tail = remainder != 0 && group.len() > payload_size;
+            if has_short_tail {
+                let tail_start = group.len() - remainder;
+                self.tail_pad.clear();
+                self.tail_pad
+                    .extend_from_slice(group.get(tail_start..).unwrap_or_default());
+                self.tail_pad.resize(shard_len, 0);
             }
+            let mut data_slices: [&[u8]; 255] = [&[]; 255];
             for (index, chunk) in group.chunks(payload_size).enumerate() {
-                if let Some(dst) = self
-                    .shard_buffers
-                    .get_mut(index)
-                    .and_then(|shard| shard.get_mut(..chunk.len()))
-                {
-                    dst.copy_from_slice(chunk);
+                if let Some(slot) = data_slices.get_mut(index) {
+                    *slot = if chunk.len() == shard_len {
+                        chunk
+                    } else {
+                        &self.tail_pad
+                    };
                 }
             }
 
@@ -190,9 +205,12 @@ impl Fragmenter {
                     entry.insert(FecEncoder::new(FecConfig::new(data_count, parity_count)?)?)
                 }
             };
-            encoder.encode_shards(
-                self.shard_buffers
-                    .get_mut(..total_shards)
+            encoder.encode_sep(
+                data_slices
+                    .get(..usize::from(data_count))
+                    .ok_or(FragmentError::TooManyFragments)?,
+                self.parity_buffers
+                    .get_mut(..parity_len)
                     .ok_or(FragmentError::TooManyFragments)?,
             )?;
 
@@ -237,8 +255,8 @@ impl Fragmenter {
             }
 
             for (index, shard) in self
-                .shard_buffers
-                .get(usize::from(data_count)..total_shards)
+                .parity_buffers
+                .get(..parity_len)
                 .unwrap_or_default()
                 .iter()
                 .enumerate()

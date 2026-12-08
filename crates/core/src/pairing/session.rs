@@ -7,7 +7,7 @@ use super::PairingError;
 use super::derive::{
     Confirmation, PartyRef, commitment, confirm_message, confirmation, equal, transcript_hash,
 };
-use super::message::{Message, validate_name};
+use super::message::{Message, PairingTier, validate_name};
 use super::scan::{
     KEY_TAG_LEN, OFFER_ID_LEN, SCAN_PROOF_LEN, ScanPayload, ScanSecret, compute_scan_proof,
     verify_key_tag, verify_scan_proof,
@@ -72,8 +72,7 @@ pub struct PairedPeer {
 
 /// One pairing exchange, from either side.
 // The flags are independent facts about the exchange (who accepted, who
-// confirmed, who chose "Just this once"), not a hidden state machine.
-#[allow(clippy::struct_excessive_bools)]
+// confirmed, which tier each person chose), not a hidden state machine.
 pub struct PairingSession {
     role: Role,
     step: Step,
@@ -91,10 +90,10 @@ pub struct PairingSession {
     confirmation: Option<Confirmation>,
     local_accepted: bool,
     peer_confirmed: bool,
-    /// This side's person chose "Just this once".
-    local_once: bool,
-    /// The peer's signed confirm said "Just this once".
-    peer_once: bool,
+    /// This side's person's chosen tier (`Once`, `Saved`, or `Mine`).
+    local_tier: Option<PairingTier>,
+    /// The peer's signed confirm tier.
+    peer_tier: Option<PairingTier>,
     offer_id: Option<[u8; OFFER_ID_LEN]>,
     scan_secret: Option<ScanSecret>,
     expected_key_tag: Option<[u8; KEY_TAG_LEN]>,
@@ -194,8 +193,8 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
-            local_once: false,
-            peer_once: false,
+            local_tier: None,
+            peer_tier: None,
             offer_id: None,
             scan_secret: None,
             expected_key_tag: None,
@@ -263,8 +262,8 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
-            local_once: false,
-            peer_once: false,
+            local_tier: None,
+            peer_tier: None,
             offer_id: Some(payload.offer_id),
             scan_secret: Some(payload.secret),
             expected_key_tag: Some(payload.key_tag),
@@ -352,8 +351,8 @@ impl PairingSession {
             confirmation: None,
             local_accepted: false,
             peer_confirmed: false,
-            local_once: false,
-            peer_once: false,
+            local_tier: None,
+            peer_tier: None,
             offer_id,
             scan_secret: None,
             expected_key_tag: None,
@@ -431,7 +430,9 @@ impl PairingSession {
                     let secret = self.scan_secret.as_ref().ok_or(PairingError::NotReady)?;
                     let proof = compute_scan_proof(&transcript, &secret.0)?;
                     self.scan_proof = Some(proof);
-                    let _ = self.accept_locally(identity)?;
+                    let tier = self.local_tier.unwrap_or(PairingTier::Saved);
+                    self.local_tier = Some(tier);
+                    let _ = self.accept_locally(identity, tier)?;
                 }
                 Ok(Some(Message::Reveal {
                     nonce: self.own_nonce,
@@ -454,26 +455,29 @@ impl PairingSession {
                 self.received_scan_proof = Some(mac);
                 Ok(None)
             }
-            (Step::Confirming, Message::Confirm { signature, once }) => {
+            (Step::Confirming, Message::Confirm { signature, tier }) => {
                 let transcript = self.transcript.ok_or(PairingError::NotReady)?;
                 let peer = self.peer.as_ref().ok_or(PairingError::NotReady)?;
                 // The peer signs as the opposite role to ours.
-                let signed = confirm_message(self.role == Role::Responder, &transcript, once);
+                let signed = confirm_message(self.role == Role::Responder, &transcript, tier);
                 if !verify(&peer.public_key, &signed, &signature) {
                     return Err(PairingError::BadSignature);
                 }
                 self.peer_confirmed = true;
-                self.peer_once = once;
+                self.peer_tier = Some(tier);
                 let reply = if self.mode == Mode::Show && !self.local_accepted {
-                    Some(self.accept_locally(identity)?)
+                    let local_tier = self.local_tier.unwrap_or(PairingTier::Saved);
+                    self.local_tier = Some(local_tier);
+                    Some(self.accept_locally(identity, local_tier)?)
                 } else if self.mode == Mode::Scan
                     && self.role == Role::Initiator
                     && self.local_accepted
                 {
-                    let own_signed = confirm_message(true, &transcript, self.local_once);
+                    let local_tier = self.local_tier.unwrap_or(PairingTier::Saved);
+                    let own_signed = confirm_message(true, &transcript, local_tier);
                     Some(Message::Confirm {
                         signature: identity.sign(&own_signed),
-                        once: self.local_once,
+                        tier: local_tier,
                     })
                 } else {
                     None
@@ -517,33 +521,47 @@ impl PairingSession {
         }
     }
 
-    /// The person tapped Yes on the compare screen. Returns the `Confirm` to
-    /// send.
-    pub fn accept(&mut self, identity: &Identity) -> Result<Message, PairingError> {
+    /// The person accepted on the compare screen with `tier`. Returns the
+    /// `Confirm` to send.
+    pub fn accept(
+        &mut self,
+        identity: &Identity,
+        tier: PairingTier,
+    ) -> Result<Message, PairingError> {
         self.ensure_undecided()?;
-        let message = self.accept_locally(identity)?;
+        self.local_tier = Some(tier);
+        let message = self.accept_locally(identity, tier)?;
         self.finish_if_ready();
         Ok(message)
     }
 
-    /// The person tapped "Just this once" on the compare screen. Like
-    /// [`accept`](Self::accept), but the `Confirm` tells the peer that neither
-    /// device keeps the other: see [`is_once`](Self::is_once).
-    pub fn accept_once(&mut self, identity: &Identity) -> Result<Message, PairingError> {
-        self.ensure_undecided()?;
-        self.local_once = true;
-        let message = self.accept_locally(identity)?;
-        self.finish_if_ready();
-        Ok(message)
+    /// Sets the local tier choice for flows that confirm automatically
+    /// (`show_only`, `enter_code`, or `initiate_scan`). Defaults to
+    /// [`PairingTier::Saved`] when unset.
+    pub fn set_local_tier(&mut self, tier: PairingTier) {
+        self.local_tier = Some(tier);
     }
 
-    /// Whether this pairing is for one visit only: either person chose "Just
-    /// this once". Meaningful once [`paired_peer`](Self::paired_peer) is
-    /// `Some`; the caller then keeps the peer in memory instead of the trust
-    /// file, and asks for no unlock.
+    /// The resolved pairing tier once both people have confirmed:
+    /// `min(local_tier, peer_tier)`.
     #[must_use]
-    pub fn is_once(&self) -> bool {
-        self.local_once || self.peer_once
+    pub fn tier(&self) -> Option<PairingTier> {
+        match (self.local_tier, self.peer_tier) {
+            (Some(local), Some(peer)) => Some(local.min(peer)),
+            _ => None,
+        }
+    }
+
+    /// This side's chosen pairing tier, if already selected.
+    #[must_use]
+    pub fn local_tier(&self) -> Option<PairingTier> {
+        self.local_tier
+    }
+
+    /// The peer's signed pairing tier, once its `Confirm` has verified.
+    #[must_use]
+    pub fn peer_tier(&self) -> Option<PairingTier> {
+        self.peer_tier
     }
 
     /// This screen only shows the code; the person types it on the other
@@ -553,10 +571,12 @@ impl PairingSession {
     pub fn show_only(&mut self, identity: &Identity) -> Result<Option<Message>, PairingError> {
         self.ensure_undecided()?;
         self.mode = Mode::Show;
+        let tier = self.local_tier.unwrap_or(PairingTier::Saved);
+        self.local_tier = Some(tier);
         if !self.peer_confirmed {
             return Ok(None);
         }
-        let message = self.accept_locally(identity)?;
+        let message = self.accept_locally(identity, tier)?;
         self.finish_if_ready();
         Ok(Some(message))
     }
@@ -581,7 +601,9 @@ impl PairingSession {
             return Err(PairingError::WrongCode);
         }
         self.mode = Mode::Type;
-        let message = self.accept_locally(identity)?;
+        let tier = self.local_tier.unwrap_or(PairingTier::Saved);
+        self.local_tier = Some(tier);
+        let message = self.accept_locally(identity, tier)?;
         self.finish_if_ready();
         Ok(message)
     }
@@ -681,16 +703,20 @@ impl PairingSession {
         }
     }
 
-    fn accept_locally(&mut self, identity: &Identity) -> Result<Message, PairingError> {
+    fn accept_locally(
+        &mut self,
+        identity: &Identity,
+        tier: PairingTier,
+    ) -> Result<Message, PairingError> {
         if public_key_of(identity) != self.own.public_key {
             return Err(PairingError::InvalidKey);
         }
         let transcript = self.transcript.ok_or(PairingError::NotReady)?;
-        let signed = confirm_message(self.role == Role::Initiator, &transcript, self.local_once);
+        let signed = confirm_message(self.role == Role::Initiator, &transcript, tier);
         self.local_accepted = true;
         Ok(Message::Confirm {
             signature: identity.sign(&signed),
-            once: self.local_once,
+            tier,
         })
     }
 
@@ -773,8 +799,10 @@ mod tests {
         let (a, b) = (device(), device());
         let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
 
-        let confirm_a = initiator.accept(&a.identity).unwrap();
+        let confirm_a = initiator.accept(&a.identity, PairingTier::Mine).unwrap();
         assert!(initiator.paired_peer().is_none());
+        assert_eq!(initiator.local_tier(), Some(PairingTier::Mine));
+        assert_eq!(initiator.tier(), None);
         assert!(
             responder
                 .handle(&b.identity, wire(&confirm_a))
@@ -785,11 +813,14 @@ mod tests {
             responder.paired_peer().is_none(),
             "own person has not accepted"
         );
+        assert_eq!(responder.peer_tier(), Some(PairingTier::Mine));
 
-        let confirm_b = responder.accept(&b.identity).unwrap();
+        let confirm_b = responder.accept(&b.identity, PairingTier::Mine).unwrap();
         assert!(responder.paired_peer().is_some());
         initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
 
+        assert_eq!(initiator.tier(), Some(PairingTier::Mine));
+        assert_eq!(responder.tier(), Some(PairingTier::Mine));
         let seen_by_a = initiator.paired_peer().unwrap();
         assert_eq!(seen_by_a.public_key.as_slice(), b.identity.public_key());
         assert_eq!(seen_by_a.device_id, b.identity.device_id());
@@ -800,77 +831,87 @@ mod tests {
     }
 
     #[test]
-    fn either_person_choosing_once_makes_the_pairing_one_time_on_both_sides() {
-        for initiator_once in [false, true] {
-            let (a, b) = (device(), device());
-            let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
-            let confirm_a = if initiator_once {
-                initiator.accept_once(&a.identity).unwrap()
-            } else {
-                initiator.accept(&a.identity).unwrap()
-            };
-            responder.handle(&b.identity, wire(&confirm_a)).unwrap();
-            let confirm_b = if initiator_once {
-                responder.accept(&b.identity).unwrap()
-            } else {
-                responder.accept_once(&b.identity).unwrap()
-            };
-            initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
-            assert!(initiator.paired_peer().is_some());
-            assert!(responder.paired_peer().is_some());
-            assert!(initiator.is_once(), "initiator_once={initiator_once}");
-            assert!(responder.is_once(), "initiator_once={initiator_once}");
+    fn tier_resolution_takes_minimum_across_every_pair() {
+        let tiers = [PairingTier::Once, PairingTier::Saved, PairingTier::Mine];
+        for local in tiers {
+            for peer in tiers {
+                let expected = local.min(peer);
+                let (a, b) = (device(), device());
+                let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
+                let confirm_a = initiator.accept(&a.identity, local).unwrap();
+                responder.handle(&b.identity, wire(&confirm_a)).unwrap();
+                let confirm_b = responder.accept(&b.identity, peer).unwrap();
+                initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
+
+                assert!(initiator.paired_peer().is_some());
+                assert!(responder.paired_peer().is_some());
+                assert_eq!(initiator.local_tier(), Some(local));
+                assert_eq!(initiator.peer_tier(), Some(peer));
+                assert_eq!(initiator.tier(), Some(expected), "{local:?} vs {peer:?}");
+                assert_eq!(responder.tier(), Some(expected), "{local:?} vs {peer:?}");
+            }
         }
     }
 
     #[test]
-    fn a_normal_pairing_is_not_one_time() {
-        let (a, b) = (device(), device());
-        let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
-        let confirm_a = initiator.accept(&a.identity).unwrap();
-        responder.handle(&b.identity, wire(&confirm_a)).unwrap();
-        let confirm_b = responder.accept(&b.identity).unwrap();
-        initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
-        assert!(!initiator.is_once());
-        assert!(!responder.is_once());
-    }
-
-    #[test]
-    fn the_once_choice_cannot_be_stripped_or_added_in_transit() {
-        for sent_once in [false, true] {
-            let (a, b) = (device(), device());
-            let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
-            let confirm = if sent_once {
-                initiator.accept_once(&a.identity).unwrap()
-            } else {
-                initiator.accept(&a.identity).unwrap()
-            };
-            let Message::Confirm { signature, once } = confirm else {
-                panic!("expected a confirm");
-            };
-            assert_eq!(once, sent_once);
-            let flipped = Message::Confirm {
-                signature,
-                once: !once,
-            };
-            assert_eq!(
-                responder.handle(&b.identity, wire(&flipped)),
-                Err(PairingError::BadSignature)
-            );
+    fn the_tier_choice_cannot_be_altered_in_transit() {
+        let tiers = [PairingTier::Once, PairingTier::Saved, PairingTier::Mine];
+        for sent in tiers {
+            for tampered in tiers {
+                if sent == tampered {
+                    continue;
+                }
+                let (a, b) = (device(), device());
+                let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
+                let confirm = initiator.accept(&a.identity, sent).unwrap();
+                let Message::Confirm { signature, tier } = confirm else {
+                    panic!("expected a confirm");
+                };
+                assert_eq!(tier, sent);
+                let flipped = Message::Confirm {
+                    signature,
+                    tier: tampered,
+                };
+                assert_eq!(
+                    responder.handle(&b.identity, wire(&flipped)),
+                    Err(PairingError::BadSignature)
+                );
+            }
         }
     }
 
     #[test]
-    fn a_confirm_with_an_unknown_flag_is_malformed() {
+    fn a_confirm_with_an_unknown_tier_or_v2_peer_is_refused() {
         let mut bytes = Message::Confirm {
             signature: [5; 64],
-            once: true,
+            tier: PairingTier::Saved,
         }
         .encode();
-        *bytes.last_mut().unwrap() = 2;
-        assert!(Message::decode(&bytes).is_err());
+        for bad_tier in [0u8, 4, 255] {
+            *bytes.last_mut().unwrap() = bad_tier;
+            assert_eq!(
+                Message::decode(&bytes),
+                Err(PairingError::Malformed("confirm tier"))
+            );
+        }
+        bytes.pop();
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(PairingError::Malformed("truncated"))
+        );
+        bytes.push(PairingTier::Saved as u8);
         bytes.push(1);
-        assert!(Message::decode(&bytes).is_err());
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(PairingError::Malformed("trailing bytes"))
+        );
+
+        let mut v2 = Message::Reveal { nonce: [5; 32] }.encode();
+        v2[0] = 2;
+        assert_eq!(
+            Message::decode(&v2),
+            Err(PairingError::Malformed("update Oyna"))
+        );
     }
 
     #[test]
@@ -1000,7 +1041,7 @@ mod tests {
             initiator.confirmation().unwrap().emblem_seed,
             responder.confirmation().unwrap().emblem_seed
         );
-        let confirm = initiator.accept(&a.identity).unwrap();
+        let confirm = initiator.accept(&a.identity, PairingTier::Mine).unwrap();
         assert_eq!(
             responder.handle(&b.identity, confirm).unwrap_err(),
             PairingError::BadSignature
@@ -1015,10 +1056,12 @@ mod tests {
         // Mallory signs the right bytes with the wrong key.
         let transcript = initiator.transcript.unwrap();
         let forged = Message::Confirm {
-            signature: mallory
-                .identity
-                .sign(&confirm_message(true, &transcript, false)),
-            once: false,
+            signature: mallory.identity.sign(&confirm_message(
+                true,
+                &transcript,
+                PairingTier::Saved,
+            )),
+            tier: PairingTier::Saved,
         };
         assert_eq!(
             responder.handle(&b.identity, forged).unwrap_err(),
@@ -1031,7 +1074,7 @@ mod tests {
     fn a_confirm_cannot_be_replayed_back_at_its_sender() {
         let (a, b) = (device(), device());
         let (mut initiator, _responder) = exchange(&a, &b, CHANNEL, CHANNEL);
-        let confirm = initiator.accept(&a.identity).unwrap();
+        let confirm = initiator.accept(&a.identity, PairingTier::Saved).unwrap();
         // Role byte in the signed bytes stops reflection.
         assert_eq!(
             initiator.handle(&a.identity, confirm).unwrap_err(),
@@ -1049,7 +1092,9 @@ mod tests {
             PairingError::PeerRejected
         );
         assert_eq!(
-            initiator.accept(&a.identity).unwrap_err(),
+            initiator
+                .accept(&a.identity, PairingTier::Saved)
+                .unwrap_err(),
             PairingError::Closed
         );
     }
@@ -1114,7 +1159,7 @@ mod tests {
         trailing.push(0);
         assert!(Message::decode(&trailing).is_err());
         let mut bad_version = good.clone();
-        bad_version[0] = 3;
+        bad_version[0] = 4;
         assert!(Message::decode(&bad_version).is_err());
         let mut bad_tag = good;
         bad_tag[1] = 99;
@@ -1134,11 +1179,15 @@ mod tests {
             Message::Reveal { nonce: [1; 32] },
             Message::Confirm {
                 signature: [2; 64],
-                once: false,
+                tier: PairingTier::Once,
             },
             Message::Confirm {
                 signature: [3; 64],
-                once: true,
+                tier: PairingTier::Saved,
+            },
+            Message::Confirm {
+                signature: [4; 64],
+                tier: PairingTier::Mine,
             },
             Message::Reject,
         ] {
@@ -1169,12 +1218,33 @@ mod tests {
         let reveal = initiator.handle(&a.identity, response).unwrap().unwrap();
         responder.handle(&b.identity, reveal).unwrap();
         assert_eq!(initiator.peer_platform(), Some(Platform::Windows));
-        let confirm_a = initiator.accept(&a.identity).unwrap();
+        let confirm_a = initiator.accept(&a.identity, PairingTier::Saved).unwrap();
         responder.handle(&b.identity, confirm_a).unwrap();
-        let confirm_b = responder.accept(&b.identity).unwrap();
+        let confirm_b = responder.accept(&b.identity, PairingTier::Saved).unwrap();
         initiator.handle(&a.identity, confirm_b).unwrap();
         assert_eq!(initiator.paired_peer().unwrap().platform, Platform::Windows);
         assert_eq!(responder.paired_peer().unwrap().platform, Platform::MacOs);
+    }
+
+    #[test]
+    fn typed_and_scan_flows_default_to_saved_and_honor_set_local_tier() {
+        let (a, b) = (device(), device());
+        let (mut initiator, mut responder) = exchange(&a, &b, CHANNEL, CHANNEL);
+        responder.set_local_tier(PairingTier::Mine);
+        assert!(responder.show_only(&b.identity).unwrap().is_none());
+        let digits = responder.confirmation().unwrap().digits.clone();
+
+        // Initiator leaves local_tier unset -> defaults to Saved.
+        let confirm_a = initiator.enter_code(&a.identity, &digits).unwrap();
+        let confirm_b = responder
+            .handle(&b.identity, wire(&confirm_a))
+            .unwrap()
+            .unwrap();
+        initiator.handle(&a.identity, wire(&confirm_b)).unwrap();
+        assert_eq!(initiator.local_tier(), Some(PairingTier::Saved));
+        assert_eq!(responder.local_tier(), Some(PairingTier::Mine));
+        assert_eq!(initiator.tier(), Some(PairingTier::Saved));
+        assert_eq!(responder.tier(), Some(PairingTier::Saved));
     }
 
     #[test]
@@ -1241,23 +1311,24 @@ mod tests {
         let transcript = computer_session.transcript().unwrap();
 
         // Computer verifies proof using scan manager
-        assert!(
-            scan_mgr
-                .verify_proof(
-                    start,
-                    &computer_session.offer_id().unwrap(),
-                    &transcript,
-                    &mac
-                )
-                .is_ok()
-        );
+        let verified_secret = scan_mgr
+            .verify_proof(
+                start,
+                &computer_session.offer_id().unwrap(),
+                &transcript,
+                &mac,
+            )
+            .unwrap();
+        assert_eq!(verified_secret, scan_mgr.current_payload().secret.0);
         computer_session
-            .verify_scan_proof(&scan_mgr.current_payload().secret.0)
+            .verify_scan_proof(&verified_secret)
             .unwrap();
 
         // Computer prompts user "Add Aziza's iPhone?" and clicks Add
         assert_eq!(computer_session.peer_name(), Some("Aziza's iPhone"));
-        let confirm_computer = computer_session.accept(&computer.identity).unwrap();
+        let confirm_computer = computer_session
+            .accept(&computer.identity, PairingTier::Mine)
+            .unwrap();
 
         // Phone receives computer's Confirm, verifies and sends its Confirm
         let confirm_phone = phone_session

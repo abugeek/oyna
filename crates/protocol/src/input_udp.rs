@@ -539,45 +539,75 @@ impl CursorShape {
                 needed: Self::HEADER_LEN,
                 actual: payload.len(),
             })?;
-        let value = Self {
+        let hotspot_x = u16::from_be_bytes([header[4], header[5]]);
+        let hotspot_y = u16::from_be_bytes([header[6], header[7]]);
+        let width = u16::from_be_bytes([header[8], header[9]]);
+        let height = u16::from_be_bytes([header[10], header[11]]);
+        let scale_percent = u16::from_be_bytes([header[12], header[13]]);
+        let flags = header[14];
+        let x = u16::from_be_bytes([header[15], header[16]]);
+        let y = u16::from_be_bytes([header[17], header[18]]);
+        let pixel_bytes = payload.get(Self::HEADER_LEN..).unwrap_or_default();
+        // Validate dimensions and exact pixel byte count BEFORE allocating a
+        // Vec, preventing multi-MiB pre-allocation amplification on invalid
+        // or POSITION_ONLY packets.
+        Self::validate_parts(
+            width,
+            height,
+            hotspot_x,
+            hotspot_y,
+            flags,
+            pixel_bytes.len(),
+        )?;
+        Ok(Self {
             shape_id: u32::from_be_bytes([header[0], header[1], header[2], header[3]]),
-            hotspot_x: u16::from_be_bytes([header[4], header[5]]),
-            hotspot_y: u16::from_be_bytes([header[6], header[7]]),
-            width: u16::from_be_bytes([header[8], header[9]]),
-            height: u16::from_be_bytes([header[10], header[11]]),
-            scale_percent: u16::from_be_bytes([header[12], header[13]]),
-            flags: header[14],
-            x: u16::from_be_bytes([header[15], header[16]]),
-            y: u16::from_be_bytes([header[17], header[18]]),
-            pixels: payload.get(Self::HEADER_LEN..).unwrap_or_default().to_vec(),
-        };
-        value.validate()?;
-        Ok(value)
+            hotspot_x,
+            hotspot_y,
+            width,
+            height,
+            scale_percent,
+            flags,
+            x,
+            y,
+            pixels: pixel_bytes.to_vec(),
+        })
     }
 
-    fn validate(&self) -> Result<(), ProtocolError> {
-        if self.width == 0 || self.height == 0 {
+    fn validate_parts(
+        width: u16,
+        height: u16,
+        hotspot_x: u16,
+        hotspot_y: u16,
+        flags: u8,
+        pixels_len: usize,
+    ) -> Result<(), ProtocolError> {
+        if width == 0 || height == 0 {
             return Err(ProtocolError::InvalidPayload {
                 kind: "cursorShape size",
             });
         }
-        if self.width > MAX_CURSOR_SIDE || self.height > MAX_CURSOR_SIDE {
+        if width > MAX_CURSOR_SIDE || height > MAX_CURSOR_SIDE {
             return Err(ProtocolError::InvalidPayload {
                 kind: "cursorShape too large",
             });
         }
-        if self.hotspot_x >= self.width || self.hotspot_y >= self.height {
+        if hotspot_x >= width || hotspot_y >= height {
             return Err(ProtocolError::InvalidPayload {
                 kind: "cursorShape hotspot",
             });
         }
-        let position_only = self.flags & CURSOR_FLAG_POSITION_ONLY != 0;
+        let position_only = flags & CURSOR_FLAG_POSITION_ONLY != 0;
         let expected = if position_only {
             0
         } else {
-            usize::from(self.width) * usize::from(self.height) * 4
+            usize::from(width)
+                .checked_mul(usize::from(height))
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or(ProtocolError::InvalidPayload {
+                    kind: "cursorShape size",
+                })?
         };
-        if self.pixels.len() != expected {
+        if pixels_len != expected {
             return Err(ProtocolError::InvalidPayload {
                 kind: "cursorShape pixels",
             });
@@ -586,6 +616,17 @@ impl CursorShape {
             return Err(ProtocolError::LengthExceedsMax(Self::HEADER_LEN + expected));
         }
         Ok(())
+    }
+
+    fn validate(&self) -> Result<(), ProtocolError> {
+        Self::validate_parts(
+            self.width,
+            self.height,
+            self.hotspot_x,
+            self.hotspot_y,
+            self.flags,
+            self.pixels.len(),
+        )
     }
 }
 

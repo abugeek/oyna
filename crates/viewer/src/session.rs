@@ -110,7 +110,7 @@ pub(crate) struct UdpSession {
     /// Authenticates the host's sealed `InputAck` and `Rumble` datagrams
     /// (plan 10, Phase 3 plan 03).
     pub(crate) control_opener: Option<crate::input_udp::ControlOpener>,
-    pub(crate) _qos_guard: Option<crate::qos_windows::QosFlowGuard>,
+    pub(crate) _qos_guard: Option<oyna_transport::qos_windows::QosFlowGuard>,
     /// One frame's duration, from the hello ACK. The NACK window is capped to
     /// it at 120 fps and above (Phase 3 plan 02 M2).
     pub(crate) frame_interval: Option<Duration>,
@@ -126,7 +126,7 @@ pub(crate) struct OpenedSession {
     /// The host's device key for a trusted session, which a `wake` capability
     /// is stored against.
     pub(crate) host_key: Option<[u8; 32]>,
-    pub(crate) wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
+    pub(crate) wifi_guard: Option<oyna_transport::wifi_windows::WlanMediaStreamingGuard>,
 }
 
 /// One connection's state: the socket's queues, its watchdog clock and the
@@ -170,7 +170,7 @@ pub(crate) struct SessionLink {
     /// the host re-reports the state when it changes.
     cursor_captured: AtomicBool,
     /// Windows WLAN background scan suppression during session (Plan 10 N1 / M4).
-    _wifi_guard: Option<crate::wifi_windows::WlanMediaStreamingGuard>,
+    _wifi_guard: Option<oyna_transport::wifi_windows::WlanMediaStreamingGuard>,
 }
 
 impl SessionLink {

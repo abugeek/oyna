@@ -9,8 +9,11 @@
  *
  * Version 2 added input, clipboard/notice callbacks and the native presenter.
  * Version 10 added the controller driver state, version 11 the host's
- * match-screen fields and the virtual display probe, and version 12 the
- * cursor-captured callback with the shared auto-relative rule.
+ * match-screen fields and the virtual display probe, version 12 the
+ * cursor-captured callback with the shared auto-relative rule, version 13
+ * trusted-device listing/revocation and OynaHostRecord.reserved[0] paired flag,
+ * and version 14 device tiers (Once/Saved/My Devices), device names, and
+ * tier/device management (removing oyna_host_cast_to).
  * The app refuses to load a DLL whose oyna_win_ffi_abi_version() differs.
  *
  * Threading: discovery and session callbacks run on Rust threads; a UI must
@@ -27,7 +30,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 12u
+#define OYNA_WIN_FFI_ABI_VERSION 14u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -72,14 +75,16 @@ extern "C" {
 #define OYNA_MOUSE_RELATIVE 4
 
 /* Pairing results and answers. */
-#define OYNA_PAIRING_PAIRED 0
+#define OYNA_PAIRING_PAIRED 0      /* saved one-to-one */
 #define OYNA_PAIRING_FAILED 1
 #define OYNA_PAIRING_DECLINED 2
 #define OYNA_PAIRING_PAIRED_ONCE 3 /* trusted for this visit only; not stored */
-#define OYNA_PAIR_ACCEPT 0
+#define OYNA_PAIRING_PAIRED_MINE 4 /* added to My Devices */
+#define OYNA_PAIR_ACCEPT 0         /* save one-to-one */
 #define OYNA_PAIR_REJECT 1
 #define OYNA_PAIR_ENTER_CODE 2
 #define OYNA_PAIR_ACCEPT_ONCE 3 /* codes match; this visit only */
+#define OYNA_PAIR_ACCEPT_MINE 4 /* codes match; add to My Devices */
 
 uint32_t oyna_win_ffi_abi_version(void);
 
@@ -98,7 +103,7 @@ typedef struct OynaHostRecord {
     const char *role;     /* host, loginwindow, unknown */
     const char *security; /* pinned-tls13, legacy, unknown */
     uint16_t port;        /* control port, 5901 */
-    uint8_t reserved[6];
+    uint8_t reserved[6];  /* reserved[0]: 1 if paired/trusted (ABI 13), else 0 */
 } OynaHostRecord;
 
 typedef void (*OynaHostCallback)(void *user_data, const OynaHostRecord *host);
@@ -112,6 +117,26 @@ void oyna_discovery_stop(void *discovery);
 /* Open or create the identity under data_dir, sealed by DPAPI. */
 int32_t oyna_identity_open(const char *data_dir, const char *device_name, void **out_identity);
 void oyna_identity_free(void *identity);
+int32_t oyna_identity_trusted_count(const void *identity, uint32_t *out_count);
+int32_t oyna_identity_trusted_get(const void *identity, uint32_t index, char *name_buf,
+                                  uintptr_t name_cap, uint8_t *out_platform,
+                                  uint8_t *out_control, uint8_t *key_out);
+int32_t oyna_identity_revoke(const void *identity, const uint8_t *public_key);
+int32_t oyna_identity_device_name(const void *identity, char *name_buf, uintptr_t name_cap);
+int32_t oyna_identity_set_device_name(const void *identity, const char *name);
+int32_t oyna_identity_has_chosen_name(const void *identity, uint8_t *out_chosen);
+int32_t oyna_identity_trusted_meta(const void *identity, uint32_t index, uint8_t *out_kind,
+                                   uint8_t *out_ask_each_time, uint8_t *out_permissions_bits,
+                                   uint64_t *out_last_seen, char *nickname_buf,
+                                   uintptr_t nickname_cap);
+int32_t oyna_identity_set_ask_each_time(const void *identity, const uint8_t *public_key,
+                                        uint8_t ask);
+int32_t oyna_identity_set_permissions(const void *identity, const uint8_t *public_key,
+                                      uint8_t permissions_bits);
+int32_t oyna_identity_set_nickname(const void *identity, const uint8_t *public_key,
+                                   const char *nickname);
+int32_t oyna_identity_promote_to_mine(const void *identity, const uint8_t *public_key);
+uint32_t oyna_identity_my_devices_soft_cap(void);
 
 /* ---- Pairing ------------------------------------------------------------ */
 
@@ -131,6 +156,7 @@ void *oyna_pairing_start(const void *identity, const char *host, uint16_t port,
                          OynaPairingResultCallback on_result,
                          void *user_data, int32_t *out_error);
 int32_t oyna_pairing_answer(void *pairing, int32_t choice, const char *code);
+int32_t oyna_pairing_was_downgraded(const void *pairing);
 void oyna_pairing_free(void *pairing);
 
 /* ---- Sessions ----------------------------------------------------------- */
@@ -541,10 +567,6 @@ int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);
 /* Host pause state (Phase 2 D5); oyna_host_set_paused is declared below. */
 int32_t oyna_host_is_paused(const void *host, int32_t *out_paused);
 
-/* Reverse dial-out classroom casting (Phase 2 D1). Dials target address
- * (e.g. "192.168.1.50:5901") and serves stream to panel. */
-int32_t oyna_host_cast_to(void *host, const char *target);
-
 /* --- Pause and the shell's own prompts (ABI 6) ---------------------------
  *
  * oyna_host_set_paused drops video and audio for every session until resumed;
@@ -568,8 +590,9 @@ int32_t oyna_host_set_paused(const void *host, int32_t paused);
 #define OYNA_PROMPT_VIEW_ONLY 1
 #define OYNA_PROMPT_CONTROL 2
 #define OYNA_PROMPT_NO 0        /* pairing answers */
-#define OYNA_PROMPT_YES 1
+#define OYNA_PROMPT_YES 1       /* save one-to-one */
 #define OYNA_PROMPT_ONCE 2      /* codes match; this visit only */
+#define OYNA_PROMPT_MINE 3      /* codes match; add to My Devices */
 
 typedef void (*OynaHostPromptCallback)(void *user_data, uint32_t id, int32_t kind,
                                        const char *peer, const char *digits,

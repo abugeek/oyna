@@ -247,17 +247,25 @@ impl ViewerAccess {
     /// `now < control_after` and controlled from that instant on.
     #[must_use]
     pub fn allows(self, action: HostAction, now: Instant) -> bool {
+        if matches!(
+            action,
+            HostAction::ClipboardRead | HostAction::ClipboardWrite
+        ) && !self.clipboard_granted()
+        {
+            return false;
+        }
         let row = PERMISSIONS.row(action);
-        if self.controller_only() {
-            row.controller_only
-        } else if self.view_only() {
+        // `view_only` and the one-off control delay are hard security ceilings:
+        // a client's self-declared `controller_only` flag may narrow desktop
+        // control to pads only, never escalate past view-only or the delay.
+        if self.view_only() {
             row.view_only
+        } else if self.one_off() && now < self.control_after() {
+            row.one_off_waiting
+        } else if self.controller_only() {
+            row.controller_only
         } else if self.one_off() {
-            if now < self.control_after() {
-                row.one_off_waiting
-            } else {
-                row.one_off_controlled
-            }
+            row.one_off_controlled
         } else if self.files_granted() {
             row.device_files
         } else {
@@ -273,11 +281,18 @@ impl ViewerAccess {
     /// offered `multiDisplay` even though it may open a stream after the delay.
     #[must_use]
     pub fn may_eventually_allow(self, action: HostAction) -> bool {
+        if matches!(
+            action,
+            HostAction::ClipboardRead | HostAction::ClipboardWrite
+        ) && !self.clipboard_granted()
+        {
+            return false;
+        }
         let row = PERMISSIONS.row(action);
-        if self.controller_only() {
-            row.controller_only
-        } else if self.view_only() {
+        if self.view_only() {
             row.view_only
+        } else if self.controller_only() {
+            row.controller_only
         } else if self.one_off() {
             row.one_off_controlled
         } else if self.files_granted() {
@@ -549,5 +564,77 @@ mod tests {
         assert!(!watch_only.may_eventually_allow(HostAction::OpenDisplayStream));
         assert!(!watch_only.may_eventually_allow(HostAction::KeyInput));
         assert!(watch_only.may_eventually_allow(HostAction::ReadCapabilities));
+    }
+
+    #[test]
+    fn controller_only_never_escalates_view_only_or_one_off_delay() {
+        let start = Instant::now();
+        let during_delay = start + ONE_OFF_CONTROL_DELAY / 2;
+        let after_delay = start + ONE_OFF_CONTROL_DELAY;
+
+        // A watch-only viewer declaring controller-only remains strictly watch-only.
+        let mut watch_only = ViewerAccess::new(true, start);
+        watch_only.mark_controller_only();
+        for action in HostAction::ALL {
+            assert_eq!(
+                watch_only.allows(action, after_delay),
+                action == HostAction::ReadCapabilities,
+                "{action:?} must remain refused when view_only + controller_only"
+            );
+            assert_eq!(
+                watch_only.may_eventually_allow(action),
+                action == HostAction::ReadCapabilities,
+                "{action:?} must not be advertised when view_only + controller_only"
+            );
+        }
+
+        // A one-off visitor declaring controller-only still waits out the delay,
+        // and afterward gets pads-only (never pointer/keyboard/files/audio).
+        let mut one_off = ViewerAccess::new(false, start);
+        one_off.mark_one_off();
+        one_off.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+        one_off.mark_controller_only();
+        for action in HostAction::ALL {
+            assert_eq!(
+                one_off.allows(action, during_delay),
+                action == HostAction::ReadCapabilities,
+                "{action:?} must remain blocked during one-off delay even with controller_only"
+            );
+            let allowed_after = matches!(
+                action,
+                HostAction::GamepadInput
+                    | HostAction::InputBatch
+                    | HostAction::UdpInput
+                    | HostAction::ReadCapabilities
+            );
+            assert_eq!(
+                one_off.allows(action, after_delay),
+                allowed_after,
+                "{action:?} after delay with controller_only"
+            );
+        }
+    }
+
+    #[test]
+    fn deny_clipboard_blocks_clipboard_without_affecting_other_control() {
+        let now = Instant::now();
+        let mut access = ViewerAccess::new(false, now);
+        access.deny_clipboard();
+        for action in HostAction::ALL {
+            let expected = !matches!(
+                action,
+                HostAction::ClipboardRead | HostAction::ClipboardWrite | HostAction::FileTransfer
+            );
+            assert_eq!(
+                access.allows(action, now),
+                expected,
+                "{action:?} with clipboard denied"
+            );
+            assert_eq!(
+                access.may_eventually_allow(action),
+                expected,
+                "{action:?} advertised with clipboard denied"
+            );
+        }
     }
 }

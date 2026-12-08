@@ -18,17 +18,20 @@ use oyna_win_ffi::{
     OYNA_MODE_SOURCE_FULLSCREEN, OYNA_MODE_SOURCE_MANUAL, OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE,
     OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP, OYNA_OK, OYNA_PAD_KIND_GENERIC,
     OYNA_PAD_KIND_PLAYSTATION, OYNA_PAD_KIND_SWITCH, OYNA_PAD_KIND_TOUCH, OYNA_PAD_KIND_XBOX,
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE,
-    OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OYNA_STATE_CLOSED,
-    OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING, OYNA_TRANSPORT_TCP,
-    OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit, OynaAudioPacket,
-    OynaConnectRequest, OynaFileProgress, OynaHostConfig, OynaHostRecord, OynaHostStatus,
-    OynaMediaPathStats, OynaMetrics, OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
+    OYNA_PAIR_ACCEPT, OYNA_PAIR_ACCEPT_MINE, OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_ENTER_CODE,
+    OYNA_PAIR_REJECT, OYNA_PAIRING_DECLINED, OYNA_PAIRING_FAILED, OYNA_PAIRING_PAIRED,
+    OYNA_PAIRING_PAIRED_MINE, OYNA_PAIRING_PAIRED_ONCE, OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL,
+    OYNA_PROMPT_DENY, OYNA_PROMPT_MINE, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING,
+    OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING,
+    OYNA_STATE_FAILED, OYNA_STATE_STREAMING, OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP,
+    OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit, OynaAudioPacket, OynaConnectRequest,
+    OynaFileProgress, OynaHostConfig, OynaHostRecord, OynaHostStatus, OynaMediaPathStats,
+    OynaMetrics, OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
 };
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 12);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 14);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -54,6 +57,19 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "on_cursor_captured",
         "oyna_session_cursor_captured",
         "oyna_auto_relative",
+        "oyna_identity_trusted_count",
+        "oyna_identity_trusted_get",
+        "oyna_identity_revoke",
+        "oyna_identity_device_name",
+        "oyna_identity_set_device_name",
+        "oyna_identity_has_chosen_name",
+        "oyna_identity_trusted_meta",
+        "oyna_identity_set_ask_each_time",
+        "oyna_identity_set_permissions",
+        "oyna_identity_set_nickname",
+        "oyna_identity_promote_to_mine",
+        "oyna_identity_my_devices_soft_cap",
+        "oyna_pairing_was_downgraded",
     ] {
         assert!(
             header.contains(declaration),
@@ -298,6 +314,17 @@ fn prompt_constants_match_the_header() {
     assert_eq!(OYNA_PROMPT_NO, 0);
     assert_eq!(OYNA_PROMPT_YES, 1);
     assert_eq!(OYNA_PROMPT_ONCE, 2);
+    assert_eq!(OYNA_PROMPT_MINE, 3);
+    assert_eq!(OYNA_PAIR_ACCEPT, 0);
+    assert_eq!(OYNA_PAIR_REJECT, 1);
+    assert_eq!(OYNA_PAIR_ENTER_CODE, 2);
+    assert_eq!(OYNA_PAIR_ACCEPT_ONCE, 3);
+    assert_eq!(OYNA_PAIR_ACCEPT_MINE, 4);
+    assert_eq!(OYNA_PAIRING_PAIRED, 0);
+    assert_eq!(OYNA_PAIRING_FAILED, 1);
+    assert_eq!(OYNA_PAIRING_DECLINED, 2);
+    assert_eq!(OYNA_PAIRING_PAIRED_ONCE, 3);
+    assert_eq!(OYNA_PAIRING_PAIRED_MINE, 4);
 }
 
 #[test]
@@ -376,10 +403,6 @@ fn new_phase_2_abi_functions_exist_and_validate_null() {
             OYNA_ERROR_INVALID_ARGUMENT
         );
         assert_eq!(
-            oyna_win_ffi::oyna_host_cast_to(std::ptr::null_mut(), std::ptr::null()),
-            OYNA_ERROR_INVALID_ARGUMENT
-        );
-        assert_eq!(
             oyna_win_ffi::oyna_host_scan_offer_qr(
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -393,5 +416,75 @@ fn new_phase_2_abi_functions_exist_and_validate_null() {
             OYNA_ERROR_INVALID_ARGUMENT
         );
         assert_eq!(oyna_win_ffi::oyna_session_cancel_pre_connect(), OYNA_OK);
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_trusted_count(std::ptr::null(), std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_trusted_get(
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            ),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_revoke(std::ptr::null(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_device_name(std::ptr::null(), std::ptr::null_mut(), 0),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_set_device_name(std::ptr::null(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_has_chosen_name(std::ptr::null(), std::ptr::null_mut()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_trusted_meta(
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0
+            ),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_set_ask_each_time(std::ptr::null(), std::ptr::null(), 0),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_set_permissions(std::ptr::null(), std::ptr::null(), 0),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_set_nickname(
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null()
+            ),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_promote_to_mine(std::ptr::null(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(oyna_win_ffi::oyna_identity_my_devices_soft_cap(), 8);
+        assert_eq!(
+            oyna_win_ffi::oyna_pairing_was_downgraded(std::ptr::null()),
+            0
+        );
     }
 }

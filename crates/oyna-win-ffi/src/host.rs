@@ -19,7 +19,7 @@
 //! `oyna_host_status` and `oyna_host_trusted` are cheap and callable from any
 //! thread.
 
-use std::ffi::{CStr, c_char};
+use std::ffi::c_char;
 
 use crate::strings::fail_message;
 use crate::{OYNA_ERROR_INVALID_ARGUMENT, OYNA_OK};
@@ -433,24 +433,6 @@ pub unsafe extern "C" fn oyna_host_is_paused(host: *const OynaHost, out_paused: 
     OYNA_OK
 }
 
-/// Reverse dial-out to cast this PC's screen to a room panel (Phase 2 D1).
-///
-/// # Safety
-///
-/// `host` must be null or a live handle; `target` must be a NUL-terminated UTF-8 address.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn oyna_host_cast_to(host: *mut OynaHost, target: *const c_char) -> i32 {
-    if host.is_null() || target.is_null() {
-        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host and target are required");
-    }
-    // SAFETY: caller promises a live, NUL-terminated C string.
-    let Ok(target_str) = (unsafe { CStr::from_ptr(target) }).to_str() else {
-        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "target must be valid UTF-8");
-    };
-    // SAFETY: caller promises a live handle.
-    unsafe { (*host).inner.cast_to(target_str) }
-}
-
 #[cfg(windows)]
 mod engine {
     use std::ffi::CStr;
@@ -461,7 +443,7 @@ mod engine {
 
     use oyna_device::HostAcceptor;
     use oyna_host_engine::{GamepadSource, HostObserver};
-    use oyna_windows_host::device::build_acceptor;
+    use oyna_windows_host::device::prepare_with_runtime;
     use oyna_windows_host::{HostArgs, run_with_shutdown_observer};
     use tokio::sync::watch;
 
@@ -472,6 +454,33 @@ mod engine {
     use crate::{
         OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK,
     };
+
+    fn choose_host_port(requested: u16) -> u16 {
+        let preferred = if requested == 0 {
+            oyna_policy::DEFAULT_PORT
+        } else {
+            requested
+        };
+        if requested != 0 && requested != oyna_policy::DEFAULT_PORT {
+            return requested;
+        }
+        match std::net::TcpListener::bind(("0.0.0.0", preferred)) {
+            Ok(listener) => {
+                drop(listener);
+                preferred
+            }
+            Err(error) => {
+                tracing::warn!(
+                    port = preferred,
+                    %error,
+                    "default host port unavailable; picking an ephemeral port"
+                );
+                std::net::TcpListener::bind(("0.0.0.0", 0))
+                    .and_then(|listener| listener.local_addr())
+                    .map_or(preferred, |addr| addr.port())
+            }
+        }
+    }
 
     fn local_addresses(port: u16) -> Vec<String> {
         let mut addresses: Vec<String> = oyna_bonjour_discovery::get_local_ip_set()
@@ -500,7 +509,6 @@ mod engine {
         sessions: Mutex<Vec<(std::net::SocketAddr, bool)>>,
         acceptor: Mutex<Option<Arc<HostAcceptor>>>,
         shutdown: Mutex<Option<watch::Sender<bool>>>,
-        cast_shutdown: Mutex<Option<watch::Sender<bool>>>,
         port: u16,
         files_received: AtomicU32,
         files_pending: AtomicU32,
@@ -616,16 +624,14 @@ mod engine {
             Err(message) => return fail(OYNA_ERROR_INVALID_ARGUMENT, &message, out_error),
         };
 
-        let acceptor = match build_acceptor(&device_dir, None, &instance_name, false) {
-            Ok(acceptor) => acceptor,
+        let runtime = match crate::identity::shared_runtime(&device_dir, &instance_name) {
+            Ok(runtime) => runtime,
             Err(message) => return fail(OYNA_ERROR_INTERNAL, &message, out_error),
         };
+        let advertised_name = instance_name;
+        let acceptor = prepare_with_runtime(runtime);
 
-        let port = if config.port == 0 {
-            oyna_policy::DEFAULT_PORT
-        } else {
-            config.port
-        };
+        let port = choose_host_port(config.port);
         let shared = Arc::new(Shared {
             state: AtomicI32::new(OYNA_HOST_STOPPED),
             detail: Mutex::new(String::new()),
@@ -633,7 +639,6 @@ mod engine {
             sessions: Mutex::new(Vec::new()),
             acceptor: Mutex::new(Some(acceptor.clone())),
             shutdown: Mutex::new(None),
-            cast_shutdown: Mutex::new(None),
             port,
             files_received: AtomicU32::new(0),
             files_pending: AtomicU32::new(0),
@@ -677,6 +682,7 @@ mod engine {
             approvals: None,
             match_screen: match_screen_request(config.match_screen),
             match_confirmed: config.match_confirmed != 0,
+            instance_name: (!advertised_name.trim().is_empty()).then_some(advertised_name),
         };
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -736,12 +742,6 @@ mod engine {
                 && sender.send(true).is_err()
             {
                 tracing::warn!("winui host: the engine had already stopped");
-            }
-            if let Ok(mut slot) = self.shared.cast_shutdown.lock()
-                && let Some(sender) = slot.take()
-                && sender.send(true).is_err()
-            {
-                tracing::warn!("winui host: the cast engine had already stopped");
             }
             if let Ok(mut slot) = self.thread.lock()
                 && let Some(thread) = slot.take()
@@ -935,76 +935,6 @@ mod engine {
             oyna_windows_host::pause::is_paused()
         }
 
-        pub(super) fn cast_to(&self, target_str: &str) -> i32 {
-            let Ok(target) = target_str.parse::<std::net::SocketAddr>() else {
-                crate::strings::set_last_error("invalid target address for casting");
-                return OYNA_ERROR_INVALID_ARGUMENT;
-            };
-            let (tx, rx) = watch::channel(false);
-            if let Ok(mut slot) = self.shared.cast_shutdown.lock()
-                && let Some(old) = slot.replace(tx)
-                && old.send(true).is_err()
-            {
-                tracing::debug!("winui host: the previous cast had already ended");
-            }
-            // The cast reuses this PC's device identity and trust, so a panel
-            // that was paired once is recognized without another prompt.
-            let device = self
-                .shared
-                .acceptor
-                .lock()
-                .ok()
-                .and_then(|slot| slot.clone());
-            let args = HostArgs {
-                bind: "0.0.0.0".to_string(),
-                port: 0,
-                fps: 60,
-                bitrate_kbps: 50_000,
-                monitor: 1,
-                log_input: false,
-                pairing_key_file: None,
-                device,
-                opus: true,
-                audio_bitrate_kbps: oyna_host_engine::opus::DEFAULT_BITRATE_KBPS,
-                audio_redundancy: 0,
-                encode_quality: true,
-                max_viewers: 1,
-                require_consent: false,
-                view_only: false,
-                headless: false,
-                approvals: None,
-                // Casting to a room is not a viewer asking for a screen, so
-                // there is nothing to match.
-                match_screen: oyna_windows_host::host::MatchScreenRequest::Off,
-                match_confirmed: false,
-            };
-            let observer = Arc::new(Observer(Arc::clone(&self.shared)));
-            std::thread::Builder::new()
-                .name("oyna.winui.cast".to_string())
-                .spawn(move || {
-                    let runtime = match tokio::runtime::Builder::new_multi_thread()
-                        .worker_threads(2)
-                        .enable_all()
-                        .build()
-                    {
-                        Ok(rt) => rt,
-                        Err(e) => {
-                            tracing::error!(?e, "failed to build tokio runtime for cast");
-                            return;
-                        }
-                    };
-                    if let Err(e) =
-                        runtime.block_on(oyna_windows_host::cast_to_observer_with_shutdown(
-                            target, args, observer, rx,
-                        ))
-                    {
-                        tracing::warn!(?e, "cast-to session ended with error");
-                    }
-                })
-                .ok();
-            OYNA_OK
-        }
-
         fn pairing_open(&self) -> bool {
             self.shared
                 .acceptor
@@ -1148,11 +1078,6 @@ mod engine {
         #[allow(clippy::unused_self)]
         pub(super) fn is_paused(&self) -> bool {
             false
-        }
-
-        #[allow(clippy::unused_self)]
-        pub(super) fn cast_to(&self, _target: &str) -> i32 {
-            OYNA_ERROR_NOT_AVAILABLE
         }
     }
 }

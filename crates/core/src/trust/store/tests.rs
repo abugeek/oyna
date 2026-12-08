@@ -16,12 +16,11 @@ struct Node {
 }
 
 impl Node {
-    fn new(mode: StoreMode) -> Self {
+    fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let keystore = Arc::new(MemoryKeyStore::new());
         let identity = Identity::load_or_create(&*keystore, dir.path()).unwrap();
-        let store =
-            TrustStore::load_or_create(&identity, mode, keystore.clone(), dir.path()).unwrap();
+        let store = TrustStore::load_or_create(&identity, keystore.clone(), dir.path()).unwrap();
         Self {
             identity,
             keystore,
@@ -31,7 +30,7 @@ impl Node {
     }
 
     fn personal() -> Self {
-        Self::new(StoreMode::Personal)
+        Self::new()
     }
 
     fn key(&self) -> Key {
@@ -50,13 +49,7 @@ impl Node {
     }
 
     fn reload(&self) -> TrustStore {
-        TrustStore::load_or_create(
-            &self.identity,
-            self.store.mode,
-            self.keystore.clone(),
-            self.dir.path(),
-        )
-        .unwrap()
+        TrustStore::load_or_create(&self.identity, self.keystore.clone(), self.dir.path()).unwrap()
     }
 }
 
@@ -129,8 +122,7 @@ fn trust_file_is_sealed_and_never_replaced_when_unusable() {
 
     // A different wrapping key, as after a keychain reset.
     let other = Arc::new(MemoryKeyStore::new());
-    let error = TrustStore::load_or_create(&a.identity, StoreMode::Personal, other, a.dir.path())
-        .unwrap_err();
+    let error = TrustStore::load_or_create(&a.identity, other, a.dir.path()).unwrap_err();
     assert!(matches!(error, TrustError::Unusable(_)));
     assert_eq!(before, fs::read(&path).unwrap());
 
@@ -140,34 +132,18 @@ fn trust_file_is_sealed_and_never_replaced_when_unusable() {
     tampered[last] ^= 1;
     fs::write(&path, tampered).unwrap();
     assert!(matches!(
-        TrustStore::load_or_create(
-            &a.identity,
-            StoreMode::Personal,
-            a.keystore.clone(),
-            a.dir.path()
-        ),
+        TrustStore::load_or_create(&a.identity, a.keystore.clone(), a.dir.path()),
         Err(TrustError::Unusable(_))
     ));
 }
 
 #[test]
-fn a_store_from_another_identity_or_mode_is_refused() {
+fn a_store_from_another_identity_is_refused() {
     let a = Node::personal();
     let stranger = Node::personal();
-    let wrong_identity = TrustStore::load_or_create(
-        &stranger.identity,
-        StoreMode::Personal,
-        a.keystore.clone(),
-        a.dir.path(),
-    );
+    let wrong_identity =
+        TrustStore::load_or_create(&stranger.identity, a.keystore.clone(), a.dir.path());
     assert!(matches!(wrong_identity, Err(TrustError::Unusable(_))));
-    let wrong_mode = TrustStore::load_or_create(
-        &a.identity,
-        StoreMode::Room,
-        a.keystore.clone(),
-        a.dir.path(),
-    );
-    assert!(matches!(wrong_mode, Err(TrustError::Unusable(_))));
 }
 
 #[test]
@@ -520,164 +496,126 @@ fn record_wire_format_round_trips_and_is_strict() {
     assert!(SignedRecord::decode(&bad_kind).is_err());
 }
 
-// ---- room trust ----
+// ---- saved & my devices ----
 
 #[test]
-fn room_pairings_are_fixed_and_narrow() {
+fn saved_device_defaults_and_queries() {
     let mut laptop = Node::personal();
-    let panel = Node::new(StoreMode::Room);
+    let friend = Node::personal();
+    let own = Node::personal();
+
     laptop
         .store
         .add_paired(
-            &panel.peer("Room 12"),
-            Platform::Android,
-            DeviceKind::Room,
+            &friend.peer("Friend PC"),
+            Platform::Windows,
+            DeviceKind::Saved,
             NOW,
         )
         .unwrap();
-    let entry = laptop.store.device(&panel.key()).unwrap();
-    assert_eq!(entry.permissions, Permissions::ROOM);
-    assert!(laptop.store.allows(&panel.key(), Permissions::TOUCH_BACK));
-    assert!(!laptop.store.allows(&panel.key(), Permissions::VIEW));
-    assert!(!laptop.store.allows(&panel.key(), Permissions::CONTROL));
-    assert!(matches!(
-        laptop
-            .store
-            .set_permissions(&panel.key(), Permissions::ALL_PERSONAL),
-        Err(TrustError::RoomDevice)
-    ));
-}
-
-#[test]
-fn a_room_store_holds_only_room_pairings_and_takes_no_records() {
-    let mut panel = Node::new(StoreMode::Room);
-    let laptop = Node::personal();
-    assert!(matches!(
-        panel.store.add_paired(
-            &laptop.peer("Laptop"),
-            Platform::Windows,
-            DeviceKind::Personal,
-            NOW
-        ),
-        Err(TrustError::RoomStore)
-    ));
-    panel
+    laptop
         .store
-        .add_paired(
-            &laptop.peer("Laptop"),
-            Platform::Windows,
-            DeviceKind::Room,
-            NOW,
-        )
+        .add_paired(&own.peer("iPad"), Platform::Ios, DeviceKind::Personal, NOW)
         .unwrap();
 
-    let mut other = Node::personal();
-    let record = SignedRecord::sign(
-        &laptop.identity,
-        1,
-        NOW,
-        RecordBody::Introduction {
-            subject: other.key(),
-            name: "Other".into(),
-            platform: Platform::Linux,
-        },
+    let saved = laptop.store.device(&friend.key()).unwrap();
+    assert!(saved.is_saved());
+    assert!(!saved.is_mine());
+    assert_eq!(saved.permissions, Permissions::SAVED_DEFAULT);
+    assert!(saved.ask_each_time);
+    assert_eq!(saved.last_seen, 0);
+    assert_eq!(saved.nickname, None);
+    assert_eq!(saved.display_name(), "Friend PC");
+    assert_eq!(
+        saved.feature_switches,
+        FeatureSwitches::default_for(DeviceKind::Saved)
     );
-    assert!(matches!(
-        panel.store.apply_record(&record, NOW),
-        Err(TrustError::RoomStore)
-    ));
-    assert!(matches!(
-        panel.store.records_for(&laptop.key(), &panel.identity, NOW),
-        Err(TrustError::RoomStore)
-    ));
-    assert!(matches!(
-        panel
-            .store
-            .request_approval(other.key(), "Other", Platform::Linux, NOW),
-        Err(TrustError::RoomStore)
-    ));
-    let _ = &mut other;
+    assert!(laptop.store.allows(&friend.key(), Permissions::VIEW));
+    assert!(laptop.store.allows(&friend.key(), Permissions::CONTROL));
+    assert!(!laptop.store.allows(&friend.key(), Permissions::CLIPBOARD));
+    assert!(!laptop.store.allows(&friend.key(), Permissions::FILES));
+
+    let mine = laptop.store.device(&own.key()).unwrap();
+    assert!(mine.is_mine());
+    assert!(!mine.is_saved());
+    assert_eq!(mine.permissions, Permissions::ALL_PERSONAL);
+    assert!(!mine.ask_each_time);
+    assert_eq!(
+        mine.feature_switches,
+        FeatureSwitches::default_for(DeviceKind::Personal)
+    );
+
+    assert_eq!(laptop.store.my_devices().len(), 1);
+    assert_eq!(laptop.store.my_devices()[0].public_key, own.key());
+    assert_eq!(laptop.store.saved_devices().len(), 1);
+    assert_eq!(laptop.store.saved_devices()[0].public_key, friend.key());
+
+    // Saved toggles and ask_each_time persist across reload.
+    laptop
+        .store
+        .set_ask_each_time(&friend.key(), false)
+        .unwrap();
+    laptop
+        .store
+        .set_permissions(
+            &friend.key(),
+            Permissions::SAVED_DEFAULT.union(Permissions::CLIPBOARD),
+        )
+        .unwrap();
+    let mut switches = FeatureSwitches::default_for(DeviceKind::Saved);
+    switches.set(FeatureSwitches::SESSION_CLIPBOARD, true);
+    laptop
+        .store
+        .set_feature_switches(&friend.key(), switches)
+        .unwrap();
+    laptop
+        .store
+        .set_nickname(&friend.key(), Some("Work PC".into()))
+        .unwrap();
+
+    let reloaded = laptop.reload();
+    let reloaded_saved = reloaded.device(&friend.key()).unwrap();
+    assert!(!reloaded_saved.ask_each_time);
+    assert!(reloaded_saved.permissions.contains(Permissions::CLIPBOARD));
+    assert_eq!(reloaded_saved.feature_switches, switches);
+    assert_eq!(reloaded_saved.display_name(), "Work PC");
 }
 
 #[test]
-fn room_devices_are_never_introduced_or_introduced_to() {
-    let (mut a, b, _c) = trio();
-    let panel = Node::new(StoreMode::Room);
+fn saved_devices_are_never_introduced_and_cannot_sign_records_or_approvals() {
+    let (mut a, mut b, _c) = trio();
+    let friend = Node::personal();
     a.store
         .add_paired(
-            &panel.peer("Room 12"),
-            Platform::Android,
-            DeviceKind::Room,
+            &friend.peer("Friend Laptop"),
+            Platform::Windows,
+            DeviceKind::Saved,
             NOW,
         )
         .unwrap();
 
-    // The panel is not in anyone's introductions...
+    // Friend is not in A's introductions to B.
     let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
-    assert!(records.iter().all(|r| r.subject() != panel.key()));
-    // ...and nothing can be sent to the panel.
-    assert!(a.store.records_for(&panel.key(), &a.identity, NOW).is_err());
-
-    // A record naming the panel cannot upgrade it to a personal device.
-    let mut b = b;
-    let fake = SignedRecord::sign(
-        &a.identity,
-        99,
-        NOW,
-        RecordBody::Introduction {
-            subject: panel.key(),
-            name: "Room 12".into(),
-            platform: Platform::Android,
-        },
-    );
-    b.store.apply_record(&fake, NOW).unwrap();
-    assert_eq!(
-        b.store.device(&panel.key()).unwrap().kind,
-        DeviceKind::Personal
-    );
-    // But where the panel is already a room device, the record is refused.
-    let mut c = Node::personal();
-    pair(&mut a, "Mac mini", &mut c, "Tablet");
-    c.store
-        .add_paired(
-            &panel.peer("Room 12"),
-            Platform::Android,
-            DeviceKind::Room,
-            NOW,
-        )
-        .unwrap();
-    let fake2 = SignedRecord::sign(
-        &a.identity,
-        100,
-        NOW,
-        RecordBody::Introduction {
-            subject: panel.key(),
-            name: "Room 12".into(),
-            platform: Platform::Android,
-        },
-    );
+    assert!(records.iter().all(|r| r.subject() != friend.key()));
+    // And A never prepares or sends introductions to Friend.
     assert!(matches!(
-        c.store.apply_record(&fake2, NOW),
-        Err(TrustError::RoomDevice)
+        a.store.has_pending_introductions(&friend.key()),
+        Err(TrustError::NotTrusted)
     ));
-}
+    assert!(matches!(
+        a.store.records_for(&friend.key(), &a.identity, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+    assert!(matches!(
+        a.store
+            .records_for_without_prompt(&friend.key(), &a.identity, NOW),
+        Err(TrustError::NotTrusted)
+    ));
 
-#[test]
-fn a_room_device_cannot_sign_records_or_approvals() {
-    let mut laptop = Node::personal();
-    let panel = Node::new(StoreMode::Room);
+    // Friend cannot sign a record.
     let target = Node::personal();
-    laptop
-        .store
-        .add_paired(
-            &panel.peer("Room 12"),
-            Platform::Android,
-            DeviceKind::Room,
-            NOW,
-        )
-        .unwrap();
-    let record = SignedRecord::sign(
-        &panel.identity,
+    let forged = SignedRecord::sign(
+        &friend.identity,
         1,
         NOW,
         RecordBody::Introduction {
@@ -687,31 +625,317 @@ fn a_room_device_cannot_sign_records_or_approvals() {
         },
     );
     assert!(matches!(
-        laptop.store.apply_record(&record, NOW),
+        a.store.apply_record(&forged, NOW),
         Err(TrustError::NotTrusted)
     ));
+
+    // Friend cannot sign an approval.
+    let request = a
+        .store
+        .request_approval(target.key(), "Target", Platform::Linux, NOW)
+        .unwrap();
+    // Even if Friend has A as a Saved device, Friend cannot approve for A.
+    let mut friend_mut = friend;
+    friend_mut
+        .store
+        .add_paired(&a.peer("A"), Platform::Windows, DeviceKind::Saved, NOW)
+        .unwrap();
+    assert!(matches!(
+        friend_mut
+            .store
+            .approve(&request, Permissions::VIEW, &friend_mut.identity, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+    let forged_approval = Approval::sign(&friend_mut.identity, &request, Permissions::ALL_PERSONAL);
+    assert!(matches!(
+        a.store.apply_approval(&forged_approval, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+    let _ = &mut b;
 }
 
 #[test]
-fn clearing_room_pairings_removes_every_teacher() {
-    let mut panel = Node::new(StoreMode::Room);
-    let teachers: Vec<Node> = (0..3).map(|_| Node::personal()).collect();
-    for (i, t) in teachers.iter().enumerate() {
-        panel
-            .store
-            .add_paired(
-                &t.peer(&format!("Teacher {i}")),
-                Platform::Windows,
-                DeviceKind::Room,
-                NOW,
-            )
-            .unwrap();
-    }
-    assert_eq!(panel.store.room_devices().len(), 3);
-    panel.store.forget_room_device(&teachers[0].key()).unwrap();
-    assert_eq!(panel.store.clear_room_devices().unwrap(), 2);
-    assert_eq!(panel.store.devices().len(), 0);
-    assert_eq!(panel.reload().devices().len(), 0);
+fn introduction_upgrades_a_saved_device_and_revocation_removes_it() {
+    let (mut a, mut b, _c) = trio();
+    let d = Node::personal();
+
+    // B first knew D as a Saved device.
+    b.store
+        .add_paired(&d.peer("D old"), Platform::Windows, DeviceKind::Saved, NOW)
+        .unwrap();
+    assert!(b.store.device(&d.key()).unwrap().is_saved());
+
+    // A pairs D as Personal ("My Devices") and introduces D to B.
+    a.store
+        .add_paired(&d.peer("D"), Platform::Windows, DeviceKind::Personal, NOW)
+        .unwrap();
+    let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    let d_intro = records
+        .iter()
+        .find(|r| r.subject() == d.key())
+        .expect("A introduces D");
+
+    let event = b.store.apply_record(d_intro, NOW + 10).unwrap();
+    assert_eq!(
+        event,
+        Some(DeviceEvent::Introduced {
+            device: d.identity.device_id(),
+            introduced_by: a.identity.device_id(),
+        })
+    );
+    let upgraded = b.store.device(&d.key()).unwrap();
+    assert!(upgraded.is_mine());
+    assert_eq!(upgraded.permissions, Permissions::ALL_PERSONAL);
+    assert!(!upgraded.ask_each_time);
+    assert_eq!(upgraded.introduced_by, Some(a.key()));
+    assert_eq!(
+        upgraded.feature_switches,
+        FeatureSwitches::default_for(DeviceKind::Personal)
+    );
+
+    // Revoking a Saved device via a Personal peer's record removes it too.
+    let e = Node::personal();
+    b.store
+        .add_paired(&e.peer("E"), Platform::Linux, DeviceKind::Saved, NOW)
+        .unwrap();
+    let revocation = a.store.revoke(&e.key(), &a.identity, NOW + 20).unwrap();
+    let rev_event = b.store.apply_record(&revocation, NOW + 20).unwrap();
+    assert_eq!(
+        rev_event,
+        Some(DeviceEvent::Revoked {
+            device: e.identity.device_id(),
+        })
+    );
+    assert!(b.store.device(&e.key()).is_none());
+    assert!(b.store.is_revoked(&e.key()));
+}
+
+#[test]
+fn promote_to_mine_and_remove_saved_device() {
+    let mut a = Node::personal();
+    let b = Node::personal();
+    let c = Node::personal();
+    a.store
+        .add_paired(&b.peer("B"), Platform::Windows, DeviceKind::Personal, NOW)
+        .unwrap();
+    a.store
+        .add_paired(&c.peer("C"), Platform::MacOs, DeviceKind::Saved, NOW)
+        .unwrap();
+
+    // Unknown key is refused.
+    let stranger = Node::personal();
+    assert!(matches!(
+        a.store.promote_to_mine(&stranger.key(), NOW),
+        Err(TrustError::UnknownDevice)
+    ));
+    assert!(matches!(
+        a.store.promote_to_mine_without_prompt(&stranger.key()),
+        Err(TrustError::UnknownDevice)
+    ));
+
+    // remove_saved_device refuses Personal and Unknown.
+    assert!(matches!(
+        a.store.remove_saved_device(&b.key()),
+        Err(TrustError::NotTrusted)
+    ));
+    assert!(matches!(
+        a.store.remove_saved_device(&stranger.key()),
+        Err(TrustError::UnknownDevice)
+    ));
+
+    // Promote C to My Devices.
+    let unlocks_before = a.keystore.unlock_count();
+    let event = a.store.promote_to_mine(&c.key(), NOW + 5).unwrap();
+    assert_eq!(
+        event,
+        DeviceEvent::Paired {
+            device: c.identity.device_id()
+        }
+    );
+    assert_eq!(a.keystore.unlock_count(), unlocks_before + 1);
+    let promoted = a.store.device(&c.key()).unwrap();
+    assert!(promoted.is_mine());
+    assert_eq!(promoted.permissions, Permissions::ALL_PERSONAL);
+    assert!(!promoted.ask_each_time);
+    assert_eq!(
+        promoted.feature_switches,
+        FeatureSwitches::default_for(DeviceKind::Personal)
+    );
+    // B now has pending introductions for C!
+    assert!(a.store.has_pending_introductions(&b.key()).unwrap());
+
+    // A separate Saved device can be removed locally without affecting My Devices.
+    let d = Node::personal();
+    a.store
+        .add_paired(&d.peer("D"), Platform::Android, DeviceKind::Saved, NOW)
+        .unwrap();
+    a.store.remove_saved_device(&d.key()).unwrap();
+    assert!(a.store.device(&d.key()).is_none());
+    assert!(!a.store.is_revoked(&d.key()));
+    assert!(a.reload().device(&d.key()).is_none());
+}
+
+#[test]
+fn touch_batches_writes_and_stale_my_devices_uses_review_threshold() {
+    let mut a = Node::personal();
+    let b = Node::personal();
+    let c = Node::personal();
+    a.store
+        .add_paired(
+            &b.peer("Old PC"),
+            Platform::Windows,
+            DeviceKind::Personal,
+            1_000,
+        )
+        .unwrap();
+    a.store
+        .add_paired(&c.peer("Phone"), Platform::Ios, DeviceKind::Personal, 1_000)
+        .unwrap();
+
+    // Unknown device refused.
+    assert!(matches!(
+        a.store.touch(&Node::personal().key(), 2_000),
+        Err(TrustError::UnknownDevice)
+    ));
+
+    // First touch (from last_seen == 0) updates and persists immediately.
+    a.store.touch(&b.key(), 1_500).unwrap();
+    assert_eq!(a.store.device(&b.key()).unwrap().last_seen, 1_500);
+    assert_eq!(a.reload().device(&b.key()).unwrap().last_seen, 1_500);
+
+    // Touch within 3600s does not persist.
+    a.store.touch(&b.key(), 1_500 + 3_599).unwrap();
+    assert_eq!(a.store.device(&b.key()).unwrap().last_seen, 1_500);
+    assert_eq!(a.reload().device(&b.key()).unwrap().last_seen, 1_500);
+
+    // Touch at >= 3600s persists.
+    a.store.touch(&b.key(), 1_500 + 3_600).unwrap();
+    assert_eq!(a.store.device(&b.key()).unwrap().last_seen, 5_100);
+    assert_eq!(a.reload().device(&b.key()).unwrap().last_seen, 5_100);
+
+    // Touch C much later so only B is stale after 90 days.
+    let review_secs = crate::trust::MY_DEVICES_REVIEW_AFTER.as_secs();
+    assert_eq!(crate::trust::MY_DEVICES_SOFT_CAP, 8);
+    a.store.touch(&c.key(), 5_100 + review_secs - 10).unwrap();
+
+    let stale = a.store.stale_my_devices(5_100 + review_secs, review_secs);
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].public_key, b.key());
+}
+
+#[test]
+fn v1_trust_file_is_backed_up_and_reset_while_corrupt_v2_is_unusable() {
+    let a = Node::personal();
+    let path = a.dir.path().join(TRUST_FILE);
+    let backup_path = a.dir.path().join("trust.sealed.v1.bak");
+
+    // Write a sealed v1 payload.
+    let v1_json = serde_json::json!({
+        "version": 1,
+        "room_mode": false,
+        "owner": enc(&a.key()),
+        "own_counter": 5,
+        "devices": [{
+            "public_key": enc(&Node::personal().key()),
+            "name": "Legacy",
+            "platform": 1,
+            "room": false,
+            "permissions": 15,
+            "added_at": 100,
+            "introduced_by": null
+        }],
+        "revoked": [],
+        "seen": [],
+        "revocations": []
+    });
+    let v1_sealed = a
+        .keystore
+        .seal(&serde_json::to_vec(&v1_json).unwrap())
+        .unwrap();
+    fs::write(&path, &v1_sealed).unwrap();
+
+    let migrated = a.reload();
+    assert_eq!(migrated.devices(), []);
+    assert!(backup_path.exists());
+    assert_eq!(fs::read(&backup_path).unwrap(), v1_sealed);
+
+    // Reloading the newly persisted v2 store succeeds cleanly.
+    let reloaded_v2 = a.reload();
+    assert_eq!(reloaded_v2.devices(), []);
+
+    // A corrupt v2 file still returns Unusable and is not overwritten.
+    let corrupt_v2 = a
+        .keystore
+        .seal(br#"{"version":2,"owner":"bad","devices":[]}"#)
+        .unwrap();
+    fs::write(&path, &corrupt_v2).unwrap();
+    assert!(matches!(
+        TrustStore::load_or_create(&a.identity, a.keystore.clone(), a.dir.path()),
+        Err(TrustError::Unusable(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), corrupt_v2);
+}
+
+#[test]
+fn name_update_validates_counter_signature_nickname_and_reintroduces() {
+    let (mut a, mut b, mut c) = trio();
+    // Introduce C to B via A first.
+    let initial_records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert_eq!(initial_records.len(), 1);
+    b.store.apply_record(&initial_records[0], NOW).unwrap();
+    assert_eq!(b.store.device(&c.key()).unwrap().name, "Tablet");
+
+    // B gives C a local nickname.
+    b.store
+        .set_nickname(&c.key(), Some("My Sketchpad".into()))
+        .unwrap();
+    assert_eq!(
+        b.store.device(&c.key()).unwrap().display_name(),
+        "My Sketchpad"
+    );
+
+    // Wrong key signature is refused.
+    let forged = crate::name::NameUpdate::sign(&b.identity, "Hacked", 1).unwrap();
+    assert!(matches!(
+        a.store.apply_name_update(&c.key(), &forged),
+        Err(TrustError::BadSignature)
+    ));
+
+    // Unknown peer is refused.
+    let stranger = Node::personal();
+    let stranger_update = crate::name::NameUpdate::sign(&stranger.identity, "X", 1).unwrap();
+    assert!(matches!(
+        a.store.apply_name_update(&stranger.key(), &stranger_update),
+        Err(TrustError::UnknownDevice)
+    ));
+
+    // Valid NameUpdate from C updates A's stored name for C.
+    let update2 = crate::name::NameUpdate::sign(&c.identity, "iPad Pro", 2).unwrap();
+    assert!(a.store.apply_name_update(&c.key(), &update2).unwrap());
+    assert_eq!(a.store.device(&c.key()).unwrap().name, "iPad Pro");
+    assert_eq!(a.reload().device(&c.key()).unwrap().name, "iPad Pro");
+
+    // Replayed / lower counter is ignored.
+    let replay1 = crate::name::NameUpdate::sign(&c.identity, "Old Name", 1).unwrap();
+    assert!(!a.store.apply_name_update(&c.key(), &replay1).unwrap());
+    assert!(!a.store.apply_name_update(&c.key(), &update2).unwrap());
+    assert_eq!(a.store.device(&c.key()).unwrap().name, "iPad Pro");
+
+    // A now has pending introductions for B because C's name changed!
+    assert!(a.store.has_pending_introductions(&b.key()).unwrap());
+    let reissued = a
+        .store
+        .records_for(&b.key(), &a.identity, NOW + 10)
+        .unwrap();
+    assert_eq!(reissued.len(), 1);
+    assert_eq!(b.store.apply_record(&reissued[0], NOW + 10).unwrap(), None);
+
+    // B's underlying name for C updated to "iPad Pro", while local nickname survived!
+    let c_on_b = b.store.device(&c.key()).unwrap();
+    assert_eq!(c_on_b.name, "iPad Pro");
+    assert_eq!(c_on_b.nickname.as_deref(), Some("My Sketchpad"));
+    assert_eq!(c_on_b.display_name(), "My Sketchpad");
+    let _ = &mut c;
 }
 
 // ---- headless approvals ----
@@ -807,6 +1031,63 @@ fn approvals_from_untrusted_or_revoked_devices_are_refused() {
         Err(TrustError::NotTrusted)
     ));
     assert!(h.store.device(&x.key()).is_none());
+}
+
+#[test]
+fn revoked_requester_cannot_be_approved_in_flight_or_self_approved() {
+    let (mut h, p, x) = headless();
+
+    // Self-reference in request_approval must be refused.
+    assert!(matches!(
+        h.store
+            .request_approval(h.key(), "Self", Platform::Windows, NOW),
+        Err(TrustError::SelfReference)
+    ));
+
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    let approval = p
+        .store
+        .approve(&request, Permissions::VIEW, &p.identity, NOW)
+        .unwrap();
+
+    // X is revoked before the approval arrives.
+    h.store.revoke(&x.key(), &h.identity, NOW).unwrap();
+    assert!(matches!(
+        h.store.apply_approval(&approval, NOW),
+        Err(TrustError::Revoked)
+    ));
+    assert!(h.store.device(&x.key()).is_none());
+}
+
+#[test]
+fn remote_revocation_clears_active_once_grant() {
+    let (mut h, mut p, x) = headless();
+    let guest = PairedPeer {
+        device_id: x.identity.device_id(),
+        public_key: x.key(),
+        name: "Guest".into(),
+        platform: Platform::Android,
+    };
+    h.store
+        .add_once(
+            &guest,
+            Platform::Android,
+            NOW,
+            std::time::Duration::from_secs(3600),
+        )
+        .unwrap();
+    assert!(h.store.is_trusted_peer(&x.key()));
+
+    // P revokes X remotely; H must clear X's `once` grant too.
+    let revocation = p.store.revoke(&x.key(), &p.identity, NOW + 1).unwrap();
+    h.store.apply_record(&revocation, NOW + 2).unwrap();
+    assert!(
+        !h.store.is_trusted_peer(&x.key()),
+        "remote revocation must invalidate an active once grant"
+    );
 }
 
 #[test]

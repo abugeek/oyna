@@ -617,8 +617,7 @@ impl AudioJitter {
                     for key in start..ext {
                         self.missing.remove(&key);
                     }
-                    let held: Vec<i64> = self.pending.keys().copied().collect();
-                    if held.is_empty() && start == next {
+                    if self.pending.is_empty() && start == next {
                         self.lost_before_next = self
                             .lost_before_next
                             .saturating_add(u32::try_from(lost).unwrap_or(u32::MAX));

@@ -302,21 +302,7 @@ fn short(kind: &'static str, needed: usize, payload: &[u8]) -> ProtocolError {
     }
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset + 2)?;
-    let value: [u8; 2] = slice.try_into().ok()?;
-    Some(u16::from_be_bytes(value))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_be_bytes(value))
-}
-
-fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
-    read_u16(bytes, offset).map(|value| i16::from_be_bytes(value.to_be_bytes()))
-}
+use crate::wire::{read_i16, read_u16, read_u32};
 
 /// Multi-touch contact action.
 #[repr(u8)]

@@ -188,18 +188,35 @@ impl TicketStore {
 
     fn import(&self, tickets: Vec<ExportedServerTicket>) {
         let now = Instant::now();
+        let max_secs = self.lifetime.as_secs();
         let mut lock = self.lock();
+        lock.retain(|_, stored| stored.expires > now);
         for ticket in tickets {
-            if ticket.remaining_secs > 0 {
-                let expires = now + Duration::from_secs(ticket.remaining_secs);
-                lock.insert(
-                    ticket.key,
-                    Stored {
-                        value: ticket.value,
-                        expires,
-                    },
-                );
+            if ticket.remaining_secs == 0 {
+                continue;
             }
+            // Clamp to `self.lifetime` so corrupt or tampered persisted TTLs
+            // can never extend ticket validity or panic `Instant + Duration`.
+            let ttl = Duration::from_secs(ticket.remaining_secs.min(max_secs));
+            if ttl.is_zero() {
+                continue;
+            }
+            if lock.len() >= self.capacity
+                && !lock.contains_key(&ticket.key)
+                && let Some(soonest) = lock
+                    .iter()
+                    .min_by_key(|(_, stored)| stored.expires)
+                    .map(|(id, _)| id.clone())
+            {
+                lock.remove(&soonest);
+            }
+            lock.insert(
+                ticket.key,
+                Stored {
+                    value: ticket.value,
+                    expires: now + ttl,
+                },
+            );
         }
     }
 }
@@ -304,5 +321,38 @@ mod tests {
         assert_eq!(restored.server_tickets(), 2);
         assert_eq!(restored.server.take(b"ticket1"), Some(b"state1".to_vec()));
         assert_eq!(restored.server.take(b"ticket2"), Some(b"state2".to_vec()));
+    }
+
+    #[test]
+    fn import_clamps_ttl_and_enforces_capacity() {
+        let store = TicketStore::new(Duration::from_secs(60), 2);
+        let tickets = vec![
+            ExportedServerTicket {
+                key: b"k1".to_vec(),
+                value: b"v1".to_vec(),
+                remaining_secs: u64::MAX,
+            },
+            ExportedServerTicket {
+                key: b"k2".to_vec(),
+                value: b"v2".to_vec(),
+                remaining_secs: 10,
+            },
+            ExportedServerTicket {
+                key: b"k3".to_vec(),
+                value: b"v3".to_vec(),
+                remaining_secs: 30,
+            },
+        ];
+        store.import(tickets);
+        assert_eq!(store.live_tickets(Instant::now()), 2);
+        let exported = store.export();
+        assert_eq!(exported.len(), 2);
+        for ticket in exported {
+            assert!(
+                ticket.remaining_secs <= 60,
+                "imported TTL {} must be clamped to store lifetime",
+                ticket.remaining_secs
+            );
+        }
     }
 }

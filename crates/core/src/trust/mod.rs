@@ -1,16 +1,17 @@
 //! Trust: which devices this one knows, what each may do, and how that
 //! knowledge spreads and is taken back. See
-//! `docs/design/phase-0-core-and-trust.md` section 3.
+//! `docs/design/phase-0-core-and-trust.md` section 3 and
+//! `docs/tasks/27-device-tiers-once-saved-my-devices/IMPLEMENTATION_PLAN.md`.
 //!
 //! # Rules
 //!
-//! - A **personal** device is trusted after a direct pairing (default: every
-//!   permission) or an introduction. An introduced device gets the permissions
-//!   the receiving device already grants to the introducer.
-//! - A **room** device (a classroom panel and the laptops that cast to it) is
-//!   paired one to one with fixed, narrow permissions. Room devices never send
-//!   or accept introductions, never appear in one, and a room-mode store
-//!   refuses all of them.
+//! - A **personal** device ("My Devices") is trusted after a direct pairing
+//!   (default: every permission) or an introduction. An introduced device gets
+//!   the permissions the receiving device already grants to the introducer.
+//! - A **saved** device is remembered one to one (default: view + control,
+//!   "ask each time" enabled). Saved devices never join My Devices, never
+//!   appear in or receive introductions, never sign records or approvals, and
+//!   never access personal features.
 //! - **Records** (introductions and revocations) are signed by a trusted
 //!   personal device. A record about a subject is applied only if its counter
 //!   is higher than any earlier one from the same signer about the same
@@ -31,14 +32,22 @@ mod record;
 mod store;
 
 use std::fmt;
+use std::time::Duration;
 
+use crate::features::FeatureSwitches;
 use crate::identity::{DeviceId, PUBLIC_KEY_LEN};
 use crate::keystore::KeyStoreError;
 
 pub use approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
 pub use once::{ONCE_LIFETIME, ONCE_RECONNECT_GRACE, ONCE_START_WINDOW};
+pub(crate) use record::Reader;
 pub use record::{RecordBody, SignedRecord};
-pub use store::{StoreMode, TrustStore};
+pub use store::TrustStore;
+
+/// Soft cap warning threshold for the number of devices in My Devices.
+pub const MY_DEVICES_SOFT_CAP: usize = 8;
+/// Duration of inactivity after which a My Device is flagged for review (90 days).
+pub const MY_DEVICES_REVIEW_AFTER: Duration = Duration::from_hours(90 * 24);
 
 /// What a peer may do to or with this device.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -52,15 +61,10 @@ impl Permissions {
     pub const CONTROL: Self = Self(2);
     pub const CLIPBOARD: Self = Self(4);
     pub const FILES: Self = Self(8);
-    /// Room pairing: cast a screen between the two devices.
-    pub const CAST: Self = Self(16);
-    /// Room pairing: send touch and pen input back during a cast the other
-    /// device started.
-    pub const TOUCH_BACK: Self = Self(32);
+    /// Default permissions for a saved device: view and control.
+    pub const SAVED_DEFAULT: Self = Self(3);
     /// Everything a personal device can hold; the default for your own devices.
     pub const ALL_PERSONAL: Self = Self(15);
-    /// The fixed permissions of a room pairing.
-    pub const ROOM: Self = Self(48);
 
     #[must_use]
     pub const fn bits(self) -> u8 {
@@ -70,7 +74,7 @@ impl Permissions {
     /// Rebuilds permissions from stored bits; `None` if unknown bits are set.
     #[must_use]
     pub const fn from_bits(bits: u8) -> Option<Self> {
-        if bits & !63 == 0 {
+        if bits & !15 == 0 {
             Some(Self(bits))
         } else {
             None
@@ -105,8 +109,6 @@ impl fmt::Debug for Permissions {
             (Self::CONTROL, "control"),
             (Self::CLIPBOARD, "clipboard"),
             (Self::FILES, "files"),
-            (Self::CAST, "cast"),
-            (Self::TOUCH_BACK, "touch_back"),
         ];
         let set: Vec<&str> = names
             .iter()
@@ -158,10 +160,10 @@ impl Platform {
 /// Which kind of trust relationship a device has with this one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceKind {
-    /// Part of the person's own group.
+    /// "My Devices": the person's own group.
     Personal,
-    /// One to one with a classroom panel or a teacher's laptop.
-    Room,
+    /// Remembered one to one; never in the group.
+    Saved,
 }
 
 /// One way to wake a trusted device that is asleep on the same network.
@@ -233,12 +235,36 @@ pub struct TrustedDevice {
     /// viewer computes today's and yesterday's rid for each trusted device and
     /// matches the scan. `None` until the host has sent it.
     pub adv_key: Option<[u8; crate::advertising::ADVERTISING_KEY_LEN]>,
+    /// For Saved devices, whether to raise the Allow prompt on each connect.
+    /// Ignored for Personal ("My Devices") peers.
+    pub ask_each_time: bool,
+    /// Unix seconds when this device was last seen (0 = never).
+    pub last_seen: u64,
+    /// Optional local-only nickname overriding `name` in the UI.
+    pub nickname: Option<String>,
+    /// Per-device feature toggles. Personal features remain gated on `kind`.
+    pub feature_switches: FeatureSwitches,
 }
 
 impl TrustedDevice {
     #[must_use]
     pub fn device_id(&self) -> DeviceId {
         DeviceId::from_public_key(&self.public_key)
+    }
+
+    #[must_use]
+    pub const fn is_mine(&self) -> bool {
+        matches!(self.kind, DeviceKind::Personal)
+    }
+
+    #[must_use]
+    pub const fn is_saved(&self) -> bool {
+        matches!(self.kind, DeviceKind::Saved)
+    }
+
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.nickname.as_deref().unwrap_or(&self.name)
     }
 }
 
@@ -277,10 +303,6 @@ pub enum TrustError {
     Replay,
     #[error("the device was revoked")]
     Revoked,
-    #[error("not allowed for room devices")]
-    RoomDevice,
-    #[error("a room-mode store holds only room pairings and takes no records")]
-    RoomStore,
     #[error("the record is about this device itself")]
     SelfReference,
     #[error("unknown device")]

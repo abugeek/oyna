@@ -282,11 +282,10 @@ impl PacketHeader {
         }
 
         let header_len = self.wire_len();
-        let mut out = vec![0u8; header_len + payload.len()];
+        let mut out = Vec::with_capacity(header_len + payload.len());
+        out.resize(header_len, 0);
         self.write_into(&mut out)?;
-        if let Some(dst) = out.get_mut(header_len..) {
-            dst.copy_from_slice(payload);
-        }
+        out.extend_from_slice(payload);
         Ok(out)
     }
 

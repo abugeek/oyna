@@ -264,6 +264,32 @@ pub(crate) fn display_id(index: usize) -> Result<u32, String> {
     Ok(resolve(&displays, index)?.id)
 }
 
+/// Highest usable refresh rate (or current rate when refresh switching is off).
+#[must_use]
+pub(crate) fn max_refresh_hz(modes: &[DisplayModeInfo], current: f64) -> Option<u16> {
+    let best = modes
+        .iter()
+        .filter(|mode| mode.gui_usable && mode.refresh_rate.is_finite() && mode.refresh_rate > 0.0)
+        .map(|mode| mode.refresh_rate)
+        .fold(0.0_f64, f64::max);
+    let rate = if best > 0.0 { best } else { current };
+    if !rate.is_finite() || rate < 1.0 {
+        return None;
+    }
+    u16::try_from(rate.round() as i64).ok().filter(|hz| *hz > 0)
+}
+
+/// Output refresh rate of the display at `index` in hertz.
+pub(crate) fn output_refresh_hz(index: usize, match_refresh: bool) -> Option<u16> {
+    let id = display_id(index).ok()?;
+    let current = sys::current_refresh_rate(id);
+    if match_refresh {
+        max_refresh_hz(&sys::display_modes(id), current)
+    } else {
+        max_refresh_hz(&[], current)
+    }
+}
+
 fn resolve(
     displays: &[sys::ShareableDisplay],
     index: usize,

@@ -1,14 +1,15 @@
 //! A device's identity and trust store, and the prompt for comparing codes.
 
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use oyna_core::{
-    DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore, Message, PairedPeer,
-    PairingSession, PeerPolicy, PeerVerification, Permissions, Platform, Resumption, StoreMode,
-    TrustStore, client_config_with,
+    DEVICE_NAME_FILE, DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore,
+    Message, NameUpdate, PairedPeer, PairingSession, PairingTier, PeerPolicy, PeerVerification,
+    Platform, Resumption, TrustStore, client_config_with, has_chosen_name, load_device_name,
+    save_device_name,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -19,7 +20,10 @@ use crate::{DeviceError, frame};
 pub struct DeviceRuntime {
     identity: Arc<Identity>,
     trust: Arc<Mutex<TrustStore>>,
-    name: String,
+    key_store: Arc<dyn KeyStore>,
+    data_dir: PathBuf,
+    name: Mutex<String>,
+    name_counter: Mutex<u64>,
     platform: Platform,
     /// TLS 1.3 tickets this runtime keeps: the host side's issued sessions and
     /// the viewer side's tickets for hosts it may resume (plan 18 SC1).
@@ -36,29 +40,51 @@ pub struct DeviceRuntime {
 
 impl DeviceRuntime {
     /// Opens (or creates) the identity and trust store in `data_dir`, sealed
-    /// through `key_store`.
+    /// through `key_store`. Uses the person's chosen device name if stored in
+    /// `data_dir`, otherwise `fallback_name`.
     pub fn open(
         data_dir: &Path,
         key_store: Arc<dyn KeyStore>,
-        mode: StoreMode,
-        name: &str,
+        fallback_name: &str,
         platform: Platform,
     ) -> Result<Self, DeviceError> {
         let identity = Identity::load_or_create(&*key_store, data_dir)?;
-        let trust = TrustStore::load_or_create(&identity, mode, key_store, data_dir)?;
+        let trust = TrustStore::load_or_create(&identity, Arc::clone(&key_store), data_dir)?;
+        let name = load_device_name(data_dir).unwrap_or_else(|| fallback_name.to_owned());
+        let name_counter = initial_name_counter(data_dir);
         let resumption = Resumption::new();
-        let tickets_file = data_dir.join("tickets.json");
-        if tickets_file.exists()
-            && let Ok(bytes) = std::fs::read(&tickets_file)
-            && let Ok(tickets) =
-                serde_json::from_slice::<Vec<oyna_core::ExportedServerTicket>>(&bytes)
-        {
-            resumption.import_server_tickets(tickets);
+        // Clean up any legacy plaintext tickets.json file so PSKs never sit on
+        // disk unencrypted.
+        let legacy_tickets = data_dir.join("tickets.json");
+        if legacy_tickets.exists() {
+            let _ = std::fs::remove_file(&legacy_tickets);
+        }
+        // Single-use across restarts: read, immediately delete, unseal through
+        // `key_store`, and subtract elapsed wall-clock time from each TTL.
+        let tickets_file = data_dir.join("tickets.sealed");
+        if tickets_file.exists() {
+            let sealed = std::fs::read(&tickets_file);
+            let _ = std::fs::remove_file(&tickets_file);
+            if let Ok(sealed) = sealed
+                && let Ok(plain) = key_store.unseal(&sealed)
+                && let Ok((saved_at, mut tickets)) =
+                    serde_json::from_slice::<(u64, Vec<oyna_core::ExportedServerTicket>)>(&plain)
+            {
+                let elapsed = now_secs().saturating_sub(saved_at);
+                for ticket in &mut tickets {
+                    ticket.remaining_secs = ticket.remaining_secs.saturating_sub(elapsed);
+                }
+                tickets.retain(|ticket| ticket.remaining_secs > 0);
+                resumption.import_server_tickets(tickets);
+            }
         }
         Ok(Self {
             identity: Arc::new(identity),
             trust: Arc::new(Mutex::new(trust)),
-            name: name.to_owned(),
+            key_store,
+            data_dir: data_dir.to_path_buf(),
+            name: Mutex::new(name),
+            name_counter: Mutex::new(name_counter),
             platform,
             resumption,
             client_config: Mutex::new(None),
@@ -67,12 +93,11 @@ impl DeviceRuntime {
 
     /// Opens the runtime with the Windows DPAPI key store.
     #[cfg(windows)]
-    pub fn open_windows(data_dir: &Path, name: &str) -> Result<Self, DeviceError> {
+    pub fn open_windows(data_dir: &Path, fallback_name: &str) -> Result<Self, DeviceError> {
         Self::open(
             data_dir,
             Arc::new(crate::DpapiKeyStore),
-            StoreMode::Personal,
-            name,
+            fallback_name,
             Platform::Windows,
         )
     }
@@ -88,8 +113,58 @@ impl DeviceRuntime {
     }
 
     #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.device_name()
+    }
+
+    #[must_use]
+    pub fn device_name(&self) -> String {
+        self.name
+            .lock()
+            .map_or_else(|e| e.into_inner().clone(), |n| n.clone())
+    }
+
+    #[must_use]
+    pub fn has_chosen_name(&self) -> bool {
+        has_chosen_name(&self.data_dir)
+    }
+
+    /// Validates, persists, and updates the person's chosen device name.
+    pub fn set_device_name(&self, name: &str) -> Result<(), DeviceError> {
+        save_device_name(&self.data_dir, name)?;
+        if let Ok(mut guard) = self.name.lock() {
+            name.clone_into(&mut guard);
+        }
+        if let Ok(mut counter) = self.name_counter.lock() {
+            *counter = counter.saturating_add(1).max(now_millis());
+        }
+        Ok(())
+    }
+
+    /// Signs a [`NameUpdate`] when a chosen device name has been saved, or
+    /// returns `Ok(None)` if the device is still using its fallback guess.
+    pub fn sign_name_update(&self) -> Result<Option<NameUpdate>, DeviceError> {
+        if !self.has_chosen_name() {
+            return Ok(None);
+        }
+        let counter = self.name_counter.lock().map_or(1, |guard| (*guard).max(1));
+        let name = self.device_name();
+        Ok(Some(NameUpdate::sign(&self.identity, &name, counter)?))
+    }
+
+    /// Verifies and applies a signed [`NameUpdate`] received from `peer_key`.
+    pub fn apply_name_update(
+        &self,
+        peer_key: &[u8; 32],
+        bytes: &[u8],
+    ) -> Result<bool, DeviceError> {
+        let update = NameUpdate::decode(bytes)?;
+        Ok(self.lock_trust()?.apply_name_update(peer_key, &update)?)
     }
 
     #[must_use]
@@ -111,20 +186,31 @@ impl DeviceRuntime {
         &self.resumption
     }
 
-    /// Persists active unexpired server session tickets to `tickets.json` in `data_dir`
-    /// so returning trusted viewers can resume across host restarts (Phase 2 D8).
+    /// Persists active unexpired server session tickets sealed via `key_store`
+    /// to `tickets.sealed` in `data_dir` so returning trusted viewers can resume
+    /// across host restarts without leaving plaintext TLS PSKs on disk.
     pub fn persist_tickets(&self, data_dir: &Path) -> Result<(), DeviceError> {
         let tickets = self.resumption.export_server_tickets();
-        let tickets_file = data_dir.join("tickets.json");
+        let tickets_file = data_dir.join("tickets.sealed");
+        let legacy_file = data_dir.join("tickets.json");
+        if legacy_file.exists() {
+            let _ = std::fs::remove_file(&legacy_file);
+        }
         if tickets.is_empty() {
             if tickets_file.exists() {
-                let _ = std::fs::remove_file(tickets_file);
+                let _ = std::fs::remove_file(&tickets_file);
             }
             return Ok(());
         }
-        let json = serde_json::to_vec_pretty(&tickets)
+        let json = serde_json::to_vec(&(now_secs(), tickets))
             .map_err(|_| DeviceError::Protocol("failed to serialize tickets"))?;
-        std::fs::write(tickets_file, json)?;
+        let sealed = self
+            .key_store
+            .seal(&json)
+            .map_err(|_| DeviceError::Protocol("failed to seal tickets"))?;
+        let tmp = data_dir.join(format!("tickets.sealed.tmp.{}", std::process::id()));
+        std::fs::write(&tmp, sealed)?;
+        std::fs::rename(&tmp, &tickets_file)?;
         Ok(())
     }
 
@@ -165,8 +251,9 @@ impl DeviceRuntime {
         peer: &PairedPeer,
         platform: Platform,
         kind: DeviceKind,
+        reason: &str,
     ) -> Result<DeviceEvent, DeviceError> {
-        self.unlock("Add a device")?;
+        self.unlock(reason)?;
         Ok(self
             .lock_trust()?
             .add_paired_without_prompt(peer, platform, kind, now_secs())?)
@@ -183,7 +270,7 @@ impl DeviceRuntime {
     ) -> Result<DeviceEvent, DeviceError> {
         Ok(self
             .lock_trust()?
-            .add_once(peer, Platform::Unknown, now_secs(), window)?)
+            .add_once(peer, peer.platform, now_secs(), window)?)
     }
 
     /// Whether `peer_key` is trusted only "Just this once" right now.
@@ -226,37 +313,50 @@ impl DeviceRuntime {
         if self.lock_trust()?.device(&peer.public_key).is_some() {
             return Ok(());
         }
-        self.unlock("Add a device")?;
+        // `add_upgraded` runs mid-handshake after the client already proved
+        // possession of the pinned pairing key; blocking on a modal OS unlock
+        // stalls the host past the client's 5 s handshake timeout.
         let mut trust = self.lock_trust()?;
         if trust.device(&peer.public_key).is_none() {
-            trust.add_paired_without_prompt(peer, platform, DeviceKind::Personal, now_secs())?;
+            trust.add_paired_without_prompt(peer, platform, DeviceKind::Saved, now_secs())?;
         }
         Ok(())
     }
 
     /// Stores a one-off visitor after the host person chose to remember it.
-    /// Asks for the device unlock first, then adds it as a personal device.
+    /// Asks for the device unlock first, then adds it as a Saved device.
     pub fn remember_one_off(
         &self,
         public_key: [u8; 32],
         name: &str,
         platform: Platform,
     ) -> Result<DeviceEvent, DeviceError> {
-        self.unlock("Remember this device")?;
+        self.unlock("Save this device")?;
         let peer = PairedPeer {
             public_key,
             device_id: DeviceId::from_public_key(&public_key),
             name: name.to_owned(),
             platform,
         };
-        // A remembered visitor is not one of the person's own devices: it may
-        // look and control, but it gets no clipboard and no files. The person
-        // can widen that later from the trusted-devices list.
         let mut trust = self.lock_trust()?;
-        let event =
-            trust.add_paired_without_prompt(&peer, platform, DeviceKind::Personal, now_secs())?;
-        trust.set_permissions(&public_key, Permissions::VIEW.union(Permissions::CONTROL))?;
-        Ok(event)
+        Ok(trust.add_paired_without_prompt(&peer, platform, DeviceKind::Saved, now_secs())?)
+    }
+
+    /// Promotes a locally Saved device to My Devices without prompting (after
+    /// peer-confirmed `TierUpgradeRequest`/`TierUpgradeAccept` or local unlock).
+    pub fn promote_to_mine_without_prompt(
+        &self,
+        public_key: &[u8; 32],
+    ) -> Result<DeviceEvent, DeviceError> {
+        Ok(self
+            .lock_trust()?
+            .promote_to_mine_without_prompt(public_key)?)
+    }
+
+    /// Promotes a locally Saved device to My Devices, prompting for OS unlock first.
+    pub fn promote_to_mine(&self, public_key: &[u8; 32]) -> Result<DeviceEvent, DeviceError> {
+        self.unlock("Add to My Devices")?;
+        self.promote_to_mine_without_prompt(public_key)
     }
 
     /// Trusts a device this machine paired locally, without a network
@@ -310,7 +410,12 @@ impl DeviceRuntime {
         if !pending {
             return Ok(Vec::new());
         }
-        self.unlock("Introduce your devices")?;
+        if let Err(error) = self.unlock("Introduce your devices") {
+            if let Ok(mut trust) = self.lock_trust() {
+                trust.mark_introductions_declined(peer_key);
+            }
+            return Err(error);
+        }
         let mut trust = self.lock_trust()?;
         let records = trust.records_for_without_prompt(peer_key, &self.identity, now_secs())?;
         Ok(records
@@ -441,11 +546,8 @@ pub struct PairingRequest {
 /// What the person chose after comparing the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingAnswer {
-    /// The codes match: trust the device from now on (asks for the unlock,
-    /// then stores it).
-    Accept,
-    /// The codes match, but only for one visit: no unlock, nothing stored.
-    AcceptOnce,
+    /// The codes match: accept with the chosen tier (`Once`, `Saved`, or `Mine`).
+    Accept(PairingTier),
     /// They do not match, or the person cancelled.
     Reject,
     /// Show this device's code and wait for the other person to type it there.
@@ -463,13 +565,13 @@ pub trait PairingPrompt: Send + Sync {
 }
 
 /// After the first three messages: ask the person, exchange the confirmations
-/// and return the paired device.
+/// and return the paired device and the resolved pairing tier.
 pub(crate) async fn confirm_and_finish<S>(
     stream: &mut S,
     session: &mut PairingSession,
     runtime: &DeviceRuntime,
     prompt: &dyn PairingPrompt,
-) -> Result<(PairedPeer, bool), DeviceError>
+) -> Result<(PairedPeer, PairingTier), DeviceError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -492,8 +594,9 @@ where
         })
         .await;
     let answered = match &answer {
-        PairingAnswer::Accept => "accept",
-        PairingAnswer::AcceptOnce => "accept once",
+        PairingAnswer::Accept(PairingTier::Once) => "accept once",
+        PairingAnswer::Accept(PairingTier::Saved) => "accept saved",
+        PairingAnswer::Accept(PairingTier::Mine) => "accept mine",
         PairingAnswer::Reject => "reject",
         PairingAnswer::ShowOnly => "show",
         PairingAnswer::EnterCode(_) => "code",
@@ -505,12 +608,8 @@ where
             frame::write(stream, &reject.encode()).await?;
             return Err(DeviceError::Declined);
         }
-        PairingAnswer::Accept | PairingAnswer::AcceptOnce => {
-            let confirm = if answer == PairingAnswer::AcceptOnce {
-                session.accept_once(identity)?
-            } else {
-                session.accept(identity)?
-            };
+        PairingAnswer::Accept(tier) => {
+            let confirm = session.accept(identity, tier)?;
             frame::write(stream, &confirm.encode()).await?;
             tracing::debug!("pairing confirmation sent");
             let reply = Message::decode(&frame::read(stream).await?)?;
@@ -547,22 +646,34 @@ where
     let peer = session
         .paired_peer()
         .ok_or(DeviceError::Protocol("the peer did not confirm"))?;
-    Ok((peer, session.is_once()))
+    let tier = session.tier().unwrap_or(PairingTier::Once);
+    Ok((peer, tier))
 }
 
-/// Keeps a finished pairing: for good after the unlock, or in memory only
-/// when either person chose "Just this once".
+/// Keeps a finished pairing according to the resolved tier: in memory only for
+/// `Once`, or stored after an OS unlock for `Saved` and `Mine`.
 pub(crate) fn keep_paired(
     runtime: &DeviceRuntime,
     peer: &PairedPeer,
-    once: bool,
+    tier: PairingTier,
     once_window: std::time::Duration,
 ) -> Result<(), DeviceError> {
-    if once {
-        tracing::info!(peer = %peer.device_id, "paired just this once; not storing the device");
-        runtime.add_once_peer(peer, once_window)?;
-    } else {
-        runtime.add_peer(peer, Platform::Unknown, DeviceKind::Personal)?;
+    match tier {
+        PairingTier::Once => {
+            tracing::info!(peer = %peer.device_id, "paired just this once; not storing the device");
+            runtime.add_once_peer(peer, once_window)?;
+        }
+        PairingTier::Saved => {
+            runtime.add_peer(peer, peer.platform, DeviceKind::Saved, "Save this device")?;
+        }
+        PairingTier::Mine => {
+            runtime.add_peer(
+                peer,
+                peer.platform,
+                DeviceKind::Personal,
+                "Add to My Devices",
+            )?;
+        }
     }
     Ok(())
 }
@@ -571,4 +682,23 @@ pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn initial_name_counter(data_dir: &Path) -> u64 {
+    if !has_chosen_name(data_dir) {
+        return 0;
+    }
+    std::fs::metadata(data_dir.join(DEVICE_NAME_FILE))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(1, |d| {
+            u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1)
+        })
 }

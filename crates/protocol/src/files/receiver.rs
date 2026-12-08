@@ -339,18 +339,21 @@ impl FileReceiver {
     }
 
     fn min_free(&self) -> u64 {
-        self.limits.min_free_after.min(MIN_FREE_AFTER_TRANSFER)
+        self.limits.min_free_after.max(MIN_FREE_AFTER_TRANSFER)
     }
 
     fn on_data(&mut self, payload: &[u8], sink: &mut dyn FileSink) -> Vec<OutPacket> {
         let data = match FileData::decode(payload) {
             Ok(data) => data,
             Err(_error) => {
-                return self.fail_with_id(
-                    peek_transfer_id(payload).unwrap_or(0),
-                    sink,
-                    CancelReason::Error,
-                );
+                // Only abort an active transfer when the malformed packet
+                // actually belongs to it; stale or foreign transfer ids must
+                // not kill an unrelated in-flight transfer.
+                let peeked = peek_transfer_id(payload);
+                if !self.is_receiving() || peeked != Some(self.transfer_id) {
+                    return Vec::new();
+                }
+                return self.fail_with_id(self.transfer_id, sink, CancelReason::Error);
             }
         };
         if !self.is_receiving() || data.transfer_id != self.transfer_id {
@@ -957,6 +960,14 @@ mod tests {
         let mut sink = MemorySink::with_free(1 << 40);
         receiver.on_packet(TYPE_FILE_OFFER, &offer(1, &[("a", 10)]), &mut sink);
         let out = receiver.on_packet(TYPE_FILE_DATA, &data(9, 0, 0, b"abc"), &mut sink);
+        assert_eq!(out, Vec::new());
+        assert_eq!(sink.aborts, 0);
+        assert_eq!(receiver.active_transfer(), Some(1));
+
+        // A truncated/malformed fileData carrying a foreign transfer id must
+        // also leave the active transfer untouched.
+        let malformed_foreign = [0, 0, 0, 9, 0, 1];
+        let out = receiver.on_packet(TYPE_FILE_DATA, &malformed_foreign, &mut sink);
         assert_eq!(out, Vec::new());
         assert_eq!(sink.aborts, 0);
         assert_eq!(receiver.active_transfer(), Some(1));

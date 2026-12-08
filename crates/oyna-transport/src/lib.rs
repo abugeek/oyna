@@ -10,6 +10,8 @@
 //! missing tail packet.
 
 pub mod abr;
+#[cfg(all(target_os = "android", feature = "android-jni"))]
+mod android_aaudio;
 #[cfg(feature = "android-jni")]
 mod android_jni;
 #[cfg(feature = "android-jni")]
@@ -23,10 +25,7 @@ pub mod ffi;
 pub mod fragment;
 pub mod latency;
 pub mod motion;
-pub mod multicast;
 pub mod nack;
-pub mod oyn1;
-pub use oyn1 as opv1;
 pub mod pacer;
 pub mod packet;
 pub mod policy_ffi;
@@ -68,6 +67,7 @@ pub use pacer::{Pacer, PacerConfig, PacerError};
 pub use packet::{
     HEADER_SIZE, MAGIC, MAX_DATAGRAM_SIZE, PacketError, PacketFlags, PacketHeader, PacketType,
 };
+pub use qos_windows::HighResTimerGuard;
 pub use reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
 pub use receiver::{FrameReorderer, Receiver, ReorderOutput};
 pub use retransmit::{RetransmitCache, RetransmitError};

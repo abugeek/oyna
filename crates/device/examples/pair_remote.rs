@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(not(windows))]
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{Emblem, Platform, StoreMode};
+use oyna_core::{Emblem, PairingTier, Platform};
 #[cfg(windows)]
 use oyna_device::DpapiKeyStore;
 use oyna_device::{
@@ -62,11 +62,11 @@ impl PairingPrompt for Person {
         let digits = request.digits;
         Box::pin(async move {
             if once {
-                PairingAnswer::AcceptOnce
+                PairingAnswer::Accept(PairingTier::Once)
             } else if typed {
                 PairingAnswer::EnterCode(digits)
             } else {
-                PairingAnswer::Accept
+                PairingAnswer::Accept(PairingTier::Mine)
             }
         })
     }
@@ -111,7 +111,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Arc::new(DeviceRuntime::open(
         &dir,
         Arc::new(NoPromptKeyStore(DpapiKeyStore)),
-        StoreMode::Personal,
         "Windows Probe",
         Platform::Windows,
     )?);
@@ -119,7 +118,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Arc::new(DeviceRuntime::open(
         &dir,
         Arc::new(MemoryKeyStore::new()),
-        StoreMode::Personal,
         "Windows Probe",
         Platform::Windows,
     )?);
@@ -127,8 +125,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut paired_once = false;
     if std::env::var_os("OYNA_SKIP_PAIR").is_none() {
         let stream = TcpStream::connect(&address).await?;
-        let (peer, once) = pair_with_choice(stream, &runtime, &Person).await?;
-        paired_once = once;
+        let (peer, tier) = pair_with_choice(stream, &runtime, &Person).await?;
+        paired_once = tier == PairingTier::Once;
         println!(
             "paired with {} (platform {:?}), once={}, stored devices={}",
             peer.name,

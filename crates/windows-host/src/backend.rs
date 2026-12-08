@@ -143,7 +143,6 @@ impl CaptureHandle for WindowsCaptureHandle {
         self.flags
             .desired_bitrate_bps
             .store(bitrate_bps, Ordering::Relaxed);
-        self.flags.force_keyframe.store(true, Ordering::Relaxed);
     }
 
     fn set_fps(&mut self, fps: u32) {
@@ -285,8 +284,10 @@ impl Advertiser for WindowsAdvertiser {
         // owner. The engine supplies today's rid when this host has an
         // identity, so the owner's devices can resolve it; a stranger only sees
         // the rotating code.
+        let device_name = info.instance_name.trim();
         let advertiser = HostAdvertiser::register(&Advertisement {
             port: info.port,
+            name: (!device_name.is_empty()).then_some(device_name),
             platform_word: "Windows",
             rid: info.rid.as_ref(),
             role: "host",

@@ -6,6 +6,8 @@
 //! sessions follow. See `docs/design/phase-0-core-and-trust.md`.
 
 pub mod advertising;
+pub mod features;
+pub mod name;
 
 mod error;
 mod identity;
@@ -23,12 +25,17 @@ pub use advertising::{
     utc_day,
 };
 pub use error::Error;
+pub use features::{Access, Feature, FeatureContext, FeatureSwitches, Reach, access};
 pub use identity::{DEVICE_ID_LEN, DeviceId, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 pub use keystore::{KeyStore, KeyStoreError};
+pub use name::{
+    DEVICE_NAME_FILE, NameUpdate, TierUpgradeAccept, TierUpgradeRequest, has_chosen_name,
+    load_device_name, save_device_name,
+};
 pub use pairing::{
     CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem, GateError, KEY_TAG_LEN,
     LOCKOUT, MAX_ADDRESSES, MAX_NAME_LEN, MAX_REJECTIONS, Message, OFFER_ID_LEN, OFFER_LIFETIME,
-    OfferGate, PairedPeer, PairingError, PairingSession, QrMatrix, ROTATION_GRACE,
+    OfferGate, PairedPeer, PairingError, PairingSession, PairingTier, QrMatrix, ROTATION_GRACE,
     ROTATION_INTERVAL, SCAN_DEFAULT_SCHEME, SCAN_PAYLOAD_VERSION, SCAN_PROOF_LEN, SECRET_LEN,
     ScanOfferManager, ScanPayload, ScanSecret, compute_key_tag, compute_scan_proof, verify_key_tag,
     verify_scan_proof,
@@ -42,8 +49,9 @@ pub use session::{
     session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 pub use trust::{
-    APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, ONCE_LIFETIME,
-    ONCE_RECONNECT_GRACE, ONCE_START_WINDOW, Permissions, Platform, RecordBody, SignedRecord,
-    StoreMode, TrustError, TrustStore, TrustedDevice, WakeDetails, WakeInterface,
+    APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, MY_DEVICES_REVIEW_AFTER,
+    MY_DEVICES_SOFT_CAP, ONCE_LIFETIME, ONCE_RECONNECT_GRACE, ONCE_START_WINDOW, Permissions,
+    Platform, RecordBody, SignedRecord, TrustError, TrustStore, TrustedDevice, WakeDetails,
+    WakeInterface,
 };
 pub use upgrade::{UpgradeChannel, UpgradeHello, UpgradeRole, certificate_fingerprint};

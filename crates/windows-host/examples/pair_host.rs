@@ -34,7 +34,7 @@ impl PairingPrompt for AutoAccept {
         let answer = if std::env::var_os("OYNA_SHOW_ONLY").is_some() {
             PairingAnswer::ShowOnly
         } else {
-            PairingAnswer::Accept
+            PairingAnswer::Accept(oyna_core::PairingTier::Mine)
         };
         Box::pin(async move { answer })
     }

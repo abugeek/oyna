@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{Permissions, Platform, StoreMode};
+use oyna_core::{PairingTier, Permissions, Platform};
 use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
 use oyna_viewer::{
     Auth, ConnectRequest, FilePacing, FileProgress, FileSendOptions, FileTransferError,
@@ -45,7 +45,7 @@ impl PairingPrompt for AcceptCodes {
         &'a self,
         _request: PairingRequest,
     ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
-        Box::pin(async { PairingAnswer::Accept })
+        Box::pin(async { PairingAnswer::Accept(PairingTier::Mine) })
     }
 }
 
@@ -54,7 +54,6 @@ fn runtime(directory: &Path, name: &str) -> Arc<DeviceRuntime> {
         DeviceRuntime::open(
             directory,
             Arc::new(MemoryKeyStore::new()),
-            StoreMode::Personal,
             name,
             Platform::Unknown,
         )

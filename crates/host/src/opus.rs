@@ -82,9 +82,16 @@ impl OpusFrameEncoder {
                 "Opus cannot carry a {frame_samples}-sample frame at 48 kHz"
             ));
         }
-        let mut encoder =
-            opus_rs::OpusEncoder::new(48_000, usize::from(CHANNELS), opus_rs::Application::Audio)
-                .map_err(|error| format!("create Opus encoder: {error}"))?;
+        // Game-mode short frames (<= 10 ms) use `RestrictedLowDelay` to drop
+        // Opus's 4 ms delay-compensation lookahead (6.5 ms -> 2.5 ms) while
+        // keeping fullband stereo CELT. Desk mode (20 ms) stays on `Audio`.
+        let application = if frame_samples <= GAME_FRAME_SAMPLES {
+            opus_rs::Application::RestrictedLowDelay
+        } else {
+            opus_rs::Application::Audio
+        };
+        let mut encoder = opus_rs::OpusEncoder::new(48_000, usize::from(CHANNELS), application)
+            .map_err(|error| format!("create Opus encoder: {error}"))?;
         encoder.bitrate_bps = bitrate_bps;
         // The library defaults to complexity 9; the Windows host asks for the
         // maximum, which spends the most effort on analysis. One stereo frame
@@ -265,6 +272,39 @@ mod tests {
                 GAME_FRAME_SAMPLES
             );
         }
+    }
+
+    #[test]
+    fn ten_millisecond_game_mode_uses_low_delay_lookahead() {
+        let mut encoder =
+            OpusFrameEncoder::with_frame_samples(DEFAULT_BITRATE_BPS, GAME_FRAME_SAMPLES).unwrap();
+        let mut reference = opus_decoder::OpusDecoder::new(SAMPLE_RATE, 2).unwrap();
+        let mut sent = Vec::new();
+        let mut received = Vec::new();
+        for frame in 0..80 {
+            let pcm = game_tone(frame);
+            let packet = encoder.encode(&pcm).unwrap();
+            let mut decoded = vec![0i16; GAME_FRAME_SAMPLES * 2];
+            assert_eq!(
+                reference.decode(&packet, &mut decoded, false).unwrap(),
+                GAME_FRAME_SAMPLES
+            );
+            sent.extend(pcm);
+            received.extend(decoded);
+        }
+        // RestrictedLowDelay drops the 4 ms (192-sample) delay compensation,
+        // leaving only the 2.5 ms (120-sample) CELT overlap lookahead.
+        let lag = 120 * 2;
+        let range = 4_800..(sent.len() - lag);
+        let signal: f64 = range.clone().map(|i| f64::from(sent[i]).powi(2)).sum();
+        let noise: f64 = range
+            .map(|i| (f64::from(received[i + lag]) - f64::from(sent[i])).powi(2))
+            .sum();
+        let snr = 10.0 * (signal / noise).log10();
+        assert!(
+            snr > 10.0,
+            "RestrictedLowDelay SNR {snr:.1} dB at 2.5 ms lag"
+        );
     }
 
     #[test]

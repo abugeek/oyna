@@ -112,8 +112,13 @@ impl Pacer {
         }
 
         let wait_secs = (needed - self.tokens) / self.rate_bytes_per_sec;
+        let wait = Duration::from_secs_f64(wait_secs);
         self.tokens = 0.0;
-        Duration::from_secs_f64(wait_secs)
+        // Advance `last` to the scheduled departure time so the packet sent at
+        // `now + wait` actually consumes the tokens accumulated during `wait`
+        // rather than letting the next packet fire back-to-back at 2x rate.
+        self.last = Some(now + wait);
+        wait
     }
 }
 
@@ -166,7 +171,17 @@ mod tests {
         assert_eq!(pacer.schedule(now, 1200), Duration::ZERO);
         let wait = pacer.schedule(now, 1200);
         approx(wait, 0.436);
-        assert_eq!(pacer.schedule(now + wait, 1200), Duration::ZERO);
+        // At `now + wait`, the second packet just consumed the tokens refilled
+        // during `wait`, so a third packet must wait another full interval
+        // rather than bursting back-to-back at 2x rate.
+        let next_wait = pacer.schedule(now + wait, 1200);
+        approx(next_wait, 0.436);
+        // After waiting a full additional interval beyond the scheduled send,
+        // the bucket has refilled and releases immediately.
+        assert_eq!(
+            pacer.schedule(now + wait + next_wait + wait, 1200),
+            Duration::ZERO
+        );
     }
 
     #[test]

@@ -11,8 +11,10 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::error::Error;
-use std::io::{self, BufRead, Read, Write};
-use std::net::{TcpListener, TcpStream};
+#[cfg(test)]
+use std::io::Read;
+use std::io::{self, BufRead, Write};
+use std::net::TcpStream;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -26,19 +28,19 @@ use nvenc::sys::enums::{
     NVencBufferFormat, NVencParamsRcMode, NVencPicStruct, NVencPicType, NVencTuningInfo,
 };
 use nvenc::sys::guids::{
-    NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID,
+    NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P2_GUID,
     NV_ENC_PRESET_P6_GUID,
 };
-use nvenc::sys::result::NVencError;
 use nvenc::sys::structs::{Guid, NVencConfig, NVencRcParams};
 use oyna_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+    ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_COMPARISON_NEVER,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER,
     D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CULL_NONE, D3D11_FILL_SOLID,
     D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION, D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -50,7 +52,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
-use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::core::PCSTR;
 use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
@@ -63,6 +65,7 @@ use windows_capture::settings::{
     MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
 };
 
+use crate::shm_ring::{DEFAULT_RING_CAPACITY, ShmRingReader, ShmRingWriter};
 /// The engine's sink and frame type, re-exported so the capture code and the
 /// examples keep their existing names.
 pub use oyna_host_engine::{EncodedFrame, FrameSink};
@@ -75,11 +78,13 @@ use oyna_host_engine::{EncoderChange, EncoderSettings};
 /// one encoded access unit plus its host timestamps.
 const WGC_FRAME_MAGIC: [u8; 4] = *b"OWF1";
 const WGC_RECORD_FRAME: u8 = 1;
+#[cfg(test)]
 const MAX_WGC_FRAME_BYTES: usize = 64 * 1024 * 1024;
 /// magic + record kind + keyframe byte + two reserved bytes + three u64
 /// timestamps + u32 payload length.
 const WGC_RECORD_HEADER: usize = 4 + 1 + 1 + 2 + 8 + 8 + 8 + 4;
 
+#[cfg(test)]
 #[derive(Debug)]
 struct WgcFrameRecord<'a> {
     keyframe: bool,
@@ -113,6 +118,7 @@ fn write_frame_record(
 
 /// Reads exactly `buffer.len()` bytes, returning `false` on a clean EOF before
 /// any byte was read. A partial record is an error.
+#[cfg(test)]
 fn read_exact_or_eof(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<bool> {
     let mut filled = 0;
     while filled < buffer.len() {
@@ -132,6 +138,7 @@ fn read_exact_or_eof(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<bo
     Ok(true)
 }
 
+#[cfg(test)]
 fn read_frame_record<'a>(
     reader: &mut impl Read,
     buffer: &'a mut Vec<u8>,
@@ -470,24 +477,49 @@ fn wgc_worker_executable() -> Result<std::path::PathBuf, String> {
     Ok(current)
 }
 
+/// Cyclic intra-refresh schedule for NVENC: refreshes the entire frame smoothly
+/// across `refresh_frames` consecutive P-frames every `period_frames` without
+/// ever emitting a periodic multi-kilobyte IDR burst over Wi-Fi.
+fn intra_refresh_params(fps: u32) -> (u32, u32) {
+    let fps = fps.max(1);
+    let period = fps.saturating_mul(2).max(60);
+    let count = (fps / 2).clamp(15, 60).min(period - 1);
+    (period, count)
+}
+
+fn encoder_gop(active: &ActiveEncoder, fps: u32) -> u64 {
+    match active {
+        // NVENC uses cyclic intra-refresh with infinite GOP; frame 0 still
+        // triggers an initial IDR (`0 % u64::MAX == 0`) and on-demand forced
+        // keyframes still emit IDRs.
+        ActiveEncoder::Nvenc { .. } => u64::MAX,
+        ActiveEncoder::WmfHardware(_) | ActiveEncoder::WmfSoftware { .. } => {
+            u64::from(fps.max(1).saturating_mul(PERIODIC_IDR_SECONDS))
+        }
+    }
+}
+
 fn start_wgc_worker(
     monitor: Monitor,
     flags: Arc<CaptureFlags>,
 ) -> Result<WindowsCaptureControl, String> {
+    static WORKER_SEQ: AtomicU64 = AtomicU64::new(1);
     let monitor_index = monitor
         .index()
         .map_err(|error| format!("read monitor index for WGC worker: {error}"))?;
     let epoch_us = session_epoch(&flags, host_monotonic_us());
-    // The worker channel is a loopback TCP stream, not stdout. The NVENC
-    // wrapper prints lifecycle messages to stdout on drop, which would corrupt
-    // a shared stdout frame pipe; sending those to NUL keeps the channel clean
-    // and prevents a panic when the parent closes it.
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|error| format!("bind WGC worker channel: {error}"))?;
-    let worker_port = listener
-        .local_addr()
-        .map_err(|error| format!("read WGC worker channel port: {error}"))?
-        .port();
+    // Transfer encoded frames over a named shared-memory SPSC ring instead of
+    // loopback TCP: zero socket copies, zero per-frame consumer heap
+    // allocations, and sub-50 us Win32 event wakeups while keeping full WGC
+    // process isolation.
+    let channel = format!(
+        "{}_{}_{}",
+        std::process::id(),
+        WORKER_SEQ.fetch_add(1, Ordering::Relaxed),
+        epoch_us
+    );
+    let mut shm_reader = ShmRingReader::create(channel.clone(), DEFAULT_RING_CAPACITY)
+        .map_err(|error| format!("create WGC shared-memory ring: {error}"))?;
     let executable = wgc_worker_executable()?;
     let mut child = Command::new(executable)
         .arg("--wgc-worker")
@@ -510,8 +542,8 @@ fn start_wgc_worker(
         } else {
             "--no-encode-quality"
         })
-        .arg("--worker-port")
-        .arg(worker_port.to_string())
+        .arg("--worker-shm")
+        .arg(shm_reader.channel())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -522,49 +554,14 @@ fn start_wgc_worker(
         .take()
         .ok_or_else(|| "WGC worker stdin was not piped".to_string())?;
 
-    listener
-        .set_nonblocking(true)
-        .map_err(|error| format!("configure WGC worker channel: {error}"))?;
-    let accept_deadline = Instant::now() + Duration::from_secs(5);
-    let worker_stream = loop {
-        match listener.accept() {
-            Ok((stream, _)) => break stream,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                if Instant::now() >= accept_deadline {
-                    if let Err(error) = child.kill() {
-                        tracing::debug!(?error, "child.kill failed");
-                    }
-                    if let Err(error) = child.wait() {
-                        tracing::debug!(?error, "child.wait failed");
-                    }
-                    return Err("WGC worker did not connect to its channel".to_string());
-                }
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(error) => {
-                if let Err(error) = child.kill() {
-                    tracing::debug!(?error, "child.kill failed");
-                }
-                if let Err(error) = child.wait() {
-                    tracing::debug!(?error, "child.wait failed");
-                }
-                return Err(format!("accept WGC worker channel: {error}"));
-            }
-        }
-    };
-    if let Err(error) = worker_stream.set_nodelay(true) {
-        tracing::debug!(?error, "worker_stream.set_nodelay failed");
-    }
-    // On Windows the accepted socket inherits the listener's non-blocking
-    // mode. The reader wants a normal blocking stream.
-    if let Err(error) = worker_stream.set_nonblocking(false) {
+    if !shm_reader.wait_connected(Duration::from_secs(5)) {
         if let Err(error) = child.kill() {
             tracing::debug!(?error, "child.kill failed");
         }
         if let Err(error) = child.wait() {
             tracing::debug!(?error, "child.wait failed");
         }
-        return Err(format!("configure WGC worker socket: {error}"));
+        return Err("WGC worker did not attach to its shared-memory ring".to_string());
     }
 
     let sink = Arc::clone(&flags.sink);
@@ -572,21 +569,13 @@ fn start_wgc_worker(
     let reader = thread::Builder::new()
         .name("opv2-wgc-worker-reader".to_string())
         .spawn(move || {
-            let mut worker_stream = io::BufReader::new(worker_stream);
-            let mut buffer = Vec::new();
             loop {
-                match read_frame_record(&mut worker_stream, &mut buffer) {
-                    Ok(Some(record)) => sink.on_encoded(EncodedFrame {
-                        data: record.data,
-                        keyframe: record.keyframe,
-                        pts_us: record.pts_us,
-                        capture_host_us: record.capture_host_us,
-                        send_host_us: record.send_host_us,
-                    }),
-                    Ok(None) => break,
+                match shm_reader.read_next(&reader_flags.stop, |frame| sink.on_encoded(frame)) {
+                    Ok(true) => {}
+                    Ok(false) => break,
                     Err(error) => {
                         if !reader_flags.stop.load(Ordering::Relaxed) {
-                            tracing::error!(%error, "WGC worker pipe failed");
+                            tracing::error!(%error, "WGC worker shared-memory ring failed");
                         }
                         reader_flags.stop.store(true, Ordering::Relaxed);
                         break;
@@ -650,7 +639,9 @@ fn start_wgc_worker(
                     last_bitrate = bitrate;
                     last_fps = fps;
                 }
-                thread::sleep(Duration::from_millis(50));
+                // Poll rapidly so on-demand keyframe requests and ABR updates
+                // reach the WGC worker within ~5 ms instead of up to 50 ms.
+                thread::sleep(Duration::from_millis(5));
             }
         });
     let controller = match controller {
@@ -713,26 +704,35 @@ pub fn run_wgc_worker(
     height: u32,
     epoch_us: u64,
     worker_port: u16,
+    worker_shm: Option<&str>,
     encode_quality: bool,
 ) -> Result<(), String> {
-    if worker_port == 0 {
-        return Err("WGC worker requires --worker-port".to_string());
-    }
     let monitor = windows_capture::monitor::Monitor::from_index(monitor_index)
         .map_err(|error| format!("monitor {monitor_index}: {error:?}"))?;
-    let stream = TcpStream::connect(("127.0.0.1", worker_port))
-        .map_err(|error| format!("connect to WGC parent on port {worker_port}: {error}"))?;
-    if let Err(error) = stream.set_nodelay(true) {
-        tracing::debug!(?error, "stream.set_nodelay failed");
-    }
+    let sink: Arc<dyn FrameSink> = if let Some(channel) = worker_shm {
+        let writer = ShmRingWriter::open(channel)
+            .map_err(|error| format!("open WGC shared-memory ring {channel}: {error}"))?;
+        Arc::new(WgcShmSink {
+            writer: Mutex::new(writer),
+        })
+    } else if worker_port != 0 {
+        let stream = TcpStream::connect(("127.0.0.1", worker_port))
+            .map_err(|error| format!("connect to WGC parent on port {worker_port}: {error}"))?;
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::debug!(?error, "stream.set_nodelay failed");
+        }
+        Arc::new(WgcWorkerSink {
+            stream: Mutex::new(io::BufWriter::with_capacity(256 * 1024, stream)),
+        })
+    } else {
+        return Err("WGC worker requires --worker-shm or --worker-port".to_string());
+    };
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
         force_keyframe: Arc::new(AtomicBool::new(false)),
         wgc_closed: Arc::new(AtomicBool::new(false)),
         epoch_us: Arc::new(AtomicU64::new(epoch_us)),
-        sink: Arc::new(WgcWorkerSink {
-            stream: Mutex::new(io::BufWriter::new(stream)),
-        }),
+        sink,
         fps: fps.max(1),
         bitrate_bps: bitrate_bps.max(1),
         desired_width: AtomicU32::new(width),
@@ -788,6 +788,21 @@ fn parse_resize(line: &str) -> Option<(u32, u32, u32, u32)> {
     (width > 0 && height > 0 && bitrate > 0 && fps > 0).then_some((width, height, bitrate, fps))
 }
 
+struct WgcShmSink {
+    writer: Mutex<ShmRingWriter>,
+}
+
+impl FrameSink for WgcShmSink {
+    fn on_encoded(&self, frame: EncodedFrame<'_>) {
+        let Ok(mut writer) = self.writer.lock() else {
+            return;
+        };
+        if let Err(error) = writer.write_frame(frame) {
+            tracing::error!(%error, "write WGC shared-memory frame");
+        }
+    }
+}
+
 struct WgcWorkerSink {
     stream: Mutex<io::BufWriter<TcpStream>>,
 }
@@ -817,14 +832,12 @@ fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WgcCaptureCon
         .spawn(move || {
             while !thread_flags.stop.load(Ordering::Relaxed) {
                 thread_flags.wgc_closed.store(false, Ordering::Relaxed);
-                let interval =
-                    Duration::from_micros(1_000_000 / u64::from(thread_flags.fps.max(1)));
                 let settings = Settings::new(
                     monitor,
                     CursorCaptureSettings::WithoutCursor,
                     DrawBorderSettings::WithoutBorder,
                     SecondaryWindowSettings::Default,
-                    MinimumUpdateIntervalSettings::Custom(interval),
+                    MinimumUpdateIntervalSettings::Default,
                     DirtyRegionSettings::Default,
                     ColorFormat::Bgra8,
                     Arc::clone(&thread_flags),
@@ -864,7 +877,27 @@ fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WgcCaptureCon
 struct WgcCapture {
     flags: Arc<CaptureFlags>,
     state: Option<WgcState>,
-    last_emit: Option<Instant>,
+    next_emit: Option<Instant>,
+}
+
+/// Returns true when a captured frame arriving at `arrived` should be emitted
+/// for the requested frame `interval`, using a 20% tolerance so early DWM/WGC
+/// wakeups do not miss their slot and drop half the frame rate.
+fn should_emit_frame(arrived: Instant, next_emit: Option<Instant>, interval: Duration) -> bool {
+    let Some(deadline) = next_emit else {
+        return true;
+    };
+    let tolerance = interval / 5;
+    arrived + tolerance >= deadline
+}
+
+/// Advances the target emit deadline monotonically after an encoded frame,
+/// re-anchoring if the display was idle/static for more than two intervals.
+fn advance_emit_deadline(arrived: Instant, next_emit: &mut Option<Instant>, interval: Duration) {
+    *next_emit = Some(match *next_emit {
+        Some(deadline) if arrived <= deadline + interval.saturating_mul(2) => deadline + interval,
+        _ => arrived + interval,
+    });
 }
 
 /// What the encoder was built with.
@@ -880,12 +913,8 @@ struct EncoderBuild {
 }
 
 struct WgcState {
-    encoder: Encoder,
-    registered: RegisteredResource,
-    bitstream: BitStream,
-    /// What the encoder was built with, so a change can be applied without
-    /// guessing at the block it was initialised from (Phase 3 plan 02 M2).
-    build: EncoderBuild,
+    active: ActiveEncoder,
+    settings: EncoderSettings,
     /// Scales the captured monitor frame into the size the viewer negotiated.
     /// The encoder is registered against `converter.encoder_texture`, never
     /// against the raw capture texture: a viewer that asked for 1080p must not
@@ -901,34 +930,55 @@ impl WgcState {
     /// Both flags stay off: a reset drops the reference frames and a forced
     /// IDR is a keyframe, and the point of a mode switch is that a viewer sees
     /// neither.
-    fn reconfigure(&mut self, fps: u32, bitrate_bps: u32) -> Result<(), NVencError> {
-        configure_rate_control(
-            &mut self.build.config.rc_params,
-            bitrate_bps,
-            fps,
-            self.build.settings.quality,
-        );
-        self.build.config.gop_len = fps.saturating_mul(2);
-        let init = InitParams {
-            encode_guid: self.build.codec_guid.clone(),
-            preset_guid: self.build.preset_guid.clone(),
-            resolution: [self.build.settings.width, self.build.settings.height],
-            aspect_ratio: [self.build.settings.width, self.build.settings.height],
-            frame_rate: [fps, 1],
-            tuning_info: self.build.tuning,
-            buffer_format: NVencBufferFormat::ABGR,
-            encode_config: &mut self.build.config,
-            enable_ptd: true,
-            max_encoder_resolution: [self.build.settings.width, self.build.settings.height],
-        };
-        self.encoder.reconfigure(ReconfigureParams {
-            init,
-            reset_encoder: false,
-            force_idr: false,
-        })?;
-        self.build.settings.fps = fps;
-        self.build.settings.bitrate_bps = bitrate_bps;
-        self.gop = u64::from(fps.saturating_mul(2));
+    fn reconfigure(&mut self, fps: u32, bitrate_bps: u32) -> Result<(), Box<dyn Error>> {
+        let fps = fps.max(1);
+        match &mut self.active {
+            ActiveEncoder::Nvenc { encoder, build, .. } => {
+                let Some(build) = build.as_mut() else {
+                    return Err("missing NVENC build config".into());
+                };
+                configure_rate_control(
+                    &mut build.config.rc_params,
+                    bitrate_bps,
+                    fps,
+                    build.settings.quality,
+                );
+                let (ir_period, ir_count) = intra_refresh_params(fps);
+                build
+                    .config
+                    .enable_intra_refresh(&build.codec_guid, ir_period, ir_count);
+                let init = InitParams {
+                    encode_guid: build.codec_guid.clone(),
+                    preset_guid: build.preset_guid.clone(),
+                    resolution: [build.settings.width, build.settings.height],
+                    aspect_ratio: [build.settings.width, build.settings.height],
+                    frame_rate: [fps, 1],
+                    tuning_info: build.tuning,
+                    buffer_format: NVencBufferFormat::ABGR,
+                    encode_config: &mut build.config,
+                    enable_ptd: true,
+                    max_encoder_resolution: [build.settings.width, build.settings.height],
+                };
+                encoder
+                    .reconfigure(ReconfigureParams {
+                        init,
+                        reset_encoder: false,
+                        force_idr: false,
+                    })
+                    .map_err(nvenc_error)?;
+                build.settings.fps = fps;
+                build.settings.bitrate_bps = bitrate_bps;
+            }
+            ActiveEncoder::WmfHardware(encoder) => {
+                encoder.reconfigure(fps, bitrate_bps);
+            }
+            ActiveEncoder::WmfSoftware { .. } => {
+                return Err("software WMF MFT requires rebuild on rate change".into());
+            }
+        }
+        self.settings.fps = fps;
+        self.settings.bitrate_bps = bitrate_bps;
+        self.gop = encoder_gop(&self.active, fps);
         tracing::info!(fps, bitrate_bps, "encoder reconfigured without a keyframe");
         Ok(())
     }
@@ -945,7 +995,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         Ok(Self {
             flags: ctx.flags,
             state: None,
-            last_emit: None,
+            next_emit: None,
         })
     }
 
@@ -958,20 +1008,15 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             capture_control.stop();
             return Ok(());
         }
-        // WGC already throttles to the frame interval through
-        // `MinimumUpdateIntervalSettings`, so this only has to catch a frame
-        // rate the viewer changed after capture started. It must not be exact:
-        // Windows timers have ~15.6 ms granularity, so WGC delivers a frame a
-        // little before the interval elapses, a strict `elapsed() < interval`
-        // test rejects it, and the next one is a whole interval later — which
-        // halves the rate. Measured on the rig: 15.3 fps at a 30 fps target.
+        // DWM delivers WGC callbacks at the display's native refresh cadence
+        // (e.g. 144 Hz / 300 Hz). Comparing arrival time against a phase-locked
+        // target deadline with 20% tolerance prevents slightly early wakeups
+        // from falling into the next vblank and cutting 60 fps in half.
         let interval = Duration::from_micros(
             1_000_000 / u64::from(self.flags.desired_fps.load(Ordering::Relaxed).max(1)),
         );
-        if self
-            .last_emit
-            .is_some_and(|last| last.elapsed() < interval.mul_f32(0.9))
-        {
+        let arrived = Instant::now();
+        if !should_emit_frame(arrived, self.next_emit, interval) {
             return Ok(());
         }
         let capture_host_us = host_monotonic_us();
@@ -996,7 +1041,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
                 .max(1),
             quality: self.flags.encode_quality,
         };
-        match EncoderChange::between(&state.build.settings, &target) {
+        match EncoderChange::between(&state.settings, &target) {
             EncoderChange::Nothing => {}
             EncoderChange::Reconfigure { fps, bitrate_bps } => {
                 if let Err(error) = state.reconfigure(fps, bitrate_bps) {
@@ -1017,47 +1062,43 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         let Some(state) = self.state.as_mut() else {
             return Ok(());
         };
+        let needs_gpu_sync = matches!(state.active, ActiveEncoder::Nvenc { .. });
         unsafe {
             convert_wgc_frame(
                 &state.converter,
                 frame.device_context(),
                 frame.as_raw_texture(),
+                needs_gpu_sync,
             );
         }
         let forced = self.flags.force_keyframe.swap(false, Ordering::Relaxed);
         let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
         let pts_us = capture_host_us.saturating_sub(session_epoch(&self.flags, capture_host_us));
-        let pic_type = if keyframe {
-            NVencPicType::IDR
-        } else {
-            NVencPicType::P
-        };
-        state
-            .encoder
-            .encode_picture(
-                &state.registered,
-                &state.bitstream,
-                usize::try_from(state.frame_count).unwrap_or(usize::MAX),
-                pts_us,
-                NVencBufferFormat::ABGR,
-                NVencPicStruct::Frame,
-                pic_type,
-                None,
-            )
-            .map_err(wgc_nvenc_error)?;
-        let lock = state.bitstream.try_lock(true).map_err(wgc_nvenc_error)?;
-        let data = lock.as_slice().to_vec();
-        drop(lock);
-        let send_host_us = host_monotonic_us();
-        self.flags.sink.on_encoded(EncodedFrame {
-            data: data.as_slice(),
-            keyframe,
+        let frame_count = state.frame_count;
+        let width = state.settings.width;
+        let height = state.settings.height;
+        encode_with_active_encoder(
+            &mut state.active,
+            &state.converter,
+            width,
+            height,
+            frame_count,
             pts_us,
-            capture_host_us,
-            send_host_us,
-        });
+            keyframe,
+            |data, is_key| {
+                let send_host_us = host_monotonic_us();
+                self.flags.sink.on_encoded(EncodedFrame {
+                    data,
+                    keyframe: is_key,
+                    pts_us,
+                    capture_host_us,
+                    send_host_us,
+                });
+            },
+        )
+        .map_err(|error| -> WgcError { format!("encode WGC frame: {error}").into() })?;
         state.frame_count = state.frame_count.saturating_add(1);
-        self.last_emit = Some(Instant::now());
+        advance_emit_deadline(arrived, &mut self.next_emit, interval);
         Ok(())
     }
 
@@ -1099,38 +1140,36 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     // size. The capture frame's own width()/height() (the monitor's native
     // size) must never reach the encoder or the SPS/PPS.
     let (width, height) = desired_size(flags, frame.width(), frame.height());
-    let codec_guid = nvenc_codec_guid(flags.codec);
-    let session: Session<nvenc::session::NeedsConfig> =
-        Session::open_dx(frame.device()).map_err(wgc_nvenc_error)?;
-    let (preset_guid, tuning) = encoder_profile(flags.encode_quality);
-    let (session, mut config) = session
-        .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
-        .map_err(wgc_nvenc_error)?;
     let fps = flags.fps.max(1);
-    config.preset_cfg.gop_len = fps.saturating_mul(2);
-    config.preset_cfg.frame_interval_p = 1;
-    configure_rate_control(
-        &mut config.preset_cfg.rc_params,
-        flags.bitrate_bps,
+    let desc = *frame.desc();
+    let converter = create_converter(frame.device(), &desc, width, height, None)
+        .map_err(|error| -> WgcError { format!("create WGC converter: {error}").into() })?;
+    let active = open_active_encoder(
+        frame.device(),
+        &desc,
+        &converter.encoder_texture,
+        flags.codec,
+        width,
+        height,
         fps,
+        flags.bitrate_bps,
         flags.encode_quality,
-    );
-    let (preset_guid, tuning) = encoder_profile(flags.encode_quality);
-    let init = InitParams {
-        encode_guid: codec_guid.clone(),
-        preset_guid: preset_guid.clone(),
-        resolution: [width, height],
-        aspect_ratio: [width, height],
-        frame_rate: [fps, 1],
-        tuning_info: tuning,
-        buffer_format: NVencBufferFormat::ABGR,
-        encode_config: &mut config.preset_cfg,
-        enable_ptd: true,
-        max_encoder_resolution: [width, height],
-    };
-    let encoder = session.init_encoder(init).map_err(wgc_nvenc_error)?;
-    // The config has to outlive the encoder: a reconfigure block points at it.
-    let build = EncoderBuild {
+        true,
+    )
+    .map_err(|error| -> WgcError { format!("init WGC encoder: {error}").into() })?;
+    let needs_gpu_sync = matches!(active, ActiveEncoder::Nvenc { .. });
+    // SAFETY: `frame` and `converter` share the same D3D11 device.
+    unsafe {
+        convert_wgc_frame(
+            &converter,
+            frame.device_context(),
+            frame.as_raw_texture(),
+            needs_gpu_sync,
+        );
+    }
+    let gop = encoder_gop(&active, fps);
+    Ok(WgcState {
+        active,
         settings: EncoderSettings {
             width,
             height,
@@ -1138,30 +1177,10 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
             bitrate_bps: flags.bitrate_bps,
             quality: flags.encode_quality,
         },
-        codec_guid,
-        preset_guid,
-        tuning,
-        config: Box::new(config.preset_cfg),
-    };
-    let desc = *frame.desc();
-    let converter = create_converter(frame.device(), &desc, width, height, None)
-        .map_err(|error| -> WgcError { format!("create WGC converter: {error}").into() })?;
-    unsafe {
-        convert_wgc_frame(&converter, frame.device_context(), frame.as_raw_texture());
-        let registered = encoder
-            .register_resource_dx11(&converter.encoder_texture, NVencBufferFormat::ABGR, 0)
-            .map_err(wgc_nvenc_error)?;
-        let bitstream = encoder.create_bitstream_buffer().map_err(wgc_nvenc_error)?;
-        Ok(WgcState {
-            encoder,
-            registered,
-            bitstream,
-            build,
-            converter,
-            frame_count: 0,
-            gop: u64::from(fps.saturating_mul(2)),
-        })
-    }
+        converter,
+        frame_count: 0,
+        gop,
+    })
 }
 
 /// Copies one captured monitor frame into the encoder's input texture.
@@ -1178,6 +1197,7 @@ unsafe fn convert_wgc_frame(
     converter: &Converter,
     context: &ID3D11DeviceContext,
     texture: &ID3D11Texture2D,
+    needs_gpu_sync: bool,
 ) {
     unsafe {
         if converter.direct_copy {
@@ -1186,7 +1206,9 @@ unsafe fn convert_wgc_frame(
             context.CopyResource(&converter.source, texture);
             render_converter(converter, context);
         }
-        sync_encoder_texture(converter, context);
+        if needs_gpu_sync {
+            sync_encoder_texture(context);
+        }
     }
 }
 
@@ -1196,7 +1218,13 @@ unsafe fn convert_wgc_frame(
 /// overflowed the iOS client's receive queues; the reported loss made ABR
 /// restart NVENC again, which sent another burst. Two frame budgets keep an
 /// IDR to about 70 paced datagrams while still giving it more than a P frame.
-const VBV_FRAMES: u32 = 2;
+/// Seconds between periodic safety IDRs on a healthy connected stream.
+/// Connect, reconnect, and unrecoverable loss always trigger an immediate
+/// on-demand IDR via `force_keyframe`, so blind 2-second IDRs only inject
+/// unnecessary multi-kilobyte Wi-Fi bursts and jitter spikes.
+const PERIODIC_IDR_SECONDS: u32 = 30;
+
+const VBV_FRAMES: u32 = 3;
 
 /// VBV size in bits for a CBR stream.
 fn vbv_buffer_bits(bitrate_bps: u32, fps: u32) -> u32 {
@@ -1224,7 +1252,7 @@ fn encoder_profile(quality: bool) -> (Guid, NVencTuningInfo) {
     if quality {
         (NV_ENC_PRESET_P6_GUID, NVencTuningInfo::HighQuality)
     } else {
-        (NV_ENC_PRESET_P3_GUID, NVencTuningInfo::LowLatency)
+        (NV_ENC_PRESET_P2_GUID, NVencTuningInfo::UltraLowLatency)
     }
 }
 
@@ -1283,19 +1311,25 @@ fn nvenc_codec_guid(codec: u8) -> Guid {
 /// when the installed GPU and driver can run it. H.264 is always reported so a
 /// host with a broken probe still serves the universal fallback.
 pub fn probe_hardware_encoders() -> CodecSet {
-    let supported = match query_nvenc_codecs() {
-        Ok(guids) => guids,
-        Err(error) => {
-            tracing::warn!(%error, "NVENC capability probe failed; offering H.264 only");
-            return CodecSet::EMPTY.with(Codec::H264);
-        }
-    };
     let mut set = CodecSet::EMPTY.with(Codec::H264);
-    for (codec, guid) in [
-        (Codec::Hevc, NV_ENC_CODEC_HEVC_GUID),
-        (Codec::Av1, NV_ENC_CODEC_AV1_GUID),
-    ] {
-        if supported.contains(&guid) {
+    match query_nvenc_codecs() {
+        Ok(supported) => {
+            for (codec, guid) in [
+                (Codec::Hevc, NV_ENC_CODEC_HEVC_GUID),
+                (Codec::Av1, NV_ENC_CODEC_AV1_GUID),
+            ] {
+                if supported.contains(&guid) {
+                    set = set.with(codec);
+                }
+            }
+        }
+        Err(error) => {
+            tracing::debug!(%error, "NVENC capability probe unavailable; checking WMF hardware MFTs");
+        }
+    }
+    let wmf_hw = crate::wmf::probe_wmf_hardware_codecs();
+    for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
+        if wmf_hw.contains(codec) {
             set = set.with(codec);
         }
     }
@@ -1303,12 +1337,42 @@ pub fn probe_hardware_encoders() -> CodecSet {
         h264 = set.contains(Codec::H264),
         hevc = set.contains(Codec::Hevc),
         av1 = set.contains(Codec::Av1),
-        "NVENC hardware encoders"
+        "Windows hardware encoders"
     );
     set
 }
 
 fn query_nvenc_codecs() -> Result<Vec<Guid>, Box<dyn Error>> {
+    // Enumerate all DXGI adapters so hybrid laptops (iGPU on adapter 0, NVIDIA dGPU on adapter 1)
+    // still discover NVENC capabilities.
+    if let Ok(factory) = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() } {
+        let mut index = 0u32;
+        while let Ok(adapter) = unsafe { factory.EnumAdapters1(index) } {
+            index = index.saturating_add(1);
+            let adapter_base: IDXGIAdapter = adapter.into();
+            let mut device = None;
+            let created = unsafe {
+                D3D11CreateDevice(
+                    Some(&adapter_base),
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&raw mut device),
+                    None,
+                    None,
+                )
+            };
+            if created.is_ok()
+                && let Some(device) = device
+                && let Ok(session) = Session::<nvenc::session::NeedsConfig>::open_dx(&device)
+                && let Ok(guids) = session.get_encode_codecs()
+            {
+                return Ok(guids.into_vec());
+            }
+        }
+    }
     let mut device = None;
     // SAFETY: `device` is a live out-pointer for the call's duration.
     unsafe {
@@ -1331,15 +1395,9 @@ fn query_nvenc_codecs() -> Result<Vec<Guid>, Box<dyn Error>> {
     Ok(guids.into_vec())
 }
 
-fn wgc_nvenc_error(error: nvenc::sys::result::NVencError) -> WgcError {
-    format!("NVENC: {error:?}").into()
-}
-
 struct Converter {
     source: ID3D11Texture2D,
-    target: ID3D11Texture2D,
     encoder_texture: ID3D11Texture2D,
-    sync_staging: ID3D11Texture2D,
     direct_copy: bool,
     source_view: ID3D11ShaderResourceView,
     target_view: ID3D11RenderTargetView,
@@ -1355,10 +1413,13 @@ enum ActiveEncoder {
         encoder: Encoder,
         registered: RegisteredResource,
         bitstream: BitStream,
+        build: Option<EncoderBuild>,
     },
-    Wmf {
+    WmfHardware(crate::wmf::WmfHardwareEncoder),
+    WmfSoftware {
         encoder: crate::wmf::WmfH264Encoder,
         staging_texture: ID3D11Texture2D,
+        staging_scratch: Vec<u8>,
     },
 }
 
@@ -1494,7 +1555,7 @@ impl SessionPipeline {
                         Ok(mut next) => {
                             if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
                                 render_converter(&next.converter, &context);
-                                sync_encoder_texture(&next.converter, &context);
+                                sync_encoder_texture(&context);
                             }
                             next.last_encoded_capture_us = Some(capture_host_us);
                             next.last_copied_capture_us = Some(capture_host_us);
@@ -1656,10 +1717,14 @@ fn capture_loop(
         if sync_sessions(hub, pipelines) {
             return Ok(());
         }
-        // Wake before the frame deadline so a static desktop can be refreshed
-        // from the last encoded texture. A full 16 ms wait would cap a static
-        // 120 fps stream at roughly 60 fps.
-        let timeout_ms = 0u32;
+        // Wake in time for the fastest active viewer without busy-spinning a CPU
+        // core at 100% when the desktop is idle.
+        let min_interval_ms = pipelines
+            .iter()
+            .map(|p| 1_000u32 / p.flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240))
+            .min()
+            .unwrap_or(16);
+        let timeout_ms = (min_interval_ms / 2).clamp(1, 8);
         let acquired = match dup.acquire_next_frame(timeout_ms) {
             Ok(frame) => {
                 acquired_since_log = acquired_since_log.saturating_add(1);
@@ -1693,7 +1758,9 @@ fn capture_loop(
                 source_desc = Some(*frame.texture_desc());
                 last_frame = create_last_frame_texture(frame.device(), frame.texture_desc());
             }
-            if let Some(last) = last_frame.as_ref() {
+            if !pipelines.is_empty()
+                && let Some(last) = last_frame.as_ref()
+            {
                 unsafe {
                     frame.device_context().CopyResource(last, frame.texture());
                 }
@@ -1738,7 +1805,9 @@ fn copy_texture_to_encoder(
             );
             render_converter(&state.converter, context);
         }
-        sync_encoder_texture(&state.converter, context);
+        if matches!(state.active, ActiveEncoder::Nvenc { .. }) {
+            sync_encoder_texture(context);
+        }
     }
     dump_texture_once(
         &state.converter.encoder_texture,
@@ -1807,7 +1876,7 @@ fn dump_texture_once(
     }
 }
 
-/// Scales the converter's source texture into its encoder texture.
+/// Scales the converter's source texture directly into its encoder texture.
 fn render_converter(converter: &Converter, context: &ID3D11DeviceContext) {
     unsafe {
         context.OMSetRenderTargets(
@@ -1828,49 +1897,104 @@ fn render_converter(converter: &Converter, context: &ID3D11DeviceContext) {
             Some(std::slice::from_ref(&Some(converter.sampler.clone()))),
         );
         context.Draw(3, 0);
-        context.CopyResource(&converter.encoder_texture, &converter.target);
     }
 }
 
-/// Submits the GPU work and waits until the encoder texture is readable.
-fn sync_encoder_texture(converter: &Converter, context: &ID3D11DeviceContext) {
+/// Submits the GPU copy/scale commands before NVENC maps the texture or the
+/// capture frame is recycled. Because NVENC shares this `ID3D11Device`, WDDM
+/// fences the encoder's read behind the immediate context on the GPU without a
+/// CPU `D3D11_QUERY_EVENT` spin-wait.
+fn sync_encoder_texture(context: &ID3D11DeviceContext) {
     unsafe {
-        // Flush so the GPU copy is submitted before the duplication frame is
-        // recycled; without this the encoder can read a black frame.
         context.Flush();
-        // Flush only submits the copy. Wait for it to finish before NVENC reads
-        // the registered texture, otherwise keyframes can be captured while the
-        // copy is still in flight and the whole GOP is encoded black.
-        let sync_box = D3D11_BOX {
-            left: 0,
-            top: 0,
-            front: 0,
-            right: 1,
-            bottom: 1,
-            back: 1,
-        };
-        context.CopySubresourceRegion(
-            &converter.sync_staging,
-            0,
-            0,
-            0,
-            0,
-            &converter.encoder_texture,
-            0,
-            Some(&sync_box),
-        );
-        let mut sync_mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        if context
-            .Map(
-                &converter.sync_staging,
-                0,
-                D3D11_MAP_READ,
-                0,
-                Some(&raw mut sync_mapped),
-            )
-            .is_ok()
-        {
-            context.Unmap(&converter.sync_staging, 0);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_with_active_encoder(
+    active: &mut ActiveEncoder,
+    converter: &Converter,
+    width: u32,
+    height: u32,
+    frame_count: u64,
+    pts_us: u64,
+    keyframe: bool,
+    on_encoded: impl FnOnce(&[u8], bool),
+) -> Result<usize, Box<dyn Error>> {
+    match active {
+        ActiveEncoder::Nvenc {
+            encoder,
+            registered,
+            bitstream,
+            ..
+        } => {
+            let pic_type = if keyframe {
+                NVencPicType::IDR
+            } else {
+                NVencPicType::P
+            };
+            encoder
+                .encode_picture(
+                    registered,
+                    bitstream,
+                    usize::try_from(frame_count).unwrap_or(usize::MAX),
+                    pts_us,
+                    NVencBufferFormat::ABGR,
+                    NVencPicStruct::Frame,
+                    pic_type,
+                    None,
+                )
+                .map_err(nvenc_error)?;
+            let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
+            let slice = lock.as_slice();
+            let len = slice.len();
+            on_encoded(slice, keyframe);
+            drop(lock);
+            Ok(len)
+        }
+        ActiveEncoder::WmfHardware(encoder) => {
+            let (slice, is_key) = encoder.encode_d3d11(pts_us, keyframe)?;
+            let len = slice.len();
+            on_encoded(slice, is_key);
+            Ok(len)
+        }
+        ActiveEncoder::WmfSoftware {
+            encoder,
+            staging_texture,
+            staging_scratch,
+        } => {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: Copies `encoder_texture` to CPU-readable `staging_texture` and reads rows within bounds.
+            unsafe {
+                let context = converter.source.GetDevice()?.GetImmediateContext()?;
+                context.CopyResource(&*staging_texture, &converter.encoder_texture);
+                context.Map(&*staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let row_pitch = mapped.RowPitch as usize;
+                let height = height as usize;
+                let width = width as usize;
+                let bgra_slice =
+                    std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
+                let encode_res = if row_pitch == width * 4 {
+                    encoder.encode(bgra_slice, pts_us, keyframe)
+                } else {
+                    let needed = width * height * 4;
+                    if staging_scratch.len() < needed {
+                        staging_scratch.resize(needed, 0);
+                    }
+                    for row in 0..height {
+                        let src_start = row * row_pitch;
+                        let dst_start = row * width * 4;
+                        staging_scratch[dst_start..dst_start + width * 4]
+                            .copy_from_slice(&bgra_slice[src_start..src_start + width * 4]);
+                    }
+                    encoder.encode(&staging_scratch[..needed], pts_us, keyframe)
+                };
+                context.Unmap(&*staging_texture, 0);
+                let (bytes, is_key) = encode_res?;
+                let len = bytes.len();
+                on_encoded(&bytes, is_key);
+                Ok(len)
+            }
         }
     }
 }
@@ -1884,66 +2008,29 @@ fn encode_and_send(
     let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
     let pts_us = capture_host_us.saturating_sub(session_epoch(flags, capture_host_us));
     let encode_start = Instant::now();
+    let width = state.width;
+    let height = state.height;
+    let frame_count = state.frame_count;
 
-    let (data, is_key) = match &mut state.active {
-        ActiveEncoder::Nvenc {
-            encoder,
-            registered,
-            bitstream,
-        } => {
-            let pic_type = if keyframe {
-                NVencPicType::IDR
-            } else {
-                NVencPicType::P
-            };
-            encoder
-                .encode_picture(
-                    registered,
-                    bitstream,
-                    usize::try_from(state.frame_count).unwrap_or(usize::MAX),
-                    pts_us,
-                    NVencBufferFormat::ABGR,
-                    NVencPicStruct::Frame,
-                    pic_type,
-                    None,
-                )
-                .map_err(nvenc_error)?;
-            let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
-            let slice = lock.as_slice().to_vec();
-            drop(lock);
-            (slice, keyframe)
-        }
-        ActiveEncoder::Wmf {
-            encoder,
-            staging_texture,
-        } => {
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            unsafe {
-                let context = state.converter.source.GetDevice()?.GetImmediateContext()?;
-                context.CopyResource(&*staging_texture, &state.converter.encoder_texture);
-                context.Map(&*staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-                let row_pitch = mapped.RowPitch as usize;
-                let height = state.height as usize;
-                let width = state.width as usize;
-                let bgra_slice =
-                    std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
-                let (bytes, is_key) = if row_pitch == width * 4 {
-                    encoder.encode(bgra_slice, pts_us, keyframe)?
-                } else {
-                    let mut contiguous = vec![0u8; width * height * 4];
-                    for row in 0..height {
-                        let src_start = row * row_pitch;
-                        let dst_start = row * width * 4;
-                        contiguous[dst_start..dst_start + width * 4]
-                            .copy_from_slice(&bgra_slice[src_start..src_start + width * 4]);
-                    }
-                    encoder.encode(&contiguous, pts_us, keyframe)?
-                };
-                context.Unmap(&*staging_texture, 0);
-                (bytes, is_key)
-            }
-        }
-    };
+    let frame_bytes = encode_with_active_encoder(
+        &mut state.active,
+        &state.converter,
+        width,
+        height,
+        frame_count,
+        pts_us,
+        keyframe,
+        |data, is_key| {
+            let send_host_us = host_monotonic_us();
+            flags.sink.on_encoded(EncodedFrame {
+                data,
+                keyframe: is_key,
+                pts_us,
+                capture_host_us,
+                send_host_us,
+            });
+        },
+    )?;
 
     let encode_us = u64::try_from(encode_start.elapsed().as_micros()).unwrap_or(u64::MAX);
     state.encode_us_since_log = state.encode_us_since_log.saturating_add(encode_us);
@@ -1955,7 +2042,7 @@ fn encode_and_send(
             encode_fps = state.encoded_since_log as f64 / elapsed,
             encode_ms =
                 state.encode_us_since_log as f64 / 1_000.0 / state.encoded_since_log.max(1) as f64,
-            frame_bytes = data.len(),
+            frame_bytes,
             "capture"
         );
         state.last_log = Instant::now();
@@ -1963,16 +2050,134 @@ fn encode_and_send(
         state.encoded_since_log = 0;
         state.encode_us_since_log = 0;
     }
-    let send_host_us = host_monotonic_us();
-    flags.sink.on_encoded(EncodedFrame {
-        data: data.as_slice(),
-        keyframe: is_key,
-        pts_us,
-        capture_host_us,
-        send_host_us,
-    });
     state.frame_count = state.frame_count.saturating_add(1);
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_active_encoder(
+    device: &ID3D11Device,
+    source_desc: &D3D11_TEXTURE2D_DESC,
+    encoder_texture: &ID3D11Texture2D,
+    codec: u8,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate_bps: u32,
+    encode_quality: bool,
+    keep_nvenc_build: bool,
+) -> Result<ActiveEncoder, Box<dyn Error>> {
+    let codec_guid = nvenc_codec_guid(codec);
+    if let Ok(session) = Session::<nvenc::session::NeedsConfig>::open_dx(device) {
+        let (preset_guid, tuning) = encoder_profile(encode_quality);
+        let (session, mut config) = session
+            .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
+            .map_err(nvenc_error)?;
+        let (preset_guid, tuning) = encoder_profile(encode_quality);
+        let fps_val = fps.max(1);
+        let (ir_period, ir_count) = intra_refresh_params(fps_val);
+        config
+            .preset_cfg
+            .enable_intra_refresh(&codec_guid, ir_period, ir_count);
+        config.preset_cfg.frame_interval_p = 1;
+        configure_rate_control(
+            &mut config.preset_cfg.rc_params,
+            bitrate_bps,
+            fps_val,
+            encode_quality,
+        );
+        let init = InitParams {
+            encode_guid: codec_guid.clone(),
+            preset_guid: preset_guid.clone(),
+            resolution: [width, height],
+            aspect_ratio: [width, height],
+            frame_rate: [fps_val, 1],
+            tuning_info: tuning,
+            buffer_format: NVencBufferFormat::ABGR,
+            encode_config: &mut config.preset_cfg,
+            enable_ptd: true,
+            max_encoder_resolution: [width, height],
+        };
+        let encoder = session.init_encoder(init).map_err(nvenc_error)?;
+        let registered = encoder
+            .register_resource_dx11(encoder_texture, NVencBufferFormat::ABGR, 0)
+            .map_err(nvenc_error)?;
+        let bitstream = encoder.create_bitstream_buffer().map_err(nvenc_error)?;
+        let build = keep_nvenc_build.then(|| EncoderBuild {
+            settings: EncoderSettings {
+                width,
+                height,
+                fps: fps_val,
+                bitrate_bps,
+                quality: encode_quality,
+            },
+            codec_guid,
+            preset_guid,
+            tuning,
+            config: Box::new(config.preset_cfg),
+        });
+        return Ok(ActiveEncoder::Nvenc {
+            encoder,
+            registered,
+            bitstream,
+            build,
+        });
+    }
+
+    match crate::wmf::WmfHardwareEncoder::new(
+        device,
+        encoder_texture,
+        codec,
+        width,
+        height,
+        fps,
+        bitrate_bps,
+    ) {
+        Ok(hw_mft) => {
+            tracing::info!(
+                codec,
+                width,
+                height,
+                "using zero-copy WMF hardware MFT encoder"
+            );
+            return Ok(ActiveEncoder::WmfHardware(hw_mft));
+        }
+        Err(hw_err) => {
+            tracing::info!(
+                %hw_err,
+                "WMF hardware MFT unavailable on this GPU; falling back to software H.264 MFT"
+            );
+        }
+    }
+
+    let mut staging_desc = *source_desc;
+    staging_desc.Width = width;
+    staging_desc.Height = height;
+    staging_desc.MipLevels = 1;
+    staging_desc.ArraySize = 1;
+    staging_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    staging_desc.SampleDesc.Count = 1;
+    staging_desc.SampleDesc.Quality = 0;
+    staging_desc.Usage = D3D11_USAGE_STAGING;
+    staging_desc.BindFlags = 0;
+    staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+    staging_desc.MiscFlags = 0;
+    let mut staging_texture = None;
+    // SAFETY: `device` is live and `staging_desc` is a valid D3D11 staging texture descriptor.
+    unsafe {
+        device.CreateTexture2D(
+            &raw const staging_desc,
+            None,
+            Some(&raw mut staging_texture),
+        )?;
+    }
+    let staging_texture = staging_texture.ok_or("Failed to create WMF staging texture")?;
+    let encoder = crate::wmf::WmfH264Encoder::new(width, height, fps, bitrate_bps)?;
+    Ok(ActiveEncoder::WmfSoftware {
+        encoder,
+        staging_texture,
+        staging_scratch: Vec::new(),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1989,78 +2194,21 @@ fn initialize_encoder(
 ) -> Result<EncoderState, Box<dyn Error>> {
     let width = width.max(2) & !1;
     let height = height.max(2) & !1;
-    let codec_guid = nvenc_codec_guid(codec);
-
     let converter = create_converter(device, source_desc, width, height, reuse_source)?;
-    let active = match Session::<nvenc::session::NeedsConfig>::open_dx(device) {
-        Ok(session) => {
-            let (preset_guid, tuning) = encoder_profile(encode_quality);
-            let (session, mut config) = session
-                .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
-                .map_err(nvenc_error)?;
-            let (preset_guid, tuning) = encoder_profile(encode_quality);
-            let fps_val = fps.max(1);
-            config.preset_cfg.gop_len = fps_val.saturating_mul(2);
-            config.preset_cfg.frame_interval_p = 1;
-            configure_rate_control(
-                &mut config.preset_cfg.rc_params,
-                bitrate_bps,
-                fps_val,
-                encode_quality,
-            );
-            let init = InitParams {
-                encode_guid: codec_guid,
-                preset_guid,
-                resolution: [width, height],
-                aspect_ratio: [width, height],
-                frame_rate: [fps_val, 1],
-                tuning_info: tuning,
-                buffer_format: NVencBufferFormat::ABGR,
-                encode_config: &mut config.preset_cfg,
-                enable_ptd: true,
-                max_encoder_resolution: [width, height],
-            };
-            let encoder = session.init_encoder(init).map_err(nvenc_error)?;
-            let registered = encoder
-                .register_resource_dx11(&converter.encoder_texture, NVencBufferFormat::ABGR, 0)
-                .map_err(nvenc_error)?;
-            let bitstream = encoder.create_bitstream_buffer().map_err(nvenc_error)?;
-            ActiveEncoder::Nvenc {
-                encoder,
-                registered,
-                bitstream,
-            }
-        }
-        Err(nv_err) => {
-            tracing::info!(
-                ?nv_err,
-                "NVENC unavailable on this GPU; using Windows Media Foundation H.264 fallback"
-            );
-            let mut staging_desc = *source_desc;
-            staging_desc.Width = width;
-            staging_desc.Height = height;
-            staging_desc.MipLevels = 1;
-            staging_desc.ArraySize = 1;
-            staging_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            staging_desc.SampleDesc.Count = 1;
-            staging_desc.SampleDesc.Quality = 0;
-            staging_desc.Usage = D3D11_USAGE_STAGING;
-            staging_desc.BindFlags = 0;
-            staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-            staging_desc.MiscFlags = 0;
-            let mut staging_texture = None;
-            unsafe {
-                device.CreateTexture2D(&staging_desc, None, Some(&mut staging_texture))?;
-            }
-            let staging_texture = staging_texture.ok_or("Failed to create WMF staging texture")?;
-            let encoder = crate::wmf::WmfH264Encoder::new(width, height, fps, bitrate_bps)?;
-            ActiveEncoder::Wmf {
-                encoder,
-                staging_texture,
-            }
-        }
-    };
+    let active = open_active_encoder(
+        device,
+        source_desc,
+        &converter.encoder_texture,
+        codec,
+        width,
+        height,
+        fps,
+        bitrate_bps,
+        encode_quality,
+        false,
+    )?;
 
+    let gop = encoder_gop(&active, fps);
     Ok(EncoderState {
         active,
         converter,
@@ -2069,7 +2217,7 @@ fn initialize_encoder(
         bitrate_bps,
         fps,
         frame_count: 0,
-        gop: u64::from(fps.saturating_mul(2)),
+        gop,
         last_encoded_capture_us: None,
         last_copied_capture_us: None,
         last_log: Instant::now(),
@@ -2097,7 +2245,6 @@ fn create_converter(
     }
     let mut source_texture = None;
     let mut source_shader_view = None;
-    let mut target_texture = None;
     let mut target_render_view = None;
     let mut vertex_shader = None;
     let mut pixel_shader = None;
@@ -2134,7 +2281,8 @@ fn create_converter(
             .take()
             .ok_or_else(|| -> Box<dyn Error> { "D3D11 did not create the source SRV".into() })?;
 
-        let target_create = D3D11_TEXTURE2D_DESC {
+        let mut encoder_texture = None;
+        let encoder_create = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: 1,
@@ -2151,23 +2299,6 @@ fn create_converter(
         };
         device
             .CreateTexture2D(
-                &raw const target_create,
-                None,
-                Some(&raw mut target_texture),
-            )
-            .map_err(|error| -> Box<dyn Error> {
-                format!("create BGRA8 target: {error}").into()
-            })?;
-        let target_texture = target_texture.ok_or_else(|| -> Box<dyn Error> {
-            "D3D11 did not create the conversion target"
-                .to_string()
-                .into()
-        })?;
-        let mut encoder_texture = None;
-        let mut encoder_create = target_create;
-        encoder_create.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
-        device
-            .CreateTexture2D(
                 &raw const encoder_create,
                 None,
                 Some(&raw mut encoder_texture),
@@ -2179,29 +2310,20 @@ fn create_converter(
             "D3D11 did not create the encoder input".to_string().into()
         })?;
         device
-            .CreateRenderTargetView(&target_texture, None, Some(&raw mut target_render_view))
+            .CreateRenderTargetView(&encoder_texture, None, Some(&raw mut target_render_view))
             .map_err(|error| -> Box<dyn Error> { format!("create target RTV: {error}").into() })?;
         let target_view = target_render_view
             .take()
             .ok_or_else(|| -> Box<dyn Error> { "D3D11 did not create the target RTV".into() })?;
 
-        let vertex_blob = compile_shader(SHADER_SOURCE, "VSMain", "vs_5_0")?;
-        let pixel_blob = compile_shader(SHADER_SOURCE, "PSMain", "ps_5_0")?;
-        let vertex_bytes = std::slice::from_raw_parts(
-            vertex_blob.GetBufferPointer().cast::<u8>(),
-            vertex_blob.GetBufferSize(),
-        );
-        let pixel_bytes = std::slice::from_raw_parts(
-            pixel_blob.GetBufferPointer().cast::<u8>(),
-            pixel_blob.GetBufferSize(),
-        );
+        let shaders = cached_converter_shaders()?;
         device
-            .CreateVertexShader(vertex_bytes, None, Some(&raw mut vertex_shader))
+            .CreateVertexShader(&shaders.vertex, None, Some(&raw mut vertex_shader))
             .map_err(|error| -> Box<dyn Error> {
                 format!("create vertex shader: {error}").into()
             })?;
         device
-            .CreatePixelShader(pixel_bytes, None, Some(&raw mut pixel_shader))
+            .CreatePixelShader(&shaders.pixel, None, Some(&raw mut pixel_shader))
             .map_err(|error| -> Box<dyn Error> {
                 format!("create pixel shader: {error}").into()
             })?;
@@ -2222,31 +2344,6 @@ fn create_converter(
             .CreateSamplerState(&raw const sampler_desc, Some(&raw mut sampler))
             .map_err(|error| -> Box<dyn Error> { format!("create sampler: {error}").into() })?;
 
-        let mut sync_staging = None;
-        let sync_create = D3D11_TEXTURE2D_DESC {
-            Width: 1,
-            Height: 1,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            MiscFlags: 0,
-        };
-        device
-            .CreateTexture2D(&raw const sync_create, None, Some(&raw mut sync_staging))
-            .map_err(|error| -> Box<dyn Error> {
-                format!("create copy sync staging: {error}").into()
-            })?;
-        let sync_staging = sync_staging.ok_or_else(|| -> Box<dyn Error> {
-            "D3D11 did not create copy sync staging".to_string().into()
-        })?;
-
         let rasterizer_desc = D3D11_RASTERIZER_DESC {
             FillMode: D3D11_FILL_SOLID,
             CullMode: D3D11_CULL_NONE,
@@ -2265,9 +2362,7 @@ fn create_converter(
 
         Ok(Converter {
             source: source_texture,
-            target: target_texture,
             encoder_texture,
-            sync_staging,
             direct_copy: source_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
                 && source_desc.Width == width
                 && source_desc.Height == height,
@@ -2312,6 +2407,40 @@ float4 PSMain(VSOut i) : SV_Target {
     return float4(saturate(color.rgb), 1.0);
 }
 ";
+
+struct CompiledShaders {
+    vertex: Vec<u8>,
+    pixel: Vec<u8>,
+}
+
+static CONVERTER_SHADERS: OnceLock<Result<CompiledShaders, String>> = OnceLock::new();
+
+fn cached_converter_shaders() -> Result<&'static CompiledShaders, Box<dyn Error>> {
+    let cached = CONVERTER_SHADERS.get_or_init(|| {
+        // SAFETY: `SHADER_SOURCE`, entry points, and shader targets are valid static strings.
+        unsafe {
+            let vertex_blob = compile_shader(SHADER_SOURCE, "VSMain", "vs_5_0")
+                .map_err(|error| error.to_string())?;
+            let pixel_blob = compile_shader(SHADER_SOURCE, "PSMain", "ps_5_0")
+                .map_err(|error| error.to_string())?;
+            let vertex = std::slice::from_raw_parts(
+                vertex_blob.GetBufferPointer().cast::<u8>(),
+                vertex_blob.GetBufferSize(),
+            )
+            .to_vec();
+            let pixel = std::slice::from_raw_parts(
+                pixel_blob.GetBufferPointer().cast::<u8>(),
+                pixel_blob.GetBufferSize(),
+            )
+            .to_vec();
+            Ok(CompiledShaders { vertex, pixel })
+        }
+    });
+    match cached {
+        Ok(shaders) => Ok(shaders),
+        Err(err) => Err(err.clone().into()),
+    }
+}
 
 unsafe fn compile_shader(
     source: &str,
@@ -2434,10 +2563,10 @@ mod tests {
     }
 
     #[test]
-    fn vbv_holds_two_frame_budgets() {
-        assert_eq!(vbv_buffer_bits(8_000_000, 30), 533_332);
-        assert_eq!(vbv_buffer_bits(80_000_000, 120), 1_333_332);
-        assert_eq!(vbv_buffer_bits(1_000_000, 0), 2_000_000);
+    fn vbv_holds_three_frame_budgets() {
+        assert_eq!(vbv_buffer_bits(8_000_000, 30), 799_998);
+        assert_eq!(vbv_buffer_bits(80_000_000, 120), 1_999_998);
+        assert_eq!(vbv_buffer_bits(1_000_000, 0), 3_000_000);
     }
 
     #[test]
@@ -2454,8 +2583,8 @@ mod tests {
         assert_eq!(slots[1], NVencParamsRcMode::CBR as u32);
         assert_eq!(slots[RC_AVERAGE_BIT_RATE_INDEX], 6_800_000);
         assert_eq!(slots[6], 0, "maxBitRate stays unset for CBR");
-        assert_eq!(slots[RC_VBV_BUFFER_SIZE_INDEX], 453_332);
-        assert_eq!(slots[RC_VBV_INITIAL_DELAY_INDEX], 453_332);
+        assert_eq!(slots[RC_VBV_BUFFER_SIZE_INDEX], 679_998);
+        assert_eq!(slots[RC_VBV_INITIAL_DELAY_INDEX], 679_998);
     }
 
     #[test]
@@ -2522,5 +2651,41 @@ mod tests {
         let second = host_monotonic_us();
         assert!(second > first);
         assert!(second - first >= 1_000);
+    }
+
+    #[test]
+    fn wgc_pacer_keeps_steady_60fps_without_double_drops() {
+        let t0 = Instant::now();
+        let interval = Duration::from_micros(16_667);
+        let mut next_emit = None;
+        let mut emitted_at = Vec::new();
+
+        // Simulate 144 Hz / 300 Hz vblank callbacks over 1 second (every 3.333 ms).
+        for step in 0..300u64 {
+            let now = t0 + Duration::from_micros(step * 3_333);
+            if should_emit_frame(now, next_emit, interval) {
+                emitted_at.push(now);
+                advance_emit_deadline(now, &mut next_emit, interval);
+            }
+        }
+        assert!(
+            (59..=61).contains(&emitted_at.len()),
+            "expected ~60 fps over 1s, got {}",
+            emitted_at.len()
+        );
+        for pair in emitted_at.windows(2) {
+            let gap = pair[1].duration_since(pair[0]);
+            assert!(
+                gap <= Duration::from_millis(21),
+                "frame gap {gap:?} exceeded 60fps envelope"
+            );
+        }
+
+        // Static-screen idle gap of 500 ms re-anchors cleanly without burst catch-up.
+        let resume = t0 + Duration::from_millis(1_500);
+        assert!(should_emit_frame(resume, next_emit, interval));
+        advance_emit_deadline(resume, &mut next_emit, interval);
+        let too_soon = resume + Duration::from_millis(8);
+        assert!(!should_emit_frame(too_soon, next_emit, interval));
     }
 }

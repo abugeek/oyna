@@ -28,17 +28,17 @@ use oyna_core::{neutral_label, rid_hex};
 /// Protocol version range advertised in TXT `ver`.
 pub const TXT_VERSION: &str = "1";
 
-/// What a host publishes. Everything else is learned after the handshake.
+/// What a host publishes.
 #[derive(Debug, Clone, Copy)]
 pub struct Advertisement<'a> {
     /// Bound control port.
     pub port: u16,
-    /// The platform word this host uses locally: "Mac", "Windows", "Linux".
-    /// Not personal.
+    /// Human-readable device name advertised on the local network.
+    pub name: Option<&'a str>,
+    /// The platform word fallback: "Mac", "Windows", "Linux".
     pub platform_word: &'a str,
     /// Today's rid from [`oyna_core::AdvertisingKey`], if the host has its
-    /// advertising key. `None` still advertises a neutral label, but its own
-    /// devices cannot resolve it.
+    /// advertising key.
     pub rid: Option<&'a [u8; oyna_core::RID_LEN]>,
     /// `host` for the user-session host, `loginwindow` for the plan 02 helper.
     pub role: &'a str,
@@ -47,9 +47,13 @@ pub struct Advertisement<'a> {
 }
 
 impl Advertisement<'_> {
-    /// The instance name a stranger sees: platform word plus the rotating code.
+    /// The advertised instance name: the device's real name when set, or a
+    /// neutral platform label as fallback.
     #[must_use]
     pub fn label(&self) -> String {
+        if let Some(name) = self.name.map(str::trim).filter(|s| !s.is_empty()) {
+            return name.to_owned();
+        }
         match self.rid {
             Some(rid) => neutral_label(self.platform_word, rid),
             None => self.platform_word.to_owned(),
@@ -81,6 +85,9 @@ impl HostAdvertiser {
         let host_name = format!("{}.local.", sanitize_host_label(&label));
 
         let mut props = HashMap::new();
+        if let Some(name) = advertisement.name.map(str::trim).filter(|s| !s.is_empty()) {
+            props.insert("name".to_string(), name.to_string());
+        }
         if let Some(rid) = advertisement.rid {
             props.insert("rid".to_string(), rid_hex(rid));
         }
@@ -111,6 +118,11 @@ impl HostAdvertiser {
             crate::broadcast::OYNA_DISCOVERY_PORT,
             crate::broadcast::BroadcastAdvertisement {
                 port: advertisement.port,
+                name: advertisement
+                    .name
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
                 rid: advertisement.rid.map(rid_hex),
                 role: advertisement.role.to_string(),
                 state: advertisement.state.to_string(),
@@ -182,6 +194,7 @@ mod tests {
         let rid = [0xaa, 0xc3, 0xf0, 0, 0, 0, 0, 0];
         let advertisement = Advertisement {
             port: 5901,
+            name: None,
             platform_word: "Mac",
             rid: Some(&rid),
             role: "host",
@@ -192,9 +205,24 @@ mod tests {
     }
 
     #[test]
+    fn with_a_name_the_label_is_the_device_name() {
+        let rid = [0xaa, 0xc3, 0xf0, 0, 0, 0, 0, 0];
+        let advertisement = Advertisement {
+            port: 5901,
+            name: Some("Abdilox Windows"),
+            platform_word: "Windows",
+            rid: Some(&rid),
+            role: "host",
+            state: "ready",
+        };
+        assert_eq!(advertisement.label(), "Abdilox Windows");
+    }
+
+    #[test]
     fn without_a_rid_the_label_is_only_the_platform_word() {
         let advertisement = Advertisement {
             port: 5901,
+            name: None,
             platform_word: "Windows",
             rid: None,
             role: "host",

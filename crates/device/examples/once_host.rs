@@ -15,7 +15,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use oyna_core::testing::MemoryKeyStore;
-use oyna_core::{Platform, StoreMode};
+use oyna_core::{PairingTier, Platform};
 use oyna_device::{
     Accepted, DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
 };
@@ -32,7 +32,7 @@ impl PairingPrompt for Trust {
             "compare {} with {} (answering Trust)",
             request.digits, request.peer_name
         );
-        Box::pin(async { PairingAnswer::Accept })
+        Box::pin(async { PairingAnswer::Accept(PairingTier::Saved) })
     }
 }
 
@@ -43,8 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Arc::new(DeviceRuntime::open(
         dir.path(),
         Arc::new(MemoryKeyStore::new()),
-        StoreMode::Personal,
-        "Once Test Panel",
+        "Once Test Host",
         Platform::Linux,
     )?);
     let acceptor = Arc::new(HostAcceptor::new(

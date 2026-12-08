@@ -25,16 +25,30 @@ use objc2_core_audio::{
 use oyna_host_engine::backend::{AudioMuteControl, MuteGuard};
 use serde::{Deserialize, Serialize};
 
+/// Maximum per-channel CoreAudio element index probed when `kAudioObjectPropertyElementMain`
+/// is unavailable or read-only.
+const MAX_CHANNEL_ELEMENT: u32 = 8;
+
 /// Persisted audio device state before muting.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum SavedAudioState {
-    /// Device has a hardware mute control.
+    /// Device has a hardware mute control on the main element.
     Mute { device_id: u32, previous_mute: bool },
-    /// Device has no mute control, so volume scalar is muted/restored instead
+    /// Device exposes hardware mute controls on individual channel elements.
+    ChannelMutes {
+        device_id: u32,
+        channels: Vec<(u32, bool)>,
+    },
+    /// Device has no mute control, so volume scalar on the main element is muted/restored instead
     /// (e.g. Bluetooth headphones).
     Volume {
         device_id: u32,
         previous_volume: f32,
+    },
+    /// Device exposes volume controls only on individual channel elements.
+    ChannelVolumes {
+        device_id: u32,
+        channels: Vec<(u32, f32)>,
     },
     /// Device has neither mute nor volume controls; muting is safely skipped.
     None,
@@ -45,33 +59,33 @@ pub trait AudioDeviceHal: Send + Sync + 'static {
     /// ID of the default audio output device.
     fn default_output_device(&self) -> Option<u32>;
 
-    /// Current mute state (`None` if property is absent or read-only).
+    /// Current mute state on `element` (`None` if property is absent or read-only).
     ///
     /// # Errors
     ///
     /// Returns error message on CoreAudio HAL query failure.
-    fn get_mute(&self, device_id: u32) -> Result<Option<bool>, String>;
+    fn get_mute(&self, device_id: u32, element: u32) -> Result<Option<bool>, String>;
 
-    /// Sets the device's mute property.
+    /// Sets the device's mute property on `element`.
     ///
     /// # Errors
     ///
     /// Returns error message on CoreAudio HAL set failure.
-    fn set_mute(&self, device_id: u32, mute: bool) -> Result<(), String>;
+    fn set_mute(&self, device_id: u32, element: u32, mute: bool) -> Result<(), String>;
 
-    /// Current volume scalar in `0.0..=1.0` (`None` if property is absent or read-only).
+    /// Current volume scalar on `element` in `0.0..=1.0` (`None` if property is absent or read-only).
     ///
     /// # Errors
     ///
     /// Returns error message on CoreAudio HAL query failure.
-    fn get_volume(&self, device_id: u32) -> Result<Option<f32>, String>;
+    fn get_volume(&self, device_id: u32, element: u32) -> Result<Option<f32>, String>;
 
-    /// Sets the device's volume scalar.
+    /// Sets the device's volume scalar on `element`.
     ///
     /// # Errors
     ///
     /// Returns error message on CoreAudio HAL set failure.
-    fn set_volume(&self, device_id: u32, volume: f32) -> Result<(), String>;
+    fn set_volume(&self, device_id: u32, element: u32, volume: f32) -> Result<(), String>;
 }
 
 /// Real implementation of [`AudioDeviceHal`] backed by macOS CoreAudio HAL.
@@ -106,11 +120,11 @@ impl AudioDeviceHal for CoreAudioHal {
         }
     }
 
-    fn get_mute(&self, device_id: u32) -> Result<Option<bool>, String> {
+    fn get_mute(&self, device_id: u32, element: u32) -> Result<Option<bool>, String> {
         let address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyMute,
             mScope: kAudioObjectPropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain,
+            mElement: element,
         };
         // SAFETY: `address` points to an initialised property address struct.
         let has_prop = unsafe { AudioObjectHasProperty(device_id, NonNull::from(&address)) };
@@ -150,11 +164,11 @@ impl AudioDeviceHal for CoreAudioHal {
         Ok(Some(mute != 0))
     }
 
-    fn set_mute(&self, device_id: u32, mute: bool) -> Result<(), String> {
+    fn set_mute(&self, device_id: u32, element: u32, mute: bool) -> Result<(), String> {
         let address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyMute,
             mScope: kAudioObjectPropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain,
+            mElement: element,
         };
         let mut value = u32::from(mute);
         let size = u32::try_from(std::mem::size_of::<u32>()).unwrap_or(4);
@@ -175,11 +189,11 @@ impl AudioDeviceHal for CoreAudioHal {
         Ok(())
     }
 
-    fn get_volume(&self, device_id: u32) -> Result<Option<f32>, String> {
+    fn get_volume(&self, device_id: u32, element: u32) -> Result<Option<f32>, String> {
         let address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyVolumeScalar,
             mScope: kAudioObjectPropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain,
+            mElement: element,
         };
         // SAFETY: `address` points to an initialised property address struct.
         let has_prop = unsafe { AudioObjectHasProperty(device_id, NonNull::from(&address)) };
@@ -219,11 +233,11 @@ impl AudioDeviceHal for CoreAudioHal {
         Ok(Some(volume))
     }
 
-    fn set_volume(&self, device_id: u32, volume: f32) -> Result<(), String> {
+    fn set_volume(&self, device_id: u32, element: u32, volume: f32) -> Result<(), String> {
         let address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyVolumeScalar,
             mScope: kAudioObjectPropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain,
+            mElement: element,
         };
         let mut value = volume.clamp(0.0, 1.0);
         let size = u32::try_from(std::mem::size_of::<f32>()).unwrap_or(4);
@@ -260,21 +274,48 @@ impl<H: AudioDeviceHal> MuteGuard for MacMuteGuard<H> {
             return;
         }
         self.restored = true;
-        match self.saved {
+        match &self.saved {
             SavedAudioState::Mute {
                 device_id,
                 previous_mute,
             } => {
-                if let Err(error) = self.hal.set_mute(device_id, previous_mute) {
+                if let Err(error) =
+                    self.hal
+                        .set_mute(*device_id, kAudioObjectPropertyElementMain, *previous_mute)
+                {
                     tracing::warn!(%error, device_id, previous_mute, "failed to restore audio mute");
+                }
+            }
+            SavedAudioState::ChannelMutes {
+                device_id,
+                channels,
+            } => {
+                for &(element, previous_mute) in channels {
+                    if let Err(error) = self.hal.set_mute(*device_id, element, previous_mute) {
+                        tracing::warn!(%error, device_id, element, previous_mute, "failed to restore channel mute");
+                    }
                 }
             }
             SavedAudioState::Volume {
                 device_id,
                 previous_volume,
             } => {
-                if let Err(error) = self.hal.set_volume(device_id, previous_volume) {
+                if let Err(error) = self.hal.set_volume(
+                    *device_id,
+                    kAudioObjectPropertyElementMain,
+                    *previous_volume,
+                ) {
                     tracing::warn!(%error, device_id, previous_volume, "failed to restore audio volume");
+                }
+            }
+            SavedAudioState::ChannelVolumes {
+                device_id,
+                channels,
+            } => {
+                for &(element, previous_volume) in channels {
+                    if let Err(error) = self.hal.set_volume(*device_id, element, previous_volume) {
+                        tracing::warn!(%error, device_id, element, previous_volume, "failed to restore channel volume");
+                    }
                 }
             }
             SavedAudioState::None => {}
@@ -343,6 +384,35 @@ impl<H: AudioDeviceHal> MacAudioOutputMute<H> {
         }
     }
 
+    fn guard(&self, saved: SavedAudioState) -> Box<dyn MuteGuard> {
+        Box::new(MacMuteGuard {
+            hal: Arc::clone(&self.hal),
+            saved,
+            state_file_path: self.state_file_path.clone(),
+            restored: false,
+        })
+    }
+
+    fn collect_channel_mutes(&self, device_id: u32) -> Result<Vec<(u32, bool)>, String> {
+        let mut channels = Vec::new();
+        for element in 1..=MAX_CHANNEL_ELEMENT {
+            if let Some(prev) = self.hal.get_mute(device_id, element)? {
+                channels.push((element, prev));
+            }
+        }
+        Ok(channels)
+    }
+
+    fn collect_channel_volumes(&self, device_id: u32) -> Result<Vec<(u32, f32)>, String> {
+        let mut channels = Vec::new();
+        for element in 1..=MAX_CHANNEL_ELEMENT {
+            if let Some(prev) = self.hal.get_volume(device_id, element)? {
+                channels.push((element, prev));
+            }
+        }
+        Ok(channels)
+    }
+
     fn write_state_file(&self, saved: &SavedAudioState) {
         if let Some(parent) = self.state_file_path.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
@@ -366,61 +436,82 @@ impl<H: AudioDeviceHal> AudioMuteControl for MacAudioOutputMute<H> {
     fn mute(&self) -> Result<Box<dyn MuteGuard>, String> {
         let Some(device_id) = self.hal.default_output_device() else {
             tracing::info!("no default output device found; skipping speaker mute");
-            return Ok(Box::new(MacMuteGuard {
-                hal: Arc::clone(&self.hal),
-                saved: SavedAudioState::None,
-                state_file_path: self.state_file_path.clone(),
-                restored: false,
-            }));
+            return Ok(self.guard(SavedAudioState::None));
         };
+        let main = kAudioObjectPropertyElementMain;
 
-        // 1. Try hardware mute property first.
-        if let Some(prev_mute) = self.hal.get_mute(device_id)? {
+        // 1. Try hardware mute property on the main element first.
+        if let Some(prev_mute) = self.hal.get_mute(device_id, main)? {
             let saved = SavedAudioState::Mute {
                 device_id,
                 previous_mute: prev_mute,
             };
             self.write_state_file(&saved);
-            self.hal.set_mute(device_id, true)?;
+            self.hal.set_mute(device_id, main, true)?;
             tracing::info!(device_id, prev_mute, "muted macOS audio output device");
-            return Ok(Box::new(MacMuteGuard {
-                hal: Arc::clone(&self.hal),
-                saved,
-                state_file_path: self.state_file_path.clone(),
-                restored: false,
-            }));
+            return Ok(self.guard(saved));
         }
 
-        // 2. Fallback to volume scalar for devices without hardware mute (e.g. Bluetooth headphones).
-        if let Some(prev_volume) = self.hal.get_volume(device_id)? {
+        // 2. Try per-channel hardware mute properties (elements 1..=8).
+        let channel_mutes = self.collect_channel_mutes(device_id)?;
+        if !channel_mutes.is_empty() {
+            let saved = SavedAudioState::ChannelMutes {
+                device_id,
+                channels: channel_mutes.clone(),
+            };
+            self.write_state_file(&saved);
+            for &(element, _) in &channel_mutes {
+                self.hal.set_mute(device_id, element, true)?;
+            }
+            tracing::info!(
+                device_id,
+                channels = channel_mutes.len(),
+                "muted macOS audio output device channels"
+            );
+            return Ok(self.guard(saved));
+        }
+
+        // 3. Fallback to volume scalar on the main element (e.g. Bluetooth headphones).
+        if let Some(prev_volume) = self.hal.get_volume(device_id, main)? {
             let saved = SavedAudioState::Volume {
                 device_id,
                 previous_volume: prev_volume,
             };
             self.write_state_file(&saved);
-            self.hal.set_volume(device_id, 0.0)?;
+            self.hal.set_volume(device_id, main, 0.0)?;
             tracing::info!(
                 device_id,
                 prev_volume,
                 "device has no hardware mute; muted volume scalar to 0.0"
             );
-            return Ok(Box::new(MacMuteGuard {
-                hal: Arc::clone(&self.hal),
-                saved,
-                state_file_path: self.state_file_path.clone(),
-                restored: false,
-            }));
+            return Ok(self.guard(saved));
         }
 
-        // 3. Device does not support either mute or volume control.
-        let saved = SavedAudioState::None;
-        tracing::debug!(device_id, "device has no mute or volume control; skipped");
-        Ok(Box::new(MacMuteGuard {
-            hal: Arc::clone(&self.hal),
-            saved,
-            state_file_path: self.state_file_path.clone(),
-            restored: false,
-        }))
+        // 4. Fallback to per-channel volume scalars (e.g. built-in speakers / analog jacks).
+        let channel_volumes = self.collect_channel_volumes(device_id)?;
+        if !channel_volumes.is_empty() {
+            let saved = SavedAudioState::ChannelVolumes {
+                device_id,
+                channels: channel_volumes.clone(),
+            };
+            self.write_state_file(&saved);
+            for &(element, _) in &channel_volumes {
+                self.hal.set_volume(device_id, element, 0.0)?;
+            }
+            tracing::info!(
+                device_id,
+                channels = channel_volumes.len(),
+                "muted macOS audio output channel volumes to 0.0"
+            );
+            return Ok(self.guard(saved));
+        }
+
+        // 5. Device does not support either mute or volume control (e.g. HDMI/DisplayPort).
+        tracing::warn!(
+            device_id,
+            "default output device has no settable mute or volume control; speakers not muted"
+        );
+        Ok(self.guard(SavedAudioState::None))
     }
 
     fn restore_leftover(&self) -> Result<(), String> {
@@ -437,31 +528,68 @@ impl<H: AudioDeviceHal> AudioMuteControl for MacAudioOutputMute<H> {
         );
 
         let default_device = self.hal.default_output_device();
+        let main = kAudioObjectPropertyElementMain;
         match saved {
             SavedAudioState::Mute {
                 device_id,
                 previous_mute,
             } => {
-                let target = if self.hal.get_mute(device_id).is_ok() {
+                let target = if self.hal.get_mute(device_id, main).is_ok() {
                     device_id
                 } else {
                     default_device.unwrap_or(device_id)
                 };
-                if let Err(error) = self.hal.set_mute(target, previous_mute) {
+                if let Err(error) = self.hal.set_mute(target, main, previous_mute) {
                     tracing::warn!(%error, target, previous_mute, "failed to restore leftover mute");
+                }
+            }
+            SavedAudioState::ChannelMutes {
+                device_id,
+                channels,
+            } => {
+                let target = if channels
+                    .first()
+                    .is_some_and(|&(el, _)| self.hal.get_mute(device_id, el).is_ok())
+                {
+                    device_id
+                } else {
+                    default_device.unwrap_or(device_id)
+                };
+                for (element, previous_mute) in channels {
+                    if let Err(error) = self.hal.set_mute(target, element, previous_mute) {
+                        tracing::warn!(%error, target, element, previous_mute, "failed to restore leftover channel mute");
+                    }
                 }
             }
             SavedAudioState::Volume {
                 device_id,
                 previous_volume,
             } => {
-                let target = if self.hal.get_volume(device_id).is_ok() {
+                let target = if self.hal.get_volume(device_id, main).is_ok() {
                     device_id
                 } else {
                     default_device.unwrap_or(device_id)
                 };
-                if let Err(error) = self.hal.set_volume(target, previous_volume) {
+                if let Err(error) = self.hal.set_volume(target, main, previous_volume) {
                     tracing::warn!(%error, target, previous_volume, "failed to restore leftover volume");
+                }
+            }
+            SavedAudioState::ChannelVolumes {
+                device_id,
+                channels,
+            } => {
+                let target = if channels
+                    .first()
+                    .is_some_and(|&(el, _)| self.hal.get_volume(device_id, el).is_ok())
+                {
+                    device_id
+                } else {
+                    default_device.unwrap_or(device_id)
+                };
+                for (element, previous_volume) in channels {
+                    if let Err(error) = self.hal.set_volume(target, element, previous_volume) {
+                        tracing::warn!(%error, target, element, previous_volume, "failed to restore leftover channel volume");
+                    }
                 }
             }
             SavedAudioState::None => {}
@@ -477,13 +605,14 @@ impl<H: AudioDeviceHal> AudioMuteControl for MacAudioOutputMute<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::sync::Mutex;
 
     #[derive(Debug, Default)]
     struct MockState {
         default_dev: Option<u32>,
-        mute: Option<bool>,
-        volume: Option<f32>,
+        mute: HashMap<u32, bool>,
+        volume: HashMap<u32, f32>,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -494,21 +623,21 @@ mod tests {
             self.0.lock().expect("lock").default_dev
         }
 
-        fn get_mute(&self, _device_id: u32) -> Result<Option<bool>, String> {
-            Ok(self.0.lock().expect("lock").mute)
+        fn get_mute(&self, _device_id: u32, element: u32) -> Result<Option<bool>, String> {
+            Ok(self.0.lock().expect("lock").mute.get(&element).copied())
         }
 
-        fn set_mute(&self, _device_id: u32, mute: bool) -> Result<(), String> {
-            self.0.lock().expect("lock").mute = Some(mute);
+        fn set_mute(&self, _device_id: u32, element: u32, mute: bool) -> Result<(), String> {
+            self.0.lock().expect("lock").mute.insert(element, mute);
             Ok(())
         }
 
-        fn get_volume(&self, _device_id: u32) -> Result<Option<f32>, String> {
-            Ok(self.0.lock().expect("lock").volume)
+        fn get_volume(&self, _device_id: u32, element: u32) -> Result<Option<f32>, String> {
+            Ok(self.0.lock().expect("lock").volume.get(&element).copied())
         }
 
-        fn set_volume(&self, _device_id: u32, volume: f32) -> Result<(), String> {
-            self.0.lock().expect("lock").volume = Some(volume);
+        fn set_volume(&self, _device_id: u32, element: u32, volume: f32) -> Result<(), String> {
+            self.0.lock().expect("lock").volume.insert(element, volume);
             Ok(())
         }
     }
@@ -520,25 +649,25 @@ mod tests {
 
         let hal = MockHal(Arc::new(Mutex::new(MockState {
             default_dev: Some(42),
-            mute: Some(false),
-            volume: Some(0.8),
+            mute: HashMap::from([(0, false)]),
+            volume: HashMap::from([(0, 0.8)]),
         })));
 
         let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
 
         {
             let mut guard = controller.mute().expect("mute succeeds");
-            assert_eq!(hal.0.lock().expect("lock").mute, Some(true));
+            assert_eq!(hal.0.lock().expect("lock").mute.get(&0), Some(&true));
             assert!(state_path.exists(), "state file written while muted");
 
             // Explicit restore
             guard.restore();
-            assert_eq!(hal.0.lock().expect("lock").mute, Some(false));
+            assert_eq!(hal.0.lock().expect("lock").mute.get(&0), Some(&false));
             assert!(!state_path.exists(), "state file cleaned up after restore");
         }
 
         // Dropping guard when already restored should not double-unmute
-        assert_eq!(hal.0.lock().expect("lock").mute, Some(false));
+        assert_eq!(hal.0.lock().expect("lock").mute.get(&0), Some(&false));
     }
 
     #[test]
@@ -548,19 +677,48 @@ mod tests {
 
         let hal = MockHal(Arc::new(Mutex::new(MockState {
             default_dev: Some(42),
-            mute: Some(false),
-            volume: Some(0.8),
+            mute: HashMap::from([(0, false)]),
+            volume: HashMap::from([(0, 0.8)]),
         })));
 
         let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
 
         {
             let _guard = controller.mute().expect("mute succeeds");
-            assert_eq!(hal.0.lock().expect("lock").mute, Some(true));
+            assert_eq!(hal.0.lock().expect("lock").mute.get(&0), Some(&true));
             assert!(state_path.exists());
         } // guard dropped here
 
-        assert_eq!(hal.0.lock().expect("lock").mute, Some(false));
+        assert_eq!(hal.0.lock().expect("lock").mute.get(&0), Some(&false));
+        assert!(!state_path.exists());
+    }
+
+    #[test]
+    fn test_mute_fallback_to_per_channel_mutes() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let state_path = temp_dir.path().join("mute_state.json");
+
+        let hal = MockHal(Arc::new(Mutex::new(MockState {
+            default_dev: Some(77),
+            mute: HashMap::from([(1, false), (2, false)]),
+            volume: HashMap::new(),
+        })));
+
+        let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
+
+        {
+            let guard = controller.mute().expect("mute succeeds");
+            let state = hal.0.lock().expect("lock");
+            assert_eq!(state.mute.get(&1), Some(&true));
+            assert_eq!(state.mute.get(&2), Some(&true));
+            drop(state);
+            assert!(state_path.exists());
+            drop(guard);
+        }
+
+        let state = hal.0.lock().expect("lock");
+        assert_eq!(state.mute.get(&1), Some(&false));
+        assert_eq!(state.mute.get(&2), Some(&false));
         assert!(!state_path.exists());
     }
 
@@ -572,20 +730,49 @@ mod tests {
         // Device has no hardware mute, but has volume scalar 0.72
         let hal = MockHal(Arc::new(Mutex::new(MockState {
             default_dev: Some(99),
-            mute: None,
-            volume: Some(0.72),
+            mute: HashMap::new(),
+            volume: HashMap::from([(0, 0.72)]),
         })));
 
         let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
 
         {
             let guard = controller.mute().expect("mute succeeds");
-            assert_eq!(hal.0.lock().expect("lock").volume, Some(0.0));
+            assert_eq!(hal.0.lock().expect("lock").volume.get(&0), Some(&0.0));
             assert!(state_path.exists());
             drop(guard);
         }
 
-        assert_eq!(hal.0.lock().expect("lock").volume, Some(0.72));
+        assert_eq!(hal.0.lock().expect("lock").volume.get(&0), Some(&0.72));
+        assert!(!state_path.exists());
+    }
+
+    #[test]
+    fn test_mute_fallback_to_per_channel_volumes() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let state_path = temp_dir.path().join("mute_state.json");
+
+        let hal = MockHal(Arc::new(Mutex::new(MockState {
+            default_dev: Some(88),
+            mute: HashMap::new(),
+            volume: HashMap::from([(1, 0.65), (2, 0.65)]),
+        })));
+
+        let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
+
+        {
+            let guard = controller.mute().expect("mute succeeds");
+            let state = hal.0.lock().expect("lock");
+            assert_eq!(state.volume.get(&1), Some(&0.0));
+            assert_eq!(state.volume.get(&2), Some(&0.0));
+            drop(state);
+            assert!(state_path.exists());
+            drop(guard);
+        }
+
+        let state = hal.0.lock().expect("lock");
+        assert_eq!(state.volume.get(&1), Some(&0.65));
+        assert_eq!(state.volume.get(&2), Some(&0.65));
         assert!(!state_path.exists());
     }
 
@@ -596,8 +783,8 @@ mod tests {
 
         let hal = MockHal(Arc::new(Mutex::new(MockState {
             default_dev: Some(101),
-            mute: None,
-            volume: None,
+            mute: HashMap::new(),
+            volume: HashMap::new(),
         })));
 
         let controller = MacAudioOutputMute::with_hal_and_path(hal, state_path.clone());
@@ -621,18 +808,45 @@ mod tests {
 
         let hal = MockHal(Arc::new(Mutex::new(MockState {
             default_dev: Some(55),
-            mute: Some(true),
-            volume: Some(1.0),
+            mute: HashMap::from([(0, true)]),
+            volume: HashMap::from([(0, 1.0)]),
         })));
 
         let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
         controller.restore_leftover().expect("restore succeeds");
 
         assert_eq!(
-            hal.0.lock().expect("lock").mute,
-            Some(false),
+            hal.0.lock().expect("lock").mute.get(&0),
+            Some(&false),
             "restored unmuted state"
         );
+        assert!(!state_path.exists(), "crash file deleted after recovery");
+    }
+
+    #[test]
+    fn test_crash_recovery_per_channel_volumes() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let state_path = temp_dir.path().join("mute_state.json");
+
+        let saved = SavedAudioState::ChannelVolumes {
+            device_id: 66,
+            channels: vec![(1, 0.5), (2, 0.75)],
+        };
+        let json = serde_json::to_string_pretty(&saved).expect("json");
+        std::fs::write(&state_path, json).expect("write crash file");
+
+        let hal = MockHal(Arc::new(Mutex::new(MockState {
+            default_dev: Some(66),
+            mute: HashMap::new(),
+            volume: HashMap::from([(1, 0.0), (2, 0.0)]),
+        })));
+
+        let controller = MacAudioOutputMute::with_hal_and_path(hal.clone(), state_path.clone());
+        controller.restore_leftover().expect("restore succeeds");
+
+        let state = hal.0.lock().expect("lock");
+        assert_eq!(state.volume.get(&1), Some(&0.5));
+        assert_eq!(state.volume.get(&2), Some(&0.75));
         assert!(!state_path.exists(), "crash file deleted after recovery");
     }
 }

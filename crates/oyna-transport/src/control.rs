@@ -19,7 +19,8 @@ const NACK_PREFIX_SIZE: usize = 7;
 /// Wire length of a receiver report.
 const FEEDBACK_SIZE: usize = 6 * 4 + 2 * 2;
 /// Extended wire length of a receiver report including delay gradient (OYN2).
-const EXTENDED_FEEDBACK_SIZE: usize = FEEDBACK_SIZE + 4;
+/// Wire size of an extended feedback report with delay gradient.
+pub const EXTENDED_FEEDBACK_SIZE: usize = FEEDBACK_SIZE + 4;
 
 /// Encodes one NACK payload.
 ///

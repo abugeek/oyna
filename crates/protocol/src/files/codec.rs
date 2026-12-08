@@ -178,6 +178,13 @@ impl FileOffer {
         let file_count = read_u16(payload, 4).ok_or_else(|| short(OFFER_HEADER_LEN, payload))?;
         let total_bytes = read_u64(payload, 6).ok_or_else(|| short(OFFER_HEADER_LEN, payload))?;
         let mut offset = OFFER_HEADER_LEN;
+        // Each entry occupies at least 10 bytes (8-byte size + 2-byte name_len).
+        // Reject impossible counts before pre-allocating to prevent memory
+        // amplification from a 14-byte payload claiming 65,535 entries.
+        let remaining = payload.len().saturating_sub(OFFER_HEADER_LEN);
+        if usize::from(file_count).saturating_mul(10) > remaining {
+            return Err(invalid("fileOffer"));
+        }
         let mut files = Vec::with_capacity(usize::from(file_count));
         for _ in 0..file_count {
             let size = read_u64(payload, offset).ok_or_else(|| invalid("fileOffer"))?;
@@ -446,23 +453,7 @@ fn invalid(kind: &'static str) -> ProtocolError {
     ProtocolError::InvalidPayload { kind }
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset.checked_add(2)?)?;
-    let value: [u8; 2] = slice.try_into().ok()?;
-    Some(u16::from_be_bytes(value))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset.checked_add(4)?)?;
-    let value: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_be_bytes(value))
-}
-
-fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    let slice = bytes.get(offset..offset.checked_add(8)?)?;
-    let value: [u8; 8] = slice.try_into().ok()?;
-    Some(u64::from_be_bytes(value))
-}
+use crate::wire::{read_u16, read_u32, read_u64};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

@@ -19,8 +19,9 @@ use crate::receiver_ffi::{
     Opv2AudioStats, Opv2ReceivedAudio, Opv2ReceivedFrame, opv2_receiver_audio_stats,
     opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
     opv2_receiver_new_authenticated, opv2_receiver_new_authenticated_session, opv2_receiver_poll,
-    opv2_receiver_pop, opv2_receiver_pop_audio, opv2_receiver_repair_rtt_us, opv2_receiver_report,
-    opv2_receiver_seal_nack,
+    opv2_receiver_pop, opv2_receiver_pop_audio, opv2_receiver_ready_flags,
+    opv2_receiver_repair_rtt_us, opv2_receiver_report, opv2_receiver_seal_nack,
+    opv2_receiver_set_frame_interval_us,
 };
 
 #[unsafe(no_mangle)]
@@ -108,13 +109,18 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativeIngest(
     }
     // SAFETY: `elements` is the pinned JNI array for `length` readable bytes and
     // the receiver copies what it needs before returning.
-    unsafe {
+    let status = unsafe {
         opv2_receiver_ingest(
             handle as *mut c_void,
             elements.as_ptr().cast::<u8>(),
             length,
         )
+    };
+    if status < 0 {
+        return status;
     }
+    // SAFETY: `handle` is live and exclusively accessed on the UDP coroutine.
+    unsafe { opv2_receiver_ready_flags(handle as *mut c_void) }
 }
 
 #[unsafe(no_mangle)]
@@ -135,15 +141,25 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativePop(
     }
     // SAFETY: The receiver returned a readable slice of `frame.len` bytes.
     let data = unsafe { slice::from_raw_parts(frame.data, frame.len) };
-    let mut payload = Vec::with_capacity(12 + data.len());
-    payload.extend_from_slice(&u64::from(frame.pts_us).to_be_bytes());
-    payload.push(frame.keyframe);
-    payload.extend_from_slice(&[0, 0, 0]);
-    payload.extend_from_slice(data);
-    match env.byte_array_from_slice(&payload) {
-        Ok(array) => array.into_raw(),
-        Err(_) => std::ptr::null_mut(),
+    let Ok(total_len) = jni::sys::jsize::try_from(12usize.saturating_add(data.len())) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(array) = env.new_byte_array(total_len) else {
+        return std::ptr::null_mut();
+    };
+    let mut header = [0u8; 12];
+    header[0..8].copy_from_slice(&u64::from(frame.pts_us).to_be_bytes());
+    header[8] = frame.keyframe;
+    // SAFETY: `header` and `data` are valid byte slices; reinterpreting `[u8]` as `[i8]`
+    // (`jbyte`) has identical size, alignment, and valid bit patterns.
+    let header_i8 = unsafe { slice::from_raw_parts(header.as_ptr().cast::<i8>(), header.len()) };
+    let data_i8 = unsafe { slice::from_raw_parts(data.as_ptr().cast::<i8>(), data.len()) };
+    if env.set_byte_array_region(&array, 0, header_i8).is_err()
+        || env.set_byte_array_region(&array, 12, data_i8).is_err()
+    {
+        return std::ptr::null_mut();
     }
+    array.into_raw()
 }
 
 /// Next audio frame in sequence order as
@@ -167,19 +183,28 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativePopAudio(
     }
     // SAFETY: The receiver returned a readable slice of `audio.len` bytes.
     let data = unsafe { slice::from_raw_parts(audio.data, audio.len) };
-    let mut payload = Vec::with_capacity(24 + data.len());
-    payload.extend_from_slice(&audio.pts_us.to_be_bytes());
-    payload.extend_from_slice(&audio.sequence.to_be_bytes());
-    payload.extend_from_slice(&audio.lost_before.to_be_bytes());
-    payload.extend_from_slice(&audio.sample_rate.to_be_bytes());
-    payload.push(audio.channels);
-    payload.push(audio.encoding);
-    payload.extend_from_slice(&[0, 0]);
-    payload.extend_from_slice(data);
-    match env.byte_array_from_slice(&payload) {
-        Ok(array) => array.into_raw(),
-        Err(_) => std::ptr::null_mut(),
+    let Ok(total_len) = jni::sys::jsize::try_from(24usize.saturating_add(data.len())) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(array) = env.new_byte_array(total_len) else {
+        return std::ptr::null_mut();
+    };
+    let mut header = [0u8; 24];
+    header[0..8].copy_from_slice(&audio.pts_us.to_be_bytes());
+    header[8..12].copy_from_slice(&audio.sequence.to_be_bytes());
+    header[12..16].copy_from_slice(&audio.lost_before.to_be_bytes());
+    header[16..20].copy_from_slice(&audio.sample_rate.to_be_bytes());
+    header[20] = audio.channels;
+    header[21] = audio.encoding;
+    // SAFETY: `[u8]` and `[i8]` (`jbyte`) have identical layout.
+    let header_i8 = unsafe { slice::from_raw_parts(header.as_ptr().cast::<i8>(), header.len()) };
+    let data_i8 = unsafe { slice::from_raw_parts(data.as_ptr().cast::<i8>(), data.len()) };
+    if env.set_byte_array_region(&array, 0, header_i8).is_err()
+        || env.set_byte_array_region(&array, 24, data_i8).is_err()
+    {
+        return std::ptr::null_mut();
     }
+    array.into_raw()
 }
 
 /// Audio counters: received, duplicates, late, recovered, lost, nacks, malformed.
@@ -320,9 +345,9 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativeReport(
     if handle == 0 {
         return std::ptr::null_mut();
     }
-    let mut report = [0u8; 28];
+    let mut report = [0u8; crate::control::EXTENDED_FEEDBACK_SIZE];
     // SAFETY: The Kotlin owner guarantees one live handle and the output array
-    // has the 28 bytes required by the C adapter.
+    // has the 32 bytes required by the extended feedback C adapter.
     let status = unsafe {
         opv2_receiver_report(
             handle as *mut c_void,
@@ -337,6 +362,22 @@ pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativeReport(
     match env.byte_array_from_slice(&report) {
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Receiver_nativeSetFrameIntervalUs(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    interval_us: jint,
+) {
+    if handle == 0 || interval_us < 0 {
+        return;
+    }
+    // SAFETY: The Kotlin owner guarantees one live handle.
+    unsafe {
+        opv2_receiver_set_frame_interval_us(handle as *mut c_void, interval_us.cast_unsigned());
     }
 }
 

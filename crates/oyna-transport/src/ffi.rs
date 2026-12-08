@@ -494,6 +494,54 @@ pub unsafe extern "C" fn opv2_sender_nack(
     }
 }
 
+/// Applies one receiver report with delay-gradient congestion info and writes the resulting ABR decision.
+///
+/// Returns 0 on success and -1 for invalid arguments.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. `out_decision` must be null or point to
+/// writable storage for [`Opv2Decision`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_feedback_ext(
+    sender: *mut c_void,
+    received_packets: u32,
+    lost_packets: u32,
+    nack_requests: u32,
+    fec_recovered_packets: u32,
+    rtt_ms: u32,
+    arrival_gap_p95_ms: u32,
+    decode_queue: u16,
+    playout_queue: u16,
+    delay_gradient_us: i32,
+    out_decision: *mut Opv2Decision,
+) -> i32 {
+    // SAFETY: the caller guarantees `sender` is live and `out_decision` is null or writable; `sender_ref` null-checks and the write is guarded.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        let report = ReceiverReport {
+            received_packets,
+            lost_packets,
+            nack_requests,
+            fec_recovered_packets,
+            rtt_ms,
+            arrival_gap_p95_ms,
+            decode_queue,
+            playout_queue,
+            delay_gradient_us,
+        };
+        let Ok(decision) = sender.feedback(report) else {
+            return RESULT_INVALID;
+        };
+        if !out_decision.is_null() {
+            *out_decision = decision.into();
+        }
+        RESULT_OK
+    }
+}
+
 /// Applies one receiver report and writes the resulting ABR decision.
 ///
 /// Returns 0 on success and -1 for invalid arguments.
@@ -515,12 +563,10 @@ pub unsafe extern "C" fn opv2_sender_feedback(
     playout_queue: u16,
     out_decision: *mut Opv2Decision,
 ) -> i32 {
-    // SAFETY: the caller guarantees `sender` is live and `out_decision` is null or writable; `sender_ref` null-checks and the write is guarded.
+    // SAFETY: same contract as `opv2_sender_feedback_ext`.
     unsafe {
-        let Some(sender) = sender_ref(sender) else {
-            return RESULT_INVALID;
-        };
-        let report = ReceiverReport {
+        opv2_sender_feedback_ext(
+            sender,
             received_packets,
             lost_packets,
             nack_requests,
@@ -529,15 +575,30 @@ pub unsafe extern "C" fn opv2_sender_feedback(
             arrival_gap_p95_ms,
             decode_queue,
             playout_queue,
-            delay_gradient_us: 0,
-        };
-        let Ok(decision) = sender.feedback(report) else {
+            0,
+            out_decision,
+        )
+    }
+}
+
+/// Enables or disables departure-time stamping for delay-gradient congestion control.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_set_delay_gradient(sender: *mut c_void, enabled: u8) -> i32 {
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
             return RESULT_INVALID;
         };
-        if !out_decision.is_null() {
-            *out_decision = decision.into();
+        match sender.set_delay_gradient(enabled != 0) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
         }
-        RESULT_OK
     }
 }
 
@@ -554,6 +615,30 @@ pub unsafe extern "C" fn opv2_sender_set_bitrate(sender: *mut c_void, bitrate_bp
             return RESULT_INVALID;
         };
         match sender.set_bitrate(bitrate_bps) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
+    }
+}
+
+/// Updates the upper bitrate ceiling that ABR may ramp up to.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_set_max_bitrate(
+    sender: *mut c_void,
+    max_bitrate_bps: u32,
+) -> i32 {
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        match sender.set_max_bitrate(max_bitrate_bps) {
             Ok(()) => RESULT_OK,
             Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
             Err(SenderError::Closed) => RESULT_CLOSED,
@@ -644,6 +729,63 @@ pub unsafe extern "C" fn opv2_sender_uplink_stats(
 pub unsafe extern "C" fn opv2_sender_local_port(sender: *mut c_void) -> u16 {
     // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
     unsafe { sender_ref(sender).map_or(0, ThreadedSender::local_port) }
+}
+
+/// Polls one authenticated input datagram from the viewer.
+///
+/// Returns the byte length written to `out`, `0` when no datagram is waiting,
+/// or `-1` for invalid arguments or a short buffer.
+///
+/// # Safety
+///
+/// `sender` must be a live handle and `out` must point to `out_cap` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_poll_input(
+    sender: *mut c_void,
+    out: *mut u8,
+    out_cap: usize,
+) -> isize {
+    // SAFETY: the caller guarantees `sender` is live and `out` is writable for `out_cap` bytes.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return -1;
+        };
+        if out.is_null() {
+            return -1;
+        }
+        let Some(datagram) = sender.poll_input() else {
+            return 0;
+        };
+        if datagram.len() > out_cap {
+            return -1;
+        }
+        ptr::copy_nonoverlapping(datagram.as_ptr(), out, datagram.len());
+        isize::try_from(datagram.len()).unwrap_or(-1)
+    }
+}
+
+/// Sends an acknowledgement for the highest contiguous input sequence applied.
+///
+/// # Safety
+///
+/// `sender` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn opv2_sender_input_ack(
+    sender: *mut c_void,
+    highest_contiguous_seq: u32,
+) -> i32 {
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        match sender.input_ack(highest_contiguous_seq) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
+    }
 }
 
 /// Releases a sender and joins its worker thread.

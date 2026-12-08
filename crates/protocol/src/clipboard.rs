@@ -5,7 +5,6 @@
 //! of writing the caller's bytes unchanged; the receiver enforces the
 //! interoperable 2 KiB display bound.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::header::{PacketType, packet};
@@ -15,17 +14,16 @@ pub const CLIPBOARD_LIMIT: usize = 65_536;
 /// Interoperable maximum for a notice payload.
 pub const NOTICE_LIMIT: usize = 2_048;
 
-/// Encode a clipboard packet, truncating at a scalar boundary.
+/// Encode a clipboard packet, truncating at a scalar boundary without an
+/// intermediate `String` allocation.
 #[must_use]
 pub fn clipboard_packet(text: &str) -> Vec<u8> {
-    let mut payload = String::new();
-    for character in text.chars() {
-        if payload.len() + character.len_utf8() > CLIPBOARD_LIMIT {
-            break;
-        }
-        payload.push(character);
+    let mut end = text.len().min(CLIPBOARD_LIMIT);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
     }
-    packet(PacketType::Clipboard.wire_id(), 0, payload.as_bytes())
+    let slice = text.get(..end).unwrap_or_default();
+    packet(PacketType::Clipboard.wire_id(), 0, slice.as_bytes())
 }
 
 /// Encode a notice packet.

@@ -4,7 +4,7 @@
 //! the sessions of devices the owner already trusts, and accepts the first
 //! signed approval that comes back for the matching nonce.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,12 +15,16 @@ use crate::DeviceRuntime;
 
 /// How often a waiting request checks for an answer.
 const POLL: Duration = Duration::from_millis(100);
+/// Maximum remembered answered approval nonces to bound memory over long uptimes.
+const MAX_ANSWERED: usize = 64;
 
 struct HubState {
     /// The request waiting for an answer, encoded for the session channel.
     pending: Option<Vec<u8>>,
     /// Nonces that have a valid approval.
     answered: HashSet<[u8; 16]>,
+    /// FIFO eviction order for `answered`.
+    answered_order: VecDeque<[u8; 16]>,
 }
 
 /// Sends approval requests to trusted sessions and waits for a signed answer.
@@ -39,6 +43,7 @@ impl ApprovalHub {
             state: Mutex::new(HubState {
                 pending: None,
                 answered: HashSet::new(),
+                answered_order: VecDeque::new(),
             }),
             notify,
         }
@@ -93,7 +98,16 @@ impl ApprovalHub {
             .apply_approval(bytes)
             .map_err(|error| error.to_string())?;
         if let Ok(mut state) = self.state.lock() {
-            state.answered.insert(approval.nonce);
+            if state.answered.insert(approval.nonce) {
+                state.answered_order.push_back(approval.nonce);
+                while state.answered.len() > MAX_ANSWERED {
+                    if let Some(oldest) = state.answered_order.pop_front() {
+                        state.answered.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
+            }
             if state
                 .pending
                 .as_deref()

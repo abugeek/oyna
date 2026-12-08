@@ -8,7 +8,7 @@ use super::PairingError;
 use crate::identity::{PUBLIC_KEY_LEN, SIGNATURE_LEN};
 
 /// Pairing protocol version carried in every message.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 /// Longest device name, in bytes.
 pub const MAX_NAME_LEN: usize = 64;
 
@@ -18,8 +18,29 @@ const TAG_REVEAL: u8 = 3;
 const TAG_CONFIRM: u8 = 4;
 const TAG_REJECT: u8 = 5;
 const TAG_SCAN_PROOF: u8 = 6;
-/// Trailing byte of a `Confirm` whose sender chose a one-time connection.
-const CONFIRM_ONCE: u8 = 1;
+
+/// Which trust tier a person chose on the compare-codes screen.
+///
+/// Ordered so the lower choice wins (`min(local, peer)`):
+/// `Once < Saved < Mine`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum PairingTier {
+    Once = 1,
+    Saved = 2,
+    Mine = 3,
+}
+
+impl PairingTier {
+    pub(crate) const fn from_wire(byte: u8) -> Result<Self, PairingError> {
+        match byte {
+            1 => Ok(Self::Once),
+            2 => Ok(Self::Saved),
+            3 => Ok(Self::Mine),
+            _ => Err(PairingError::Malformed("confirm tier")),
+        }
+    }
+}
 
 /// One pairing message.
 #[derive(Clone, PartialEq, Eq)]
@@ -47,16 +68,11 @@ pub enum Message {
     /// Initiator to responder: the committed random value.
     Reveal { nonce: [u8; 32] },
     /// "My person accepted": a signature over the transcript by the sender's
-    /// identity key.
-    ///
-    /// `once` says the sender's person chose "Just this once": neither device
-    /// stores the other, and the trust lasts for one visit. It is covered by
-    /// the signature. A `false` flag is sent as no byte at all, so a confirm
-    /// without it reads the same as before; an older peer refuses a `true`
-    /// flag as trailing bytes, which fails closed.
+    /// identity key, plus the [`PairingTier`] they chose (covered by the
+    /// signature).
     Confirm {
         signature: [u8; SIGNATURE_LEN],
-        once: bool,
+        tier: PairingTier,
     },
     /// "My person rejected, or the codes did not match."
     Reject,
@@ -130,12 +146,10 @@ impl Message {
                 out.push(TAG_REVEAL);
                 out.extend_from_slice(nonce);
             }
-            Self::Confirm { signature, once } => {
+            Self::Confirm { signature, tier } => {
                 out.push(TAG_CONFIRM);
                 out.extend_from_slice(signature);
-                if *once {
-                    out.push(CONFIRM_ONCE);
-                }
+                out.push(*tier as u8);
             }
             Self::Reject => out.push(TAG_REJECT),
             Self::ScanProof { mac } => {
@@ -149,7 +163,11 @@ impl Message {
     /// Parses a message, rejecting anything that is not exactly well formed.
     pub fn decode(bytes: &[u8]) -> Result<Self, PairingError> {
         let mut reader = Reader(bytes);
-        if reader.byte()? != VERSION {
+        let version = reader.byte()?;
+        if version == 2 {
+            return Err(PairingError::Malformed("update Oyna"));
+        }
+        if version != VERSION {
             return Err(PairingError::Malformed("version"));
         }
         let message = match reader.byte()? {
@@ -185,15 +203,8 @@ impl Message {
             },
             TAG_CONFIRM => {
                 let signature = reader.array()?;
-                let once = match reader.0 {
-                    [] => false,
-                    [CONFIRM_ONCE] => {
-                        reader.byte()?;
-                        true
-                    }
-                    _ => return Err(PairingError::Malformed("confirm flag")),
-                };
-                Self::Confirm { signature, once }
+                let tier = PairingTier::from_wire(reader.byte()?)?;
+                Self::Confirm { signature, tier }
             }
             TAG_REJECT => Self::Reject,
             TAG_SCAN_PROOF => Self::ScanProof {
