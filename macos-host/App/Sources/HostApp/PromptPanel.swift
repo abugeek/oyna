@@ -107,6 +107,51 @@ struct ConsentPrompt: View {
     }
 }
 
+/// Modal response codes used by `HostPairingPrompt` and `AppPrompter`.
+enum PairingModalCode {
+    static let save = NSApplication.ModalResponse.alertFirstButtonReturn
+    static let reject = NSApplication.ModalResponse.alertSecondButtonReturn
+    static let once = NSApplication.ModalResponse.alertThirdButtonReturn
+    static let mine = NSApplication.ModalResponse(rawValue: 1004)
+}
+
+/// Visitor "Save this device" prompt after one-off access.
+struct RememberVisitorPrompt: View {
+    let peer: String
+    let finish: (NSApplication.ModalResponse) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                OynaMark(size: 32)
+                Text(LF("visitor.save_title", "Save %@?", peer))
+                    .font(.title2.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(L("visitor.save_body",
+                   "Save this device so it can connect again without comparing a code. It is stored in Saved, not My Devices."))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Spacer()
+                Button(L("pair_sheet.once", "Just This Once")) {
+                    finish(.alertSecondButtonReturn)
+                }
+                .oynaGlassButton()
+                .keyboardShortcut(.cancelAction)
+                Button(L("visitor.save_button", "Save this device")) {
+                    finish(.alertFirstButtonReturn)
+                }
+                .oynaProminentButton()
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+        }
+        .padding(28)
+        .frame(width: 460)
+    }
+}
+
 /// The host's half of F2.
 struct HostPairingPrompt: View {
     let peer: String
@@ -114,10 +159,14 @@ struct HostPairingPrompt: View {
     let shapes: [UInt8]
     let colors: [UInt8]
     let spoken: String
+    let myDevicesCount: Int
+    let softCap: Int
     let finish: (NSApplication.ModalResponse) -> Void
 
+    @State private var isMyOwnDevice = false
+
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 16) {
             OynaMark(size: 36)
             VStack(spacing: 6) {
                 Text(LF("pairing.title", "Add %@?", peer))
@@ -138,33 +187,69 @@ struct HostPairingPrompt: View {
             .padding(.vertical, 20)
             .padding(.horizontal, 32)
             .oynaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            Text(L("pair_sheet.question", "Same on both screens?"))
+
+            Text(L("pair_sheet.question", "Do the codes match?"))
                 .font(.headline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(isOn: $isMyOwnDevice) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("pair_sheet.mine_checkbox", "This is my own device"))
+                            .font(.body.weight(.medium))
+                        Text(L("pair_sheet.mine_hint",
+                               "Adds it to My Devices: your devices share clipboard, files and more, and learn about each other."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.checkbox)
+
+                if isMyOwnDevice && myDevicesCount >= softCap {
+                    Label {
+                        Text(LF("pair_sheet.soft_cap_warning",
+                                "You already have %d devices in My Devices. Are all of them yours?",
+                                softCap))
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             HStack(spacing: 12) {
-                Button(L("pair_sheet.no", "No")) { finish(.alertSecondButtonReturn) }
+                Button(L("pair_sheet.no", "No")) { finish(PairingModalCode.reject) }
                     .oynaGlassButton()
                     .keyboardShortcut(.cancelAction)
                 Button(L("pair_sheet.once", "Just This Once")) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    finish(.alertThirdButtonReturn)
+                    finish(PairingModalCode.once)
                 }
                 .oynaGlassButton()
-                Button(L("pair_sheet.trust", "Yes, Trust It")) {
+                Button(isMyOwnDevice
+                       ? L("pair_sheet.add_mine", "Add to My Devices")
+                       : L("pair_sheet.save", "Save Device")) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    finish(.alertFirstButtonReturn)
+                    finish(isMyOwnDevice ? PairingModalCode.mine : PairingModalCode.save)
                 }
                 .oynaProminentButton()
                 .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)
             Text(L("pair_sheet.once_hint",
-                   "Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."))
+                   "Just This Once lets it in for this visit only. Nothing is saved."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(32)
-        .frame(width: 520)
+        .frame(width: 540)
     }
 }

@@ -53,7 +53,7 @@ final class PrivilegedInstallerTests: XCTestCase {
 
         let installed = PrivilegedReply.installed(
             helperPublicKey: Data(repeating: 9, count: 32),
-            plistPath: "/Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist"
+            plistPath: "/Library/LaunchAgents/oyna.abugeek.macos.loginwindow.plist"
         )
         XCTAssertEqual(try PrivilegedReply.decoded(from: installed.encoded()), installed)
         XCTAssertEqual(try PrivilegedReply.decoded(from: PrivilegedReply.removed.encoded()), .removed)
@@ -83,7 +83,7 @@ final class PrivilegedInstallerTests: XCTestCase {
         XCTAssertEqual(installed.helperPublicKey, Data(repeating: 0xab, count: 32))
         XCTAssertEqual(
             installed.plistPath,
-            root.appendingPathComponent("Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist").path
+            root.appendingPathComponent("Library/LaunchAgents/oyna.abugeek.macos.loginwindow.plist").path
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: installed.plistPath))
 

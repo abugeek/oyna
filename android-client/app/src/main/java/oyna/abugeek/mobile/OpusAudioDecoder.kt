@@ -137,22 +137,32 @@ class OpusAudioDecoder(
         }
     }
 
-    private fun emit(ptsUs: Long, pcm: ByteArray) {
-        var receivedNs = System.nanoTime()
-        var lostBefore = 0
-        while (pendingMeta.isNotEmpty() && pendingMeta.first().first <= ptsUs) {
-            val meta = pendingMeta.removeFirst()
-            if (meta.first == ptsUs) {
-                receivedNs = meta.second
-            }
-            lostBefore += meta.third
-        }
+    private fun emit(codecPtsUs: Long, pcm: ByteArray) {
+        // Android's Codec2 Opus decoder (`c2.android.opus.decoder`) ignores gaps
+        // in input timestamps and synthesizes `info.presentationTimeUs` linearly
+        // from total decoded samples. After any pause, silence, or audio route
+        // toggle, `codecPtsUs` stays tens of seconds behind the real host PTS,
+        // causing `AudioPlayer` to reject packets for 10+ seconds until the
+        // clock baseline ages out. Opus is strictly 1-input-to-1-output FIFO, so
+        // recover the true host PTS and arrival timestamp from `pendingMeta`.
+        val meta = pendingMeta.removeFirstOrNull()
+        val ptsUs = meta?.first ?: codecPtsUs
+        val receivedNs = meta?.second ?: System.nanoTime()
+        val lostBefore = meta?.third ?: 0
         decoded += 1
         // The decoder runs without pre-skip so no audio is discarded; its
-        // output therefore trails the input by the encoder's 6.5 ms lookahead.
+        // output trails the input by the encoder's lookahead: 2.5 ms for
+        // Game-mode RestrictedLowDelay (<= 10 ms frames), 6.5 ms for Desk.
+        val bytesPerFrame = codecChannels * 2
+        val frameSamples = if (bytesPerFrame > 0) pcm.size / bytesPerFrame else 0
+        val lookaheadUs = if (codecRate > 0 && frameSamples * 1_000L / codecRate <= 12L) {
+            LOW_DELAY_LOOKAHEAD_US
+        } else {
+            ENCODER_LOOKAHEAD_US
+        }
         output(
             StreamClient.AudioPacket(
-                ptsUs = (ptsUs - ENCODER_LOOKAHEAD_US).coerceAtLeast(0),
+                ptsUs = (ptsUs - lookaheadUs).coerceAtLeast(0),
                 sampleRate = codecRate,
                 channels = codecChannels,
                 pcm = pcm,
@@ -215,6 +225,7 @@ class OpusAudioDecoder(
         private const val MAX_PENDING_META = 64
         private const val SEEK_PREROLL_NS = 80_000_000L
         private const val ENCODER_LOOKAHEAD_US = 6_500L
+        private const val LOW_DELAY_LOOKAHEAD_US = 2_500L
 
         /** Whether this device has an `audio/opus` decoder. */
         val supported: Boolean by lazy {

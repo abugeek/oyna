@@ -93,16 +93,15 @@ object TouchPadLayoutStore {
 /**
  * Whether the on-screen gamepad appears when no physical pad is attached.
  *
- * On by default: a phone with no controller is exactly the case the overlay
- * exists for. Turning it off is for a person who plays with a pad and does not
- * want the controls flashing up in the moment between detaching one and
- * attaching another.
+ * Off by default: the screen stays clean for desktop, browser, and media use.
+ * A person who wants to play without a physical controller can toggle the
+ * on-screen gamepad on from the session toolbar whenever they need it.
  */
 object TouchPadSetting {
     private const val PREFS = "oyna_settings"
     private const val KEY = "touch_pad"
 
-    fun isOn(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
+    fun isOn(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
 
     fun set(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()

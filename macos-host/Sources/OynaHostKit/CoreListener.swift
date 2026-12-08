@@ -116,7 +116,7 @@ final class CoreListener {
             if session.isPairing() {
                 log("pairing comparison from \(peer)")
                 try CoreTls.pairServer(session: session, fd: fd, core: device) { shown in
-                    pairingChoice(prompter, shown, peer: peer)
+                    pairingChoice(prompter, shown, peer: shown.peerName ?? peer)
                 }
                 log("paired with \(peer)")
                 return
@@ -179,16 +179,34 @@ final class CoreListener {
                 log("device \(peer) sent no identity certificate")
                 return
             }
-            guard let trusted = device.device(forKey: key) else {
+            let stored = device.device(forKey: key)
+            let oncePeer = stored == nil
+                ? (try? device.core.onceDevices())?.first { $0.publicKey == key }
+                : nil
+            guard let peerDevice = stored ?? oncePeer else {
                 log("refusing unknown device \(peer)")
                 return
             }
+            let isOnce = stored == nil
+            var onceDuration: TimeInterval?
+            if isOnce {
+                guard let seconds = try? device.core.beginOnce(publicKey: key) else {
+                    log("one-time pairing from \(peer) has already expired")
+                    return
+                }
+                onceDuration = TimeInterval(seconds)
+            }
+            defer {
+                if isOnce {
+                    try? device.core.endOnce(publicKey: key)
+                }
+            }
             guard device.allows(key, view: true, control: false) else {
-                log("device \(deviceTag(trusted.publicKey)) at \(peer) has no view permission")
+                log("device \(deviceTag(peerDevice.publicKey)) at \(peer) has no view permission")
                 return
             }
             let control = device.allows(key, view: false, control: true)
-            log("trusted device \(deviceTag(trusted.publicKey)) at \(peer) connected (control=\(control))")
+            log("\(isOnce ? "one-time" : "trusted") device \(deviceTag(peerDevice.publicKey)) at \(peer) connected (control=\(control))")
             let keys = try? session.sessionKeys()
             var sink: UUID?
             try bridge(
@@ -197,7 +215,9 @@ final class CoreListener {
                 peer: peer,
                 control: control,
                 keys: keys,
-                onReady: { [weak self] writer in
+                controlDelay: isOnce,
+                timeLimit: onceDuration,
+                onReady: isOnce ? nil : { [weak self] writer in
                     guard self != nil else { return }
                     sink = self?.approvals.register { request in
                         let packet = encodePacket(

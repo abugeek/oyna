@@ -61,24 +61,42 @@ class VsyncAligner(refreshRateHz: Float) {
     }
 
     /** Returns the release time for a frame intended to be shown at [targetNs]. */
-    fun align(targetNs: Long): Long {
+    fun align(targetNs: Long, nowNs: Long = System.nanoTime()): Long {
         val anchor = vsyncNs
         val period = periodNs
-        if (anchor == 0L || period <= 0L) return targetNs
-        val nearest = snap(targetNs, anchor, period)
+        if (anchor == 0L || period <= 0L) return maxOf(targetNs, nowNs)
+        val clampedTarget = maxOf(targetNs, nowNs)
+        val nearest = snap(clampedTarget, anchor, period)
         val previous = lastSlotNs
-        val vsync = if (previous != 0L) {
+        var vsync = if (previous != 0L) {
             val next = snap(previous + period, anchor, period)
-            if (kotlin.math.abs(targetNs - next) <= period * HYSTERESIS_PERCENT / 100) next else nearest
+            if (kotlin.math.abs(clampedTarget - next) <= period * HYSTERESIS_PERCENT / 100) {
+                next
+            } else {
+                nearest
+            }
         } else {
             nearest
         }
+        // Keep assigned vsync slots strictly monotonic and never in the past so two
+        // consecutive frames cannot collide into the same refresh.
+        if (previous != 0L && vsync <= previous) {
+            vsync = snap(previous + period, anchor, period)
+        }
+        while (vsync < nowNs) {
+            vsync += period
+        }
         lastSlotNs = vsync
-        return vsync - period * RELEASE_EARLY_PERCENT / 100
+        return maxOf(vsync - period * RELEASE_EARLY_PERCENT / 100, nowNs)
     }
 
     private fun snap(timeNs: Long, anchor: Long, period: Long): Long =
         anchor + Math.floorDiv(timeNs - anchor + period / 2, period) * period
+
+    /** Clears the last-slot lock after a catch-up drop or ASAP release. */
+    fun reset() {
+        lastSlotNs = 0L
+    }
 
     fun stop() {
         running = false
@@ -86,7 +104,12 @@ class VsyncAligner(refreshRateHz: Float) {
     }
 
     private companion object {
-        const val RELEASE_EARLY_PERCENT = 80
+        /**
+         * Release dead-center between VSync N-1 and VSync N (±8.3 ms margin at
+         * 60 Hz) so ±3-4 ms of SurfaceFlinger / Choreographer phase jitter
+         * cannot push two consecutive frames into the same composition window.
+         */
+        const val RELEASE_EARLY_PERCENT = 50
         const val HYSTERESIS_PERCENT = 75
     }
 }

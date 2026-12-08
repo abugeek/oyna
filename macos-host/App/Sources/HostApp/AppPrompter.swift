@@ -62,15 +62,18 @@ public final class AppPrompter: HostPrompter {
     public func pairRequest(_ confirmation: CoreConfirmation, peer: String) -> CorePairingChoice {
         if autoAcceptPairing {
             log("auto-accepting pairing from \(peer)")
-            return .accept
+            return .acceptSaved
         }
+        let dir = HostIdentity.defaultDeviceDirectory()
+        let myCount = TrustedDeviceStore.myDevicesCount(at: dir)
+        let softCap = TrustedDeviceStore.myDevicesSoftCap(at: dir)
         let choice = ask(timeout: pairingTimeout) {
             self.willPrompt?()
-            return self.pairingAlert(confirmation, peer: peer)
+            return self.pairingAlert(confirmation, peer: peer, myDevicesCount: myCount, softCap: softCap)
         } ?? .reject
         let accepted: Bool
         switch choice {
-        case .accept, .acceptOnce: accepted = true
+        case .acceptSaved, .acceptMine, .acceptOnce: accepted = true
         default: accepted = false
         }
         // The answer arrives on the session thread. The app closes its "Ready
@@ -81,6 +84,16 @@ public final class AppPrompter: HostPrompter {
         reportPairingAnswer(accepted)
         if case .acceptOnce = choice { log("pairing with \(peer) accepted just this once") }
         return choice
+    }
+
+    /// Asks whether a one-off visitor should be remembered as a Saved device.
+    public func rememberRequest(peer: String) -> Bool {
+        let save = ask(timeout: consentTimeout) {
+            self.willPrompt?()
+            return self.rememberAlert(peer: peer)
+        } ?? false
+        log(save ? "visitor \(peer) saved as a Saved device" : "visitor \(peer) kept for this visit only")
+        return save
     }
 
     /// Hands the pairing answer to the app on the main thread.
@@ -188,22 +201,34 @@ public final class AppPrompter: HostPrompter {
 
     /// The host's half of F2: the same code and emblems the other screen shows.
     private func pairingAlert(_ confirmation: CoreConfirmation,
-                              peer: String) -> (PromptSurface, (NSApplication.ModalResponse) -> CorePairingChoice) {
+                              peer: String,
+                              myDevicesCount: Int,
+                              softCap: Int) -> (PromptSurface, (NSApplication.ModalResponse) -> CorePairingChoice) {
         let panel = PromptPanel(title: LF("pairing.title", "Add %@?", peer)) { finish in
             HostPairingPrompt(peer: peer,
                               digits: confirmation.groupedDigits,
                               shapes: confirmation.shapes,
                               colors: confirmation.colors,
                               spoken: EmblemSpeech.sentence(for: confirmation),
+                              myDevicesCount: myDevicesCount,
+                              softCap: softCap,
                               finish: finish)
         }
         return (panel, { response in
             switch response {
-            case .alertFirstButtonReturn: return .accept
-            case .alertThirdButtonReturn: return .acceptOnce
+            case PairingModalCode.save: return .acceptSaved
+            case PairingModalCode.mine: return .acceptMine
+            case PairingModalCode.once: return .acceptOnce
             default: return .reject
             }
         })
+    }
+
+    private func rememberAlert(peer: String) -> (PromptSurface, (NSApplication.ModalResponse) -> Bool) {
+        let panel = PromptPanel(title: LF("visitor.save_title", "Save %@?", peer)) { finish in
+            RememberVisitorPrompt(peer: peer, finish: finish)
+        }
+        return (panel, { $0 == .alertFirstButtonReturn })
     }
 
     /// F5: a full sheet, never a toast. Viewing is the primary answer; control

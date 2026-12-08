@@ -10,6 +10,12 @@ public final class AsyncCoreTls: @unchecked Sendable {
     /// The pairing token for an old long-code connection, or nil for a device
     /// session that uses exporter keys.
     public let legacyToken: Data?
+    public private(set) var resolvedPairingTier: PairingChoice?
+    public private(set) var localPairingTier: PairingChoice?
+    public private(set) var peerPairingTier: PairingChoice?
+    public var pairingDowngradedFromMine: Bool {
+        localPairingTier == .mine && resolvedPairingTier != nil && resolvedPairingTier != .mine
+    }
     private let readRecord: () async throws -> Data
     private let writer: AsyncTlsWriter
 
@@ -225,19 +231,17 @@ public final class AsyncCoreTls: @unchecked Sendable {
         let shown = CoreConfirmation(
             digits: confirmation.digits,
             shapes: [UInt8](confirmation.emblemShapes),
-            colors: [UInt8](confirmation.emblemColors)
+            colors: [UInt8](confirmation.emblemColors),
+            peerName: try? start.session.peerName()
         )
         let choice = await prompt(shown)
         switch choice {
         case .reject:
             try await writeFrame(try start.session.reject())
             return
-        case .accept, .acceptOnce:
-            if case .acceptOnce = choice {
-                try await writeFrame(try start.session.acceptOnce())
-            } else {
-                try await writeFrame(try start.session.accept())
-            }
+        case .acceptSaved, .acceptMine, .acceptOnce:
+            guard let ffiChoice = choice.ffiChoice else { return }
+            try await writeFrame(try start.session.accept(choice: ffiChoice))
             let peerConfirm = try await readFrame()
             _ = try start.session.handleMessage(message: peerConfirm)
         case .enterCode(let digits):
@@ -262,7 +266,9 @@ public final class AsyncCoreTls: @unchecked Sendable {
                 }
             }
         }
-        try core.finishPairing(start.session)
+        localPairingTier = try? start.session.localTier()
+        peerPairingTier = try? start.session.peerTier()
+        resolvedPairingTier = try core.finishPairing(start.session)
     }
 
     private func pairScanAsViewer(
@@ -278,7 +284,9 @@ public final class AsyncCoreTls: @unchecked Sendable {
         if let confirm = try start.session.handleMessage(message: response) {
             try await writeFrame(confirm)
         }
-        try core.finishPairing(start.session)
+        localPairingTier = try? start.session.localTier()
+        peerPairingTier = try? start.session.peerTier()
+        resolvedPairingTier = try core.finishPairing(start.session)
     }
 
 }

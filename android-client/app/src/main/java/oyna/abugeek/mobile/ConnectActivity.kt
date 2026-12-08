@@ -4,12 +4,15 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.Menu
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
@@ -17,13 +20,17 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.lifecycleScope
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.google.android.material.R as MaterialR
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigationrail.NavigationRailView
@@ -32,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.Permissions
 import uniffi.oyna_core_ffi.TrustedDevice
 import kotlin.math.roundToInt
 
@@ -48,6 +56,28 @@ class ConnectActivity : ComponentActivity() {
     private lateinit var navigation: NavigationBarView
     private lateinit var discovery: NearbyDiscovery
     private lateinit var remembered: RememberedDevices
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
+    private val scanQrLauncher = registerForActivityResult(ScanContract()) { result ->
+        val raw = result.contents?.trim() ?: return@registerForActivityResult
+        if (raw.startsWith("oyna://")) {
+            openFromLink(android.net.Uri.parse(raw))
+        } else {
+            Toast.makeText(this, getString(R.string.scan_qr_invalid), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startQrScan() {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt(getString(R.string.scan_qr_prompt))
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+        }
+        scanQrLauncher.launch(options)
+    }
     private lateinit var thisDevice: ThisDevicePage
     private var nearby: List<NearbyHost> = emptyList()
     private var discoveryFailed = false
@@ -56,6 +86,14 @@ class ConnectActivity : ComponentActivity() {
     @Volatile private var core: Core? = null
     private var openingId: String? = null
     private var devicesPage: View? = null
+    private var whatsNewChecked = false
+
+    data class DeviceLists(
+        val myDevices: List<TrustedDevice>,
+        val savedDevices: List<TrustedDevice>,
+        val staleMyDevices: List<TrustedDevice>,
+        val deviceName: String,
+    )
     val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         thisDevice.onPermissionsResult(result.values.all { it })
     }
@@ -113,7 +151,13 @@ class ConnectActivity : ComponentActivity() {
         val start = savedInstanceState?.getInt(KEY_PLACE) ?: R.id.place_devices
         navigation.selectedItemId = start
         render(start)
-        if (savedInstanceState == null) openFromLink(intent?.data)
+        if (savedInstanceState == null) {
+            if (intent?.data != null) {
+                openFromLink(intent?.data)
+            } else if (!OnboardingPrefs.isDone(this)) {
+                startActivity(Intent(this, OnboardingActivity::class.java))
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -173,6 +217,17 @@ class ConnectActivity : ComponentActivity() {
         openingId = null
         thisDevice.reload()
         renderDevices()
+        if (!whatsNewChecked) {
+            whatsNewChecked = true
+            OnboardingPrefs.pendingWhatsNew(this)?.let { entry ->
+                OnboardingPrefs.markWhatsNewShown(this, entry.id)
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(entry.titleRes)
+                    .setMessage(entry.bodyRes)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
     }
 
     override fun onStop() {
@@ -220,12 +275,28 @@ class ConnectActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(28.dp, 28.dp))
         addView(TextView(context).apply {
             text = title
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_HeadlineMedium)
+            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleLarge)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                this,
+                16,
+                22,
+                1,
+                android.util.TypedValue.COMPLEX_UNIT_SP,
+            )
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(ConsoleStyle.text(context))
-            setPadding(12.dp, 0, 0, 0)
+            setPadding(12.dp, 0, 8.dp, 0)
             isFocusable = true
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(MaterialButton(context, null, MaterialR.attr.materialIconButtonStyle).apply {
+            setIconResource(R.drawable.ic_qr_scanner)
+            iconTint = ColorStateList.valueOf(ConsoleStyle.text(context))
+            contentDescription = getString(R.string.scan_qr_code)
+            setOnClickListener { startQrScan() }
+        }, LinearLayout.LayoutParams(48.dp, 48.dp))
         addView(MaterialButton(context, null, MaterialR.attr.materialIconButtonStyle).apply {
             setIconResource(R.drawable.ic_settings)
             iconTint = ColorStateList.valueOf(ConsoleStyle.text(context))
@@ -253,13 +324,19 @@ class ConnectActivity : ComponentActivity() {
             }
             val key = device?.publicKey?.joinToString("") { "%02x".format(it) }
             if (key != null && !seenKeys.add(key)) continue
+            val resolvedName = device?.let { it.nickname?.takeIf { nick -> nick.isNotBlank() } ?: it.name }
             val match = saved.firstOrNull {
-                (it.serviceName != null && it.serviceName == host.serviceName) || (it.host == host.host && it.port == host.port)
+                (it.serviceName != null && it.serviceName == host.serviceName) ||
+                    (it.host == host.host && it.port == host.port) ||
+                    (resolvedName != null && it.name.equals(resolvedName, ignoreCase = true)) ||
+                    (it.host == host.host && saved.count { entry -> entry.host == host.host } == 1)
             }
             if (match != null) usedSaved += match
             // Android hosts advertise their name instead of a rid.
-            val trustedByName = device == null && trusted.any { it.name == host.advertisedName }
-            val name = device?.name ?: match?.name?.takeIf { it != match.host } ?: host.label
+            val trustedByName = device == null && trusted.any {
+                it.name == host.advertisedName || it.nickname == host.advertisedName
+            }
+            val name = resolvedName ?: match?.name?.takeIf { it != match.host } ?: host.label
             result += Card(host.serviceName, name, host, match, known = device != null || match != null || trustedByName)
         }
         for (entry in saved) if (entry !in usedSaved) {
@@ -272,6 +349,12 @@ class ConnectActivity : ComponentActivity() {
         val page = devicesPage as? LinearLayout ?: return
         page.removeAllViews()
         page.addView(header(getString(R.string.place_devices)))
+        if (OnboardingPrefs.isDone(this) &&
+            OnboardingPrefs.hasMissingPermissions(this) &&
+            !OnboardingPrefs.isPermissionsBannerDismissed(this)
+        ) {
+            page.addView(permissionsBanner())
+        }
         val all = cards()
         if (all.isEmpty()) {
             page.addView(emptyState(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -286,6 +369,54 @@ class ConnectActivity : ComponentActivity() {
         page.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
+    private fun permissionsBanner(): View = MaterialCardView(this).apply {
+        radius = 16f.dp()
+        cardElevation = 0f
+        setCardBackgroundColor(ConsoleStyle.surface(context))
+        strokeWidth = 0
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins(16.dp, 8.dp, 16.dp, 4.dp) }
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16.dp, 14.dp, 16.dp, 10.dp)
+            addView(TextView(context).apply {
+                text = getString(R.string.home_permissions_banner)
+                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(ConsoleStyle.text(context))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, 6.dp, 0, 0)
+                addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                    text = getString(R.string.home_permissions_dismiss)
+                    isAllCaps = false
+                    minHeight = 40.dp
+                    setOnClickListener {
+                        OnboardingPrefs.setPermissionsBannerDismissed(this@ConnectActivity, true)
+                        renderDevices()
+                    }
+                })
+                addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                    text = getString(R.string.home_permissions_review)
+                    isAllCaps = false
+                    minHeight = 40.dp
+                    setOnClickListener {
+                        startActivity(
+                            Intent(this@ConnectActivity, OnboardingActivity::class.java)
+                                .putExtra(OnboardingActivity.EXTRA_REPLAY, true)
+                                .putExtra(OnboardingActivity.EXTRA_START_STEP, OnboardingActivity.STEP_PERMISSIONS),
+                        )
+                    }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = 8.dp
+                })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
+    }
+
     private fun section(parent: LinearLayout, title: String, cards: List<Card>) {
         if (cards.isEmpty()) return
         parent.addView(TextView(this).apply {
@@ -295,7 +426,10 @@ class ConnectActivity : ComponentActivity() {
             setPadding(4.dp, 16.dp, 0, 8.dp)
             isAccessibilityHeading = true
         })
-        val columns = (resources.configuration.screenWidthDp / 180).coerceIn(2, 5)
+        var columns = (resources.configuration.screenWidthDp / 240).coerceIn(1, 4)
+        if (cards.size == 1 && columns == 2 && resources.configuration.screenWidthDp < 600) {
+            columns = 1
+        }
         val grid = GridLayout(this).apply { columnCount = columns }
         cards.forEach { card ->
             grid.addView(cardView(card), GridLayout.LayoutParams(
@@ -317,13 +451,16 @@ class ConnectActivity : ComponentActivity() {
     /** Elevated card for one of your devices, outlined for a nearby one (§6). */
     private fun cardView(card: Card): View {
         val accent = ConsoleStyle.accent(this)
+        val lowerName = card.name.lowercase()
+        val isHandheld = listOf("iphone", "ipad", "phone", "tablet", "android", "galaxy", "pixel", "redmi", "honor", "xiaomi", "oneplus")
+            .any { lowerName.contains(it) }
         val picture = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(withAlpha(accent, if (card.known) 0.55f else 0.16f), withAlpha(accent, if (card.known) 0.2f else 0.05f)),
             )
             addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_place_devices)
+                setImageResource(if (isHandheld) R.drawable.ic_place_this_device else R.drawable.ic_place_devices)
                 imageTintList = ColorStateList.valueOf(if (card.known) 0xE6FFFFFF.toInt() else ConsoleStyle.muted(context))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(40.dp, 40.dp, Gravity.CENTER))
@@ -351,17 +488,36 @@ class ConnectActivity : ComponentActivity() {
                 background = GradientDrawable().apply { cornerRadius = 50f.dp(); setColor(ConsoleStyle.surface(context)) }
             })
         }
-        val label = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(12.dp, 10.dp, 12.dp, 12.dp)
-            addView(nameRow)
+        val dotColor = when {
+            card.nearby?.isLoginWindow == true -> 0xFFF59E0B.toInt()
+            !card.known -> 0xFF55C6BE.toInt()
+            card.nearby != null -> 0xFF22C55E.toInt()
+            else -> 0xFF8A949E.toInt()
+        }
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 2.dp, 0, 0)
+            addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(dotColor)
+                }
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(8.dp, 8.dp).apply { marginEnd = 6.dp })
             addView(TextView(context).apply {
                 text = statusLine(card)
-                maxLines = 1
+                maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
                 setTextColor(ConsoleStyle.muted(context))
-            })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val label = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14.dp, 12.dp, 14.dp, 14.dp)
+            addView(nameRow)
+            addView(statusRow)
         }
         return MaterialCardView(this).apply {
             radius = 20f.dp()
@@ -384,6 +540,30 @@ class ConnectActivity : ComponentActivity() {
             contentDescription = if (card.known) card.name else getString(R.string.card_nearby_description, card.name)
             stateDescription = statusLine(card)
             tag = if (card.known) "connectButton" else "nearbyDevice"
+            setOnTouchListener { view, event ->
+                val animationsOn = Settings.Global.getFloat(
+                    contentResolver,
+                    Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f,
+                ) != 0f
+                if (animationsOn) {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> view.animate()
+                            .scaleX(0.97f)
+                            .scaleY(0.97f)
+                            .setDuration(110)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(160)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    }
+                }
+                false
+            }
             setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 open(card)
@@ -408,15 +588,32 @@ class ConnectActivity : ComponentActivity() {
 
     /** One primary action per card: open a known device, add a nearby one (F2, F3). */
     private fun open(card: Card) {
+        if (card.known && card.nearby == null) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(card.name)
+                .setMessage(getString(R.string.session_sharing_off, card.name))
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(R.string.session_try_anyway) { _, _ -> launchSession(card) }
+                .show()
+            return
+        }
+        launchSession(card)
+    }
+
+    private fun launchSession(card: Card) {
         val host = card.host ?: return
+        val serviceName = card.nearby?.serviceName ?: card.remembered?.serviceName
         openingId = card.id
         renderDevices()
-        remembered.remember(RememberedDevices.Entry(card.name, host, card.port, card.nearby?.serviceName ?: card.remembered?.serviceName))
+        if (card.known) {
+            remembered.remember(RememberedDevices.Entry(card.name, host, card.port, serviceName))
+        }
         startActivity(
             Intent(this, MainActivity::class.java)
                 .putExtra("host", host)
                 .putExtra("port", card.port)
                 .putExtra("name", card.name)
+                .putExtra("serviceName", serviceName)
                 .putExtra("add", !card.known),
         )
     }
@@ -443,9 +640,17 @@ class ConnectActivity : ComponentActivity() {
             TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
             setTextColor(ConsoleStyle.muted(context))
         })
+        addView(MaterialButton(context, null, MaterialR.attr.materialButtonTonalStyle).apply {
+            text = getString(R.string.scan_qr_code)
+            isAllCaps = false
+            minHeight = 48.dp
+            setOnClickListener { startQrScan() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = 20.dp
+        })
         if (!discoveryFailed) addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER
-            setPadding(0, 20.dp, 0, 0)
+            setPadding(0, 16.dp, 0, 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             addView(CircularProgressIndicator(context).apply {
                 isIndeterminate = true
@@ -464,25 +669,63 @@ class ConnectActivity : ComponentActivity() {
 
     private fun withAlpha(color: Int, alpha: Float) = (color and 0x00FFFFFF) or ((alpha * 255).roundToInt() shl 24)
 
-    /** Loads trusted devices off the main thread; the Devices page uses them to name Android hosts. */
-    fun loadTrusted(onLoaded: (Result<List<TrustedDevice>>) -> Unit) {
+    /** Loads My Devices, Saved, stale review list and chosen name off the main thread. */
+    fun loadDeviceLists(onLoaded: (Result<DeviceLists>) -> Unit) {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { DeviceCore.get(this@ConnectActivity).also { core = it }.trustedDevices() }
+                runCatching {
+                    val active = DeviceCore.get(this@ConnectActivity).also { core = it }
+                    DeviceLists(
+                        myDevices = active.myDevices(),
+                        savedDevices = active.savedDevices(),
+                        staleMyDevices = active.staleMyDevices(),
+                        deviceName = active.deviceName(),
+                    )
+                }
             }
             result.exceptionOrNull()?.let { Log.w(TAG, "trusted devices unreadable", it) }
             onLoaded(result)
         }
     }
 
-    fun revoke(device: TrustedDevice, onDone: (Boolean) -> Unit) {
+    private fun runCoreAction(label: String, onDone: (Boolean) -> Unit, block: (Core) -> Unit) {
         lifecycleScope.launch {
-            // The core may ask for the unlock; that blocks, so never on the main thread.
-            val result = withContext(Dispatchers.IO) { runCatching { DeviceCore.get(this@ConnectActivity).revoke(device.publicKey) } }
-            result.exceptionOrNull()?.let { Log.w(TAG, "revoke failed", it) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val active = DeviceCore.get(this@ConnectActivity).also { core = it }
+                    block(active)
+                }
+            }
+            result.exceptionOrNull()?.let { Log.w(TAG, "$label failed", it) }
             onDone(result.isSuccess)
         }
     }
+
+    fun updateDeviceName(name: String, onDone: (Boolean) -> Unit) =
+        runCoreAction("setDeviceName", onDone) { it.setDeviceName(name) }
+
+    fun setAskEachTime(device: TrustedDevice, ask: Boolean, onDone: (Boolean) -> Unit) =
+        runCoreAction("setAskEachTime", onDone) { it.setAskEachTime(device.publicKey, ask) }
+
+    fun setDevicePermissions(device: TrustedDevice, permissions: Permissions, onDone: (Boolean) -> Unit) =
+        runCoreAction("setPermissions", onDone) { it.setPermissions(device.publicKey, permissions) }
+
+    fun promoteToMine(device: TrustedDevice, onDone: (Boolean) -> Unit) =
+        runCoreAction("promoteToMine", onDone) { it.promoteToMine(device.publicKey) }
+
+    fun removeSavedDevice(device: TrustedDevice, onDone: (Boolean) -> Unit) =
+        runCoreAction("removeSavedDevice", onDone) { it.removeSavedDevice(device.publicKey) }
+
+    fun setDeviceNickname(device: TrustedDevice, nickname: String?, onDone: (Boolean) -> Unit) =
+        runCoreAction("setDeviceNickname", onDone) { it.setDeviceNickname(device.publicKey, nickname) }
+
+    fun revoke(device: TrustedDevice, onDone: (Boolean) -> Unit) =
+        runCoreAction("revoke", onDone) { it.revoke(device.publicKey) }
+
+    fun revokeAll(devices: List<TrustedDevice>, onDone: (Boolean) -> Unit) =
+        runCoreAction("revokeAll", onDone) { active ->
+            devices.forEach { active.revoke(it.publicKey) }
+        }
 
     private companion object {
         const val TAG = "OynaDevices"

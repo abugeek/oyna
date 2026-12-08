@@ -30,9 +30,9 @@ enum StoredData {
             StoredItem(name: "This Mac's identity",
                        location: identityDirectory.appendingPathComponent("identity.sealed"),
                        detail: "The key other devices recognise. Deleting it means every device must pair again."),
-            StoredItem(name: "Trusted devices",
+            StoredItem(name: "Saved & My Devices",
                        location: identityDirectory.appendingPathComponent("trust.sealed"),
-                       detail: "Which devices may watch this Mac without asking."),
+                       detail: "Which devices may connect to this Mac."),
             StoredItem(name: "Host log",
                        location: logDirectory.appendingPathComponent("host.log"),
                        detail: "What this Mac streamed, with peers shown as pseudonyms."),
@@ -119,7 +119,7 @@ enum ForgetEverything {
         let context = LAContext()
         context.localizedCancelTitle = "Keep My Data"
         var policyError: NSError?
-        let reason = "Erase this Mac's Oyna identity, trusted devices and logs."
+        let reason = "Erase this Mac's Oyna identity, saved devices and logs."
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) else {
             throw Failure.locked(policyError?.localizedDescription ?? "no authentication available")
         }

@@ -71,11 +71,18 @@ class StreamClient(
     private val deviceCore: Core? = null,
     /** Request one-off access to an untrusted host; nothing is stored. */
     private val oneOff: Boolean = false,
+    /** Initial audio output routing (client, host, or both). */
+    initialAudioRoute: AudioOutputRoute = AudioOutputRoute.THIS_DEVICE,
 ) {
     data class Frame(
         val data: ByteArray,
         val ptsUs: Long,
         val keyframe: Boolean,
+        val arrivedNs: Long = System.nanoTime(),
+        /** Starting offset of the Annex-B / OBU access unit inside [data]. */
+        val offset: Int = 0,
+        /** Length of the access unit in bytes (`<= data.size - offset`). */
+        val length: Int = data.size - offset,
     )
 
     data class VideoSize(
@@ -270,7 +277,7 @@ class StreamClient(
     val status: StateFlow<String> = _status.asStateFlow()
 
     /** Where the connection is, in terms a person sees (native-experience.md §3). */
-    enum class Phase { CONNECTING, LIVE, RECONNECTING, NEEDS_ADD, ENDED }
+    enum class Phase { CONNECTING, LIVE, RECONNECTING, SHARING_OFF, UNREACHABLE, NEEDS_ADD, ENDED }
 
     private val _phase = MutableStateFlow(Phase.CONNECTING)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
@@ -286,8 +293,10 @@ class StreamClient(
     val clipboardText: StateFlow<String?> = _clipboardText.asStateFlow()
     private val _notice = MutableStateFlow("")
     val notice: StateFlow<String> = _notice.asStateFlow()
-    private val _audioEnabled = MutableStateFlow(true)
+    private val _audioEnabled = MutableStateFlow(initialAudioRoute.playsOnClient)
     val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
+    @Volatile
+    private var hostSpeakerMuted = initialAudioRoute.mutesHost
 
     private val audio = Channel<AudioPacket>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val audioPackets: ReceiveChannel<AudioPacket> = audio
@@ -435,6 +444,9 @@ class StreamClient(
     @Volatile
     private var handshakeComplete = false
 
+    @Volatile
+    private var trustJob: Job? = null
+
     fun start() {
         Log.i(TAG, "start $host:$port")
         if (job?.isActive == true) {
@@ -469,7 +481,7 @@ class StreamClient(
      * offer open (its person pressed "Add a device"). Says whether the person
      * declined, trusted the host, or let it in just this once.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairResult =
+    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairOutcome =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)
@@ -482,9 +494,9 @@ class StreamClient(
                 val pairedNow = // No name here: the address is not a name. The sheet falls back to the
                 // card the person tapped ("Mac · F7WE") when the host sends none.
                 CoreTls.pair(core, raw, "", confirm)
-                if (pairedNow != PairResult.DECLINED) {
+                if (pairedNow.result != PairResult.DECLINED) {
                     _status.value = "paired with $host"
-                    Log.i(TAG, "device paired with $host (${pairedNow.name.lowercase()})")
+                    Log.i(TAG, "device paired with $host (${pairedNow.result.name.lowercase()})")
                 }
                 pairedNow
             } finally {
@@ -605,6 +617,7 @@ class StreamClient(
         val clean = fps.coerceIn(1, 240)
         requestedFps = clean
         currentFps = clean
+        udpReceiver?.setFrameIntervalUs(1_000_000 / clean)
         sendControl(CONTROL_FRAME_RATE, clean)
         return true
     }
@@ -628,6 +641,21 @@ class StreamClient(
         _audioEnabled.value = enabled
         if (connected && _features.value.audio) {
             sendControl(CONTROL_AUDIO, audioControlValue(enabled, _features.value))
+        }
+    }
+
+    /**
+     * Routes audio to this device, host speakers, or both (parity with iOS).
+     *
+     * Sends `CONTROL_SPEAKER_MUTE` before `CONTROL_AUDIO` so `BOTH` never
+     * momentarily mutes the host speakers when enabling stream audio.
+     */
+    fun setAudioRoute(route: AudioOutputRoute) {
+        _audioEnabled.value = route.playsOnClient
+        hostSpeakerMuted = route.mutesHost
+        if (connected && _features.value.audio) {
+            sendControl(CONTROL_SPEAKER_MUTE, if (route.mutesHost) 1 else 0)
+            sendControl(CONTROL_AUDIO, audioControlValue(route.playsOnClient, _features.value))
         }
     }
 
@@ -733,14 +761,16 @@ class StreamClient(
 
     private suspend fun writerLoop() {
         while (currentCoroutineContext().isActive) {
-            val packet = outgoing.poll()
-            if (packet == null) {
+            if (!handshakeComplete) {
+                // The hello is written directly so no queued control/report
+                // can reach the host before it; keep queued packets intact
+                // until handshakeComplete flips true and wakes us.
                 outgoingSignal.receive()
                 continue
             }
-            if (!handshakeComplete) {
-                // The hello is written directly so no queued control/report
-                // can reach the host before it.
+            val packet = outgoing.poll()
+            if (packet == null) {
+                outgoingSignal.receive()
                 continue
             }
             val stream = synchronized(lock) { output } ?: continue
@@ -751,6 +781,7 @@ class StreamClient(
                     stream.flush()
                 }
             } catch (error: IOException) {
+                Log.w(TAG, "writerLoop send failed", error)
                 _status.value = "send failed: ${error.message ?: error.javaClass.simpleName}"
                 closeSocket()
             }
@@ -769,14 +800,20 @@ class StreamClient(
             } catch (timeout: SocketTimeoutException) {
                 Log.e(TAG, "timeout")
                 if (currentCoroutineContext().isActive) {
-                    _phase.value = Phase.RECONNECTING
-                    _status.value = "stream timeout; reconnecting"
+                    _phase.value = if (!connected) Phase.UNREACHABLE else Phase.RECONNECTING
+                    _status.value = if (!connected) "$host timed out (check firewall or Wi-Fi)" else "stream timeout; reconnecting"
                 }
             } catch (closed: EOFException) {
                 Log.e(TAG, "EOF: ${closed.message}")
                 if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.RECONNECTING
                     _status.value = "disconnected; reconnecting"
+                }
+            } catch (refused: java.net.ConnectException) {
+                Log.i(TAG, "host port closed (sharing off): ${refused.message}")
+                if (currentCoroutineContext().isActive) {
+                    _phase.value = Phase.SHARING_OFF
+                    _status.value = "sharing is off on $host; waiting"
                 }
             } catch (closed: SocketException) {
                 Log.e(TAG, "socket error: ${closed.message}")
@@ -801,11 +838,12 @@ class StreamClient(
                 }
                 break
             } catch (busy: HostBusyException) {
-                Log.w(TAG, "host busy")
+                Log.w(TAG, "host declined or busy")
                 if (currentCoroutineContext().isActive) {
-                    _phase.value = Phase.RECONNECTING
-                    _status.value = "host already streaming to another client; retrying"
+                    _phase.value = Phase.ENDED
+                    _status.value = "the host declined or is busy"
                 }
+                break
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
                 // With TLS 1.3 a host that refuses this device's certificate says
@@ -1002,7 +1040,7 @@ class StreamClient(
         if (wantsUdp) {
             try {
                 val datagram = DatagramSocket().apply {
-                    soTimeout = 10
+                    soTimeout = 3
                     receiveBufferSize = UDP_RECEIVE_BUFFER
                     // Prefer WMM voice/expedited handling on APs that respect
                     // the DSCP marking. Failure is harmless on older stacks.
@@ -1032,6 +1070,9 @@ class StreamClient(
             stream.flush()
         }
 
+        // Wait patiently while the host's person answers the consent prompt
+        // (Windows waits 25s, macOS waits 60s, one-off waits 120s).
+        candidate.soTimeout = 150_000
         val reply = readPacket(input)
         Log.i(TAG, "ack kind=${reply.kind} size=${reply.payload.size}")
         if (reply.kind != TYPE_ACK) {
@@ -1054,6 +1095,7 @@ class StreamClient(
             }
             throw IOException("host rejected hello (status $lastAckStatus)")
         }
+        candidate.soTimeout = 15_000
         if (lastUdpTransport) {
             val datagram = udpSocket
             val receiver = udpReceiver
@@ -1079,6 +1121,7 @@ class StreamClient(
                 )
             }
             if (datagram != null && receiver != null) {
+                receiver.setFrameIntervalUs(1_000_000 / maxOf(1, currentFps))
                 udpJob = scope.launch { udpLoop(datagram, receiver) }
             }
         } else {
@@ -1091,11 +1134,22 @@ class StreamClient(
             udpPort = 0
             udpSessionId = 0
         }
-        if (!oneOff) {
-            sendTrustRecords()
-        }
         handshakeComplete = true
         hadSession = true
+        outgoingSignal.trySend(Unit)
+        if (!oneOff) {
+            // Off the session's path: KeyStore unlock can wait on a person
+            // (biometric / device credential prompt) and must never stall
+            // control packets, keyframe requests, or the TCP read loop.
+            trustJob?.cancel()
+            trustJob = scope.launch { sendTrustRecords() }
+        }
+        if (lastUdpTransport) {
+            // Media and heartbeats flow over UDP; an idle TCP control socket
+            // must not fire the handshake's 15 s read timeout and tear down a
+            // healthy stream. UDP_SILENCE_TIMEOUT_NS detects dead hosts instead.
+            runCatching { candidate.soTimeout = 0 }
+        }
         requestKeyframe()
         sendControl(CONTROL_CAPABILITIES)
 
@@ -1110,13 +1164,15 @@ class StreamClient(
                 }
                 TYPE_VIDEO -> {
                     if (packet.payload.size >= 12) {
-                        val ptsUs = ByteBuffer.wrap(packet.payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
+                        val ptsUs = readBeLong(packet.payload, 0)
                         val keyframe = (packet.payload[8].toInt() and 1) != 0
                         deliverFrame(
                             Frame(
-                                data = packet.payload.copyOfRange(12, packet.payload.size),
+                                data = packet.payload,
                                 ptsUs = ptsUs,
                                 keyframe = keyframe,
+                                offset = 12,
+                                length = packet.payload.size - 12,
                             ),
                         )
                     }
@@ -1151,8 +1207,6 @@ class StreamClient(
                                     control = true,
                                     clipboard = true,
                                     files = true,
-                                    cast = false,
-                                    touchBack = false,
                                 ),
                             )
                         }
@@ -1280,6 +1334,7 @@ class StreamClient(
             lastSessionNonce = payload.copyOfRange(start, start + SESSION_NONCE_LEN)
         }
         currentFps = fps
+        udpReceiver?.setFrameIntervalUs(1_000_000 / maxOf(1, fps))
         val transport = when {
             pairing != null && udpTransport -> "TLS + AES-GCM UDP"
             udpTransport -> "UDP media"
@@ -1344,6 +1399,9 @@ class StreamClient(
         )
         _features.value = updated
         if (updated.audio) {
+            // Send speaker-mute preference before enabling audio so "Both" mode
+            // never momentarily mutes the host speakers on connect or reconnect.
+            sendControl(CONTROL_SPEAKER_MUTE, if (hostSpeakerMuted) 1 else 0)
             sendControl(CONTROL_AUDIO, audioControlValue(_audioEnabled.value, updated))
         }
     }
@@ -1430,6 +1488,7 @@ class StreamClient(
         val datagram = DatagramPacket(buffer, buffer.size)
         var lastPoll = 0L
         var lastReport = 0L
+        var lastKeepalive = 0L
         var lastAudioLog = System.nanoTime()
         var lastDatagramAt = System.nanoTime()
         var firstDatagramAt = 0L
@@ -1438,6 +1497,7 @@ class StreamClient(
         var qualityMediaDatagrams = 0
         var qualityFrames = 0
         var qualityNacks = 0
+        var consecutivePoorUdpWindows = 0
         var hostAddress: InetAddress? = null
         // Second copies of the previous poll's uplink NACKs. Uplink loss is
         // bursty, so each sealed NACK goes out twice ~5-10 ms apart; the host
@@ -1457,6 +1517,7 @@ class StreamClient(
         try {
             var ingestErrors = 0
             while (currentCoroutineContext().isActive) {
+                var receivedFrames = 0
                 try {
                     datagram.length = buffer.size
                     socket.receive(datagram)
@@ -1475,13 +1536,27 @@ class StreamClient(
                             qualityMediaDatagrams++
                         }
                         udpDatagrams++
-                        val result = receiver.ingest(buffer, datagram.length)
-                        if (result != 0 && ingestErrors++ < 5) {
-                            Log.w(TAG, "OYN2 UDP ingest error code=$result")
+                        val readyFlags = receiver.ingest(buffer, datagram.length)
+                        if (readyFlags < 0) {
+                            if (ingestErrors++ < 5) {
+                                Log.w(TAG, "OYN2 UDP ingest error code=$readyFlags")
+                            }
+                        } else {
+                            if ((readyFlags and 1) != 0) {
+                                receivedFrames = drainUdpFrames(receiver)
+                                qualityFrames += receivedFrames
+                            }
+                            if ((readyFlags and 2) != 0) {
+                                drainUdpAudio(receiver)
+                            }
                         }
                     }
                 } catch (_: SocketTimeoutException) {
-                    // Poll/report below keeps the FEC receiver and sender alive.
+                    // Poll/report below keeps the FEC receiver and sender alive;
+                    // drain any frames released by a reorder-grace expiry.
+                    receivedFrames = drainUdpFrames(receiver)
+                    qualityFrames += receivedFrames
+                    drainUdpAudio(receiver)
                 } catch (error: IOException) {
                     if (!currentCoroutineContext().isActive) {
                         break
@@ -1489,9 +1564,6 @@ class StreamClient(
                     Log.w(TAG, "UDP receive failed", error)
                     break
                 }
-                val receivedFrames = drainUdpFrames(receiver)
-                drainUdpAudio(receiver)
-                qualityFrames += receivedFrames
                 val now = System.nanoTime()
                 if (qualityWindowStart != 0L &&
                     now - qualityWindowStart >= UDP_QUALITY_WINDOW_NS
@@ -1528,16 +1600,26 @@ class StreamClient(
                         qualityNacks >= nackFloor &&
                         completed < UDP_MIN_FRAME_COMPLETION
                     ) {
+                        consecutivePoorUdpWindows++
+                        if (consecutivePoorUdpWindows >= 3) {
+                            Log.w(
+                                TAG,
+                                "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
+                                    "of ${expectedFrames.toInt()} frames with $qualityNacks NACKs " +
+                                    "for $consecutivePoorUdpWindows windows; switching to TCP",
+                            )
+                            wantsUdp = false
+                            _status.value = "UDP video loss; switching to TCP"
+                            closeSocket()
+                            return
+                        }
                         Log.w(
                             TAG,
-                            "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
-                                "of ${expectedFrames.toInt()} frames with $qualityNacks NACKs; " +
-                                "switching to TCP",
+                            "UDP quality dip ($consecutivePoorUdpWindows/3): completed " +
+                                "${"%.0f".format(completed * 100)}% with $qualityNacks NACKs; keeping UDP",
                         )
-                        wantsUdp = false
-                        _status.value = "UDP video loss; switching to TCP"
-                        closeSocket()
-                        return
+                    } else {
+                        consecutivePoorUdpWindows = 0
                     }
                     qualityWindowStart = now
                     qualityMediaDatagrams = 0
@@ -1586,13 +1668,20 @@ class StreamClient(
                     closeSocket()
                     return
                 }
-                if (now - lastPoll >= 5_000_000L) {
+                if (now - lastPoll >= 3_000_000L) {
                     if (receiver.poll()) {
                         udpKeyframeRequests++
                         requestKeyframe()
                     }
+                    qualityFrames += drainUdpFrames(receiver)
                     drainUdpAudio(receiver)
                     val uplinkAddress = hostAddress
+                    if (uplinkAddress != null && udpSourcePort != 0 && now - lastKeepalive >= 500_000_000L) {
+                        lastKeepalive = now
+                        runCatching {
+                            socket.send(DatagramPacket(ByteArray(1), 1, uplinkAddress, udpSourcePort))
+                        }
+                    }
                     while (uplinkResends.isNotEmpty()) {
                         val datagram = uplinkResends.removeFirst()
                         if (uplinkAddress != null) {
@@ -1623,9 +1712,9 @@ class StreamClient(
                     logUdpAudio(receiver)
                     lastAudioLog = now
                 }
-                if (now - lastReport >= 1_000_000_000L) {
+                if (now - lastReport >= 200_000_000L) {
                     udpRepairRttMs = receiver.repairRttUs() / 1000
-                    val report = receiver.report(0, 1000 / maxOf(1, currentFps))
+                    val report = receiver.report(udpRepairRttMs, 1000 / maxOf(1, currentFps))
                     if (report != null) {
                         if (report.size >= FEEDBACK_SIZE) {
                             val depth = decoderQueueProvider().coerceIn(0, 65535)
@@ -1691,7 +1780,7 @@ class StreamClient(
      * keyframe is skipped, and a keyframe is requested.
      */
     private fun deliverFrame(frame: Frame) {
-        telemetry?.onFrameArrived(frame.ptsUs, frame.data.size, frame.keyframe)
+        telemetry?.onFrameArrived(frame.ptsUs, frame.length, frame.keyframe)
         if (waitingForKeyframe) {
             if (!frame.keyframe) {
                 telemetry?.onDrop(StreamTelemetry.Drop.STALE)
@@ -1720,13 +1809,15 @@ class StreamClient(
         repeat(32) {
             val raw = receiver.pop() ?: return received
             if (raw.size >= 12) {
-                val ptsUs = ByteBuffer.wrap(raw, 0, 8).order(ByteOrder.BIG_ENDIAN).long
+                val ptsUs = readBeLong(raw, 0)
                 val keyframe = (raw[8].toInt() and 1) != 0
                 deliverFrame(
                     Frame(
-                        data = raw.copyOfRange(12, raw.size),
+                        data = raw,
                         ptsUs = ptsUs,
                         keyframe = keyframe,
+                        offset = 12,
+                        length = raw.size - 12,
                     ),
                 )
                 received++
@@ -1734,6 +1825,16 @@ class StreamClient(
         }
         return received
     }
+
+    private fun readBeLong(bytes: ByteArray, offset: Int): Long =
+        ((bytes[offset].toLong() and 0xFFL) shl 56) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 48) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 40) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 32) or
+            ((bytes[offset + 4].toLong() and 0xFFL) shl 24) or
+            ((bytes[offset + 5].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 6].toLong() and 0xFFL) shl 8) or
+            (bytes[offset + 7].toLong() and 0xFFL)
 
     /**
      * The Android policy already chose a codec from measured decoder
@@ -1786,6 +1887,7 @@ class StreamClient(
                         } else {
                             0
                         }) or
+                        (if (hasUdp) HELLO_DELAY_GRADIENT else 0) or
                         (if (hadSession) HELLO_TAKEOVER else 0),
                 )
                 writeShort(width)
@@ -1864,6 +1966,9 @@ class StreamClient(
         // The reader coroutine may still be inside receive(); dropping the
         // last reference lets UniFFI's cleaner free the session after it
         // returns, instead of destroying it under the reader.
+        val runningTrust = trustJob
+        trustJob = null
+        runningTrust?.cancel()
         val runningUdp = udpJob
         udpJob = null
         runningUdp?.cancel()
@@ -1912,6 +2017,8 @@ class StreamClient(
          * with ACK_STATUS_IN_USE while the host tears the stale session down.
          */
         private const val HELLO_TAKEOVER = 0x10
+        /** Hello flags bit 5 (Phase 2 D7): delay-gradient congestion control supported. */
+        private const val HELLO_DELAY_GRADIENT = 0x20
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13
@@ -1931,6 +2038,7 @@ class StreamClient(
         private const val CONTROL_AUDIO = 21
         private const val CONTROL_SELECT_DISPLAY = 22
         private const val CONTROL_CLIPBOARD_READ = 23
+        private const val CONTROL_SPEAKER_MUTE = 26
         private const val CONTROL_SET_MODE = 28
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048

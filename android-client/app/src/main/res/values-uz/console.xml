@@ -53,7 +53,7 @@
  <string name="this_device_add">Qurilma qo‘shish</string>
  <string name="this_device_add_ready">Boshqa qurilmangizda Oyna ilovasini oching va %1$s nomini bosing. Keyin ikkala ekranda bir xil kod ko‘rsatilganini tekshiring.</string>
  <string name="this_device_add_failed">Qurilma qo‘shish boshlanmadi. Qayta urinib ko‘ring.</string>
- <string name="trusted_title">Ishonchli qurilmalar</string>
+ <string name="trusted_title">Qurilmalarim va saqlanganlar</string>
  <string name="trusted_empty">Siz qo‘shgan qurilmalar shu yerda chiqadi.</string>
  <string name="trusted_footer">Olib tashlangan qurilmani qayta qo‘shish kerak bo‘ladi.</string>
  <string name="trusted_can_control">Ochish va boshqarish mumkin</string>
@@ -62,12 +62,12 @@
  <string name="trusted_remove">Olib tashlash</string>
  <string name="trusted_remove_description">%1$s qurilmasini olib tashlash</string>
  <string name="trusted_remove_confirm">%1$s olib tashlansinmi?</string>
- <string name="trusted_load_error">Ishonchli qurilmalar ro‘yxatini o‘qib bo‘lmadi.</string>
+ <string name="trusted_load_error">Qurilmalar ro‘yxatini o‘qib bo‘lmadi.</string>
  <string name="trusted_remove_error">Bu qurilmani olib tashlab bo‘lmadi. Qayta urinib ko‘ring.</string>
  <string name="settings_title">Sozlamalar</string>
  <string name="settings_name">Nom</string>
- <string name="settings_name_detail">Boshqa qurilmalaringiz shu nomni ko‘radi.</string>
- <string name="settings_trusted_open">Ishonchli qurilmalarni ko‘rish</string>
+ <string name="settings_name_detail">Boshqa qurilmalaringiz shu nomni ko‘radi. Tahrirlash uchun bosing.</string>
+ <string name="settings_trusted_open">Qurilmalarim va saqlanganlarni ko‘rish</string>
  <string name="settings_controllers">Boshqaruv pultlari</string>
  <string name="settings_controller_mouse">Pultni sichqoncha sifatida ishlatish</string>
  <string name="settings_controller_mouse_detail">Stiklar kursorni suradi, A, B va X bosadi. O‘chiq bo‘lsa, pult o‘yinni boshqaradi.</string>

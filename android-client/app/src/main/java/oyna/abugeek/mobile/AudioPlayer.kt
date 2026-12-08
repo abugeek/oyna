@@ -33,6 +33,8 @@ class AudioPlayer(
     private val clock: PlaybackClock,
     /** How far ahead of the playout target to write into AudioTrack. */
     private val writeLeadMs: Int = 90,
+    /** True on 5/6 GHz Wi-Fi, Ethernet, or USB links where tight 8 ms AAudio prefill is safe. */
+    private val lowJitterLink: Boolean = false,
 ) {
     private val packets = Channel<StreamClient.AudioPacket>(
         // 96 x 20 ms absorbs a Wi-Fi burst without making the playout queue
@@ -54,13 +56,26 @@ class AudioPlayer(
     @Volatile
     private var enabled = true
 
+    private var aaudio: NativeAAudioOutput? = null
     private var track: AudioTrack? = null
     private var sampleRate = 0
     private var channels = 0
     private var latencyNs = 0L
+    private var activeBufferFrames = 0
+    private var targetPacketFrames = 0
+    private var lastUnderrunCount = 0
+    private var lastUnderrunGrowNs = 0L
     @Volatile private var writeEndNs = 0L
     /** True until the first packet after a track start or underrun is written. */
     private var priming = true
+    /** True once AudioTrack's hardware playhead has actually started advancing. */
+    private var playheadStarted = false
+    /** True once the initial DSP spin-up backlog has been trimmed to the live edge. */
+    private var startupDrained = false
+    /** Consecutive packets exceeding the device buffer ceiling. */
+    private var highBufferStreak = 0
+    /** Consecutive packets exceeding the soft ring ceiling (gentle 1-frame trim). */
+    private var softTrimStreak = 0
     @Volatile private var lastTargetLeadMs = 0L
     @Volatile private var resyncs = 0L
     @Volatile private var packetsReceived = 0L
@@ -100,9 +115,54 @@ class AudioPlayer(
      */
     @Synchronized
     fun syncSample(): SyncSample? {
-        val current = track ?: return null
         val rate = sampleRate
         if (rate <= 0) return null
+        val native = aaudio
+        if (native != null) {
+            val ts = native.timestamp() ?: return null
+            if (!ts.hasHardwareTimestamp) return null
+            // MMAP AAudio refreshes getTimestamp() at a lower cadence (~25-50 ms);
+            // extrapolate the hardware presentation position to `now` so
+            // OynaAvSync compares audio_pts(now) against video_glass_pts(now).
+            val now = System.nanoTime()
+            val elapsedNs = (now - ts.nanoTime).coerceIn(0L, MAX_TIMESTAMP_EXTRAPOLATE_NS)
+            val extrapolatedFrame = (ts.presentationFrame + elapsedNs * rate / NANOS_PER_SECOND)
+                .coerceAtMost(ts.writtenFrames)
+            val ptsUs = synchronized(frameMarks) {
+                frameMarks.firstOrNull {
+                    extrapolatedFrame >= it.startFrame && extrapolatedFrame < it.endFrame
+                }?.let { mark ->
+                    mark.ptsUs + (extrapolatedFrame - mark.startFrame) * 1_000_000L / rate
+                }
+            } ?: return null
+            val writeHeadPtsUs = synchronized(frameMarks) {
+                frameMarks.lastOrNull()?.let { mark ->
+                    mark.ptsUs + (mark.endFrame - mark.startFrame) * 1_000_000L / rate
+                }
+            } ?: return null
+            val bufferedFrames = (ts.writtenFrames - extrapolatedFrame).coerceAtLeast(0L)
+            val headPtsUs = synchronized(frameMarks) {
+                frameMarks.firstOrNull {
+                    ts.headFrame >= it.startFrame && ts.headFrame < it.endFrame
+                }?.let { mark ->
+                    mark.ptsUs + (ts.headFrame - mark.startFrame) * 1_000_000L / rate
+                }
+            } ?: ptsUs
+            return SyncSample(
+                hostPtsUs = ptsUs,
+                timestampNs = ts.nanoTime,
+                framePosition = extrapolatedFrame,
+                queueMs = queueMs,
+                targetLeadMs = lastTargetLeadMs,
+                hardwareLatencyMs = latencyNs / NANOS_PER_MILLI,
+                writeLeadMs = writeLeadMs,
+                writeHeadPtsUs = writeHeadPtsUs,
+                bufferedMs = bufferedFrames * 1_000L / rate,
+                headPtsUs = headPtsUs,
+                headVsTimestampMs = (ts.headFrame - extrapolatedFrame) * 1_000L / rate,
+            )
+        }
+        val current = track ?: return null
         val timestamp = AudioTimestamp()
         if (!current.getTimestamp(timestamp)) return null
         val ptsUs = synchronized(frameMarks) {
@@ -195,6 +255,7 @@ class AudioPlayer(
             while (packets.tryReceive().isSuccess) {
                 // Discard queued audio so re-enabling starts near the live edge.
             }
+            clock.resetAudioTimeline()
             releaseTrack()
         }
     }
@@ -220,65 +281,159 @@ class AudioPlayer(
         if (durationNs <= 0) {
             return
         }
-        // The packet's own duration is the frame duration the host is sending:
-        // 20 ms in desk mode, 10 ms in game mode (plan 12 M2).
-        val frameDurationUs = durationNs / NANOS_PER_MICRO
-        val initialTarget =
-            clock.audioTargetNanos(packet.ptsUs, packet.receivedNs, frameDurationUs)
-        val initialNow = System.nanoTime()
-        if (kotlin.math.abs(initialTarget - initialNow) > RESET_JUMP_NS) {
-            // Host/encoder restart or a corrupt timestamp. Discard the stale
-            // packet and reset the track instead of writing seconds of silence
-            // or dropping audio until the old playhead catches up.
-            releaseTrack()
-            return
-        }
-        val waitNs = initialTarget - initialNow - writeLeadMs * NANOS_PER_MILLI
-        if (waitNs > 0) {
-            delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
-        }
         if (!enabled) {
             return
         }
-        val current = ensureTrack(packet.sampleRate, packet.channels) ?: return
-        val target = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs, frameDurationUs)
+        val coldStart = aaudio == null && track == null
+        val packetFrames = packet.pcm.size / (packet.channels * 2)
+        if (!ensureOutput(packet.sampleRate, packet.channels, packetFrames)) return
+        var activePacket = packet
+        var activeDurationNs = durationNs
+        if (coldStart) {
+            // Cold-opening audio output takes ~40-180 ms on Android. Advance to
+            // the newest queued packet so playback starts cleanly at the live
+            // edge instead of flooding the fresh stream with a stale burst.
+            while (true) {
+                val newer = packets.tryReceive().getOrNull() ?: break
+                if (newer.pcm.isNotEmpty() &&
+                    newer.sampleRate == packet.sampleRate &&
+                    newer.channels == packet.channels
+                ) {
+                    val newerDuration = newer.pcm.size.toLong() * NANOS_PER_SECOND /
+                        (newer.sampleRate.toLong() * newer.channels * 2)
+                    if (newerDuration > 0L) {
+                        activePacket = newer
+                        activeDurationNs = newerDuration
+                    }
+                }
+            }
+        }
+        val activePacketFrames = activePacket.pcm.size / (activePacket.channels * 2)
+        track?.let { currentTrack ->
+            if (activePacketFrames > 0 && activePacketFrames != targetPacketFrames) {
+                // Mode switch between 20 ms desk chunks and 10 ms game chunks:
+                // retune the active AudioTrack write threshold without rebuilding.
+                tuneActiveBuffer(currentTrack, activePacket.sampleRate, activePacketFrames)
+            }
+        }
+        val wasStarted = playheadStarted
+        var currentBufferedNs = bufferedNs()
+        if (!wasStarted && playheadStarted && !startupDrained) {
+            // The hardware DSP just finished its cold spin-up and started
+            // draining the stream. Advance past any packets that piled up in
+            // the channel while waiting for the DSP so they do not stay trapped
+            // as permanent latency for the rest of the session.
+            startupDrained = true
+            lastUnderrunCount = currentUnderrunCount()
+            while (true) {
+                val newer = packets.tryReceive().getOrNull() ?: break
+                if (newer.pcm.isNotEmpty() &&
+                    newer.sampleRate == activePacket.sampleRate &&
+                    newer.channels == activePacket.channels
+                ) {
+                    val newerDuration = newer.pcm.size.toLong() * NANOS_PER_SECOND /
+                        (newer.sampleRate.toLong() * newer.channels * 2)
+                    if (newerDuration > 0L) {
+                        activePacket = newer
+                        activeDurationNs = newerDuration
+                    }
+                }
+            }
+            currentBufferedNs = bufferedNs()
+        }
+        // The packet's own duration is the frame duration the host is sending:
+        // 20 ms in desk mode, 10 ms in game mode (plan 12 M2).
+        val frameDurationUs = activeDurationNs / NANOS_PER_MICRO
+        var target = clock.audioTargetNanos(activePacket.ptsUs, activePacket.receivedNs, frameDurationUs)
         var now = System.nanoTime()
+        if (kotlin.math.abs(target - now) > RESET_JUMP_NS) {
+            // Host/encoder restart, audio pause, or route toggle jumped the
+            // timeline. Reset the audio baseline immediately so live packets
+            // resume right away instead of dropping for the next 10 seconds.
+            clock.resetAudioTimeline()
+            target = clock.audioTargetNanos(activePacket.ptsUs, activePacket.receivedNs, frameDurationUs)
+            if (kotlin.math.abs(target - now) > RESET_JUMP_NS) {
+                releaseTrack()
+                return
+            }
+        }
         if (writeEndNs == 0L || writeEndNs < now - UNDERRUN_NS) {
             // The track underran or was just created; its playhead is at
             // "now", not a buffer duration in the future.
             writeEndNs = now
             priming = true
         }
-        if (!priming && bufferedNs() > MAX_BUFFERED_NS) {
-            // More audio is queued than the schedule expects. write() then
-            // blocks on the full device buffer, so the writer falls further
-            // behind every packet and can never catch up. Recreate the track
-            // rather than pause/flush/play: a driver that rejects flush leaves
-            // it paused and write() blocks forever. The next packet rebuilds a
-            // clean track, and stale packets are skipped until the live edge.
-            resyncs += 1
-            if (resyncs == 1L || resyncs % 20L == 0L) {
-                Log.i(TAG, "audio resync (device buffer backlog) count=$resyncs")
+        val maxAllowedBufferedNs = if (playheadStarted) {
+            maxOf(MAX_BUFFERED_NS, latencyNs * 2)
+        } else {
+            // Hardware Audio DSP cold-start can hold playbackHeadPosition at 0
+            // for ~80-120 ms after play(). Do not destroy and recreate AudioTrack
+            // in a startup loop while the DSP is still spinning up.
+            STARTUP_MAX_BUFFERED_NS
+        }
+        if (!priming && currentBufferedNs > maxAllowedBufferedNs) {
+            highBufferStreak += 1
+            if (highBufferStreak >= RESYNC_STREAK_PACKETS) {
+                // Sustained backlog beyond the device buffer ceiling: write()
+                // would block on a full buffer and lock in permanent lag.
+                // Recreate the track and drain stale packets so the next write
+                // resumes cleanly at the live edge without a rebuild cascade.
+                resyncs += 1
+                if (resyncs == 1L || resyncs % 20L == 0L) {
+                    Log.i(
+                        TAG,
+                        "audio resync (device buffer backlog) count=$resyncs " +
+                            "buffered_ms=${currentBufferedNs / NANOS_PER_MILLI} " +
+                            "limit_ms=${maxAllowedBufferedNs / NANOS_PER_MILLI}",
+                    )
+                }
+                highBufferStreak = 0
+                softTrimStreak = 0
+                while (packets.tryReceive().isSuccess) {
+                    // Drain stale backlog so rebuilding starts at the live edge.
+                }
+                releaseTrack()
+                return
             }
-            releaseTrack()
-            return
+        } else {
+            highBufferStreak = 0
+        }
+        // Gentle backlog drain before the hard resync ceiling: after a 2.4 GHz
+        // Wi-Fi burst fills the AAudio ring to 80-115 ms, packets arriving on
+        // time still append to the tail forever until a second spike hits
+        // 140 ms and tears down the stream. Skipping a single 20 ms frame once
+        // the ring stays above the soft ceiling pulls latency smoothly back
+        // down without a track teardown or audible dropout.
+        val softCeilingNs = maxOf(SOFT_TRIM_MIN_NS, latencyNs * 2 + SOFT_TRIM_HEADROOM_NS)
+        if (!priming && playheadStarted && currentBufferedNs > softCeilingNs) {
+            softTrimStreak += 1
+            if (softTrimStreak >= SOFT_TRIM_STREAK_PACKETS) {
+                softTrimStreak = 0
+                packetsDropped += 1
+                return
+            }
+        } else {
+            softTrimStreak = 0
         }
         priming = false
         // Pace by the audio actually queued, not by a fixed lead: the packet
         // should reach the device just before its playout slot, so it is
         // neither replayed late nor queued so deep that later writes slip.
-        var queuedNs = bufferedNs()
+        var queuedNs = currentBufferedNs
         val paceNs = target - WRITE_SAFETY_NS - queuedNs - now
         if (paceNs > 0) {
             delay((paceNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
             now = System.nanoTime()
             queuedNs = bufferedNs()
         }
+        if (!enabled) {
+            return
+        }
         lastTargetLeadMs = (target - now) / NANOS_PER_MILLI
-        if (target < now - LATE_DROP_NS) {
-            // The packet's playout slot has already passed; replaying it
-            // would walk the playhead further behind the video. Skip it so
-            // the queue returns to the live edge.
+        if (target < now - LATE_DROP_NS && queuedNs > LATE_DROP_MIN_QUEUED_NS) {
+            // Only trim late packets when AudioTrack already has buffered
+            // audio ahead of the playhead. Dropping packets when the track is
+            // nearly empty starves AudioTrack into continuous underruns.
             packetsDropped += 1
             if (packetsDropped == 1L || packetsDropped % 100L == 0L) {
                 Log.i(TAG, "dropped late audio packets=$packetsDropped")
@@ -287,19 +442,31 @@ class AudioPlayer(
         }
 
         try {
-            val bytesPerFrame = packet.channels * 2
+            val bytesPerFrame = activePacket.channels * 2
             val startFrame = synchronized(frameMarks) { writtenFrames }
-            val written = current.write(packet.pcm, 0, packet.pcm.size)
-            if (written < 0) {
-                Log.w(TAG, "AudioTrack.write failed: $written")
-                releaseTrack()
-                return
+            val native = aaudio
+            val framesWritten = if (native != null) {
+                val res = native.write(activePacket.pcm, 0, activePacket.pcm.size)
+                if (res < 0) {
+                    Log.w(TAG, "AAudio stream disconnected; reopening")
+                    releaseTrack()
+                    return
+                }
+                res
+            } else {
+                val current = track ?: return
+                val written = current.write(activePacket.pcm, 0, activePacket.pcm.size)
+                if (written < 0) {
+                    Log.w(TAG, "AudioTrack.write failed: $written")
+                    releaseTrack()
+                    return
+                }
+                written / bytesPerFrame
             }
-            val framesWritten = written / bytesPerFrame
             if (framesWritten > 0) {
                 synchronized(frameMarks) {
                     frameMarks.addLast(
-                        FrameMark(startFrame, startFrame + framesWritten, packet.ptsUs),
+                        FrameMark(startFrame, startFrame + framesWritten, activePacket.ptsUs),
                     )
                     writtenFrames = startFrame + framesWritten
                     // Ten seconds at 20 ms per packet; the device buffer is
@@ -308,7 +475,52 @@ class AudioPlayer(
                     while (frameMarks.size > 512) frameMarks.removeFirst()
                 }
             }
-            writeEndNs = max(writeEndNs, System.nanoTime()) + durationNs
+            writeEndNs = max(writeEndNs, System.nanoTime()) + activeDurationNs
+            if (playheadStarted) {
+                val underruns = currentUnderrunCount()
+                if (underruns > lastUnderrunCount) {
+                    val writeNow = System.nanoTime()
+                    lastUnderrunCount = underruns
+                    if (writeNow - lastUnderrunGrowNs >= UNDERRUN_GROW_COOLDOWN_NS) {
+                        val nativeOut = aaudio
+                        if (nativeOut != null && nativeOut.bufferFrames < nativeOut.capacityFrames) {
+                            val nextFrames = minOf(
+                                nativeOut.capacityFrames,
+                                nativeOut.bufferFrames + nativeOut.framesPerBurst,
+                            )
+                            val applied = nativeOut.tuneBufferFrames(nextFrames)
+                            activeBufferFrames = applied
+                            latencyNs = applied.toLong() * NANOS_PER_SECOND / sampleRate
+                            lastUnderrunGrowNs = writeNow
+                            Log.i(
+                                TAG,
+                                "AAudio buffer raised to ${applied * 1_000 / sampleRate}ms " +
+                                    "after underrun count=$underruns",
+                            )
+                        } else {
+                            val current = track
+                            if (current != null && activeBufferFrames < current.bufferCapacityInFrames) {
+                                val stepFrames = sampleRate / 100 // +10 ms
+                                val nextFrames = minOf(
+                                    current.bufferCapacityInFrames,
+                                    activeBufferFrames + stepFrames,
+                                )
+                                val applied = current.setBufferSizeInFrames(nextFrames)
+                                if (applied > 0) {
+                                    activeBufferFrames = applied
+                                    latencyNs = applied.toLong() * NANOS_PER_SECOND / sampleRate
+                                    lastUnderrunGrowNs = writeNow
+                                    Log.i(
+                                        TAG,
+                                        "audio buffer raised to ${applied * 1_000 / sampleRate}ms " +
+                                            "after underrun count=$underruns",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             packetsPlayed += 1
             if (packetsPlayed == 1L || packetsPlayed % 200L == 0L) {
                 val dropped = packetsDropped + packetsOverflowed + packetsLost
@@ -319,7 +531,10 @@ class AudioPlayer(
                     "audio played=$packetsPlayed dropped=$dropped " +
                         "(${String.format(Locale.US, "%.2f", percent)}%) " +
                         "late=$packetsDropped overflow=$packetsOverflowed lost=$packetsLost " +
+                        "resyncs=$resyncs underruns=${currentUnderrunCount()} " +
                         "target=${lastTargetLeadMs}ms " +
+                        "buf=${queuedNs / NANOS_PER_MILLI}ms " +
+                        "active=${activeBufferFrames * 1_000 / sampleRate}ms " +
                         "queue=${(writeEndNs - now) / NANOS_PER_MILLI}ms",
                 )
             }
@@ -329,32 +544,145 @@ class AudioPlayer(
         }
     }
 
+    private fun currentUnderrunCount(): Int =
+        aaudio?.underrunCount() ?: track?.underrunCount ?: 0
+
     /**
-     * Audio written but not yet presented at the output, from AudioTrack.
+     * Audio written but not yet presented at the output, from AAudio or AudioTrack.
      *
-     * Uses the timestamped presentation position, not the playback head: the
-     * head counts frames the mixer has consumed, which run ~25 ms ahead of
-     * what the device has actually presented. Pacing on the head would leave
-     * that difference as permanent audio lag behind video.
+     * Uses the timestamped presentation position extrapolated to `now`, not
+     * the raw HAL snapshot or playback head: Android Audio HAL updates
+     * timestamps periodically (often 30-80 ms behind wall clock), so reading
+     * `framePosition` without extrapolating by `now - nanoTime` overstates
+     * queued audio by a full HAL period and causes spurious track resyncs.
      */
     private fun bufferedNs(): Long {
-        val current = track ?: return 0L
         val rate = sampleRate
         if (rate <= 0) return 0L
+        val now = System.nanoTime()
+        val native = aaudio
+        if (native != null) {
+            val ts = native.timestamp() ?: return 0L
+            val position = if (ts.hasHardwareTimestamp &&
+                ts.presentationFrame > 0L &&
+                ts.nanoTime > 0L
+            ) {
+                val elapsedNs = (now - ts.nanoTime).coerceIn(0L, MAX_TIMESTAMP_EXTRAPOLATE_NS)
+                ts.presentationFrame + elapsedNs * rate / NANOS_PER_SECOND
+            } else {
+                ts.headFrame
+            }
+            if (position > 0L) {
+                playheadStarted = true
+            }
+            val frames = (ts.writtenFrames - position).coerceAtLeast(0L)
+            return frames * NANOS_PER_SECOND / rate
+        }
+        val current = track ?: return 0L
         val timestamp = AudioTimestamp()
-        val position = if (current.getTimestamp(timestamp)) {
-            timestamp.framePosition
+        val position = if (current.getTimestamp(timestamp) &&
+            timestamp.framePosition > 0L &&
+            timestamp.nanoTime > 0L
+        ) {
+            val elapsedNs = (now - timestamp.nanoTime).coerceIn(0L, MAX_TIMESTAMP_EXTRAPOLATE_NS)
+            timestamp.framePosition + elapsedNs * rate / NANOS_PER_SECOND
         } else {
             runCatching { current.playbackHeadPosition.toLong() and 0xFFFF_FFFFL }
                 .getOrDefault(0L)
+        }
+        if (position > 0L) {
+            playheadStarted = true
         }
         val written = synchronized(frameMarks) { writtenFrames }
         val frames = (written - position).coerceAtLeast(0L)
         return frames * NANOS_PER_SECOND / rate
     }
 
+    private fun tuneActiveBuffer(current: AudioTrack, rate: Int, packetFrames: Int) {
+        val capacity = current.bufferCapacityInFrames
+        if (capacity <= 0 || rate <= 0) return
+        // Keep the active AudioTrack write threshold tight (20 ms for 10 ms
+        // game chunks, 30 ms for 20 ms desk chunks) instead of filling the full
+        // 80 ms platform minBuffer during DSP cold-start. Hardware underruns
+        // automatically nudge this upward up to `capacity`.
+        val desiredMs = if (packetFrames * 1_000 / rate <= 12) {
+            GAME_INITIAL_BUFFER_MS
+        } else {
+            DESK_INITIAL_BUFFER_MS
+        }
+        val desiredFrames = max(packetFrames, rate * desiredMs / 1_000)
+            .coerceIn(rate / 100, capacity)
+        val applied = current.setBufferSizeInFrames(desiredFrames)
+        activeBufferFrames = if (applied > 0) applied else current.bufferSizeInFrames
+        targetPacketFrames = packetFrames
+        latencyNs = activeBufferFrames.toLong() * NANOS_PER_SECOND / rate
+    }
+
     @Synchronized
-    private fun ensureTrack(rate: Int, channelCount: Int): AudioTrack? {
+    private fun ensureOutput(rate: Int, channelCount: Int, packetFrames: Int): Boolean {
+        val existingNative = aaudio
+        if (existingNative != null &&
+            !existingNative.isDisconnected() &&
+            sampleRate == rate &&
+            channels == channelCount
+        ) {
+            return true
+        }
+        if (track != null && sampleRate == rate && channels == channelCount) {
+            return true
+        }
+        releaseTrackLocked()
+        if (!enabled) {
+            return false
+        }
+        if (rate !in intArrayOf(24_000, 44_100, 48_000) || channelCount !in 1..2) {
+            Log.w(TAG, "unsupported audio format ${rate}Hz/${channelCount}ch")
+            return false
+        }
+        // Prefer native AAudio callback stream (lowest MMAP/FastMixer latency,
+        // non-blocking lock-free SPSC ring). Scale initial prefill to the link:
+        // ~8 ms on clean 5/6 GHz Wi-Fi or wired links, ~18-28 ms on 2.4 GHz.
+        val jitterMs = clock.audioJitterP95Ms
+        val prefillMs = if (lowJitterLink) {
+            (8L + jitterMs).toInt().coerceIn(8, 22)
+        } else {
+            (18L + jitterMs / 2).toInt().coerceIn(18, 28)
+        }
+        val opened = NativeAAudioOutput.open(rate, channelCount, prefillMs)
+        if (opened != null) {
+            aaudio = opened
+            sampleRate = rate
+            channels = channelCount
+            activeBufferFrames = opened.bufferFrames
+            targetPacketFrames = packetFrames
+            latencyNs = opened.bufferFrames.toLong() * NANOS_PER_SECOND / rate
+            lastUnderrunCount = opened.underrunCount()
+            lastUnderrunGrowNs = 0L
+            synchronized(frameMarks) {
+                frameMarks.clear()
+                writtenFrames = 0L
+            }
+            writeEndNs = System.nanoTime()
+            priming = true
+            playheadStarted = false
+            startupDrained = false
+            highBufferStreak = 0
+            softTrimStreak = 0
+            Log.i(
+                TAG,
+                "audio output AAudio ${rate}Hz/${channelCount}ch perf=${opened.perfMode} " +
+                    "sharing=${opened.sharingMode} mmap=${opened.isMmap} " +
+                    "burst=${opened.framesPerBurst} prefill_ms=${opened.prefillMs} " +
+                    "active_ms=${opened.bufferFrames * 1_000 / rate} " +
+                    "cap_ms=${opened.capacityFrames * 1_000 / rate}",
+            )
+            return true
+        }
+        return ensureTrack(rate, channelCount, packetFrames) != null
+    }
+
+    @Synchronized
+    private fun ensureTrack(rate: Int, channelCount: Int, packetFrames: Int): AudioTrack? {
         if (track != null && sampleRate == rate && channels == channelCount) {
             return track
         }
@@ -380,11 +708,6 @@ class AudioPlayer(
             Log.w(TAG, "AudioTrack buffer unavailable: $minBuffer")
             return null
         }
-        // Keep the device buffer as small as the platform allows. AudioTrack
-        // in stream mode holds whatever has been written, and the writer only
-        // blocks once the buffer is full, so a 100 ms buffer parks the
-        // playhead ~100 ms behind the write head no matter how tightly the
-        // packets are scheduled.
         val bufferSize = max(minBuffer, rate * channelCount * 2 / 50)
         return try {
             val created = AudioTrack.Builder()
@@ -405,15 +728,16 @@ class AudioPlayer(
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setBufferSizeInBytes(bufferSize)
                 .build()
+            val effectivePacketFrames = if (packetFrames > 0) packetFrames else rate / 50
+            tuneActiveBuffer(created, rate, effectivePacketFrames)
             created.play()
-            // The buffer duration is the floor for how far the playhead can
-            // trail the write head. The hardware timestamp measurement below
-            // reports the real value; this is the scheduling fallback.
-            val bufferMs = bufferSize.toLong() * 1_000 / (rate.toLong() * channelCount * 2)
+            val activeMs = activeBufferFrames.toLong() * 1_000 / rate
+            val capMs = created.bufferCapacityInFrames.toLong() * 1_000 / rate
             track = created
             sampleRate = rate
             channels = channelCount
-            latencyNs = bufferMs * NANOS_PER_MILLI
+            lastUnderrunCount = created.underrunCount
+            lastUnderrunGrowNs = 0L
             synchronized(frameMarks) {
                 frameMarks.clear()
                 writtenFrames = 0L
@@ -424,11 +748,14 @@ class AudioPlayer(
             // which is exactly the latency this model is meant to avoid.
             writeEndNs = System.nanoTime()
             priming = true
+            playheadStarted = false
+            startupDrained = false
+            highBufferStreak = 0
+            softTrimStreak = 0
             Log.i(
                 TAG,
-                "audio output ${rate}Hz/${channelCount}ch buffer=$bufferSize " +
-                    "buffer_ms=$bufferMs lead=$writeLeadMs" +
-                    "ms",
+                "audio output ${rate}Hz/${channelCount}ch perf=${created.performanceMode} " +
+                    "active_ms=$activeMs cap_ms=$capMs lead=${writeLeadMs}ms",
             )
             created
         } catch (error: RuntimeException) {
@@ -443,16 +770,28 @@ class AudioPlayer(
     }
 
     private fun releaseTrackLocked() {
+        val native = aaudio
+        aaudio = null
         val current = track
         track = null
         sampleRate = 0
         channels = 0
         latencyNs = 0L
+        activeBufferFrames = 0
+        targetPacketFrames = 0
+        lastUnderrunCount = 0
+        lastUnderrunGrowNs = 0L
         writeEndNs = 0L
         priming = true
+        playheadStarted = false
+        startupDrained = false
+        highBufferStreak = 0
         synchronized(frameMarks) {
             frameMarks.clear()
             writtenFrames = 0L
+        }
+        if (native != null) {
+            runCatching { native.close() }
         }
         if (current != null) {
             runCatching { current.pause() }
@@ -471,20 +810,36 @@ class AudioPlayer(
         private const val RESET_JUMP_NS = 2_000 * NANOS_PER_MILLI
 
         /** Write this far ahead of the packet's playout slot. */
-        private const val WRITE_SAFETY_NS = 40 * NANOS_PER_MILLI
+        private const val WRITE_SAFETY_NS = 20 * NANOS_PER_MILLI
         /**
-         * Audio queued ahead of the playhead beyond this means the writer has
-         * fallen behind (typically the connection-start packet burst). The
-         * device buffer is then permanently full and `write()` blocks, so the
-         * queue has to be flushed rather than written down.
+         * Minimum ceiling for sustained audio queued ahead of the playhead.
+         * Scaled against `2 * latencyNs` so hardware tracks with an 80 ms
+         * minimum buffer do not resync on normal Wi-Fi bursts.
          */
-        private const val MAX_BUFFERED_NS = 100 * NANOS_PER_MILLI
+        private const val MAX_BUFFERED_NS = 140 * NANOS_PER_MILLI
+        /** Grace ceiling while a newly started AudioTrack's DSP is spinning up. */
+        private const val STARTUP_MAX_BUFFERED_NS = 300 * NANOS_PER_MILLI
+        /** Upper bound on HAL timestamp extrapolation to guard against stalls. */
+        private const val MAX_TIMESTAMP_EXTRAPOLATE_NS = 250 * NANOS_PER_MILLI
+        /** Consecutive over-limit packets required before recreating AudioTrack. */
+        private const val RESYNC_STREAK_PACKETS = 5
+        /** Soft ring-backlog ceiling above which single frames are trimmed smoothly. */
+        private const val SOFT_TRIM_MIN_NS = 70 * NANOS_PER_MILLI
+        private const val SOFT_TRIM_HEADROOM_NS = 45 * NANOS_PER_MILLI
+        private const val SOFT_TRIM_STREAK_PACKETS = 3
+        /** Initial active AudioTrack write threshold for 10 ms game chunks. */
+        private const val GAME_INITIAL_BUFFER_MS = 28
+        /** Initial active AudioTrack write threshold for 20 ms desk chunks. */
+        private const val DESK_INITIAL_BUFFER_MS = 40
+        /** Minimum interval between automatic +10 ms buffer growths on underrun. */
+        private const val UNDERRUN_GROW_COOLDOWN_NS = 500 * NANOS_PER_MILLI
 
         /**
          * A packet whose slot is this far in the past cannot be played on
          * time any more; skipping it walks the queue back to the live edge.
          */
-        private const val LATE_DROP_NS = 25 * NANOS_PER_MILLI
+        private const val LATE_DROP_NS = 120 * NANOS_PER_MILLI
+        private const val LATE_DROP_MIN_QUEUED_NS = 40 * NANOS_PER_MILLI
         private const val UNDERRUN_NS = 500 * NANOS_PER_MILLI
     }
 }

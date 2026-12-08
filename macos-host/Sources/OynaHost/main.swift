@@ -339,16 +339,24 @@ if options.listDevices || options.revokeDevice != nil {
         let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
         let device = try CoreDevice(dataDir: directory, forceFileKeyStore: options.fileKeystore)
         if let name = options.revokeDevice {
-            guard let target = try device.core.trustedDevices().first(where: { $0.name == name }) else {
-                fputs("oyna-host: no trusted device named \(name)\n", stderr)
+            guard let target = try device.core.trustedDevices().first(where: {
+                $0.name == name || $0.nickname == name
+            }) else {
+                fputs("oyna-host: no device named \(name)\n", stderr)
                 exit(1)
             }
-            _ = try device.core.revoke(publicKey: target.publicKey)
-            print("revoked \(name)")
+            if target.kind == .saved {
+                try device.core.removeSavedDevice(publicKey: target.publicKey)
+            } else {
+                _ = try device.core.revoke(publicKey: target.publicKey)
+            }
+            print("removed \(name)")
         } else {
             for trusted in try device.core.trustedDevices() {
+                let tier = trusted.kind == .personal ? "mine" : "saved"
+                let display = trusted.nickname ?? trusted.name
                 let origin = trusted.introducedBy == nil ? "paired" : "introduced"
-                print("\(trusted.name)\t\(trusted.platform)\t\(origin)\t\(trusted.permissions)")
+                print("\(display)\t\(tier)\t\(trusted.platform)\t\(origin)\t\(trusted.permissions)")
             }
         }
         exit(0)

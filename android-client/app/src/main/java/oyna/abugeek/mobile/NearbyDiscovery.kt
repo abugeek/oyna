@@ -6,6 +6,11 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.NetworkInterface
+import kotlin.concurrent.thread
 
 /** One Oyna device found on the local network. */
 data class NearbyHost(
@@ -35,6 +40,8 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
     private val pending = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
     private var listener: NsdManager.DiscoveryListener? = null
+    private var broadcastRunning = false
+    private var broadcastSocket: DatagramSocket? = null
     private var failed = false
 
     fun start() {
@@ -56,6 +63,7 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
                 Log.w(TAG, "stop discovery failed: $errorCode").let { }
         }
         listener = discovery
+        startBroadcastProbe()
         try {
             manager.discoverServices("_oyna._tcp.", NsdManager.PROTOCOL_DNS_SD, discovery)
         } catch (error: IllegalArgumentException) {
@@ -65,6 +73,9 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
     }
 
     fun stop() {
+        broadcastRunning = false
+        runCatching { broadcastSocket?.close() }
+        broadcastSocket = null
         val active = listener ?: return
         listener = null
         try {
@@ -73,6 +84,75 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
             Log.w(TAG, "stopServiceDiscovery: ${error.message}")
         }
         pending.clear()
+    }
+
+    private fun startBroadcastProbe() {
+        if (broadcastRunning) return
+        broadcastRunning = true
+        thread(name = "oyna-bcast-probe", isDaemon = true) {
+            val socket = runCatching {
+                DatagramSocket().apply {
+                    broadcast = true
+                    soTimeout = 700
+                }
+            }.getOrNull() ?: return@thread
+            broadcastSocket = socket
+            val query = PROBE_MAGIC.toByteArray(Charsets.UTF_8)
+            val buf = ByteArray(1024)
+            val respPacket = DatagramPacket(buf, buf.size)
+            while (broadcastRunning && !socket.isClosed) {
+                val targets = linkedSetOf(InetAddress.getByName("255.255.255.255"))
+                runCatching {
+                    val ifaces = NetworkInterface.getNetworkInterfaces()
+                    while (ifaces != null && ifaces.hasMoreElements()) {
+                        val iface = ifaces.nextElement()
+                        if (!iface.isUp || iface.isLoopback) continue
+                        for (addr in iface.interfaceAddresses) {
+                            addr.broadcast?.let { targets.add(it) }
+                        }
+                    }
+                }
+                for (target in targets) {
+                    runCatching { socket.send(DatagramPacket(query, query.size, target, DISCOVERY_PORT)) }
+                }
+                val deadline = System.currentTimeMillis() + 1_200L
+                while (broadcastRunning && System.currentTimeMillis() < deadline && !socket.isClosed) {
+                    try {
+                        respPacket.length = buf.size
+                        socket.receive(respPacket)
+                        val text = String(respPacket.data, respPacket.offset, respPacket.length, Charsets.UTF_8)
+                        if (text.startsWith(PROBE_RESPONSE_PREFIX)) {
+                            val json = org.json.JSONObject(text.removePrefix(PROBE_RESPONSE_PREFIX))
+                            val hostIp = respPacket.address.hostAddress ?: continue
+                            if (isLocalAddress(respPacket.address)) continue
+                            val port = json.optInt("port", RememberedDevices.DEFAULT_PORT)
+                            val rid = json.optString("rid", "").takeIf { it.isNotEmpty() }?.let(::hexBytes)
+                            val role = json.optString("role", "host")
+                            val name = json.optString("name", "").trim().takeIf { it.isNotEmpty() }
+                            val key = "udp:$hostIp:$port"
+                            val found = NearbyHost(
+                                serviceName = key,
+                                host = hostIp,
+                                port = port,
+                                advertisedName = name,
+                                rid = rid,
+                                isLoginWindow = role == "loginwindow",
+                            )
+                            main.post {
+                                if (listener != null && hosts.values.none { it.host == hostIp && it.port == port }) {
+                                    hosts[key] = found
+                                    publish()
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Receive timeout or socket closed; continue until deadline.
+                    }
+                }
+                if (broadcastRunning) runCatching { Thread.sleep(1_800L) }
+            }
+            runCatching { socket.close() }
+        }
     }
 
     private fun resolveNext() {
@@ -89,7 +169,8 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
 
             override fun onServiceResolved(info: NsdServiceInfo) {
                 @Suppress("DEPRECATION")
-                val address = info.host?.hostAddress
+                val inetAddress = info.host
+                val address = inetAddress?.hostAddress?.takeUnless { isLocalAddress(inetAddress) }
                 val found = address?.let {
                     val txt = info.attributes.orEmpty()
                     fun text(key: String) = txt[key]?.toString(Charsets.UTF_8)?.trim()?.takeIf { it.isNotEmpty() }
@@ -104,6 +185,7 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
                 }
                 main.post {
                     if (found != null && listener != null) {
+                        hosts.remove("udp:${found.host}:${found.port}")
                         hosts[found.serviceName] = found
                         publish()
                     }
@@ -121,12 +203,25 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
         main.post { failed = true; publish() }
     }
 
-    private companion object {
-        const val TAG = "OynaNearby"
+    companion object {
+        private const val TAG = "OynaNearby"
+        const val DISCOVERY_PORT = 5909
+        private const val PROBE_MAGIC = "OYNA_PROBE_V1"
+        private const val PROBE_RESPONSE_PREFIX = "OYNA_RESP_V1:"
 
-        fun hexBytes(hex: String): ByteArray? {
+        private fun hexBytes(hex: String): ByteArray? {
             if (hex.length % 2 != 0) return null
             return runCatching { ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() } }.getOrNull()
+        }
+
+        private fun isLocalAddress(address: java.net.InetAddress): Boolean {
+            if (address.isLoopbackAddress) return true
+            val target = address.hostAddress ?: return false
+            return runCatching {
+                NetworkInterface.getNetworkInterfaces().toList().any { iface ->
+                    iface.inetAddresses.toList().any { it.hostAddress == target }
+                }
+            }.getOrDefault(false)
         }
     }
 }
@@ -166,7 +261,8 @@ class RememberedDevices(context: Context) {
     fun forget(entry: Entry) = save(all().filterNot { it.matches(entry) })
 
     private fun Entry.matches(other: Entry) =
-        (serviceName != null && serviceName == other.serviceName) || (host == other.host && port == other.port)
+        (serviceName != null && serviceName == other.serviceName) ||
+            (host == other.host && (port == other.port || name.equals(other.name, ignoreCase = true)))
 
     private fun save(entries: List<Entry>) {
         val array = org.json.JSONArray()

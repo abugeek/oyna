@@ -8,11 +8,13 @@ public let loginWindowDeviceDirectory = "/Library/Application Support/Oyna/login
 public let loginWindowPort: UInt16 = 5902
 
 public struct HostOptions {
+    public static let defaultPort: UInt16 = 5901
+
     /// Explicit because the implicit memberwise init is internal, and the app
     /// builds options field by field rather than through the flag parser.
     public init() {}
 
-    public var port: UInt16 = 5901
+    public var port: UInt16 = Self.defaultPort
     /// Maximum negotiated rate. The client's request is capped by this; a
     /// desktop session still asks for 60 by default.
     public var fps: Int = 144

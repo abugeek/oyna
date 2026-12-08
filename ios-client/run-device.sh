@@ -18,7 +18,7 @@ xcrun devicectl device install app --device "$DEVICE_ID" \
 if [[ -n "${PAIRING_FILE:-}" ]]; then
   xcrun devicectl device copy to --device "$DEVICE_ID" --source "$PAIRING_FILE" \
     --destination Documents/pairing.key --domain-type appDataContainer \
-    --domain-identifier oyna.abugeek.mobile
+    --domain-identifier oyna.abugeek.ios
   CONNECTION_ARGS=(--pairing-document pairing.key)
 elif [[ "${PAIR_DEVICE:-0}" == "1" ]]; then
   CONNECTION_ARGS=(--pair-device)
@@ -42,4 +42,4 @@ if [[ "${OYNA_DIAGNOSTICS:-0}" == "1" ]]; then
   APP_ARGS+=(--diagnostics)
 fi
 xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
-  oyna.abugeek.mobile -- "${APP_ARGS[@]}"
+  oyna.abugeek.ios -- "${APP_ARGS[@]}"

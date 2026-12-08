@@ -629,4 +629,55 @@ class PlaybackClockTest {
         // The mode moves the audio target, never the picture.
         assertEquals(deskVideo, gameVideo)
     }
+
+    @Test
+    fun deskModeAudioFloorPreventsPastTargetsWhenAudioTrailsVideo() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 100_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        clock.mode = SessionModeFfi.DESK
+        val ptsUs = 1_000_000L
+        val videoArrivedNs = 5_000_000_000L
+        clock.videoTargetNanos(ptsUs, videoArrivedNs + 10_000_000L, videoArrivedNs)
+
+        // WASAPI loopback audio often arrives ~35 ms later than video for the
+        // same PTS. Audio must still be scheduled ahead of its arrival so
+        // AudioPlayer does not see negative targets and drop live packets.
+        val audioArrivedNs = videoArrivedNs + 35_000_000L
+        val audioTarget = clock.audioTargetNanos(ptsUs, audioArrivedNs, 20_000L)
+        assertTrue(
+            "expected audio target at least 15 ms ahead of arrival, was ${(audioTarget - audioArrivedNs) / 1_000_000L} ms",
+            audioTarget - audioArrivedNs >= 15_000_000L,
+        )
+    }
+
+    @Test
+    fun audioTimelineRecoversImmediatelyAfterLongPauseOrRouteToggle() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 35_000_000L,
+        )
+        clock.setFrameRate(60)
+        clock.mode = SessionModeFfi.DESK
+        val startNs = 10_000_000_000L
+        clock.videoTargetNanos(1_000_000L, startNs + 10_000_000L, startNs)
+        clock.audioTargetNanos(1_000_000L, startNs + 15_000_000L, 20_000L)
+
+        // Simulate a 55-second pause/discontinuity on the audio timeline:
+        // wall clock jumped +55 s while an older PTS or newly re-anchored PTS arrives.
+        val resumedNs = startNs + 55_000_000_000L
+        clock.videoTargetNanos(56_000_000L, resumedNs + 10_000_000L, resumedNs)
+        val target = clock.audioTargetNanos(1_020_000L, resumedNs + 15_000_000L, 20_000L)
+
+        // Audio must auto-reset its baseline instead of scheduling 55 seconds in the past!
+        val leadMs = (target - (resumedNs + 15_000_000L)) / 1_000_000L
+        assertTrue(
+            "expected immediate live audio target after discontinuity, got lead=${leadMs}ms",
+            leadMs in 0L..250L,
+        )
+    }
 }

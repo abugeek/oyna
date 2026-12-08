@@ -35,6 +35,12 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
+if [ -z "${OYNA_CODESIGN_IDENTITY+x}" ] && command -v security >/dev/null 2>&1; then
+  OYNA_CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-F]\{40\}\)[[:space:]]*"Apple Development:.*$/\1/p' \
+    | head -n 1 || true)"
+fi
+
 if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
   # Nested code is signed first with its own identifier, then the app signs
   # over it (no --deep: --deep would give the daemon the app's identifier,

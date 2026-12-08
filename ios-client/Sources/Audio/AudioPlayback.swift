@@ -21,7 +21,22 @@ final class AudioPlayback {
     private var lease: UUID?
     private var activation: Task<Void, Error>?
     private var writeEndLocal: CFTimeInterval?
+    private var consecutiveEarlyDrops = 0
+    private var consecutiveLateDrops = 0
     var enabled = true
+
+    func resetCounters() {
+        playedBuffers = 0
+        droppedBuffers = 0
+        droppedLate = 0
+        droppedEarly = 0
+        droppedQueueAhead = 0
+        silenceInsertions = 0
+        timelineRestarts = 0
+        lostFrames = 0
+        consecutiveEarlyDrops = 0
+        consecutiveLateDrops = 0
+    }
 
     init(clock: PlaybackClock) {
         self.clock = clock
@@ -137,7 +152,7 @@ final class AudioPlayback {
     /// Starts the engine for this format. Returns nil when playback was
     /// stopped or disabled while the audio session was activating.
     private func prepare(sampleRate: UInt32, channels: UInt8) async throws -> AVAudioFormat? {
-        if engine.isRunning, let format, format.sampleRate == Double(sampleRate), format.channelCount == UInt32(channels) {
+        if engine.isRunning, player.isPlaying, let format, format.sampleRate == Double(sampleRate), format.channelCount == UInt32(channels) {
             return format
         }
         stop()
@@ -162,6 +177,16 @@ final class AudioPlayback {
         return format
     }
 
+    private func restartPlayer() throws {
+        generation += 1
+        timelineRestarts += 1
+        player.stop()
+        marks.removeAll(keepingCapacity: true)
+        nextFrame = 0
+        writeEndLocal = nil
+        try player.playAudio()
+    }
+
     private func schedule(_ buffer: AVAudioPCMBuffer, ptsMicroseconds: UInt64, format: AVAudioFormat) throws {
         let now = CACurrentMediaTime()
         let duration = Double(buffer.frameLength) / format.sampleRate
@@ -171,23 +196,44 @@ final class AudioPlayback {
             ptsUs: ptsMicroseconds,
             received: now,
             frameDurationUs: UInt32(max(duration * 1_000_000, 1)))
-        let target = clock.targetLocalSeconds(ptsMicroseconds)
+        var target = clock.targetLocalSeconds(ptsMicroseconds, now: now)
+        let queued = max(0, (writeEndLocal ?? now) - now)
 
         if target < now - 0.080 {
-            droppedLate += 1
-            droppedBuffers += 1
-            return
+            if queued <= 0.025 || consecutiveLateDrops >= 3 {
+                clock.reanchor(ptsMicroseconds, now: now)
+                target = clock.targetLocalSeconds(ptsMicroseconds, now: now)
+                consecutiveLateDrops = 0
+            } else {
+                consecutiveLateDrops += 1
+                droppedLate += 1
+                droppedBuffers += 1
+                return
+            }
         }
         if target - now > 0.300 {
-            droppedEarly += 1
-            droppedBuffers += 1
-            return
+            if queued <= 0.025 || consecutiveEarlyDrops >= 2 {
+                clock.reanchor(ptsMicroseconds, now: now)
+                target = clock.targetLocalSeconds(ptsMicroseconds, now: now)
+                consecutiveEarlyDrops = 0
+                if queued > 0.120 {
+                    try restartPlayer()
+                }
+            } else {
+                consecutiveEarlyDrops += 1
+                droppedEarly += 1
+                droppedBuffers += 1
+                return
+            }
         }
+        consecutiveEarlyDrops = 0
+        consecutiveLateDrops = 0
         var end: CFTimeInterval
         if let current = writeEndLocal, current >= now {
             // Playout queue has accumulated excess latency ahead of the presentation timeline.
-            // Drop this buffer so playout catches back up to target.
-            if current > target + 0.035 {
+            // Only drop when actual queued audio exceeds the latency cap so minor clock skew
+            // does not cause periodic pops.
+            if current - now > 0.080 && current > target + 0.045 {
                 droppedQueueAhead += 1
                 droppedBuffers += 1
                 return
@@ -197,17 +243,12 @@ final class AudioPlayback {
                 droppedBuffers += 1
                 return
             }
-            // Only insert silence if there is a substantial missing gap (> 25 ms, over one full 20 ms frame).
-            // Sub-frame network arrival jitter (5-15 ms) plays contiguously without inserting silence.
-            if target > current + 0.025 {
-                if target - current > 0.500 {
+            // Only insert silence if there is a substantial missing gap (> 45 ms, over two 20 ms frames).
+            // Sub-frame jitter and clock skew play contiguously while the anchor gently slews.
+            if target > current + 0.045 {
+                if target - current > 0.250 {
                     // Timeline moved significantly; restart the player node cleanly.
-                    generation += 1
-                    timelineRestarts += 1
-                    player.stop()
-                    marks.removeAll(keepingCapacity: true)
-                    nextFrame = 0
-                    try player.playAudio()
+                    try restartPlayer()
                     let start = now + Self.schedulingMargin
                     if target > start {
                         _ = scheduleSilence(target - start, format: format)
@@ -219,6 +260,10 @@ final class AudioPlayback {
                     end = target
                 }
             } else {
+                let drift = current - target
+                if abs(drift) <= 0.045 {
+                    clock.slewAnchor(deltaSeconds: drift * 0.08)
+                }
                 end = current
             }
         } else {
@@ -237,9 +282,16 @@ final class AudioPlayback {
             }
         }
         if end - now > 0.300 {
-            droppedEarly += 1
-            droppedBuffers += 1
-            return
+            if consecutiveEarlyDrops < 2 {
+                consecutiveEarlyDrops += 1
+                droppedEarly += 1
+                droppedBuffers += 1
+                return
+            }
+            clock.reanchor(ptsMicroseconds, now: now)
+            try restartPlayer()
+            consecutiveEarlyDrops = 0
+            end = now + Self.schedulingMargin
         }
         writeEndLocal = end + duration
         let id = generation
@@ -273,6 +325,9 @@ final class AudioPlayback {
         marks.removeAll(keepingCapacity: true)
         nextFrame = 0
         writeEndLocal = nil
+        consecutiveEarlyDrops = 0
+        consecutiveLateDrops = 0
+        clock.reset()
         if let lease {
             let activation = activation
             self.lease = nil
@@ -285,6 +340,6 @@ final class AudioPlayback {
     }
 
     /// Earliest render time ahead of now that a newly started buffer can use.
-    private static let schedulingMargin: TimeInterval = 0.020
+    private static let schedulingMargin: TimeInterval = 0.010
     private static let opusLookaheadMicroseconds: UInt64 = 6_500
 }

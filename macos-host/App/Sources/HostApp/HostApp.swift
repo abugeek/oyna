@@ -24,7 +24,7 @@ struct MenuBarLabel: View {
     @ObservedObject var model: HostModel
 
     var body: some View {
-        Image(nsImage: MenuBarIcon.image(watched: !model.viewers.isEmpty, paused: model.isPaused))
+        Image(nsImage: MenuBarIcon.image(watched: !model.viewers.isEmpty, paused: model.isPaused, sharing: model.isRunning))
             .accessibilityLabel("Oyna, \(model.sharingLine)")
     }
 }
@@ -38,7 +38,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let loginItem = LoginItem()
     let model = HostModel()
     private var onboardingWindow: NSWindow?
-    private let banner = SessionBanner()
 
     /// Opening Oyna again (Finder, Spotlight, the Dock) is how a person looks for
     /// the app. A menu-bar app with no window answered that with nothing at all,
@@ -55,9 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
 
-        model.onViewersChanged = { [weak self] in self?.refreshBanner() }
         DevicesWindowController.shared.host = model
+        DevicesWindowController.shared.probe = probe
         DevicesWindowController.shared.onSettings = { [weak self] in self?.showSettings() }
+        DevicesWindowController.shared.onFixPermissions = { [weak self] in
+            self?.showOnboarding(startAt: .permissions)
+        }
         AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
         // The offer is used up once the comparison is answered; leaving the
         // countdown on screen implies an offer that no longer exists.
@@ -66,39 +68,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
 
         if !probe.hasOnboarded {
-            showOnboarding()
+            showOnboarding(startAt: .welcome)
             return
         }
         // Owner decision (01-A4): after setup the host runs whenever the
-        // person is signed in, without them opening anything.
-        let state = PermissionState.probe()
-        if state.isReady {
-            model.start()
-        } else {
-            // A rebuilt or re-signed bundle can lose a grant. Doing nothing
-            // here looks exactly like a healthy host that no viewer can reach:
-            // no listener, no window, no log line. Say what is missing and put
-            // the setup window back so the person can grant it.
-            var missing: [String] = []
-            if !state.screenRecording { missing.append("Screen Recording") }
-            if !state.accessibility { missing.append("Accessibility") }
-            log("app: not starting: needs \(missing.joined(separator: " and "))")
-            showOnboarding()
+        // person is signed in and the chosen role includes hosting.
+        if probe.role.needsHostPermissions {
+            let state = PermissionState.probe()
+            if state.isReady {
+                model.start()
+            } else {
+                // Missing permissions never block finishing or launching; log it
+                // and open the Devices window so the home banner guides the fix.
+                var missing: [String] = []
+                if !state.screenRecording { missing.append("Screen Recording") }
+                if !state.accessibility { missing.append("Accessibility") }
+                log("app: not starting host yet: needs \(missing.joined(separator: " and "))")
+                showDevices()
+            }
         }
+        checkWhatsNewIfNeeded()
     }
 
-    func showOnboarding() {
+    func showOnboarding(startAt startStep: OnboardingStep? = nil) {
         probe.refresh()
         probe.startPolling()
         loginItem.refresh()
 
+        let view = OnboardingView(
+            probe: probe,
+            loginItem: loginItem,
+            model: model,
+            startStep: startStep,
+            onFindNearby: { [weak self] in self?.showDevices() },
+            onDone: { [weak self] in self?.closeOnboarding() }
+        )
         if let window = onboardingWindow {
+            window.contentViewController = NSHostingController(rootView: view)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
-        }
-        let view = OnboardingView(probe: probe, loginItem: loginItem) { [weak self] in
-            self?.closeOnboarding()
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = L("onboarding.window_title", "Welcome to Oyna")
@@ -120,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // only from applicationDidFinishLaunching left a menu-bar app that
         // looked healthy and served nothing until the next launch (measured
         // 2026-11-02: permissions granted, window closed, port 5901 silent).
-        if PermissionState.probe().isReady, !model.isRunning {
+        if probe.role.needsHostPermissions, PermissionState.probe().isReady, !model.isRunning {
             model.start()
         }
     }
@@ -138,11 +147,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         SettingsWindowController.shared.show(SettingsView(
             model: model,
             loginItem: loginItem,
-            onTrustedDevices: { [weak self] in self?.showTrustedDevices() },
+            probe: probe,
+            onManageDevices: { [weak self] in self?.showTrustedDevices() },
             onStoredData: { [weak self] in self?.showStoredData() },
-            onSetup: { [weak self] in self?.showOnboarding() },
+            onReplayOnboarding: { [weak self] in self?.showOnboarding(startAt: .welcome) },
+            onGetToKnow: { [weak self] in self?.showGetToKnow() },
             report: { [weak self] in self?.reportText() ?? "" }
         ))
+    }
+
+    func showGetToKnow() {
+        GetToKnowWindowController.shared.show()
+    }
+
+    private func checkWhatsNewIfNeeded() {
+        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        let entries: [(id: String, minVersion: String, title: String, body: String)] = [
+            (
+                id: "drop",
+                minVersion: "x.y.0",
+                title: L("whats_new.drop_title", "New in Oyna: Drop"),
+                body: L("whats_new.drop_body", "Send files to any connected device by dropping them onto its window.")
+            ),
+        ]
+        for entry in entries {
+            if probe.shouldShowWhatsNew(id: entry.id, minVersion: entry.minVersion, currentVersion: currentVersion) {
+                probe.markWhatsNewShown(entry.id)
+                let alert = NSAlert()
+                alert.messageText = entry.title
+                alert.informativeText = entry.body
+                alert.addButton(withTitle: L("stored.ok", "OK"))
+                alert.runModal()
+                break
+            }
+        }
     }
 
     func sendFilesToViewer() {
@@ -177,14 +215,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         StoredDataWindowController.shared.show()
     }
 
-    /// Redraws the floating banner: shown for the first viewer, hidden when
-    /// the last one leaves, and never while the host is stopped.
-    private func refreshBanner() {
-        banner.update(viewers: model.viewers,
-                      isPaused: model.isPaused,
-                      onPause: { [weak self] in self?.model.togglePause() },
-                      onStop: { [weak self] in self?.model.stop() })
-    }
+    /// Viewer state is surfaced in the menu-bar icon and popover without a
+    /// floating banner over the shared desktop.
+    private func refreshBanner() {}
 }
 
 /// Why a login-window change was refused by the daemon's reply.
@@ -217,9 +250,10 @@ final class HostModel: ObservableObject {
     @Published private(set) var energy = EnergySettings.read()
     /// A wake-setting change is in flight.
     @Published private(set) var energyBusy = false
-    @Published var port: String = "5901" {
+    @Published var port: String = String(EngineConfiguration.defaultPort) {
         didSet { port = port.filter(\.isNumber) }
     }
+    @Published private(set) var deviceName: String
 
     /// Called after the viewer list changes so the delegate can redraw the
     /// banner; kept out of `Published` because the banner is AppKit.
@@ -231,8 +265,23 @@ final class HostModel: ObservableObject {
     private let storeLock: DeviceStoreLock
 
     init() {
-        storeLock = DeviceStoreLock(deviceDirectory: HostIdentity.defaultDeviceDirectory())
+        let dir = HostIdentity.defaultDeviceDirectory()
+        storeLock = DeviceStoreLock(deviceDirectory: dir)
+        let resolvedName = TrustedDeviceStore.deviceName(at: dir)
+        self.deviceName = resolvedName
+        self.configuration.serviceName = resolvedName
         configureEngine()
+    }
+
+    func updateDeviceName(_ name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try TrustedDeviceStore.setDeviceName(trimmed, at: configuration.deviceDirectory)
+        deviceName = trimmed
+        configuration.serviceName = trimmed
+        if isRunning {
+            stop()
+            start()
+        }
     }
 
     private func configureEngine() {
@@ -326,7 +375,7 @@ final class HostModel: ObservableObject {
 
     func start() {
         refreshPermissions()
-        configuration.port = UInt16(port) ?? 5901
+        configuration.port = UInt16(port) ?? EngineConfiguration.defaultPort
         log("app: starting host on port \(configuration.port)")
         do {
             try storeLock.acquire()

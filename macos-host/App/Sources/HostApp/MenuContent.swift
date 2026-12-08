@@ -15,7 +15,7 @@ struct MenuContent: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if !model.viewers.isEmpty { watchingCard }
-            if model.needsPermissions { permissionsRow }
+            if delegate.probe.role.needsHostPermissions && model.needsPermissions { permissionsRow }
             devicesSection
             Divider()
             footer
@@ -74,7 +74,7 @@ struct MenuContent: View {
 
     private var permissionsRow: some View {
         Button {
-            delegate.showOnboarding()
+            delegate.showOnboarding(startAt: .permissions)
         } label: {
             HStack {
                 Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
@@ -90,18 +90,22 @@ struct MenuContent: View {
 
     @ViewBuilder
     private var devicesSection: some View {
-        let known = devices.cards.filter(\.isKnown).prefix(4)
+        let mine = devices.cards.filter(\.isMine)
+        let saved = devices.cards.filter(\.isSaved)
+        let listed = Array((mine + saved).prefix(4))
         VStack(alignment: .leading, spacing: 4) {
-            Text(L("devices.yours", "Your devices"))
+            Text(mine.isEmpty && !saved.isEmpty
+                 ? L("devices.section_saved", "Saved")
+                 : L("devices.section_mine", "My Devices"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            if known.isEmpty {
+            if listed.isEmpty {
                 Text(L("menu.no_devices", "Devices you add appear here."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
             }
-            ForEach(Array(known)) { card in
+            ForEach(listed) { card in
                 Button {
                     devices.activate(card)
                 } label: {
@@ -110,7 +114,7 @@ struct MenuContent: View {
                             .frame(width: 22)
                             .foregroundStyle(card.isNearby ? Color.oynaAccent : .secondary)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(card.name).lineLimit(1)
+                            Text(card.displayName).lineLimit(1)
                             Text(card.statusLine)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -125,7 +129,7 @@ struct MenuContent: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(card.name)
+                .accessibilityLabel(card.displayName)
                 .accessibilityValue(card.statusLine)
             }
             Button(L("menu.open_oyna", "All Devices…")) { delegate.showDevices() }
@@ -166,13 +170,33 @@ struct MenuContent: View {
 }
 
 /// The menu-bar icon: the Twin Shutters mark, as a template image while idle
-/// and in Firuza while someone is watching (§8 "You are shared").
+/// and inside a colored badge (Firuza while active, orange while paused) when
+/// someone is watching, without covering desktop space with a floating banner.
 enum MenuBarIcon {
     @MainActor
-    static func image(watched: Bool, paused: Bool) -> NSImage {
-        let size: CGFloat = 18
-        let color: Color = watched ? (paused ? .orange : .oynaAccent) : .black
-        let renderer = ImageRenderer(content: OynaMarkShape().fill(color).frame(width: size, height: size))
+    static func image(watched: Bool, paused: Bool, sharing: Bool = true) -> NSImage {
+        let content: AnyView
+        if watched {
+            let badgeColor: Color = paused ? .orange : .oynaAccent
+            content = AnyView(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(badgeColor)
+                    OynaMarkShape()
+                        .fill(.white)
+                        .frame(width: 12, height: 12)
+                }
+                .frame(width: 22, height: 18)
+            )
+        } else {
+            content = AnyView(
+                OynaMarkShape()
+                    .fill(.black)
+                    .opacity(sharing ? 1 : 0.38)
+                    .frame(width: 18, height: 18)
+            )
+        }
+        let renderer = ImageRenderer(content: content)
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
             ?? NSImage()

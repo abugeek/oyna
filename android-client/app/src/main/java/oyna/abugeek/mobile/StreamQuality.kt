@@ -28,6 +28,8 @@ data class StreamQuality(
     /** Let the shared policy choose geometry, codec, quality, and bitrate. */
     val automaticQuality: Boolean = true,
     val intent: StreamIntent = StreamIntent.BALANCED,
+    /** Step down resolution/FPS automatically when Android Battery Saver is on. */
+    val respectBatterySaver: Boolean = true,
 ) {
     fun normalized(): StreamQuality {
         val cleanWidth = ((width.coerceIn(320, 7680) + 1) / 2) * 2
@@ -78,6 +80,7 @@ data class StreamQuality(
         private const val KEY_JITTER = "maxJitterMs"
         private const val KEY_AUTOMATIC = "automaticQuality"
         private const val KEY_INTENT = "intent"
+        private const val KEY_RESPECT_BATTERY = "respectBatterySaver"
 
         val resolutions = listOf(
             Resolution("540p", 960, 540),
@@ -104,6 +107,7 @@ data class StreamQuality(
                 automaticQuality = prefs.getBoolean(KEY_AUTOMATIC, true),
                 intent = StreamIntent.fromName(prefs.getString(KEY_INTENT, null))
                     ?: StreamIntent.BALANCED,
+                respectBatterySaver = prefs.getBoolean(KEY_RESPECT_BATTERY, true),
             ).normalized()
         }
 
@@ -120,6 +124,7 @@ data class StreamQuality(
                 .putInt(KEY_JITTER, clean.maxJitterMs)
                 .putBoolean(KEY_AUTOMATIC, clean.automaticQuality)
                 .putString(KEY_INTENT, clean.intent.name)
+                .putBoolean(KEY_RESPECT_BATTERY, clean.respectBatterySaver)
                 .apply()
         }
 

@@ -10,12 +10,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.ReceiveChannel
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import uniffi.oyna_viewer_ffi.SessionModeFfi
 import uniffi.oyna_viewer_ffi.decodeWarmUpFps
 
 /**
@@ -79,6 +82,13 @@ class VideoDecoder(
     @Volatile
     private var warmUpHeight = 0
 
+    @Volatile
+    private var warmUpTargetFps = 0
+
+    /** Highest decoder queue depth observed during warm-up (to distinguish real saturation from idle desktop). */
+    @Volatile
+    private var warmUpMaxQueue = 0
+
     /**
      * Frames handed to MediaCodec but not yet returned for display. This is
      * the receiver-side decoder backlog reported to the host ABR; the input
@@ -86,8 +96,38 @@ class VideoDecoder(
      */
     private val inFlight = AtomicInteger()
 
+    private val arrivalLock = Any()
+    private val arrivalPtsUs = LongArray(ARRIVAL_RING_SIZE) { Long.MIN_VALUE }
+    private val arrivalTimeNs = LongArray(ARRIVAL_RING_SIZE)
+    private var arrivalCursor = 0
+
+    private fun recordArrival(ptsUs: Long, arrivedNs: Long) {
+        synchronized(arrivalLock) {
+            arrivalPtsUs[arrivalCursor] = ptsUs
+            arrivalTimeNs[arrivalCursor] = arrivedNs
+            arrivalCursor = (arrivalCursor + 1) % ARRIVAL_RING_SIZE
+        }
+    }
+
+    private fun takeArrivalNs(ptsUs: Long): Long = synchronized(arrivalLock) {
+        for (i in 0 until ARRIVAL_RING_SIZE) {
+            if (arrivalPtsUs[i] == ptsUs) {
+                arrivalPtsUs[i] = Long.MIN_VALUE
+                return@synchronized arrivalTimeNs[i]
+            }
+        }
+        Long.MIN_VALUE
+    }
+
     val queueDepth: Int
         get() = maxOf(0, inFlight.get())
+
+    /**
+     * When true (or in [SessionModeFfi.GAME]), hand each decoded frame straight
+     * to SurfaceFlinger with zero artificial jitter-buffer hold.
+     */
+    @Volatile
+    var immediateRelease: Boolean = false
 
     /** Report renders from MediaCodec (SurfaceView); TextureView reports its own latches. */
     var reportRenders = false
@@ -112,53 +152,73 @@ class VideoDecoder(
         warmUpCodec = codec
         warmUpWidth = width
         warmUpHeight = height
-        job = scope.launch {
-            var configured = false
-            var configureFailures = 0
-            var waitingForKeyframe = false
-            while (isActive) {
-                val frame = frames.receiveCatching().getOrNull() ?: break
-                if (!configured) {
-                    if (!frame.keyframe) {
-                        telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
-                        continue
-                    }
-                    if (!configure(surface, width, height, fps, codec, frame.data)) {
-                        telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
-                        configureFailures += 1
-                        // Retry once in case the first keyframe was incomplete,
-                        // then stop the retry loop. Re-requesting keyframes
-                        // forever leaves the viewer on a black screen and can
-                        // hide the real problem (an unsupported size/profile).
-                        if (configureFailures >= 2) {
-                            Log.w(TAG, "decoder cannot configure ${codec.label} ${width}x$height")
-                            onDecoderUnsupported()
-                            break
+        warmUpTargetFps = fps
+        warmUpMaxQueue = 0
+        val inputDispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread(
+                {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                    runnable.run()
+                },
+                "oyna-decode-in",
+            ).apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+        job = scope.launch(inputDispatcher) {
+            try {
+                var configured = false
+                var configureFailures = 0
+                var waitingForKeyframe = false
+                while (isActive) {
+                    val frame = frames.receiveCatching().getOrNull() ?: break
+                    if (!configured) {
+                        if (!frame.keyframe) {
+                            telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
+                            continue
                         }
-                        continue
+                        val keyframeBytes = if (frame.offset == 0 && frame.length == frame.data.size) {
+                            frame.data
+                        } else {
+                            frame.data.copyOfRange(frame.offset, frame.offset + frame.length)
+                        }
+                        if (!configure(surface, width, height, fps, codec, keyframeBytes)) {
+                            telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
+                            configureFailures += 1
+                            // Retry once in case the first keyframe was incomplete,
+                            // then stop the retry loop. Re-requesting keyframes
+                            // forever leaves the viewer on a black screen and can
+                            // hide the real problem (an unsupported size/profile).
+                            if (configureFailures >= 2) {
+                                Log.w(TAG, "decoder cannot configure ${codec.label} ${width}x$height")
+                                onDecoderUnsupported()
+                                break
+                            }
+                            continue
+                        }
+                        configured = true
+                        configureFailures = 0
+                        waitingForKeyframe = false
                     }
-                    configured = true
-                    configureFailures = 0
-                    waitingForKeyframe = false
-                }
-                if (waitingForKeyframe) {
-                    if (!frame.keyframe) {
-                        telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
-                        continue
+                    if (waitingForKeyframe) {
+                        if (!frame.keyframe) {
+                            telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
+                            continue
+                        }
+                        waitingForKeyframe = false
                     }
-                    waitingForKeyframe = false
-                }
-                try {
-                    if (!feed(frame)) {
-                        waitingForKeyframe = true
+                    try {
+                        if (!feed(frame)) {
+                            waitingForKeyframe = true
+                            onKeyframeNeeded()
+                        }
+                    } catch (error: IllegalStateException) {
+                        Log.w(TAG, "decoder failure", error)
+                        releaseCodec()
+                        configured = false
                         onKeyframeNeeded()
                     }
-                } catch (error: IllegalStateException) {
-                    Log.w(TAG, "decoder failure", error)
-                    releaseCodec()
-                    configured = false
-                    onKeyframeNeeded()
                 }
+            } finally {
+                inputDispatcher.close()
             }
         }
     }
@@ -167,6 +227,10 @@ class VideoDecoder(
         job?.cancel()
         job = null
         inFlight.set(0)
+        synchronized(arrivalLock) {
+            arrivalPtsUs.fill(Long.MIN_VALUE)
+            arrivalCursor = 0
+        }
         releaseCodec()
     }
 
@@ -211,7 +275,10 @@ class VideoDecoder(
             }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
-            format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
+            // Request maximum VPU clock (Short.MAX_VALUE) so Qualcomm/Exynos/MediaTek
+            // DVFS governors do not underclock the hardware decoder down to 1/fps per
+            // frame; fall back to nominal fps if a strict OEM rejects the high rate.
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
             // Decoders that support it emit each frame as soon as it is
             // decoded instead of holding a reorder window; others ignore it.
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
@@ -224,7 +291,13 @@ class VideoDecoder(
                 )?.let { MediaCodec.createByCodecName(it) }
             }.getOrNull() ?: MediaCodec.createDecoderByType(mime)
             applyVendorLowLatency(decoder.name, format)
-            decoder.configure(format, surface, null, 0)
+            try {
+                decoder.configure(format, surface, null, 0)
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "max operating rate rejected by ${decoder.name}; retrying at ${fps}fps", error)
+                format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
+                decoder.configure(format, surface, null, 0)
+            }
             if (reportRenders) {
                 val thread = HandlerThread(
                     "oyna-render",
@@ -305,13 +378,14 @@ class VideoDecoder(
         }
         val buffer = decoder.getInputBuffer(index) ?: return false
         buffer.clear()
-        if (buffer.capacity() < frame.data.size) {
-            Log.w(TAG, "access unit too large: ${frame.data.size} > ${buffer.capacity()}")
+        if (buffer.capacity() < frame.length) {
+            Log.w(TAG, "access unit too large: ${frame.length} > ${buffer.capacity()}")
             decoder.queueInputBuffer(index, 0, 0, frame.ptsUs, 0)
             return false
         }
-        buffer.put(frame.data)
-        decoder.queueInputBuffer(index, 0, frame.data.size, frame.ptsUs, 0)
+        buffer.put(frame.data, frame.offset, frame.length)
+        recordArrival(frame.ptsUs, frame.arrivedNs)
+        decoder.queueInputBuffer(index, 0, frame.length, frame.ptsUs, 0)
         inFlight.incrementAndGet()
         telemetry?.onFed(frame.ptsUs)
         return true
@@ -333,11 +407,41 @@ class VideoDecoder(
                 when (val index = decoder.dequeueOutputBuffer(info, OUTPUT_TIMEOUT_US)) {
                     in 0..Int.MAX_VALUE -> {
                         val readyNs = System.nanoTime()
-                        val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs)
-                        val releaseNs = vsync?.align(maxOf(targetNs, readyNs)) ?: maxOf(targetNs, readyNs)
-                        decoder.releaseOutputBuffer(index, releaseNs)
-                        inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
-                        telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
+                        val arrivedNs = takeArrivalNs(info.presentationTimeUs)
+                        val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs, arrivedNs)
+                        val pending = inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
+                        val lateNs = readyNs - targetNs
+                        if (pending >= CATCH_UP_DROP_QUEUE && lateNs > CATCH_UP_DROP_LATE_NS) {
+                            // A standing backlog (e.g. startup configure burst or Wi-Fi hiccup)
+                            // must drain at full hardware speed instead of staying trapped
+                            // behind VsyncAligner's 1-frame-per-vsync throttle. Skip presenting
+                            // stale intermediate frames; MediaCodec already decoded them so
+                            // reference frames stay intact.
+                            decoder.releaseOutputBuffer(index, false)
+                            vsync?.reset()
+                            telemetry?.onDrop(StreamTelemetry.Drop.STALE)
+                        } else if (immediateRelease || clock.mode == SessionModeFfi.GAME) {
+                            // Low-latency / Game mode minimizes glass-to-glass latency: hand
+                            // each decoded frame to SurfaceFlinger immediately with zero
+                            // artificial jitter-buffer hold.
+                            decoder.releaseOutputBuffer(index, true)
+                            vsync?.reset()
+                            telemetry?.onReleased(info.presentationTimeUs, readyNs, readyNs)
+                        } else if (lateNs > CATCH_UP_ASAP_LATE_NS) {
+                            // Frame is materially past its display target: present ASAP without
+                            // advancing a future vsync slot so SurfaceFlinger shows the newest
+                            // frame on the very next refresh and drains any remaining queue.
+                            decoder.releaseOutputBuffer(index, true)
+                            vsync?.reset()
+                            telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
+                        } else {
+                            val releaseNs = maxOf(
+                                vsync?.align(targetNs, readyNs) ?: targetNs,
+                                readyNs,
+                            )
+                            decoder.releaseOutputBuffer(index, releaseNs)
+                            telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
+                        }
                         decoded++
                         if (decoded == 1L) {
                             // Rig instrumentation: marks the first presented frame so
@@ -382,11 +486,28 @@ class VideoDecoder(
             return
         }
         warmUpFrames += 1
+        val depth = queueDepth
+        if (depth > warmUpMaxQueue) {
+            warmUpMaxQueue = depth
+        }
         val elapsedMs = (nowNs - warmUpStartNs) / 1_000_000
         if (elapsedMs < WARM_UP_MS) return
         warmUpDone = true
         val codec = warmUpCodec ?: return
         val fps = decodeWarmUpFps(warmUpFrames.toUInt(), elapsedMs.toULong())?.toInt() ?: return
+        // A static desktop or 30 fps video emits fewer frames than the stream
+        // target while decoder queue stays at 0-1. Recording that arrival rate
+        // as a hardware decoder ceiling falsely locked capable 60/90 fps phones
+        // to 30 fps. Only persist a measurement when the decoder was actually
+        // fed near target rate or built a real backlog (queue >= 4).
+        if (fps < warmUpTargetFps - 2 && warmUpMaxQueue < WARM_UP_SATURATION_QUEUE) {
+            Log.i(
+                TAG,
+                "warm-up skipped (source-limited): ${codec.label} ${warmUpWidth}x${warmUpHeight} " +
+                    "saw $fps/$warmUpTargetFps fps maxQueue=$warmUpMaxQueue",
+            )
+            return
+        }
         Log.i(TAG, "warm-up: ${codec.label} ${warmUpWidth}x${warmUpHeight} sustained $fps fps")
         onWarmUp?.invoke(codec, warmUpWidth, warmUpHeight, fps)
     }
@@ -406,66 +527,20 @@ class VideoDecoder(
         renderThread = null
     }
 
-    private fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
-        var index = 0
-        while (index + 4 < data.size) {
-            val headerOffset = when {
-                data[index] == 0.toByte() && data[index + 1] == 0.toByte() && data[index + 2] == 1.toByte() -> {
-                    val header = index + 3
-                    index += 3
-                    header
-                }
-                data[index] == 0.toByte() && data[index + 1] == 0.toByte() &&
-                    data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte() -> {
-                    val header = index + 4
-                    index += 4
-                    header
-                }
-                else -> {
-                    index++
-                    continue
-                }
-            }
-            if (headerOffset >= data.size) {
-                break
-            }
-            val header = data[headerOffset].toInt() and 0xFF
-            val nalType = if (hevc) (header and 0x7E) ushr 1 else header and 0x1F
-            val next = findNextStart(data, headerOffset + 1)
-            var end = if (next < 0) data.size else next
-            while (end > headerOffset && data[end - 1] == 0.toByte()) {
-                end--
-            }
-            if (nalType == wantedType && end > headerOffset) {
-                val output = ByteArray(4 + (end - headerOffset))
-                output[3] = 1
-                data.copyInto(output, 4, headerOffset, end)
-                return output
-            }
-            index = end
-        }
-        return null
-    }
-
-    private fun findNextStart(data: ByteArray, from: Int): Int {
-        for (index in from until data.size - 3) {
-            if (data[index] == 0.toByte() && data[index + 1] == 0.toByte()) {
-                if (data[index + 2] == 1.toByte() ||
-                    (data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte())
-                ) {
-                    return index
-                }
-            }
-        }
-        return -1
-    }
-
     companion object {
         private const val TAG = "Oyna"
+        private const val ARRIVAL_RING_SIZE = 64
         /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */
         private const val INPUT_TIMEOUT_US = 150_000L
         private const val OUTPUT_TIMEOUT_US = 20_000L
         private const val OUTPUT_JOIN_MS = 200L
+        /** Skip rendering stale intermediate frames when both queue and lateness spike. */
+        private const val CATCH_UP_DROP_QUEUE = 2
+        private const val CATCH_UP_DROP_LATE_NS = 20_000_000L
+        /** Only break VSync lock for real lateness (>4 ms), not sub-ms clock noise. */
+        private const val CATCH_UP_ASAP_LATE_NS = 4_000_000L
+        /** Queue depth during warm-up proving the decoder, not the source, limited FPS. */
+        private const val WARM_UP_SATURATION_QUEUE = 4
 
         /**
          * How long the warm-up counts frames for.
@@ -474,5 +549,59 @@ class VideoDecoder(
          * that a person does not notice the measurement happening.
          */
         private const val WARM_UP_MS = 1_000L
+
+        internal fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
+            var index = 0
+            while (index + 4 < data.size) {
+                val headerOffset = when {
+                    data[index] == 0.toByte() && data[index + 1] == 0.toByte() && data[index + 2] == 1.toByte() -> {
+                        val header = index + 3
+                        index += 3
+                        header
+                    }
+                    data[index] == 0.toByte() && data[index + 1] == 0.toByte() &&
+                        data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte() -> {
+                        val header = index + 4
+                        index += 4
+                        header
+                    }
+                    else -> {
+                        index++
+                        continue
+                    }
+                }
+                if (headerOffset >= data.size) {
+                    break
+                }
+                val header = data[headerOffset].toInt() and 0xFF
+                val nalType = if (hevc) (header and 0x7E) ushr 1 else header and 0x1F
+                val next = findNextStart(data, headerOffset + 1)
+                var end = if (next < 0) data.size else next
+                while (end > headerOffset && data[end - 1] == 0.toByte()) {
+                    end--
+                }
+                if (nalType == wantedType && end > headerOffset) {
+                    val output = ByteArray(4 + (end - headerOffset))
+                    output[3] = 1
+                    data.copyInto(output, 4, headerOffset, end)
+                    return output
+                }
+                index = end
+            }
+            return null
+        }
+
+        private fun findNextStart(data: ByteArray, from: Int): Int {
+            for (index in from until data.size - 3) {
+                if (data[index] == 0.toByte() && data[index + 1] == 0.toByte()) {
+                    if (data[index + 2] == 1.toByte() ||
+                        (data[index + 2] == 0.toByte() && data[index + 3] == 1.toByte())
+                    ) {
+                        return index
+                    }
+                }
+            }
+            return -1
+        }
     }
 }

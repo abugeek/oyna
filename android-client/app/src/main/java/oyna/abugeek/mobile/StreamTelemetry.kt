@@ -33,6 +33,7 @@ class StreamTelemetry(
         val decodeP95Ms: Int,
         val droppedFrames: Int,
         val stutters: Int,
+        val maxExcessDelayMs: Int = 0,
     )
 
     enum class Drop { CHANNEL, INPUT_BUFFER, WAIT_KEYFRAME, STALE }
@@ -257,6 +258,7 @@ class StreamTelemetry(
      */
     fun flush(): Report {
         var maxGapMs = -1
+        var maxExcessDelayMs = 0
         var hud = ""
         var sourceFps = 0
         var arrivedFps = 0
@@ -267,6 +269,7 @@ class StreamTelemetry(
         var stuttersCount = 0
         val line = synchronized(lock) {
             maxGapMs = arrivalGapsUs.maxMs()
+            maxExcessDelayMs = excessDelayUs.maxMs().coerceAtLeast(0)
             sourceFps = if (windowPtsFrames > 1 && windowLastPtsUs > windowFirstPtsUs) {
                 ((windowPtsFrames - 1) * 1_000_000L / (windowLastPtsUs - windowFirstPtsUs)).toInt()
             } else {
@@ -350,6 +353,7 @@ class StreamTelemetry(
             decodeP95Ms = decodeP95Ms,
             droppedFrames = droppedFrames,
             stutters = stuttersCount,
+            maxExcessDelayMs = maxExcessDelayMs,
         )
     }
 

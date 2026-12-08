@@ -33,7 +33,7 @@ final class LoginWindowInstallerTests: XCTestCase {
         let plist = try XCTUnwrap(
             PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         )
-        XCTAssertEqual(plist["Label"] as? String, "dev.oyna.hostapp.loginwindow")
+        XCTAssertEqual(plist["Label"] as? String, "oyna.abugeek.macos.loginwindow")
         XCTAssertEqual(plist["LimitLoadToSessionType"] as? String, "LoginWindow")
         XCTAssertEqual(plist["RunAtLoad"] as? Bool, true)
         XCTAssertEqual(plist["KeepAlive"] as? Bool, true)

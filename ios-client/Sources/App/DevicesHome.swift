@@ -1,20 +1,22 @@
 import OynaStreamCore
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// The home of the app (§4): Devices and This device. The tab bar on iPhone
 /// becomes a glass sidebar on iPad; Settings is a sheet, not a place.
 struct DevicesHome: View {
     @Bindable var session: ClientSession
+    @Bindable var onboarding: OnboardingStore
 
     var body: some View {
         TabView {
             Tab("Devices", systemImage: "rectangle.on.rectangle") {
-                NavigationStack { DevicesPage(session: session) }
+                NavigationStack { DevicesPage(session: session, onboarding: onboarding) }
             }
             Tab(UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone",
                 systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") {
-                NavigationStack { ThisDevicePage() }
+                NavigationStack { ThisDevicePage(session: session, onboarding: onboarding) }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -25,7 +27,7 @@ struct DevicesHome: View {
 /// One card on the Devices page.
 struct DeviceCardModel: Identifiable {
     enum Kind {
-        case saved(SavedHost)
+        case saved(SavedHost, isMine: Bool)
         case trustedNearby(DiscoveredHost)
         case nearby(DiscoveredHost)
     }
@@ -41,6 +43,14 @@ struct DeviceCardModel: Identifiable {
         return true
     }
 
+    var isMine: Bool {
+        switch kind {
+        case .saved(_, let isMine): return isMine
+        case .trustedNearby(let host): return host.resolvedKind == .personal
+        case .nearby: return false
+        }
+    }
+
     var statusLine: LocalizedStringKey {
         if isLoginWindow { return "At the login window" }
         switch kind {
@@ -52,11 +62,19 @@ struct DeviceCardModel: Identifiable {
 
 struct DevicesPage: View {
     @Bindable var session: ClientSession
+    @Bindable var onboarding: OnboardingStore
     @State private var showsSettings = false
+    @State private var notSharingCard: DeviceCardModel?
     @State private var showsAddress = false
     @State private var openingID: String?
     @State private var bloomID: String?
+    @State private var myDeviceKeys: Set<Data> = []
+    @State private var staleDevices: [TrustedDevice] = []
+    @State private var notificationsDenied = false
+    @State private var actionError: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     private var cards: [DeviceCardModel] {
         let nearby = session.discovery.hosts
@@ -64,10 +82,16 @@ struct DevicesPage: View {
         var usedDiscovery = Set<String>()
         for host in session.library.hosts {
             let match = nearby.first {
-                $0.serviceName == host.settings.serviceName || $0.resolvedName == host.name
+                $0.serviceName == host.settings.serviceName
+                    || $0.resolvedName == host.name
+                    || (host.publicKey != nil && $0.resolvedKey == host.publicKey)
             }
             if let match { usedDiscovery.insert(match.id) }
-            result.append(DeviceCardModel(id: host.id.uuidString, name: host.name, kind: .saved(host),
+            let resolvedIsMine = (host.publicKey.map { myDeviceKeys.contains($0) } ?? false)
+                || (match?.resolvedKind == .personal)
+            let displayName = match?.resolvedName ?? host.name
+            result.append(DeviceCardModel(id: host.id.uuidString, name: displayName,
+                                          kind: .saved(host, isMine: resolvedIsMine),
                                           isNearby: match != nil,
                                           isLoginWindow: match?.advertisement.isLoginWindow ?? false))
         }
@@ -79,20 +103,37 @@ struct DevicesPage: View {
         return result
     }
 
+    private var visibleStaleDevices: [TrustedDevice] {
+        staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
+    }
+
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 160), spacing: 16)]
+        [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 220), spacing: 14)]
     }
 
     var body: some View {
         let all = cards
+        let knownMine = all.filter { $0.isKnown && $0.isMine }
+        let knownSaved = all.filter { $0.isKnown && !$0.isMine }
+        let nearbyCards = all.filter { !$0.isKnown }
+
         Group {
-            if all.isEmpty {
+            if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
+                && session.discovery.localNetworkPermission != .denied && !notificationsDenied {
                 EmptyDevicesView(status: session.discovery.status)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        section("Your devices", all.filter(\.isKnown))
-                        section("Nearby", all.filter { !$0.isKnown })
+                    VStack(alignment: .leading, spacing: 20) {
+                        bannersView(hasKnownDevices: !knownMine.isEmpty || !knownSaved.isEmpty)
+                        if all.isEmpty {
+                            EmptyDevicesView(status: session.discovery.status)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 24)
+                        } else {
+                            section("My Devices", knownMine)
+                            section("Saved", knownSaved)
+                            section("Nearby", nearbyCards)
+                        }
                     }
                     .padding()
                 }
@@ -109,10 +150,93 @@ struct DevicesPage: View {
                 Button("Settings", systemImage: "gearshape") { showsSettings = true }
             }
         }
-        .sheet(isPresented: $showsSettings) { SettingsSheet(session: session) }
+        .sheet(isPresented: $showsSettings) { SettingsSheet(session: session, onboarding: onboarding) }
         .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
+        .alert("Couldn't update devices", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
+        .alert(
+            notSharingCard?.name ?? "",
+            isPresented: Binding(
+                get: { notSharingCard != nil },
+                set: { if !$0 { notSharingCard = nil } }
+            ),
+            presenting: notSharingCard
+        ) { card in
+            Button("OK", role: .cancel) {}
+            Button("Try anyway") { startOpening(card) }
+        } message: { card in
+            Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
+        }
         .onChange(of: session.isConnecting) { if !session.isConnecting { openingID = nil } }
         .onChange(of: session.pairedCount) { bloomID = openingID }
+        .onChange(of: session.deviceRefreshToken) { reloadCoreState() }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                reloadCoreState()
+                Task { await refreshPermissions() }
+            }
+        }
+        .task {
+            reloadCoreState()
+            await refreshPermissions()
+        }
+    }
+
+    @ViewBuilder
+    private func bannersView(hasKnownDevices: Bool) -> some View {
+        if let mismatch = session.tierMismatchNotice {
+            NoticeBanner(
+                icon: "info.circle.fill",
+                tint: .orange,
+                message: mismatch,
+                primaryTitle: "OK",
+                primaryAction: { session.tierMismatchNotice = nil }
+            )
+        }
+
+        if session.discovery.localNetworkPermission == .denied || notificationsDenied {
+            NoticeBanner(
+                icon: "exclamationmark.triangle.fill",
+                tint: .orange,
+                message: String(localized: "Some permissions are off. Oyna needs Local Network and Notifications to find and connect to your devices."),
+                primaryTitle: "Open Settings",
+                primaryAction: {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+            )
+        }
+
+        let stale = visibleStaleDevices
+        if !stale.isEmpty {
+            let names = stale.map(\.displayName).joined(separator: ", ")
+            StaleDevicesBanner(
+                message: String(localized: "Not seen in 90 days: \(names). Still yours?"),
+                onKeep: {
+                    onboarding.snoozeStaleDevices(stale.map(\.publicKey))
+                },
+                onRemove: {
+                    removeStaleDevices(stale)
+                }
+            )
+        }
+
+        if hasKnownDevices && !onboarding.hasSeenHint("first_devices_tiers") {
+            NoticeBanner(
+                icon: "lightbulb.fill",
+                tint: Color.oynaAccent,
+                message: String(localized: "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices."),
+                primaryTitle: "Got it",
+                primaryAction: { onboarding.markHintSeen("first_devices_tiers") }
+            )
+        }
     }
 
     @ViewBuilder
@@ -128,8 +252,8 @@ struct DevicesPage: View {
                         }
                         .contextMenu {
                             Button(card.isKnown ? "Open" : "Add", systemImage: "play.rectangle") { open(card) }
-                            if case .saved(let host) = card.kind {
-                                Button("Remove from This List", systemImage: "trash", role: .destructive) {
+                            if case .saved(let host, _) = card.kind {
+                                Button("Remove", systemImage: "trash", role: .destructive) {
                                     session.forgetHost(host)
                                 }
                             }
@@ -146,9 +270,17 @@ struct DevicesPage: View {
     /// One primary action per card: open a known device, add a nearby one.
     private func open(_ card: DeviceCardModel) {
         guard !session.isConnecting else { return }
+        if card.isKnown && !card.isNearby {
+            notSharingCard = card
+            return
+        }
+        startOpening(card)
+    }
+
+    private func startOpening(_ card: DeviceCardModel) {
         openingID = card.id
         switch card.kind {
-        case .saved(let host):
+        case .saved(let host, _):
             session.selectHost(host)
             session.connect()
         case .trustedNearby(let host):
@@ -159,6 +291,106 @@ struct DevicesPage: View {
             session.selectDiscovered(host)
             session.pair()
         }
+    }
+
+    private func reloadCoreState() {
+        let my = (try? CoreDevice.shared.myDevices()) ?? []
+        myDeviceKeys = Set(my.map(\.publicKey))
+        staleDevices = (try? CoreDevice.shared.staleMyDevices()) ?? []
+    }
+
+    private func refreshPermissions() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationsDenied = settings.authorizationStatus == .denied
+    }
+
+    private func removeStaleDevices(_ devices: [TrustedDevice]) {
+        let keys = devices.map(\.publicKey)
+        Task {
+            do {
+                try await Task.detached {
+                    for key in keys {
+                        _ = try CoreDevice.shared.revoke(key)
+                    }
+                }.value
+                session.refreshDeviceState()
+                reloadCoreState()
+            } catch {
+                actionError = String(localized: "That device couldn't be removed. Try again.")
+            }
+        }
+    }
+}
+
+private struct NoticeBanner: View {
+    let icon: String
+    let tint: Color
+    let message: String
+    let primaryTitle: LocalizedStringKey
+    let primaryAction: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(tint)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Button(primaryTitle, action: primaryAction)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: icon)
+                        .foregroundStyle(tint)
+                        .padding(.top, 2)
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(primaryTitle, action: primaryAction)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+    }
+}
+
+private struct StaleDevicesBanner: View {
+    let message: String
+    let onKeep: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "clock.badge.questionmark")
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.subheadline)
+            }
+            HStack(spacing: 10) {
+                Button("Keep", action: onKeep)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("Remove", role: .destructive, action: onRemove)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
     }
 }
 
@@ -182,7 +414,7 @@ struct DeviceCardView: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                     .overlay(alignment: .center) {
                         ZStack {
-                            Image(systemName: card.isLoginWindow ? "lock.display" : "desktopcomputer")
+                            Image(systemName: deviceSymbol(name: card.name, isLoginWindow: card.isLoginWindow))
                                 .font(.system(size: 40, weight: .light))
                                 .foregroundStyle(.white.opacity(0.85))
                             if opening {
@@ -204,10 +436,16 @@ struct DeviceCardView: View {
                                 .background(.secondary.opacity(0.2), in: .capsule)
                         }
                     }
-                    Text(opening ? "Opening…" : card.statusLine)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                        Text(opening ? "Opening…" : card.statusLine)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -238,6 +476,29 @@ struct DeviceCardView: View {
         .accessibilityHint(card.isKnown ? Text("Opens this device") : Text("Adds this device after you compare a code"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(card.isKnown ? "connectButton" : "nearbyDevice")
+    }
+
+    private var statusDotColor: Color {
+        if card.isLoginWindow { return .orange }
+        if !card.isKnown { return Color.oynaAccent }
+        return card.isNearby ? .green : .secondary
+    }
+
+    private func deviceSymbol(name: String, isLoginWindow: Bool) -> String {
+        if isLoginWindow { return "lock.display" }
+        let lower = name.lowercased()
+        if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
+            return "ipad"
+        }
+        if lower.contains("iphone") || lower.contains("phone") || lower.contains("android") || lower.contains("galaxy")
+            || lower.contains("pixel") || lower.contains("redmi") || lower.contains("honor") || lower.contains("xiaomi") || lower.contains("oneplus") {
+            return "iphone"
+        }
+        if lower.contains("macbook") || lower.contains("laptop") || lower.contains("notebook")
+            || lower.contains("thinkpad") || lower.contains("xps") || lower.contains("zenbook") {
+            return "laptopcomputer"
+        }
+        return "desktopcomputer"
     }
 
     /// F2 step 3: the card blooms as the device becomes one of yours.
@@ -287,17 +548,28 @@ struct EmptyDevicesView: View {
 // MARK: - This device
 
 /// "This device" on iPhone and iPad: what other devices can do with it, and
-/// which devices trust it (§4, §7 honest limits).
+/// which devices are in My Devices vs Saved (§4, §7 honest limits).
 struct ThisDevicePage: View {
-    @State private var trusted: [TrustedDevice] = []
+    @Bindable var session: ClientSession
+    @Bindable var onboarding: OnboardingStore
+    @State private var myDevices: [TrustedDevice] = []
+    @State private var savedDevices: [TrustedDevice] = []
+    @State private var staleDevices: [TrustedDevice] = []
     @State private var loadError: String?
+    @State private var editingDevice: TrustedDevice?
+    @State private var nicknameDraft = ""
+    @State private var confirmingRemoveMine: TrustedDevice?
+
+    private var visibleStaleDevices: [TrustedDevice] {
+        staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
+    }
 
     var body: some View {
         Form {
             Section {
                 VStack(spacing: 12) {
                     OynaMarkView(size: 56)
-                    Text(UIDevice.current.name).font(.title2.weight(.semibold))
+                    Text(session.myDeviceName).font(.title2.weight(.semibold))
                     Text("Your other devices can't open this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Apple doesn't allow other devices to control it.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -306,48 +578,316 @@ struct ThisDevicePage: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
             }
+
+            let stale = visibleStaleDevices
+            if !stale.isEmpty {
+                Section {
+                    let names = stale.map(\.displayName).joined(separator: ", ")
+                    StaleDevicesBanner(
+                        message: String(localized: "Not seen in 90 days: \(names). Still yours?"),
+                        onKeep: {
+                            onboarding.snoozeStaleDevices(stale.map(\.publicKey))
+                        },
+                        onRemove: {
+                            revokeAll(stale)
+                        }
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+
+            if let loadError {
+                Section {
+                    Text(loadError)
+                        .foregroundStyle(.red)
+                        .font(.subheadline)
+                }
+            }
+
             Section {
-                if trusted.isEmpty {
-                    Text(loadError ?? String(localized: "Devices you add appear here."))
+                if myDevices.isEmpty {
+                    Text("Devices in My Devices appear here.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(trusted, id: \.publicKey) { device in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(device.name.isEmpty ? String(localized: "Unnamed device") : device.name)
-                        Text(device.permissions.control ? "Can be opened and controlled" : "Can be viewed")
+                ForEach(myDevices, id: \.publicKey) { device in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
+                            .font(.headline)
+                        Text(deviceSubtitle(device))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Button("Rename on this device") {
+                                editingDevice = device
+                                nicknameDraft = device.nickname ?? ""
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            Spacer()
+                            Button("Remove", role: .destructive) {
+                                confirmingRemoveMine = device
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                        }
+                        .padding(.top, 4)
                     }
+                    .padding(.vertical, 4)
                     .swipeActions {
-                        Button("Remove", role: .destructive) { revoke(device) }
+                        Button("Remove", role: .destructive) { confirmingRemoveMine = device }
                     }
                 }
             } header: {
-                Text("Trusted devices")
+                Text("My Devices")
             } footer: {
-                Text("Removing a device means it has to be added again.")
+                Text("Your own devices share clipboard, files and more, and learn about each other. Removing one removes it from all your devices.")
+            }
+
+            Section {
+                if savedDevices.isEmpty {
+                    Text("Saved devices appear here.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(savedDevices, id: \.publicKey) { device in
+                    SavedDeviceRow(
+                        device: device,
+                        subtitle: deviceSubtitle(device),
+                        onSetAskEachTime: { ask in setAskEachTime(device, ask: ask) },
+                        onToggleClipboard: { enabled in setPermissions(device, clipboard: enabled, files: device.permissions.files) },
+                        onToggleFiles: { enabled in setPermissions(device, clipboard: device.permissions.clipboard, files: enabled) },
+                        onPromoteToMine: { promoteToMine(device) },
+                        onRename: {
+                            editingDevice = device
+                            nicknameDraft = device.nickname ?? ""
+                        },
+                        onRemove: { removeSaved(device) }
+                    )
+                }
+            } header: {
+                Text("Saved")
+            } footer: {
+                Text("Saved devices are remembered one-to-one and never join My Devices automatically.")
             }
         }
         .navigationTitle(UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone")
         .task { load() }
+        .onChange(of: session.deviceRefreshToken) { load() }
+        .alert("Rename on this device", isPresented: Binding(
+            get: { editingDevice != nil },
+            set: { if !$0 { editingDevice = nil } }
+        )) {
+            TextField("Nickname", text: $nicknameDraft)
+            Button("Cancel", role: .cancel) { editingDevice = nil }
+            Button("Save") {
+                if let device = editingDevice {
+                    saveNickname(device, nickname: nicknameDraft)
+                }
+                editingDevice = nil
+            }
+        } message: {
+            Text("Only this device shows this nickname.")
+        }
+        .confirmationDialog(
+            "Remove \(confirmingRemoveMine?.displayName ?? "")?",
+            isPresented: Binding(
+                get: { confirmingRemoveMine != nil },
+                set: { if !$0 { confirmingRemoveMine = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                if let device = confirmingRemoveMine {
+                    revoke(device)
+                }
+                confirmingRemoveMine = nil
+            }
+            Button("Cancel", role: .cancel) { confirmingRemoveMine = nil }
+        } message: {
+            Text("Removes it from all your devices")
+        }
+    }
+
+    private func deviceSubtitle(_ device: TrustedDevice) -> String {
+        let platformLabel: String
+        switch device.platform {
+        case .macOs: platformLabel = "macOS"
+        case .windows: platformLabel = "Windows"
+        case .linux: platformLabel = "Linux"
+        case .android: platformLabel = "Android"
+        case .ios: platformLabel = "iOS"
+        case .unknown: platformLabel = String(localized: "Device")
+        }
+        if let nick = device.nickname, !nick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, nick != device.name {
+            return "\(platformLabel) · \(device.name)"
+        }
+        return platformLabel
     }
 
     private func load() {
         do {
-            trusted = try CoreDevice.shared.core.trustedDevices()
+            myDevices = try CoreDevice.shared.myDevices()
+            savedDevices = try CoreDevice.shared.savedDevices()
+            staleDevices = try CoreDevice.shared.staleMyDevices()
             loadError = nil
         } catch {
-            loadError = String(localized: "The list of trusted devices couldn't be read.")
+            loadError = String(localized: "The device list couldn't be read.")
         }
     }
 
-    private func revoke(_ device: TrustedDevice) {
+    private func setAskEachTime(_ device: TrustedDevice, ask: Bool) {
         do {
-            _ = try CoreDevice.shared.core.revoke(publicKey: device.publicKey)
+            try CoreDevice.shared.setAskEachTime(device.publicKey, ask: ask)
+            loadError = nil
+        } catch {
+            loadError = String(localized: "That setting couldn't be saved. Try again.")
+        }
+        load()
+    }
+
+    private func setPermissions(_ device: TrustedDevice, clipboard: Bool, files: Bool) {
+        let updated = Permissions(
+            view: device.permissions.view,
+            control: device.permissions.control,
+            clipboard: clipboard,
+            files: files
+        )
+        do {
+            try CoreDevice.shared.setPermissions(device.publicKey, permissions: updated)
+            loadError = nil
+        } catch {
+            loadError = String(localized: "Permissions couldn't be updated. Try again.")
+        }
+        load()
+    }
+
+    private func promoteToMine(_ device: TrustedDevice) {
+        let key = device.publicKey
+        Task {
+            do {
+                _ = try await Task.detached {
+                    try CoreDevice.shared.promoteToMine(key)
+                }.value
+                session.refreshDeviceState()
+                loadError = nil
+            } catch {
+                loadError = String(localized: "That device couldn't be added to My Devices. Try again.")
+            }
+            load()
+        }
+    }
+
+    private func saveNickname(_ device: TrustedDevice, nickname: String) {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try CoreDevice.shared.setDeviceNickname(device.publicKey, nickname: trimmed.isEmpty ? nil : trimmed)
+            session.refreshDeviceState()
+            loadError = nil
+        } catch {
+            loadError = String(localized: "That nickname couldn't be saved. Try again.")
+        }
+        load()
+    }
+
+    private func removeSaved(_ device: TrustedDevice) {
+        do {
+            try CoreDevice.shared.removeSavedDevice(device.publicKey)
+            session.refreshDeviceState()
+            loadError = nil
         } catch {
             loadError = String(localized: "That device couldn't be removed. Try again.")
         }
         load()
+    }
+
+    private func revoke(_ device: TrustedDevice) {
+        let key = device.publicKey
+        Task {
+            do {
+                _ = try await Task.detached {
+                    try CoreDevice.shared.revoke(key)
+                }.value
+                session.refreshDeviceState()
+                loadError = nil
+            } catch {
+                loadError = String(localized: "That device couldn't be removed. Try again.")
+            }
+            load()
+        }
+    }
+
+    private func revokeAll(_ devices: [TrustedDevice]) {
+        let keys = devices.map(\.publicKey)
+        Task {
+            do {
+                try await Task.detached {
+                    for key in keys {
+                        _ = try CoreDevice.shared.revoke(key)
+                    }
+                }.value
+                session.refreshDeviceState()
+                loadError = nil
+            } catch {
+                loadError = String(localized: "That device couldn't be removed. Try again.")
+            }
+            load()
+        }
+    }
+}
+
+private struct SavedDeviceRow: View {
+    let device: TrustedDevice
+    let subtitle: String
+    let onSetAskEachTime: (Bool) -> Void
+    let onToggleClipboard: (Bool) -> Void
+    let onToggleFiles: (Bool) -> Void
+    let onPromoteToMine: () -> Void
+    let onRename: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
+                    .font(.headline)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Toggle("Ask me each time", isOn: Binding(
+                get: { device.askEachTime },
+                set: { onSetAskEachTime($0) }
+            ))
+            Toggle("Clipboard", isOn: Binding(
+                get: { device.permissions.clipboard },
+                set: { onToggleClipboard($0) }
+            ))
+            Toggle("Files", isOn: Binding(
+                get: { device.permissions.files },
+                set: { onToggleFiles($0) }
+            ))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Make it my device", action: onPromoteToMine)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                HStack(spacing: 12) {
+                    Button("Rename on this device", action: onRename)
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    Spacer()
+                    Button("Remove", role: .destructive, action: onRemove)
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(.vertical, 6)
+        .swipeActions {
+            Button("Remove", role: .destructive, action: onRemove)
+        }
     }
 }
 
@@ -357,16 +897,63 @@ struct ThisDevicePage: View {
 /// are chosen automatically; their knobs live behind the developer toggle.
 struct SettingsSheet: View {
     @Bindable var session: ClientSession
+    @Bindable var onboarding: OnboardingStore
     @Environment(\.dismiss) private var dismiss
     @State private var developer = DeveloperMode.isOn
     @State private var versionTaps = 0
     @State private var touchPadOn = TouchPadSetting.isOn
     @State private var rightSide = TouchPadLayoutStore.rightSide
     @State private var largerControls = TouchPadLayoutStore.scale > 100
+    @State private var deviceNameDraft = ""
+    @State private var nameError: String?
+    @State private var nameSaved = false
+    @State private var selectedLanguage = UserDefaults.standard.string(forKey: "oyna.language") ?? ""
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("This device") {
+                    HStack {
+                        TextField("Device name", text: $deviceNameDraft)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit { saveDeviceName() }
+                            .accessibilityIdentifier("settingsDeviceNameField")
+                            .onChange(of: deviceNameDraft) {
+                                nameError = nil
+                                nameSaved = false
+                            }
+                        Button("Save") { saveDeviceName() }
+                            .disabled(deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                      || deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines) == session.myDeviceName)
+                    }
+                    if let nameError {
+                        Text(nameError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    } else if nameSaved {
+                        Text("Device name updated.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Picker("Language", selection: $selectedLanguage) {
+                        Text("System default").tag("")
+                        Text("English").tag("en")
+                        Text("O'zbekcha").tag("uz")
+                        Text("Русский").tag("ru")
+                        Text("Español").tag("es")
+                    }
+                    .onChange(of: selectedLanguage) {
+                        if selectedLanguage.isEmpty {
+                            UserDefaults.standard.removeObject(forKey: "oyna.language")
+                            UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+                        } else {
+                            UserDefaults.standard.set(selectedLanguage, forKey: "oyna.language")
+                            UserDefaults.standard.set([selectedLanguage], forKey: "AppleLanguages")
+                        }
+                    }
+                }
                 Section("How touch works") {
                     Text("Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls.")
                         .font(.subheadline)
@@ -382,6 +969,15 @@ struct SettingsSheet: View {
                     Text("The gamepad appears over the picture when no controller is connected. Mouse look turns the right half into a pointer, for games that aim with the mouse. Larger controls draws every control half again as big without moving it.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                }
+                Section("Help") {
+                    NavigationLink("Get to know Oyna") {
+                        GetToKnowOynaView()
+                    }
+                    Button("Show the welcome tour again") {
+                        dismiss()
+                        onboarding.replayOnboarding()
+                    }
                 }
                 if developer {
                     StreamSettingsView(session: session)
@@ -411,6 +1007,7 @@ struct SettingsSheet: View {
                     }
                 }
             }
+            .onAppear { deviceNameDraft = session.myDeviceName }
             .onChange(of: touchPadOn) { TouchPadSetting.isOn = touchPadOn }
             .onChange(of: rightSide) { TouchPadLayoutStore.rightSide = rightSide }
             .onChange(of: largerControls) {
@@ -422,6 +1019,22 @@ struct SettingsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    private func saveDeviceName() {
+        let trimmed = deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            nameError = String(localized: "Enter a name for this device.")
+            return
+        }
+        do {
+            try session.setDeviceName(trimmed)
+            deviceNameDraft = session.myDeviceName
+            nameError = nil
+            nameSaved = true
+        } catch {
+            nameError = String(localized: "That name couldn't be saved. Try a shorter name without special characters.")
         }
     }
 
@@ -481,46 +1094,92 @@ struct PairingSheet: View {
     let prompt: PairingPrompt
     let answer: (CorePairingChoice) -> Void
     @State private var answered = false
+    @State private var isMyOwnDevice = false
+
+    private var softCapReached: Bool {
+        prompt.myDevicesCount >= prompt.myDevicesSoftCap
+    }
 
     var body: some View {
-        VStack(spacing: 22) {
-            OynaMarkView(size: 40)
-            VStack(spacing: 6) {
-                Text("Add \(prompt.peerName)?").font(.title2.weight(.semibold))
-                Text("Check that both screens show the same code.").foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.center)
-            VStack(spacing: 16) {
-                Text(prompt.digits)
-                    .font(.system(size: 54, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .tracking(4)
-                    .accessibilityLabel(Text("Code \(prompt.digits)"))
-                EmblemShapesView(shapes: prompt.shapes, colors: prompt.colors)
-            }
-            .padding(.vertical, 22)
-            .padding(.horizontal, 28)
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
-            Text("Same on both screens?").font(.headline)
-            HStack(spacing: 12) {
-                Button("No") { finish(.reject) }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                Button("Yes, Trust It") { finish(.accept) }
+        ScrollView {
+            VStack(spacing: 20) {
+                OynaMarkView(size: 40)
+                VStack(spacing: 6) {
+                    Text("Add \(prompt.peerName)?").font(.title2.weight(.semibold))
+                    Text("Do the codes match?").foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                VStack(spacing: 16) {
+                    Text(prompt.digits)
+                        .font(.system(size: 54, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(4)
+                        .accessibilityLabel(Text("Code \(prompt.digits)"))
+                    EmblemShapesView(shapes: prompt.shapes, colors: prompt.colors)
+                }
+                .padding(.vertical, 22)
+                .padding(.horizontal, 28)
+                .glassEffect(.regular, in: .rect(cornerRadius: 28))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $isMyOwnDevice) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("This is my own device")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Adds it to My Devices: your devices share clipboard, files and more, and learn about each other.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("myOwnDeviceToggle")
+
+                    if softCapReached {
+                        Text(prompt.myDevicesSoftCap == 8
+                             ? "You already have 8 devices in My Devices. Are all of them yours?"
+                             : "You already have \(prompt.myDevicesSoftCap) devices in My Devices. Are all of them yours?")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(.top, 2)
+                    }
+                }
+                .padding(12)
+                .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+
+                VStack(spacing: 10) {
+                    Button {
+                        finish(isMyOwnDevice ? .acceptMine : .acceptSaved)
+                    } label: {
+                        Text(isMyOwnDevice ? "Add to My Devices" : "Save Device")
+                            .frame(maxWidth: .infinity)
+                    }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
+                    .accessibilityIdentifier("primaryPairButton")
+
+                    Button {
+                        finish(.acceptOnce)
+                    } label: {
+                        Text("Just This Once")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                }
+
+                Text("Just This Once lets it in for this visit only. Nothing is saved.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
+                HStack(spacing: 16) {
+                    Button("Can't see the other screen?") { finish(.showOnly) }
+                        .font(.callout)
+                    Button("Cancel", role: .cancel) { finish(.reject) }
+                        .font(.callout)
+                }
             }
-            Button("Just This Once") { finish(.acceptOnce) }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-            Text("Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button("Can't see the other screen?") { finish(.showOnly) }
-                .font(.callout)
+            .padding(28)
         }
-        .padding(28)
         .presentationDetents([.large])
         .interactiveDismissDisabled()
         .sensoryFeedback(.success, trigger: answered)
@@ -528,7 +1187,7 @@ struct PairingSheet: View {
 
     private func finish(_ choice: CorePairingChoice) {
         switch choice {
-        case .accept, .acceptOnce: answered = true
+        case .acceptSaved, .acceptMine, .acceptOnce: answered = true
         default: break
         }
         answer(choice)

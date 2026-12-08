@@ -232,8 +232,7 @@ private final class RustPrompts: HostPrompts, @unchecked Sendable {
     }
 
     func askRemember(peer: String) -> Bool {
-        // The Swift app does not offer remember-after-one-off yet.
-        false
+        AppPrompter.shared.rememberRequest(peer: peer)
     }
 
     func confirmFiles(peer: String, files: [FilePromptInfo]) -> Bool {
@@ -256,7 +255,8 @@ private final class RustPrompts: HostPrompts, @unchecked Sendable {
                                             shapes: Array(emblemShapes),
                                             colors: Array(emblemColors))
         switch AppPrompter.shared.pairRequest(confirmation, peer: peer) {
-        case .accept: return .accept
+        case .acceptSaved: return .acceptSaved
+        case .acceptMine: return .acceptMine
         case .acceptOnce: return .acceptOnce
         default: return .reject
         }

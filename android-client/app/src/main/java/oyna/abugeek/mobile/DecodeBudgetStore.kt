@@ -20,7 +20,9 @@ import uniffi.oyna_viewer_ffi.DecodeCodecFfi
 object DecodeBudgetStore {
     private const val TAG = "OynaDecode"
     private const val PREFS = "oyna_settings"
-    private const val KEY = "decode_budget"
+    // Bumped from `decode_budget` to invalidate stale source-limited ceilings
+    // measured on idle desktops or 30 fps content before saturation gating.
+    private const val KEY = "decode_budget_v2"
 
     /** The stored budget, or an empty one when there is none. */
     fun load(context: Context): DecodeBudgetHandle {

@@ -1,4 +1,5 @@
 import Foundation
+import SystemConfiguration
 
 /// The names this app writes on disk.
 ///
@@ -44,11 +45,19 @@ enum OynaPaths {
 
 
 /// The name other devices see for this Mac: what the person calls it in System
-/// Settings → General → About ("Abdullah's Mac mini"). It used to be the literal
-/// "Oyna", so a PC that paired with this Mac asked "Add Oyna?".
+/// Settings → General → About ("Abdullah's Mac mini"). Used as the friendly
+/// guess until the person chooses a name in onboarding or Settings.
 enum DeviceName {
     static var thisMac: String {
-        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? ProcessInfo.processInfo.hostName : name
+        if let raw = SCDynamicStoreCopyComputerName(nil, nil) as String? {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        if let localized = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !localized.isEmpty {
+            return localized
+        }
+        let host = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return host.isEmpty ? "Mac" : host
     }
 }

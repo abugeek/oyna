@@ -337,11 +337,21 @@ final class TouchPadUIView: UIView {
         let base = ghost ? opacity * 0.35 : opacity
         let alpha = min(1, base + (pressed ? 0.25 : 0))
         let fill = UIColor.white.withAlphaComponent(alpha)
-        let stroke = UIColor.white.withAlphaComponent(alpha)
+        let stroke = UIColor.white.withAlphaComponent(min(1, alpha + 0.25))
+        let backdrop = UIColor.black.withAlphaComponent(min(0.65, alpha * 0.75))
 
         switch entry.control {
         case .leftStick, .rightStick:
             let radius = min(w, h) / 2
+            let reading = current.reading()
+            let (sx, sy): (CGFloat, CGFloat) = entry.control == .leftStick
+                ? (CGFloat(reading.leftStickX), CGFloat(-reading.leftStickY))
+                : (CGFloat(reading.rightStickX), CGFloat(-reading.rightStickY))
+            context.setFillColor(backdrop.cgColor)
+            context.fillEllipse(in: CGRect(
+                x: centreX - radius, y: centreY - radius,
+                width: radius * 2, height: radius * 2
+            ))
             context.setStrokeColor(stroke.cgColor)
             context.setLineWidth(2)
             context.strokeEllipse(in: CGRect(
@@ -350,8 +360,11 @@ final class TouchPadUIView: UIView {
             ))
             context.setFillColor(fill.cgColor)
             let knob = radius * 0.45
+            let travel = max(0, radius - knob)
+            let knobX = centreX + sx * travel
+            let knobY = centreY + sy * travel
             context.fillEllipse(in: CGRect(
-                x: centreX - knob, y: centreY - knob,
+                x: knobX - knob, y: knobY - knob,
                 width: knob * 2, height: knob * 2
             ))
         case .lookArea:
@@ -378,20 +391,28 @@ final class TouchPadUIView: UIView {
                 width: arm * 2, height: thickness
             ))
         case .leftBumper, .rightBumper, .leftTrigger, .rightTrigger, .view, .menu, .guide:
-            context.setFillColor(fill.cgColor)
             let box = CGRect(
                 x: centreX - w / 2, y: centreY - h / 2, width: w, height: h
             )
-            UIBezierPath(roundedRect: box, cornerRadius: h / 2).fill()
-            drawSymbol(Self.symbol(for: entry.control), at: centreX, centreY, size: min(w, h) * 0.42, alpha: alpha)
+            let path = UIBezierPath(roundedRect: box, cornerRadius: h / 2)
+            backdrop.setFill()
+            path.fill()
+            stroke.setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+            drawSymbol(Self.symbol(for: entry.control), at: centreX, centreY, size: min(w, h) * 0.42, alpha: min(1, alpha + 0.3))
         default:
-            context.setFillColor(fill.cgColor)
             let radius = min(w, h) / 2
-            context.fillEllipse(in: CGRect(
+            let circle = CGRect(
                 x: centreX - radius, y: centreY - radius,
                 width: radius * 2, height: radius * 2
-            ))
-            drawSymbol(Self.symbol(for: entry.control), at: centreX, centreY, size: min(w, h) * 0.42, alpha: alpha)
+            )
+            context.setFillColor(backdrop.cgColor)
+            context.fillEllipse(in: circle)
+            context.setStrokeColor(stroke.cgColor)
+            context.setLineWidth(1.5)
+            context.strokeEllipse(in: circle)
+            drawSymbol(Self.symbol(for: entry.control), at: centreX, centreY, size: min(w, h) * 0.42, alpha: min(1, alpha + 0.3))
         }
     }
 

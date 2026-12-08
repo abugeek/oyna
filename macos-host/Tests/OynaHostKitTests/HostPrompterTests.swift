@@ -32,7 +32,9 @@ private final class FakePrompter: HostPrompter {
 /// Equatable to the core's public type.
 private func describe(_ choice: CorePairingChoice) -> String {
     switch choice {
-    case .accept: return "accept"
+    case .acceptSaved: return "acceptSaved"
+    case .acceptMine: return "acceptMine"
+    case .acceptOnce: return "acceptOnce"
     case .reject: return "reject"
     case .showOnly: return "showOnly"
     case .enterCode(let digits): return "enterCode(\(digits))"
@@ -45,13 +47,16 @@ final class HostPrompterTests: XCTestCase {
     // MARK: - Fake prompter: the seam is what answers
 
     func testFakePrompterAcceptReachesThePairingPath() {
-        let fake = FakePrompter(pairing: .accept)
+        let fake = FakePrompter(pairing: .acceptSaved)
         let choice = pairingChoice(fake, confirmation, peer: "10.1.2.3")
 
-        XCTAssertEqual(describe(choice), "accept")
+        XCTAssertEqual(describe(choice), "acceptSaved")
         XCTAssertEqual(fake.pairRequests.count, 1)
         XCTAssertEqual(fake.pairRequests.first?.peer, "10.1.2.3")
         XCTAssertEqual(fake.pairRequests.first?.confirmation.digits, "123456")
+
+        fake.pairing = .acceptMine
+        XCTAssertEqual(describe(pairingChoice(fake, confirmation, peer: "10.1.2.3")), "acceptMine")
     }
 
     func testFakePrompterRejectRejects() {
@@ -104,7 +109,7 @@ final class HostPrompterTests: XCTestCase {
 
     func testAutoAcceptPairingAnswersWithoutReadingStdin() {
         XCTAssertEqual(describe(CommandLinePrompter(autoAcceptPairing: true)
-            .pairRequest(confirmation, peer: "10.1.2.3")), "accept")
+            .pairRequest(confirmation, peer: "10.1.2.3")), "acceptSaved")
         XCTAssertEqual(describe(CommandLinePrompter(autoAcceptPairing: true, typedPairing: true)
             .pairRequest(confirmation, peer: "10.1.2.3")), "showOnly")
     }

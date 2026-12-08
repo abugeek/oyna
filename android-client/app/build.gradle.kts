@@ -81,6 +81,7 @@ dependencies {
         to.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-res")
     }
     implementation("com.google.android.material:material:1.14.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     // UniFFI's Kotlin bindings call the Rust core through JNA.
     implementation("net.java.dev.jna:jna:5.17.0@aar")
     implementation(libs.androidx.core.ktx)

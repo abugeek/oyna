@@ -17,7 +17,7 @@ final class PlaybackClock {
     /// the target is two frame durations plus the jitter measured here, floored
     /// at 15 ms and capped at 40 ms. Desk mode keeps the 50 ms it always had.
     /// The rule is Rust, so all four viewers agree.
-    private let audioTarget = AudioTargetHandle(deskMs: 50)
+    private let audioTarget = AudioTargetHandle(deskMs: 40)
     /// The session mode, as the host confirmed it.
     var mode: SessionModeFfi = .desk {
         didSet { if mode != oldValue { reanchorForMode() } }
@@ -38,24 +38,41 @@ final class PlaybackClock {
 
     /// Sets the anchor if needed and returns the current anchor PTS.
     @discardableResult
-    func anchorIfNeeded(_ ptsUs: UInt64) -> UInt64 {
-        let now = CACurrentMediaTime()
+    func anchorIfNeeded(_ ptsUs: UInt64, now: CFTimeInterval = CACurrentMediaTime()) -> UInt64 {
         if anchorPtsUs == nil || (maxPtsUs > 1_000_000 && ptsUs < maxPtsUs - 1_000_000) {
             anchor(ptsUs, now: now)
         }
         maxPtsUs = max(maxPtsUs, ptsUs)
         let current = anchorPtsUs ?? ptsUs
         let projected = anchorLocal + Double(Int64(ptsUs) - Int64(current)) / 1_000_000
-        if projected - now > 5 {
+        if projected - now > 0.500 || projected < now - 0.150 {
             anchor(ptsUs, now: now)
         }
         return anchorPtsUs ?? ptsUs
     }
 
+    /// Forces the playout anchor to `ptsUs` starting from `now + startupDelayUs`.
+    func reanchor(_ ptsUs: UInt64, now: CFTimeInterval = CACurrentMediaTime()) {
+        anchor(ptsUs, now: now)
+    }
+
+    func reset() {
+        anchorPtsUs = nil
+        anchorLocal = 0
+        maxPtsUs = 0
+    }
+
     /// Local monotonic time at which a packet with `ptsUs` should be played.
-    func targetLocalSeconds(_ ptsUs: UInt64) -> CFTimeInterval {
-        let anchorPts = anchorIfNeeded(ptsUs)
+    func targetLocalSeconds(_ ptsUs: UInt64, now: CFTimeInterval = CACurrentMediaTime()) -> CFTimeInterval {
+        let anchorPts = anchorIfNeeded(ptsUs, now: now)
         return anchorLocal + Double(Int64(ptsUs) - Int64(anchorPts)) / 1_000_000
+    }
+
+    /// Gently slews the playout anchor to track hardware clock drift without
+    /// triggering periodic drops or silence insertions.
+    func slewAnchor(deltaSeconds: Double) {
+        guard anchorPtsUs != nil else { return }
+        anchorLocal += deltaSeconds
     }
 
     /// Records one audio packet's arrival, so the game-mode target can follow

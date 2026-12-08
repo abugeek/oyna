@@ -5,6 +5,7 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
@@ -20,7 +21,6 @@ import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.KeyStoreFailure
 import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.PlatformKeyStore
-import uniffi.oyna_core_ffi.StoreMode
 
 /**
  * The core's wrapping key in Android Keystore.
@@ -187,9 +187,6 @@ object DeviceCore {
     @Volatile
     private var core: Core? = null
 
-    @Volatile
-    private var roomCore: Core? = null
-
     /** Debug rig only: `HostActivity --ez skipUnlock true` bypasses the presence prompt. */
     @Volatile
     var skipUnlockForRig: Boolean = false
@@ -207,35 +204,46 @@ object DeviceCore {
 
     fun activity(): android.app.Activity? = currentActivity?.get()
 
+    /**
+     * Friendly device name guess used until the user chooses a name in onboarding
+     * or Settings (Task 28 §3.2).
+     */
+    fun guessDeviceName(context: Context): String {
+        val globalName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            runCatching {
+                Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+            }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        if (globalName != null) return globalName
+        val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+        val model = Build.MODEL?.trim().orEmpty()
+        val combined = when {
+            manufacturer.isNotEmpty() && model.isNotEmpty() ->
+                if (model.startsWith(manufacturer, ignoreCase = true)) model else "$manufacturer $model"
+            model.isNotEmpty() -> model
+            manufacturer.isNotEmpty() -> manufacturer
+            else -> ""
+        }.trim()
+        return combined.ifEmpty { "Android" }
+    }
+
+    /** Returns the core's chosen device name when open, or a friendly guess. */
+    fun deviceName(context: Context): String =
+        core?.deviceName()?.trim()?.takeIf { it.isNotEmpty() } ?: guessDeviceName(context)
+
     fun get(context: Context): Core {
         core?.let { return it }
         return synchronized(this) {
             core ?: Core(
                 AndroidPlatformKeyStore(),
                 context.filesDir.resolve("device").apply { mkdirs() }.absolutePath,
-                StoreMode.PERSONAL,
-                Build.MODEL ?: "Android",
+                guessDeviceName(context),
                 Platform.ANDROID,
             ).also {
                 core = it
-                Log.i(TAG, "device core opened as ${it.thisDevice().name}")
-            }
-        }
-    }
-
-    /** Returns or creates the Core instance scoped to Room panel operation (Phase 2 D2/D3). */
-    fun getRoom(context: Context, roomName: String = "Room 204"): Core {
-        roomCore?.let { return it }
-        return synchronized(this) {
-            roomCore ?: Core(
-                AndroidPlatformKeyStore(),
-                context.filesDir.resolve("room").apply { mkdirs() }.absolutePath,
-                StoreMode.ROOM,
-                roomName,
-                Platform.ANDROID,
-            ).also {
-                roomCore = it
-                Log.i(TAG, "room core opened as ${it.thisDevice().name}")
+                Log.i(TAG, "device core opened as ${it.deviceName()}")
             }
         }
     }
@@ -244,11 +252,11 @@ object DeviceCore {
      * Deletes everything this app keeps about its identity, after a fresh
      * presence check (plan 14 D).
      *
-     * Order matters: close the cores, delete the sealed stores, delete the
+     * Order matters: close the core, delete the sealed stores, delete the
      * Android Keystore wrapping key (so a recovered file would still be
-     * useless), then the preferences that remember the host and the chosen
-     * quality. Returns false when the person cancelled the unlock; nothing is
-     * deleted in that case.
+     * useless), then the preferences that remember the host, onboarding and
+     * chosen quality. Returns false when the person cancelled the unlock;
+     * nothing is deleted in that case.
      */
     fun forgetEverything(context: Context): Boolean {
         val keyStore = AndroidPlatformKeyStore()
@@ -260,39 +268,17 @@ object DeviceCore {
         }
         synchronized(this) {
             core = null
-            roomCore = null
         }
         context.filesDir.resolve("device").deleteRecursively()
-        context.filesDir.resolve("room").deleteRecursively()
         keyStore.deleteWrappingKey()
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             .takeIf { it.containsAlias("oyna-host-identity-v2") }
             ?.deleteEntry("oyna-host-identity-v2") }
-        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings")) {
+        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding")) {
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
         unlockTimestamp = 0
         Log.i(TAG, "forget everything: identity, pairings, keys and settings deleted")
         return true
-    }
-
-    /**
-     * The separate room identity a shared panel uses. Room stores accept only
-     * room devices, and a device there cannot open a session it did not receive.
-     */
-    fun getRoom(context: Context): Core {
-        roomCore?.let { return it }
-        return synchronized(this) {
-            roomCore ?: Core(
-                AndroidPlatformKeyStore(),
-                context.filesDir.resolve("room").apply { mkdirs() }.absolutePath,
-                StoreMode.ROOM,
-                Build.MODEL ?: "Android panel",
-                Platform.ANDROID,
-            ).also {
-                roomCore = it
-                Log.i(TAG, "room core opened as ${it.thisDevice().name}")
-            }
-        }
     }
 }

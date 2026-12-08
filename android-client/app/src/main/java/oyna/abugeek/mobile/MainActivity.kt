@@ -4,9 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.app.AlertDialog
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -65,6 +67,7 @@ import uniffi.oyna_viewer_ffi.ModeSourceFfi
 import uniffi.oyna_viewer_ffi.SessionModeFfi
 import uniffi.oyna_viewer_ffi.TouchLayoutHandle
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     /** What the person calls the other device; never its address (§3). */
     private var deviceName = ""
+    private var serviceName: String? = null
     private var addAttempted = false
     /** Technical details on (N6): protocol status, quality and pairing controls. */
     private var developer = false
@@ -85,19 +89,39 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val hideStatus = Runnable { if (!developer) statusView.visibility = View.GONE }
+    private val autoHideControls = Runnable {
+        if (client?.phase?.value == StreamClient.Phase.LIVE && !editingPad && !menuOpen) {
+            setControlsVisible(false)
+        }
+    }
+    private lateinit var videoContainer: FrameLayout
     private lateinit var surfaceView: View
+    private lateinit var controlsContainer: FrameLayout
+    private lateinit var controlsCapsule: LinearLayout
+    private lateinit var controlsHandle: FrameLayout
+    private lateinit var statusDot: View
+    private lateinit var capsuleTitle: TextView
+    private lateinit var resetZoomChip: TextView
     private lateinit var statusView: TextView
     private lateinit var statsView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
-    private lateinit var pairingButton: Button
-    private lateinit var qualityButton: Button
-    private lateinit var audioButton: Button
-    private lateinit var clipboardButton: Button
-    private lateinit var displayButton: Button
     private lateinit var modeButton: Button
+    private lateinit var moreButton: Button
+    private lateinit var minimizeButton: Button
+    private lateinit var disconnectButton: Button
     private lateinit var modeChip: TextView
     private lateinit var touchPad: TouchPadOverlay
+    private var controlsVisible = true
+    private var menuOpen = false
+    private var audioRoute = AudioOutputRoute.THIS_DEVICE
+    private var scaleMode = DisplayScaleMode.FIT
+    private var zoomScale = SessionViewport.MIN_ZOOM
+    private var panX = 0f
+    private var panY = 0f
+    private var appliedTotalScale = 1.0f
+    private var appliedPanX = 0f
+    private var appliedPanY = 0f
 
     /** The layout the overlay draws, so the editor's changes can be stored. */
     private var touchLayout: TouchLayoutHandle? = null
@@ -173,6 +197,19 @@ class MainActivity : ComponentActivity() {
     private var swallowUntilUp = false
     private var scrollLastY = 0f
     private var scrollAccum = 0f
+    private var twoFingerMode = TwoFingerMode.NONE
+    private var twoFingerStartSpan = 0f
+    private var twoFingerLastSpan = 0f
+    private var twoFingerStartY = 0f
+    private var twoFingerLastX = 0f
+    private var twoFingerLastY = 0f
+    private var threeFingerDown = false
+    private var threeFingerDownAtMs = 0L
+    private var threeFingerStartX = 0f
+    private var threeFingerStartY = 0f
+    private var threeFingerMoved = false
+
+    private enum class TwoFingerMode { NONE, UNDECIDED, SCROLL, ZOOM_PAN }
 
     private var relativeMode = false
     private var relativeDown = false
@@ -224,6 +261,10 @@ class MainActivity : ComponentActivity() {
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DeviceCore.attach(this)
@@ -235,6 +276,7 @@ class MainActivity : ComponentActivity() {
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
         port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         deviceName = intent.getStringExtra("name")?.trim()?.takeIf { it.isNotEmpty() } ?: host
+        serviceName = intent.getStringExtra("serviceName")?.trim()?.takeIf { it.isNotEmpty() }
         developer = DeveloperMode.isOn(this) || intent.getBooleanExtra("showStats", false)
         val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
@@ -258,15 +300,25 @@ class MainActivity : ComponentActivity() {
         // active rate. Persisted/normal launches are capped to the display so a
         // 60 Hz phone never keeps requesting 90/120 fps from an old profile.
         if (!intent.hasExtra("fps")) {
-            quality = quality.copy(fps = quality.fps.coerceAtMost(currentDisplayHz())).normalized()
+            quality = quality.copy(fps = quality.fps.coerceAtMost(maxDisplayHz())).normalized()
         }
         StreamQuality.save(this, quality)
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+        audioRoute = AudioOutputRoute.load(this)
+        scaleMode = DisplayScaleMode.load(this)
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
+            isFocusableInTouchMode = true
+        }
+
+        videoContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToPadding = true
+            isFocusable = true
             isFocusableInTouchMode = true
         }
 
@@ -283,7 +335,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("latencyProbe", false)) {
             latencyProbe = LatencyProbe(surfaceView)
         }
-        root.addView(
+        videoContainer.addView(
             surfaceView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -291,6 +343,19 @@ class MainActivity : ComponentActivity() {
                 Gravity.CENTER,
             ),
         )
+        root.addView(
+            videoContainer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        videoContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyViewportTransform()
+        }
+        surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyViewportTransform()
+        }
         // The captured pointer's deltas arrive here, not through
         // onGenericMotionEvent: while captured the window owns the mouse.
         surfaceView.setOnCapturedPointerListener { _, event ->
@@ -331,26 +396,12 @@ class MainActivity : ComponentActivity() {
 
         statusView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 12f
-            setPadding(18.dp, 12.dp, 18.dp, 12.dp)
-            setBackgroundColor(0x99000000.toInt())
+            textSize = 12.5f
+            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
+            background = pillDrawable(0xCC14171E.toInt(), 18.dp, 0x26FFFFFF)
             text = getString(R.string.session_opening, deviceName)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        // The status line and the toolbar share one top bar. Before this they
-        // were two children of the FrameLayout with overlapping bounds, so
-        // "Oyna / H.264 …" sat underneath the buttons.
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-        }
-        topBar.addView(
-            statusView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(20.dp, 12.dp, 20.dp, 0) },
-        )
         // The latency probe's barcode starts in the top-left corner. Keep the
         // status text from covering it in diagnostic runs.
         if (latencyProbe != null) {
@@ -362,7 +413,7 @@ class MainActivity : ComponentActivity() {
             textSize = 9.5f
             typeface = Typeface.MONOSPACE
             setPadding(12.dp, 8.dp, 12.dp, 8.dp)
-            setBackgroundColor(0xB0000000.toInt())
+            background = pillDrawable(0xB80E1015.toInt(), 12.dp, 0x22FFFFFF)
             maxLines = 5
             text = "waiting for stream..."
             visibility = if (intent.getBooleanExtra("showStats", false)) View.VISIBLE else View.GONE
@@ -384,7 +435,7 @@ class MainActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.START,
-            ).apply { setMargins(20.dp, 20.dp, 20.dp, 20.dp) },
+            ).apply { setMargins(16.dp, 16.dp, 16.dp, 16.dp) },
         )
         statusView.setOnLongClickListener {
             statsView.visibility =
@@ -401,155 +452,260 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(2.dp, 2.dp, Gravity.BOTTOM or Gravity.START),
         )
 
-        pairingButton = actionButton(
-            getString(if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol),
-            getString(R.string.pairing_description),
-        ) { showPairing() }
-        // Compact labels: three full words do not fit a phone width at any
-        // font scale, and a squeezed label is unreadable (2026-11-01). The
-        // spoken name stays in the content description.
-        relativeButton = actionButton(
+        // Floating iOS-parity top glass capsule: compact single row, auto-hides
+        // into a tiny translucent top grabber handle once live so 100% of the
+        // screen stays unobstructed.
+        statusDot = View(this).apply {
+            background = circleDrawable(0xFFFF9F0A.toInt())
+            layoutParams = LinearLayout.LayoutParams(8.dp, 8.dp).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginEnd = 6.dp
+            }
+        }
+        capsuleTitle = TextView(this).apply {
+            text = deviceName
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = 104.dp
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginEnd = 6.dp
+            }
+            setOnLongClickListener {
+                if (developer) {
+                    statsView.visibility =
+                        if (statsView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                true
+            }
+        }
+        val capsuleDivider = View(this).apply {
+            setBackgroundColor(0x2EFFFFFF)
+            layoutParams = LinearLayout.LayoutParams(1.dp, 18.dp).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginEnd = 4.dp
+            }
+        }
+        relativeButton = capsuleButton(
             "1:1",
             getString(R.string.relative_mode_description),
-        ) { toggleRelativeMode() }
-        keyboardButton = actionButton(
+        ) {
+            toggleRelativeMode()
+            bumpControlsAutoHide()
+        }
+        keyboardButton = capsuleButton(
             "⌨",
             getString(R.string.keyboard_description),
-        ) { toggleKeyboard() }.apply {
-            textSize = 20f
+        ) {
+            toggleKeyboard()
+            bumpControlsAutoHide()
+        }.apply {
+            textSize = 17f
         }
-        audioButton = actionButton(
-            getString(R.string.audio_on),
-            getString(R.string.audio_on_description),
-        ) { toggleAudio() }.apply {
-            visibility = View.GONE
-        }
-        clipboardButton = actionButton(
-            getString(R.string.clipboard_symbol),
-            getString(R.string.clipboard_description),
-        ) { showClipboard() }.apply {
-            visibility = View.GONE
-        }
-        displayButton = actionButton(
-            getString(R.string.display_symbol),
-            getString(R.string.display_description),
-        ) { showDisplays() }.apply {
-            visibility = View.GONE
-        }
-        qualityButton = actionButton(
-            getString(R.string.quality_button, quality.height),
-            getString(R.string.quality_description, quality.summary),
-        ) { showQuality() }
-        // The plan asks for a segmented control on a desktop and a compact icon
-        // on a phone; the capsule has five controls already, so the icon opens
-        // the three choices. "Auto" is the absence of a pin, which is why it is
-        // a separate action rather than a third segment.
-        modeButton = actionButton(
+        modeButton = capsuleButton(
             getString(R.string.mode_desk_symbol),
             getString(R.string.mode_description),
-        ) { showModeMenu() }.apply {
+        ) {
+            showModeMenu()
+            bumpControlsAutoHide()
+        }.apply {
             visibility = View.GONE
         }
-        // Pointer capture (plan 07 M5): the cursor stops at the window edge and
-        // the deltas are the mouse's own, which is what makes aiming feel local.
-        pointerButton = actionButton(
+        pointerButton = capsuleButton(
             getString(R.string.pointer_capture_symbol),
             getString(R.string.pointer_capture_description),
-        ) { togglePointerCapture() }.apply {
+        ) {
+            togglePointerCapture()
+            bumpControlsAutoHide()
+        }.apply {
             visibility = View.GONE
         }
-        // The editor (plan 06 M4): arrange the on-screen gamepad. Only offered
-        // when the pad is on, because there is nothing to arrange otherwise.
-        editPadButton = actionButton(
+        editPadButton = capsuleButton(
             getString(R.string.touch_edit_symbol),
             getString(R.string.touch_edit),
-        ) { togglePadEditor() }.apply {
+        ) {
+            togglePadEditor()
+            bumpControlsAutoHide()
+        }.apply {
             visibility = View.GONE
         }
-        // The pad can be put away in the middle of a game and brought back from
-        // the same place; the choice is the same one Settings shows.
-        hidePadButton = actionButton(
+        hidePadButton = capsuleButton(
             getString(R.string.touch_pad_hide_symbol),
             getString(R.string.touch_pad_hide),
-        ) { toggleTouchPadSetting() }.apply {
+        ) {
+            toggleTouchPadSetting()
+            bumpControlsAutoHide()
+        }.apply {
             visibility = View.GONE
         }
-        resetPadButton = actionButton(
+        resetPadButton = capsuleButton(
             getString(R.string.touch_edit_reset_symbol),
             getString(R.string.touch_edit_reset),
-        ) { touchPad.resetLayout() }.apply {
+        ) {
+            touchPad.resetLayout()
+            bumpControlsAutoHide()
+        }.apply {
             visibility = View.GONE
         }
-        if (!developer) {
-            pairingButton.visibility = View.GONE
-            qualityButton.visibility = View.GONE
+        moreButton = capsuleButton(
+            "⋯",
+            getString(R.string.controls_more_description),
+        ) {
+            showMoreMenu()
+        }.apply {
+            textSize = 18f
         }
-        val primaryRow = LinearLayout(this).apply {
+        minimizeButton = capsuleButton(
+            "⌃",
+            getString(R.string.controls_hide_description),
+        ) {
+            setControlsVisible(false)
+        }.apply {
+            textSize = 16f
+        }
+        // "✕" renders in every font; U+23FB (power) is missing on some
+        // Honor ROMs and left an empty pill (2026-11-01).
+        disconnectButton = capsuleButton(
+            "✕",
+            getString(R.string.console_disconnect),
+            fillColor = 0xE6D93838.toInt(),
+        ) { finish() }.apply {
+            minWidth = 34.dp
+            minimumWidth = 34.dp
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(34.dp, 34.dp).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                marginStart = 4.dp
+            }
+        }
+
+        controlsCapsule = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
+            gravity = Gravity.CENTER_VERTICAL
+            background = pillDrawable(0xD9161920.toInt(), 24.dp, 0x2EFFFFFF)
+            elevation = 8.dp.toFloat()
+            setPadding(12.dp, 4.dp, 6.dp, 4.dp)
+            addView(statusDot)
+            addView(capsuleTitle)
+            addView(capsuleDivider)
+            addView(keyboardButton)
+            addView(relativeButton)
             addView(modeButton)
-            addView(hidePadButton)
+            addView(pointerButton)
             addView(editPadButton)
             addView(resetPadButton)
-            addView(pointerButton)
-            addView(relativeButton)
-            addView(keyboardButton)
-            // "✕" renders in every font; U+23FB (power) is missing on some
-            // Honor ROMs and left an empty pill (2026-11-01). The screen
-            // reader still says "Disconnect".
-            addView(actionButton("✕", getString(R.string.console_disconnect)) { finish() })
+            addView(moreButton)
+            addView(minimizeButton)
+            addView(disconnectButton)
         }
-        val optionalRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+
+        val capsuleScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(
+                controlsCapsule,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
             )
-            addView(pairingButton)
-            addView(qualityButton)
-            addView(audioButton)
-            addView(clipboardButton)
-            addView(displayButton)
         }
-        val toolbar = LinearLayout(this).apply {
+
+        // Tiny unobtrusive grabber pill when minimized (< 0.5% screen area, generous touch zone).
+        val grabberBar = View(this).apply {
+            background = pillDrawable(0x99FFFFFF.toInt(), 3.dp, 0x33000000)
+        }
+        controlsHandle = FrameLayout(this).apply {
+            contentDescription = getString(R.string.controls_show_description)
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            addView(
+                grabberBar,
+                FrameLayout.LayoutParams(44.dp, 5.dp, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply {
+                    topMargin = 6.dp
+                },
+            )
+            setOnClickListener { setControlsVisible(true) }
+        }
+
+        val topOverlayColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(primaryRow)
-            })
-            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
-                isHorizontalScrollBarEnabled = true
-                addView(optionalRow)
-            })
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(
+                capsuleScroll,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(8.dp, 6.dp, 8.dp, 0) },
+            )
+            addView(
+                statusView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(16.dp, 6.dp, 16.dp, 0) },
+            )
         }
-        // WRAP_CONTENT, not MATCH_PARENT: a full-width row with Gravity.END is
-        // ignored by FrameLayout, which left the buttons at the left edge on
-        // top of the status text. A wrapping toolbar anchored top-end is what
-        // the layout always meant.
-        // MATCH_PARENT, so each row's HorizontalScrollView is the screen width
-        // and long labels scroll instead of running off the edge.
-        topBar.addView(toolbar, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { setMargins(12.dp, 8.dp, 12.dp, 12.dp) })
-        root.addView(topBar, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP,
-        ))
-        // The automatic-switch chip: a small pill under the toolbar that names
+
+        controlsContainer = FrameLayout(this).apply {
+            addView(
+                topOverlayColumn,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                ),
+            )
+            addView(
+                controlsHandle,
+                FrameLayout.LayoutParams(88.dp, 28.dp, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+            )
+        }
+        root.addView(
+            controlsContainer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+
+        // Floating Reset Zoom pill at bottom-center whenever zoomed > 1.02x (parity with iOS).
+        resetZoomChip = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
+            background = pillDrawable(0xCC161920.toInt(), 20.dp, 0x33FFFFFF)
+            elevation = 6.dp.toFloat()
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { resetZoom() }
+        }
+        root.addView(
+            resetZoomChip,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ).apply { bottomMargin = 20.dp },
+        )
+
+        // The automatic-switch chip: a small pill under the capsule that names
         // the mode for three seconds and offers a way back.
         modeChip = TextView(this).apply {
             visibility = View.GONE
-            setTextColor(ConsoleStyle.text(this@MainActivity))
-            setBackgroundColor(ConsoleStyle.canvas(this@MainActivity))
-            textSize = 14f
+            setTextColor(Color.WHITE)
+            background = pillDrawable(0xD9161920.toInt(), 18.dp, 0x2EFFFFFF)
+            textSize = 13.5f
             setPadding(16.dp, 8.dp, 16.dp, 8.dp)
             isClickable = true
             isFocusable = true
@@ -558,18 +714,20 @@ class MainActivity : ComponentActivity() {
                 visibility = View.GONE
             }
         }
-        root.addView(modeChip, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-        ).apply { topMargin = 96.dp })
+        root.addView(
+            modeChip,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply { topMargin = 64.dp },
+        )
         setContentView(root)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(controlsContainer) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            view.setPadding(safe.left, safe.top, safe.right, 0)
             insets
         }
-        updatePairingButton()
         hideSystemBars()
         // The connect screen's fields leave the IME up. With
         // `adjustNothing` the keyboard then sits over the stream for the whole
@@ -624,7 +782,7 @@ class MainActivity : ComponentActivity() {
             })
         }
 
-        surfaceView.setOnTouchListener { view, event -> handleTouch(view, event) }
+        videoContainer.setOnTouchListener { view, event -> handleTouch(view, event) }
 
         runCatching {
             getSystemService(ConnectivityManager::class.java)
@@ -634,30 +792,309 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun actionButton(label: String, description: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            textSize = 13f
-            // One line, never squeezed: the row scrolls instead. On a 540 dpi
-            // phone the old wrap-content buttons overlapped each other and
-            // "Отключиться" was laid out as a one-character-wide column
-            // (2026-11-01).
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            ConsoleStyle.button(this)
-            contentDescription = description
-            minWidth = 44.dp
-            minHeight = 40.dp
-            minimumWidth = 44.dp
-            minimumHeight = 40.dp
-            setPadding(12.dp, 6.dp, 12.dp, 6.dp)
-            isFocusable = false
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                40.dp,
-            ).apply { marginStart = 4.dp }
-            setOnClickListener { onClick() }
+    private fun pillDrawable(fillColor: Int, radiusPx: Int, strokeColor: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx.toFloat()
+            setColor(fillColor)
+            setStroke(1.dp, strokeColor)
         }
+
+    private fun circleDrawable(fillColor: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fillColor)
+        }
+
+    private fun capsuleButton(
+        label: String,
+        description: String,
+        fillColor: Int = 0x1FFFFFFF,
+        onClick: () -> Unit,
+    ): Button = Button(this).apply {
+        text = label
+        textSize = 12.5f
+        isAllCaps = false
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setTextColor(Color.WHITE)
+        backgroundTintList = ColorStateList.valueOf(fillColor)
+        cornerRadius = 18.dp
+        insetTop = 0
+        insetBottom = 0
+        contentDescription = description
+        minWidth = 36.dp
+        minHeight = 36.dp
+        minimumWidth = 36.dp
+        minimumHeight = 36.dp
+        setPadding(10.dp, 0, 10.dp, 0)
+        isFocusable = false
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            36.dp,
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            marginStart = 4.dp
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun setControlsVisible(visible: Boolean) {
+        controlsVisible = visible
+        root.removeCallbacks(autoHideControls)
+        val capsuleHost = controlsCapsule.parent as? View ?: controlsCapsule
+        if (visible) {
+            controlsHandle.visibility = View.GONE
+            capsuleHost.visibility = View.VISIBLE
+            capsuleHost.animate().cancel()
+            capsuleHost.alpha = 0f
+            capsuleHost.translationY = -12.dp.toFloat()
+            capsuleHost.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(180L)
+                .start()
+            bumpControlsAutoHide()
+        } else {
+            capsuleHost.animate().cancel()
+            capsuleHost.animate()
+                .alpha(0f)
+                .translationY(-12.dp.toFloat())
+                .setDuration(160L)
+                .withEndAction {
+                    if (!controlsVisible) {
+                        capsuleHost.visibility = View.GONE
+                        controlsHandle.visibility = View.VISIBLE
+                        controlsHandle.alpha = 0f
+                        controlsHandle.animate().alpha(1f).setDuration(150L).start()
+                    }
+                }
+                .start()
+        }
+    }
+
+    private fun bumpControlsAutoHide() {
+        root.removeCallbacks(autoHideControls)
+        if (controlsVisible &&
+            !editingPad &&
+            !menuOpen &&
+            client?.phase?.value == StreamClient.Phase.LIVE
+        ) {
+            root.postDelayed(autoHideControls, AUTO_HIDE_CONTROLS_MS)
+        }
+    }
+
+    private fun applyViewportTransform() {
+        if (!::videoContainer.isInitialized || !::surfaceView.isInitialized) return
+        val cw = videoContainer.width
+        val ch = videoContainer.height
+        val sw = surfaceView.width
+        val sh = surfaceView.height
+        if (cw <= 0 || ch <= 0 || sw <= 0 || sh <= 0) return
+
+        val t = SessionViewport.computeTransform(
+            containerWidth = cw,
+            containerHeight = ch,
+            surfaceWidth = sw,
+            surfaceHeight = sh,
+            scaleMode = scaleMode,
+            requestedZoom = zoomScale,
+            requestedPanX = panX,
+            requestedPanY = panY,
+        )
+        zoomScale = t.zoomScale
+        panX = t.panX
+        panY = t.panY
+        appliedTotalScale = t.totalScale
+        appliedPanX = t.panX
+        appliedPanY = t.panY
+
+        surfaceView.pivotX = sw / 2f
+        surfaceView.pivotY = sh / 2f
+        surfaceView.scaleX = t.totalScale
+        surfaceView.scaleY = t.totalScale
+        surfaceView.translationX = t.panX
+        surfaceView.translationY = t.panY
+
+        if (::resetZoomChip.isInitialized) {
+            if (zoomScale > SessionViewport.ZOOM_EPSILON) {
+                resetZoomChip.text = getString(
+                    R.string.zoom_reset_chip,
+                    String.format(Locale.US, "%.1f", zoomScale),
+                )
+                resetZoomChip.visibility = View.VISIBLE
+            } else {
+                resetZoomChip.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun resetZoom() {
+        zoomScale = SessionViewport.MIN_ZOOM
+        panX = 0f
+        panY = 0f
+        applyViewportTransform()
+    }
+
+    private fun setScaleMode(next: DisplayScaleMode) {
+        scaleMode = next
+        DisplayScaleMode.save(this, next)
+        panX = 0f
+        panY = 0f
+        applyViewportTransform()
+    }
+
+    private fun setAudioRoute(next: AudioOutputRoute) {
+        audioRoute = next
+        AudioOutputRoute.save(this, next)
+        val stream = client
+        stream?.setAudioRoute(next)
+        val audioAvailable = stream?.features?.value?.audio ?: true
+        audioPlayer?.setEnabled(audioAvailable && next.playsOnClient)
+    }
+
+    private fun audioRouteLabel(route: AudioOutputRoute): String = when (route) {
+        AudioOutputRoute.THIS_DEVICE -> getString(R.string.audio_output_client)
+        AudioOutputRoute.HOST -> getString(R.string.audio_output_host)
+        AudioOutputRoute.BOTH -> getString(R.string.audio_output_both)
+    }
+
+    private fun showAudioOutputPicker() {
+        val routes = AudioOutputRoute.entries
+        val labels = arrayOf(
+            getString(R.string.audio_output_client_detail),
+            getString(R.string.audio_output_host_detail),
+            getString(R.string.audio_output_both_detail),
+        )
+        val checked = routes.indexOf(audioRoute).coerceAtLeast(0)
+        menuOpen = true
+        root.removeCallbacks(autoHideControls)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.audio_output_title)
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                setAudioRoute(routes[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.close, null)
+            .setOnDismissListener {
+                menuOpen = false
+                bumpControlsAutoHide()
+            }
+            .show()
+    }
+
+    /** Unified iOS-parity session controls menu (Audio output, Fit/Fill, Zoom, Quality, etc.). */
+    private fun showMoreMenu() {
+        val stream = client
+        val features = stream?.features?.value
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+
+        if (features?.audio == true) {
+            actions.add(
+                getString(R.string.audio_menu_row, audioRouteLabel(audioRoute)) to {
+                    showAudioOutputPicker()
+                },
+            )
+        }
+
+        val scaleLabel = getString(
+            if (scaleMode == DisplayScaleMode.FILL) R.string.display_scale_fill else R.string.display_scale_fit,
+        )
+        actions.add(
+            getString(R.string.display_scale_row, scaleLabel) to {
+                setScaleMode(
+                    if (scaleMode == DisplayScaleMode.FIT) DisplayScaleMode.FILL else DisplayScaleMode.FIT,
+                )
+            },
+        )
+
+        if (zoomScale > SessionViewport.ZOOM_EPSILON) {
+            actions.add(
+                getString(R.string.zoom_reset_row, String.format(Locale.US, "%.1f", zoomScale)) to {
+                    resetZoom()
+                },
+            )
+        }
+
+        val qualityText = if (quality.automaticQuality) {
+            getString(R.string.quality_auto_button, quality.intent.label)
+        } else {
+            "${quality.height}p @ ${quality.fps} · ${quality.bitrateKbps / 1000}M"
+        }
+        actions.add(
+            getString(R.string.quality_menu_row, qualityText) to { showQuality() },
+        )
+
+        if (features != null && features.displays.size > 1) {
+            actions.add(
+                "${getString(R.string.display_title)} (${features.displays.size})" to { showDisplays() },
+            )
+        }
+
+        if (features?.clipboard == true) {
+            actions.add(getString(R.string.clipboard_title) to { showClipboard() })
+        }
+
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (touchLayout != null && landscape) {
+            val padOn = TouchPadSetting.isOn(this)
+            actions.add(
+                getString(if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show) to {
+                    toggleTouchPadSetting()
+                },
+            )
+            if (padOn) {
+                actions.add(
+                    getString(if (editingPad) R.string.touch_edit_done else R.string.touch_edit) to {
+                        togglePadEditor()
+                    },
+                )
+            }
+        }
+
+        if (hasPointer()) {
+            actions.add(
+                getString(
+                    if (pointerCapture.isCaptured) {
+                        R.string.pointer_capture_on_description
+                    } else {
+                        R.string.pointer_capture_description
+                    },
+                ) to { togglePointerCapture() },
+            )
+        }
+
+        if (developer) {
+            actions.add(
+                getString(
+                    if (statsView.visibility == View.VISIBLE) {
+                        R.string.stats_toggle_hide
+                    } else {
+                        R.string.stats_toggle_show
+                    },
+                ) to {
+                    statsView.visibility =
+                        if (statsView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                },
+            )
+            actions.add(getString(R.string.pairing_title) to { showPairing() })
+        }
+
+        menuOpen = true
+        root.removeCallbacks(autoHideControls)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.controls_sheet_title)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second.invoke()
+            }
+            .setNegativeButton(R.string.close, null)
+            .setOnDismissListener {
+                menuOpen = false
+                bumpControlsAutoHide()
+            }
+            .show()
+    }
 
     /**
      * Repeated 150+ ms delivery stalls on an otherwise fast link. On a
@@ -747,6 +1184,7 @@ class MainActivity : ComponentActivity() {
             requestedQualityPercent = quality.qualityPercent,
             deviceCore = runCatching { DeviceCore.get(this) }.getOrNull(),
             oneOff = intent.getBooleanExtra("oneOff", false),
+            initialAudioRoute = audioRoute,
         )
         val initialJitterMs = when {
             quality.maxJitterMs <= 80 -> 20L
@@ -787,6 +1225,7 @@ class MainActivity : ComponentActivity() {
         }
         stream.setDecoderQueueProvider { videoDecoder.queueDepth }
         videoDecoder.reportRenders = surfaceView is SurfaceView
+        videoDecoder.immediateRelease = lowLatency
         if (surfaceView is SurfaceView && !intent.getBooleanExtra("noVsyncAlign", false)) {
             val aligner = VsyncAligner(display?.refreshRate ?: 60f)
             vsyncAligner = aligner
@@ -801,7 +1240,11 @@ class MainActivity : ComponentActivity() {
             quality.maxJitterMs <= 180 -> 35
             else -> 60
         }
-        val player = AudioPlayer(clock, writeLeadMs = audioLeadMs).also { it.start() }
+        val player = AudioPlayer(
+            clock,
+            writeLeadMs = audioLeadMs,
+            lowJitterLink = !is24GhzWifi(),
+        ).also { it.start() }
         client = stream
         // The pad layer owns the shared mapping: it reads InputDevice, hands
         // reports to the Rust PadSessionHandle, and writes the frames that come
@@ -829,9 +1272,6 @@ class MainActivity : ComponentActivity() {
         decoder = videoDecoder
         audioPlayer = player
         clipboardFetchPending = false
-        audioButton.visibility = View.GONE
-        clipboardButton.visibility = View.GONE
-        displayButton.visibility = View.GONE
         sessionJob = lifecycleScope.launch {
             launch {
                 stream.status.collect { status ->
@@ -862,6 +1302,11 @@ class MainActivity : ComponentActivity() {
                     streamHeight = size.height
                     inputWidth = size.pointWidth
                     inputHeight = size.pointHeight
+                    when (val view = surfaceView) {
+                        is AspectSurfaceView -> view.setVideoAspect(size.width, size.height)
+                        is AspectTextureView -> view.setVideoAspect(size.width, size.height)
+                    }
+                    applyViewportTransform()
                     if (!pointerKnown) {
                         lastPointerX = inputWidth / 2
                         lastPointerY = inputHeight / 2
@@ -887,14 +1332,24 @@ class MainActivity : ComponentActivity() {
                         }.onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
                     }
                     if (activeSurface != null && surfaceView is SurfaceView) {
-                        // Tell SurfaceFlinger the content cadence so a 60/90 Hz
-                        // panel runs at a multiple of the stream rate instead of
-                        // showing 60 fps with 3:2 judder at 90 Hz.
+                        // In Desk mode lock SurfaceFlinger to the stream cadence
+                        // so a 60/90 Hz panel avoids 3:2 judder. In low-latency /
+                        // Game mode keep the panel's highest refresh rate so
+                        // immediate presentation latches on the shortest VSync
+                        // interval (11.1 ms @ 90 Hz instead of 16.7 ms @ 60 Hz)
+                        // and avoids 60 Hz boundary collisions.
+                        val targetHz = if (lowLatency) {
+                            maxDisplayHz().toFloat()
+                        } else {
+                            size.fps.toFloat()
+                        }
+                        val compat = if (lowLatency) {
+                            Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                        } else {
+                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                        }
                         runCatching {
-                            activeSurface.setFrameRate(
-                                size.fps.toFloat(),
-                                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                            )
+                            activeSurface.setFrameRate(targetHz, compat)
                         }.onFailure { Log.w("Oyna", "setFrameRate failed", it) }
                     }
                     if (activeSurface != null) {
@@ -907,24 +1362,25 @@ class MainActivity : ComponentActivity() {
                             stream.framesChannel,
                         )
                     }
-                    stream.requestKeyframe()
                 }
             }
             launch {
                 stream.features.collect { features ->
-                    audioButton.visibility = if (features.audio) View.VISIBLE else View.GONE
                     // Without the capability the switch is hidden and no
                     // SET_MODE is sent: a command nothing would answer is worse
                     // than no command.
                     modeButton.visibility = if (features.game) View.VISIBLE else View.GONE
+                    if (features.game &&
+                        intent.getBooleanExtra("gameMode", false) &&
+                        mode != SessionModeFfi.GAME
+                    ) {
+                        setMode(SessionModeFfi.GAME)
+                    }
                     updateModeButton()
                     // A pointer is only worth capturing when there is one.
                     pointerButton.visibility = if (hasPointer()) View.VISIBLE else View.GONE
                     updatePointerButton()
-                    clipboardButton.visibility = if (features.clipboard) View.VISIBLE else View.GONE
-                    displayButton.visibility = if (features.displays.size > 1) View.VISIBLE else View.GONE
-                    player.setEnabled(features.audio && stream.audioEnabled.value)
-                    updateAudioButton()
+                    player.setEnabled(features.audio && audioRoute.playsOnClient)
                 }
             }
             launch {
@@ -944,7 +1400,10 @@ class MainActivity : ComponentActivity() {
                     }
                     val maxGapMs = report.maxGapMs
                     if (maxGapMs < 0) continue
-                    stalled.addLast(maxGapMs >= COEX_STALL_MS)
+                    val realStall = maxGapMs >= COEX_STALL_MS &&
+                        report.maxExcessDelayMs >= COEX_STALL_MS &&
+                        report.arrivedFps >= 10
+                    stalled.addLast(realStall)
                     if (stalled.size > COEX_WINDOW_SECONDS) stalled.removeFirst()
                     if (!warned && stalled.size == COEX_WINDOW_SECONDS &&
                         stalled.count { it } >= COEX_STALLED_SECONDS
@@ -961,7 +1420,7 @@ class MainActivity : ComponentActivity() {
                     if (policy != null) continue
                     val thermal = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
                     val networkPressure = client?.networkConstrained() == true
-                    val constrained = power?.isPowerSaveMode == true ||
+                    val constrained = (quality.respectBatterySaver && power?.isPowerSaveMode == true) ||
                         thermal >= PowerManager.THERMAL_STATUS_SEVERE ||
                         networkPressure
                     val target = if (constrained && quality.fps > 30) 30 else quality.fps
@@ -1114,7 +1573,7 @@ class MainActivity : ComponentActivity() {
                 nackPpm = 0,
                 arrivalGapP95Ms = report.maxGapMs.coerceAtLeast(0),
                 thermal = thermalCode,
-                lowPower = power?.isPowerSaveMode == true,
+                lowPower = quality.respectBatterySaver && (power?.isPowerSaveMode == true),
             ),
         ) ?: return
         policyHud = "\npolicy ${decision.mode.summary} · ${decision.reason}"
@@ -1497,8 +1956,8 @@ class MainActivity : ComponentActivity() {
 
     private fun updatePointerButton() {
         if (!::pointerButton.isInitialized) return
-        pointerButton.setBackgroundColor(
-            getColor(if (pointerCapture.isCaptured) R.color.overlay_on else R.color.overlay_off),
+        pointerButton.backgroundTintList = ColorStateList.valueOf(
+            if (pointerCapture.isCaptured) ConsoleStyle.accent(this) else 0x1FFFFFFF,
         )
         pointerButton.contentDescription = getString(
             if (pointerCapture.isCaptured) {
@@ -1573,9 +2032,11 @@ class MainActivity : ComponentActivity() {
         touchPad.setEditing(editingPad)
         if (editingPad) {
             touchPad.visibility = View.VISIBLE
+            setControlsVisible(true)
             Toast.makeText(this, R.string.touch_edit_hint, Toast.LENGTH_LONG).show()
         } else {
             updateTouchPadVisibility()
+            bumpControlsAutoHide()
         }
         updateEditPadButton()
     }
@@ -1588,30 +2049,13 @@ class MainActivity : ComponentActivity() {
         updateEditPadButton()
     }
 
-    /** Shows the editor's buttons only when there is a pad to arrange. */
+    /** Shows the pad editor's done/reset buttons in the capsule only while editing. */
     private fun updateEditPadButton() {
         if (!::editPadButton.isInitialized) return
-        val padOn = TouchPadSetting.isOn(this)
-        // Offered whenever the stream has a layout, even when the pad is off,
-        // so a pad that was put away can always be brought back.
-        val landscape = resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        hidePadButton.visibility =
-            if (touchLayout != null && !editingPad && landscape) View.VISIBLE else View.GONE
-        hidePadButton.text = getString(
-            if (padOn) R.string.touch_pad_hide_symbol else R.string.touch_pad_show_symbol,
-        )
-        hidePadButton.contentDescription = getString(
-            if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show,
-        )
-        val offered = padOn && touchLayout != null
-        editPadButton.visibility = if (offered) View.VISIBLE else View.GONE
-        editPadButton.text = getString(
-            if (editingPad) R.string.touch_edit_done_symbol else R.string.touch_edit_symbol,
-        )
-        editPadButton.contentDescription = getString(
-            if (editingPad) R.string.touch_edit_done else R.string.touch_edit,
-        )
+        hidePadButton.visibility = View.GONE
+        editPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
+        editPadButton.text = getString(R.string.touch_edit_done_symbol)
+        editPadButton.contentDescription = getString(R.string.touch_edit_done)
         resetPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
     }
 
@@ -1652,34 +2096,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun updatePairingButton() {
-        if (!::pairingButton.isInitialized) {
-            return
-        }
-        pairingButton.text = getString(
-            if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol,
-        )
-        pairingButton.setBackgroundColor(
-            getColor(if (pairingCode != null) R.color.overlay_on else R.color.overlay_off),
-        )
-    }
+    private fun updatePairingButton() = Unit
 
     private fun restartSession() {
         stopSession()
         startSession()
     }
 
-    private fun updateQualityButton() {
-        if (!::qualityButton.isInitialized) {
-            return
-        }
-        qualityButton.text = if (quality.automaticQuality) {
-            getString(R.string.quality_auto_button, quality.intent.label)
-        } else {
-            getString(R.string.quality_button, quality.height)
-        }
-        qualityButton.contentDescription = getString(R.string.quality_description, quality.summary)
-    }
+    private fun updateQualityButton() = Unit
 
     /** Applies a host/playout/display frame-rate change without reconnecting. */
     private fun applyLiveFps(fps: Int) {
@@ -1707,7 +2131,7 @@ class MainActivity : ComponentActivity() {
      * dropping the surface.
      */
     private fun applySurfaceCadence(fps: Int) {
-        val cadence = DisplayRefresh.cadence(fps, currentDisplayHz())
+        val cadence = DisplayRefresh.cadence(fps, maxDisplayHz())
         if (Build.VERSION.SDK_INT >= 35) {
             runCatching { surfaceView.requestedFrameRate = cadence }
                 .onFailure { Log.w("Oyna", "requestedFrameRate failed", it) }
@@ -1752,6 +2176,16 @@ class MainActivity : ComponentActivity() {
             .onFailure { Log.w("Oyna", "preferredDisplayModeId failed", it) }
     }
 
+    /** Highest panel refresh rate advertised by the display's supported modes. */
+    private fun maxDisplayHz(): Int {
+        val targetDisplay = display ?: getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        val maxSupported = runCatching {
+            targetDisplay?.supportedModes?.maxOfOrNull { it.refreshRate.roundToInt() }
+        }.getOrNull()
+        return (maxSupported ?: currentDisplayHz()).coerceIn(30, 240)
+    }
+
     /** Active panel rate; this is the hard upper bound for a stream. */
     private fun currentDisplayHz(): Int {
         val rate = display?.refreshRate
@@ -1764,34 +2198,15 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Device-driven frame-rate choices: 30/60 plus every native display mode
-     * up to the active refresh rate. A 60 Hz phone gets 30/60, a 90 Hz phone
-     * gets 90, and a 144 Hz phone gets 144 instead of a fixed 120 ceiling.
+     * up to the panel's highest refresh rate. Manual quality always exposes the
+     * panel's full range so a source-limited warm-up on a static desktop never
+     * hides 60 fps (or 90/120 fps) from the person choosing manually.
      */
     private fun displayFrameRates(): List<Int> {
         val native = runCatching {
             display?.supportedModes?.map { it.refreshRate.roundToInt() }.orEmpty()
         }.getOrDefault(emptyList())
-        val rates = DisplayRefresh.rates(currentDisplayHz(), native, quality.fps)
-        // The policy never asks for frames the decoder cannot keep up with.
-        return DecodeRate.offered(rates, decoderCeiling())
-    }
-
-    /**
-     * The highest rate this device's decoder has been measured at, or `null`
-     * when it has not been measured.
-     *
-     * Unmeasured is not a limit: a device we have not measured must not be
-     * blocked from streaming at all, and the first session is how it gets
-     * measured.
-     */
-    private fun decoderCeiling(): Int? {
-        val budget = decodeBudget ?: return null
-        val size = lastVideoSize ?: return null
-        return budget.ceiling(
-            DecodeBudgetStore.codecOf(size.codec),
-            size.width.toUInt(),
-            size.height.toUInt(),
-        )?.toInt()
+        return DisplayRefresh.rates(maxDisplayHz(), native, quality.fps)
     }
 
     /**
@@ -1961,6 +2376,11 @@ class MainActivity : ComponentActivity() {
             text = getString(R.string.quality_automatic)
         }
         addRow(automatic)
+        val respectBattery = CheckBox(this).apply {
+            isChecked = quality.respectBatterySaver
+            text = "Respect Battery Saver"
+        }
+        addRow(respectBattery)
         addLabel(getString(R.string.quality_profile))
         val intentValues = StreamIntent.entries
         val profileSpinner = spinner(
@@ -1972,18 +2392,21 @@ class MainActivity : ComponentActivity() {
         addLabel(getString(R.string.quality_resolution))
         val resolutionSpinner = spinner(resolutionLabels, resolutionIndex)
         addRow(resolutionSpinner)
-        addLabel(getString(R.string.quality_fps_display, currentDisplayHz()))
+        addLabel(getString(R.string.quality_fps_display, maxDisplayHz()))
         val fpsSpinner = spinner(fpsLabels, fpsValues.indexOf(selectedFps))
         addRow(fpsSpinner)
-        addLabel(getString(R.string.quality_bitrate))
-        val bitrateField = EditText(this).apply {
-            setText(quality.bitrateKbps.toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-            isSingleLine = true
-            textSize = 14f
-            selectAll()
+        val bitrateValues = (listOf(4_000, 8_000, 12_000, 20_000, 35_000, 50_000) + quality.bitrateKbps)
+            .distinct()
+            .sorted()
+        val bitrateLabels = bitrateValues.map { kbps ->
+            if (kbps % 1_000 == 0) "${kbps / 1_000} Mbps" else "${kbps} kbps"
         }
-        addRow(bitrateField)
+        addLabel(getString(R.string.quality_bitrate_max))
+        val bitrateSpinner = spinner(
+            bitrateLabels,
+            bitrateValues.indexOf(quality.bitrateKbps).coerceAtLeast(0),
+        )
+        addRow(bitrateSpinner)
         addLabel(getString(R.string.quality_cq))
         val qualitySpinner = spinner(qualityLabels, qualityValues.indexOf(quality.qualityPercent))
         addRow(qualitySpinner)
@@ -2006,7 +2429,7 @@ class MainActivity : ComponentActivity() {
         fun setManualEnabled(enabled: Boolean) {
             resolutionSpinner.isEnabled = enabled
             fpsSpinner.isEnabled = enabled
-            bitrateField.isEnabled = enabled
+            bitrateSpinner.isEnabled = enabled
             qualitySpinner.isEnabled = enabled
             codecSpinner.isEnabled = enabled
             profileSpinner.isEnabled = !enabled
@@ -2022,6 +2445,8 @@ class MainActivity : ComponentActivity() {
             },
         )
 
+        menuOpen = true
+        root.removeCallbacks(autoHideControls)
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.quality_title)
             .setView(ScrollView(this).apply {
@@ -2030,23 +2455,16 @@ class MainActivity : ComponentActivity() {
             })
             .setPositiveButton(R.string.quality_apply, null)
             .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener {
+                menuOpen = false
+                bumpControlsAutoHide()
+            }
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val automaticMode = automatic.isChecked
                 val selectedIntent = intentValues[profileSpinner.selectedItemPosition]
-                val bitrate = bitrateField.text.toString().toIntOrNull()
-                if (!automaticMode &&
-                    (bitrate == null ||
-                        bitrate !in StreamQuality.MIN_BITRATE_KBPS..StreamQuality.MAX_BITRATE_KBPS)
-                ) {
-                    bitrateField.error = getString(
-                        R.string.quality_invalid_bitrate,
-                        StreamQuality.MIN_BITRATE_KBPS,
-                        StreamQuality.MAX_BITRATE_KBPS,
-                    )
-                    return@setOnClickListener
-                }
+                val bitrate = bitrateValues[bitrateSpinner.selectedItemPosition]
                 val resolution = resolutions[resolutionSpinner.selectedItemPosition]
                 val selectedCodec = codecOptions[codecSpinner.selectedItemPosition]
                 if (!automaticMode && !DecoderCapabilities.manualSupports(
@@ -2063,18 +2481,23 @@ class MainActivity : ComponentActivity() {
                     return@setOnClickListener
                 }
                 val updated = if (automaticMode) {
-                    quality.copy(automaticQuality = true, intent = selectedIntent)
+                    quality.copy(
+                        automaticQuality = true,
+                        intent = selectedIntent,
+                        respectBatterySaver = respectBattery.isChecked,
+                    )
                 } else {
                     StreamQuality(
                         width = resolution.width,
                         height = resolution.height,
                         fps = fpsValues[fpsSpinner.selectedItemPosition],
-                        bitrateKbps = bitrate ?: quality.bitrateKbps,
+                        bitrateKbps = bitrate,
                         qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
                         codec = selectedCodec,
                         maxJitterMs = jitterValues[jitterSpinner.selectedItemPosition],
                         automaticQuality = false,
                         intent = selectedIntent,
+                        respectBatterySaver = respectBattery.isChecked,
                     ).normalized()
                 }
                 val previous = quality
@@ -2194,19 +2617,48 @@ class MainActivity : ComponentActivity() {
     private fun showPhase(stream: StreamClient, phase: StreamClient.Phase) {
         if (client !== stream) return
         root.removeCallbacks(hideStatus)
-        statusView.visibility = View.VISIBLE
         if (phase != StreamClient.Phase.RECONNECTING) root.removeCallbacks(showUnreachable)
+        val dotColor = when (phase) {
+            StreamClient.Phase.LIVE -> 0xFF34C759.toInt()
+            StreamClient.Phase.CONNECTING,
+            StreamClient.Phase.RECONNECTING,
+            StreamClient.Phase.NEEDS_ADD -> 0xFFFF9F0A.toInt()
+            StreamClient.Phase.SHARING_OFF,
+            StreamClient.Phase.UNREACHABLE,
+            StreamClient.Phase.ENDED -> 0xFFFF453A.toInt()
+        }
+        statusDot.background = circleDrawable(dotColor)
+        capsuleTitle.text = deviceName
+        if (phase != StreamClient.Phase.LIVE) {
+            if (!controlsVisible) setControlsVisible(true)
+            root.removeCallbacks(autoHideControls)
+            statusView.visibility = View.VISIBLE
+        }
         when (phase) {
             StreamClient.Phase.CONNECTING -> if (!developer) statusView.text = getString(R.string.session_opening, deviceName)
             StreamClient.Phase.LIVE -> {
-                if (!developer) statusView.text = deviceName
-                root.postDelayed(hideStatus, 2_000)
+                if (developer) {
+                    statusView.visibility = View.VISIBLE
+                } else {
+                    statusView.visibility = View.GONE
+                }
+                bumpControlsAutoHide()
+                if (!OnboardingPrefs.hasSeenHint(this, OnboardingPrefs.HINT_FIRST_SESSION)) {
+                    OnboardingPrefs.markHintSeen(this, OnboardingPrefs.HINT_FIRST_SESSION)
+                    Toast.makeText(this, R.string.hint_three_finger_controls, Toast.LENGTH_LONG).show()
+                }
             }
             StreamClient.Phase.RECONNECTING -> {
-                // F8: after 30 s say so plainly; the session stays open and keeps trying.
+                // F8: after 5 s say so plainly; the session stays open and keeps trying.
                 if (!developer) statusView.text = getString(R.string.session_reconnecting)
                 root.removeCallbacks(showUnreachable)
-                root.postDelayed(showUnreachable, 30_000)
+                root.postDelayed(showUnreachable, 5_000)
+            }
+            StreamClient.Phase.SHARING_OFF -> {
+                if (!developer) statusView.text = getString(R.string.session_sharing_off, deviceName)
+            }
+            StreamClient.Phase.UNREACHABLE -> {
+                if (!developer) statusView.text = getString(R.string.session_firewall_or_unreachable, deviceName)
             }
             StreamClient.Phase.NEEDS_ADD -> {
                 if (!developer) statusView.text = getString(R.string.session_needs_add, deviceName)
@@ -2233,11 +2685,33 @@ class MainActivity : ComponentActivity() {
             val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
             val outcome = result.getOrNull()
-            pairingSheet?.finish(outcome == PairResult.TRUSTED, once = outcome == PairResult.ONCE)
+            val pairResult = outcome?.result
+            pairingSheet?.finish(
+                added = pairResult?.isStored == true,
+                once = pairResult == PairResult.ONCE,
+                downgradedFromMine = outcome?.downgradedFromMine == true,
+            )
             pairingSheet = null
+            if (outcome?.downgradedFromMine == true) {
+                Toast.makeText(this@MainActivity, R.string.pair_downgraded_from_mine, Toast.LENGTH_LONG).show()
+            }
             if (client !== stream) return@launch
             when {
-                outcome == PairResult.TRUSTED || outcome == PairResult.ONCE -> {
+                pairResult?.isStored == true || pairResult == PairResult.ONCE -> {
+                    val authenticatedName = outcome.peerName?.trim()?.takeIf { it.isNotEmpty() }
+                    if (authenticatedName != null) {
+                        deviceName = authenticatedName
+                    }
+                    if (pairResult.isStored) {
+                        RememberedDevices(this@MainActivity).remember(
+                            RememberedDevices.Entry(
+                                name = deviceName,
+                                host = host,
+                                port = port,
+                                serviceName = serviceName,
+                            ),
+                        )
+                    }
                     statusView.text = getString(R.string.session_opening, deviceName)
                     restartSession()
                 }
@@ -2291,6 +2765,9 @@ class MainActivity : ComponentActivity() {
         if (action == MotionEvent.ACTION_DOWN) {
             hideKeyboard()
             scrolling = false
+            twoFingerMode = TwoFingerMode.NONE
+            threeFingerDown = false
+            threeFingerMoved = false
             swallowUntilUp = false
             relativeDown = false
             if (relativeMode) {
@@ -2304,16 +2781,71 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
+        if (threeFingerDown) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> {
+                    val cx = averageX(event)
+                    val cy = averageY(event)
+                    if (hypot((cx - threeFingerStartX).toDouble(), (cy - threeFingerStartY).toDouble()) > 24.dp) {
+                        threeFingerMoved = true
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    val elapsed = SystemClock.uptimeMillis() - threeFingerDownAtMs
+                    if (!threeFingerMoved && elapsed <= 450L) {
+                        setControlsVisible(!controlsVisible)
+                    }
+                    threeFingerDown = false
+                    scrolling = false
+                    twoFingerMode = TwoFingerMode.NONE
+                    swallowUntilUp = false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    threeFingerDown = false
+                    scrolling = false
+                    twoFingerMode = TwoFingerMode.NONE
+                    swallowUntilUp = false
+                }
+            }
+            return true
+        }
         if (swallowUntilUp) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 swallowUntilUp = false
             }
             return true
         }
-        if (action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 2) {
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 3) {
+            threeFingerDown = true
+            threeFingerDownAtMs = SystemClock.uptimeMillis()
+            threeFingerStartX = averageX(event)
+            threeFingerStartY = averageY(event)
+            threeFingerMoved = false
+            scrolling = false
+            twoFingerMode = TwoFingerMode.NONE
+            if (relativeDown) {
+                active.sendRelative(0, 0, 0)
+                relativeDown = false
+            }
+            return true
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
             scrolling = true
             scrollAccum = 0f
-            scrollLastY = averageY(event)
+            val cx = averageX(event)
+            val cy = averageY(event)
+            val span = twoFingerSpan(event)
+            scrollLastY = cy
+            twoFingerStartSpan = span
+            twoFingerLastSpan = span
+            twoFingerStartY = cy
+            twoFingerLastX = cx
+            twoFingerLastY = cy
+            twoFingerMode = if (zoomScale > SessionViewport.ZOOM_EPSILON) {
+                TwoFingerMode.ZOOM_PAN
+            } else {
+                TwoFingerMode.UNDECIDED
+            }
             if (relativeMode) {
                 if (relativeDown) {
                     active.sendRelative(0, 0, 0)
@@ -2327,32 +2859,71 @@ class MainActivity : ComponentActivity() {
         }
         if (scrolling) {
             if (action == MotionEvent.ACTION_MOVE && event.pointerCount >= 2) {
-                val currentY = averageY(event)
-                scrollAccum += currentY - scrollLastY
-                scrollLastY = currentY
-                val point = mapTouch(view, event.getX(0), event.getY(0))
-                while (scrollAccum <= -60f) {
-                    if (relativeMode) {
-                        active.sendRelative(0, 0, 0, scrollY = 120)
-                    } else {
-                        active.sendPointer(point.first, point.second, 0, 3, scrollY = 120)
+                val cx = averageX(event)
+                val cy = averageY(event)
+                val span = twoFingerSpan(event)
+                if (twoFingerMode == TwoFingerMode.UNDECIDED) {
+                    val spanDelta = abs(span - twoFingerStartSpan)
+                    val yDelta = abs(cy - twoFingerStartY)
+                    val xDelta = abs(cx - twoFingerLastX)
+                    if (spanDelta > 16.dp || (scaleMode == DisplayScaleMode.FILL && xDelta > 16.dp)) {
+                        twoFingerMode = TwoFingerMode.ZOOM_PAN
+                    } else if (yDelta > 12.dp) {
+                        twoFingerMode = TwoFingerMode.SCROLL
                     }
-                    scrollAccum += 60f
                 }
-                while (scrollAccum >= 60f) {
-                    if (relativeMode) {
-                        active.sendRelative(0, 0, 0, scrollY = -120)
-                    } else {
-                        active.sendPointer(point.first, point.second, 0, 3, scrollY = -120)
+                if (twoFingerMode == TwoFingerMode.ZOOM_PAN) {
+                    val scaleFactor = if (twoFingerLastSpan > 1f) span / twoFingerLastSpan else 1f
+                    val nextZoom = (zoomScale * scaleFactor)
+                        .coerceIn(SessionViewport.MIN_ZOOM, SessionViewport.MAX_ZOOM)
+                    val zoomRatio = if (zoomScale > 0.01f) nextZoom / zoomScale else 1f
+                    val dx = cx - twoFingerLastX
+                    val dy = cy - twoFingerLastY
+                    val centerX = videoContainer.width / 2f
+                    val centerY = videoContainer.height / 2f
+                    // Keep the pinch midpoint stationary while zooming, then apply pan delta.
+                    panX = (panX - (cx - centerX)) * zoomRatio + (cx - centerX) + dx
+                    panY = (panY - (cy - centerY)) * zoomRatio + (cy - centerY) + dy
+                    zoomScale = nextZoom
+                    applyViewportTransform()
+                } else if (twoFingerMode == TwoFingerMode.SCROLL) {
+                    scrollAccum += cy - scrollLastY
+                    val point = mapTouch(view, event.getX(0), event.getY(0))
+                    while (scrollAccum <= -60f) {
+                        if (relativeMode) {
+                            active.sendRelative(0, 0, 0, scrollY = 120)
+                        } else {
+                            active.sendPointer(point.first, point.second, 0, 3, scrollY = 120)
+                        }
+                        scrollAccum += 60f
                     }
-                    scrollAccum -= 60f
+                    while (scrollAccum >= 60f) {
+                        if (relativeMode) {
+                            active.sendRelative(0, 0, 0, scrollY = -120)
+                        } else {
+                            active.sendPointer(point.first, point.second, 0, 3, scrollY = -120)
+                        }
+                        scrollAccum -= 60f
+                    }
                 }
+                scrollLastY = cy
+                twoFingerLastSpan = span
+                twoFingerLastX = cx
+                twoFingerLastY = cy
             } else if (action == MotionEvent.ACTION_POINTER_UP) {
+                if (twoFingerMode == TwoFingerMode.ZOOM_PAN && zoomScale <= SessionViewport.ZOOM_EPSILON) {
+                    resetZoom()
+                }
                 scrolling = false
+                twoFingerMode = TwoFingerMode.NONE
                 swallowUntilUp = true
                 relativeDown = false
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (twoFingerMode == TwoFingerMode.ZOOM_PAN && zoomScale <= SessionViewport.ZOOM_EPSILON) {
+                    resetZoom()
+                }
                 scrolling = false
+                twoFingerMode = TwoFingerMode.NONE
                 swallowUntilUp = false
                 relativeDown = false
             }
@@ -2473,9 +3044,9 @@ class MainActivity : ComponentActivity() {
         val action = event.actionMasked
         val buttons = hostButtonMask(event.buttonState)
         // onGenericMotionEvent is dispatched to the Activity, so its
-        // coordinates are window-relative; the touch listener is view-local.
-        val mouseX = event.getX(0) - surfaceView.left
-        val mouseY = event.getY(0) - surfaceView.top
+        // coordinates are window-relative; videoContainer fills the root.
+        val mouseX = event.getX(0) - videoContainer.left
+        val mouseY = event.getY(0) - videoContainer.top
 
         when (action) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
@@ -2642,37 +3213,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun mapTouch(view: View, x: Float, y: Float): Pair<Int, Int> {
-        val viewWidth = max(1, view.width)
-        val viewHeight = max(1, view.height)
-        val videoW = max(1, streamWidth)
-        val videoH = max(1, streamHeight)
-        val inputW = max(1, inputWidth)
-        val inputH = max(1, inputHeight)
-        val videoAspect = videoW.toFloat() / videoH
-        val viewAspect = viewWidth.toFloat() / viewHeight
-        val contentWidth: Float
-        val contentHeight: Float
-        val left: Float
-        val top: Float
-        if (viewAspect > videoAspect) {
-            contentHeight = viewHeight.toFloat()
-            contentWidth = contentHeight * videoAspect
-            left = (viewWidth - contentWidth) / 2f
-            top = 0f
-        } else {
-            contentWidth = viewWidth.toFloat()
-            contentHeight = contentWidth / videoAspect
-            left = 0f
-            top = (viewHeight - contentHeight) / 2f
-        }
-        val normalizedX = ((x - left) / contentWidth).coerceIn(0f, 1f)
-        val normalizedY = ((y - top) / contentHeight).coerceIn(0f, 1f)
-        val fbX = (normalizedX * (inputW - 1)).roundToInt().coerceIn(0, inputW - 1)
-        val fbY = (normalizedY * (inputH - 1)).roundToInt().coerceIn(0, inputH - 1)
+        val (fbX, fbY) = SessionViewport.mapPoint(
+            x = x,
+            y = y,
+            surfaceLeft = surfaceView.left.toFloat(),
+            surfaceTop = surfaceView.top.toFloat(),
+            surfaceWidth = max(1, surfaceView.width),
+            surfaceHeight = max(1, surfaceView.height),
+            totalScale = appliedTotalScale,
+            panX = appliedPanX,
+            panY = appliedPanY,
+            inputWidth = max(1, inputWidth),
+            inputHeight = max(1, inputHeight),
+        )
         lastPointerX = fbX
         lastPointerY = fbY
         pointerKnown = true
         return fbX to fbY
+    }
+
+    private fun averageX(event: MotionEvent): Float {
+        var sum = 0f
+        val count = max(1, event.pointerCount)
+        for (index in 0 until count) {
+            sum += event.getX(index)
+        }
+        return sum / count
+    }
+
+    private fun twoFingerSpan(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return 0f
+        return hypot(
+            (event.getX(0) - event.getX(1)).toDouble(),
+            (event.getY(0) - event.getY(1)).toDouble(),
+        ).toFloat()
     }
 
     private fun applyRelative(dx: Int, dy: Int) {
@@ -2698,12 +3272,11 @@ class MainActivity : ComponentActivity() {
         relativeMode = !relativeMode
         relativeDown = false
         scrolling = false
+        twoFingerMode = TwoFingerMode.NONE
         swallowUntilUp = false
-        relativeButton.text = getString(
-            if (relativeMode) R.string.relative_mode_on else R.string.relative_mode,
-        )
-        relativeButton.setBackgroundColor(
-            getColor(if (relativeMode) R.color.overlay_on else R.color.overlay_off),
+        relativeButton.text = if (relativeMode) "Pad" else "1:1"
+        relativeButton.backgroundTintList = ColorStateList.valueOf(
+            if (relativeMode) ConsoleStyle.accent(this) else 0x1FFFFFFF,
         )
         hideKeyboard()
         client?.sendRelative(0, 0, 0)
@@ -2719,28 +3292,6 @@ class MainActivity : ComponentActivity() {
             WindowCompat.getInsetsController(window, keyboardInput)
                 .show(WindowInsetsCompat.Type.ime())
         }, 100)
-    }
-
-    private fun toggleAudio() {
-        val stream = client ?: return
-        if (!stream.features.value.audio) {
-            return
-        }
-        val enabled = !stream.audioEnabled.value
-        stream.setAudio(enabled)
-        audioPlayer?.setEnabled(enabled)
-        updateAudioButton()
-    }
-
-    private fun updateAudioButton() {
-        val enabled = client?.audioEnabled?.value == true
-        audioButton.text = getString(if (enabled) R.string.audio_on else R.string.audio_off)
-        audioButton.contentDescription = getString(
-            if (enabled) R.string.audio_on_description else R.string.audio_off_description,
-        )
-        audioButton.setBackgroundColor(
-            getColor(if (enabled) R.color.overlay_on else R.color.overlay_off),
-        )
     }
 
     private fun showClipboard() {
@@ -2911,6 +3462,7 @@ class MainActivity : ComponentActivity() {
         networkKey = null
         root.removeCallbacks(hideStatus)
         root.removeCallbacks(showUnreachable)
+        root.removeCallbacks(autoHideControls)
         stopSession()
         super.onDestroy()
     }
@@ -3010,20 +3562,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 16:9 SurfaceView that letterboxes inside the activity. */
+    /** Dynamic-aspect SurfaceView that fits inside videoContainer (Fill/Zoom transform is applied via hardware scale/translation). */
     private class AspectSurfaceView(context: Context) : SurfaceView(context) {
+        private var aspectWidth = 16
+        private var aspectHeight = 9
+
         init {
             isFocusable = true
             isFocusableInTouchMode = true
         }
 
+        fun setVideoAspect(width: Int, height: Int) {
+            if (width <= 0 || height <= 0) return
+            if (aspectWidth == width && aspectHeight == height) return
+            aspectWidth = width
+            aspectHeight = height
+            requestLayout()
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             var width = MeasureSpec.getSize(widthMeasureSpec)
             var height = MeasureSpec.getSize(heightMeasureSpec)
-            if (width * 9 > height * 16) {
-                width = height * 16 / 9
+            val aw = aspectWidth.toLong()
+            val ah = aspectHeight.toLong()
+            if (width.toLong() * ah > height.toLong() * aw) {
+                width = (height.toLong() * aw / ah).toInt()
             } else {
-                height = width * 9 / 16
+                height = (width.toLong() * ah / aw).toInt()
             }
             setMeasuredDimension(max(1, width), max(1, height))
         }
@@ -3034,20 +3599,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 16:9 TextureView that letterboxes inside the activity. */
+    /** Dynamic-aspect TextureView that fits inside videoContainer. */
     private class AspectTextureView(context: Context) : TextureView(context) {
+        private var aspectWidth = 16
+        private var aspectHeight = 9
+
         init {
             isFocusable = true
             isFocusableInTouchMode = true
         }
 
+        fun setVideoAspect(width: Int, height: Int) {
+            if (width <= 0 || height <= 0) return
+            if (aspectWidth == width && aspectHeight == height) return
+            aspectWidth = width
+            aspectHeight = height
+            requestLayout()
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             var width = MeasureSpec.getSize(widthMeasureSpec)
             var height = MeasureSpec.getSize(heightMeasureSpec)
-            if (width * 9 > height * 16) {
-                width = height * 16 / 9
+            val aw = aspectWidth.toLong()
+            val ah = aspectHeight.toLong()
+            if (width.toLong() * ah > height.toLong() * aw) {
+                width = (height.toLong() * aw / ah).toInt()
             } else {
-                height = width * 9 / 16
+                height = (width.toLong() * ah / aw).toInt()
             }
             setMeasuredDimension(max(1, width), max(1, height))
         }
@@ -3060,9 +3638,10 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val DEFAULT_HOST = "192.168.1.5"
-        private const val DEFAULT_PORT = 5901
+        private const val DEFAULT_PORT = RememberedDevices.DEFAULT_PORT
         private const val RELATIVE_SENSITIVITY = 1.75f
         private const val GAMEPAD_SENSITIVITY = 14f
+        private const val AUTO_HIDE_CONTROLS_MS = 3_500L
         /**
          * Jitter buffer ceiling. It bounds added latency; outages longer than
          * this (e.g. Bluetooth coexistence slices) show as a brief hitch.

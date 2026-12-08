@@ -36,8 +36,10 @@ data class PolicyCapabilities(
         fun current(context: Context): PolicyCapabilities {
             val displayHz = runCatching {
                 val manager = context.getSystemService(DisplayManager::class.java)
-                manager?.getDisplay(Display.DEFAULT_DISPLAY)?.mode?.refreshRate
-                    ?.roundToInt() ?: 60
+                val display = manager?.getDisplay(Display.DEFAULT_DISPLAY)
+                val maxSupported = display?.supportedModes
+                    ?.maxOfOrNull { it.refreshRate.roundToInt() }
+                maxSupported ?: display?.mode?.refreshRate?.roundToInt() ?: 60
             }.getOrDefault(60).coerceIn(30, 120)
             val h264 = DecoderCapabilities.limits(VideoCodec.H264).toPolicy()
             val hevc = DecoderCapabilities.limits(VideoCodec.HEVC).toPolicy()

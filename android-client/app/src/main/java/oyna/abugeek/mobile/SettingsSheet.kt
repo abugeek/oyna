@@ -19,6 +19,7 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import uniffi.oyna_viewer_ffi.RightSideModeFfi
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
 
 /**
@@ -58,18 +59,19 @@ class SettingsSheet(
         })
 
         section(column, R.string.settings_name)
-        column.addView(row(ThisDevicePage.deviceName(activity), activity.getString(R.string.settings_name_detail)))
+        column.addView(row(DeviceCore.deviceName(activity), activity.getString(R.string.settings_name_detail)) {
+            editDeviceName()
+        })
+
+        section(column, R.string.settings_language)
+        column.addView(row(AppLanguage.label(activity), null) {
+            pickLanguage()
+        })
 
         section(column, R.string.trusted_title)
         column.addView(row(activity.getString(R.string.settings_trusted_open), null) {
             dialog.dismiss()
             showTrustedDevices()
-        })
-
-        section(column, R.string.room_panel_title)
-        column.addView(row(activity.getString(R.string.room_panel_open), null) {
-            dialog.dismiss()
-            activity.startActivity(Intent(activity, RoomPanelActivity::class.java))
         })
 
         section(column, R.string.settings_controllers)
@@ -143,6 +145,16 @@ class SettingsSheet(
         )
 
         section(column, R.string.settings_help)
+        column.addView(row(activity.getString(R.string.settings_get_to_know), null) {
+            showGetToKnowOyna()
+        })
+        column.addView(row(activity.getString(R.string.settings_replay_onboarding), null) {
+            dialog.dismiss()
+            activity.startActivity(
+                Intent(activity, OnboardingActivity::class.java)
+                    .putExtra(OnboardingActivity.EXTRA_REPLAY, true),
+            )
+        })
         column.addView(row(activity.getString(R.string.settings_touch_help), null))
 
         if (developer) {
@@ -275,6 +287,93 @@ class SettingsSheet(
         created.show()
     }
 
+    private fun editDeviceName() {
+        val layout = TextInputLayout(activity).apply {
+            hint = activity.getString(R.string.onboarding_name_hint)
+            setPadding(20.dp, 8.dp, 20.dp, 0)
+        }
+        val input = TextInputEditText(activity).apply {
+            setText(DeviceCore.deviceName(activity))
+            setSingleLine()
+        }
+        layout.addView(input)
+        val created = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.device_name_edit_title)
+            .setView(layout)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        created.setOnShowListener {
+            created.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val next = input.text?.toString()?.trim().orEmpty()
+                if (next.isEmpty()) {
+                    layout.error = activity.getString(R.string.onboarding_name_error)
+                    return@setOnClickListener
+                }
+                activity.updateDeviceName(next) { ok ->
+                    if (ok) {
+                        created.dismiss()
+                        render()
+                    } else {
+                        layout.error = activity.getString(R.string.onboarding_name_error)
+                    }
+                }
+            }
+        }
+        created.show()
+    }
+
+    private fun showGetToKnowOyna() {
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24.dp, 8.dp, 24.dp, 8.dp)
+            val sections = listOf(
+                R.string.onboarding_conn_once_title to R.string.get_to_know_once,
+                R.string.onboarding_conn_saved_title to R.string.get_to_know_saved,
+                R.string.onboarding_conn_mine_title to R.string.get_to_know_mine,
+                R.string.get_to_know_sharing_title to R.string.get_to_know_sharing,
+            )
+            for ((titleRes, detailRes) in sections) {
+                addView(TextView(context).apply {
+                    text = activity.getString(titleRes)
+                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleSmall)
+                    setTextColor(ConsoleStyle.accent(context))
+                    setPadding(0, 12.dp, 0, 4.dp)
+                })
+                addView(TextView(context).apply {
+                    text = activity.getString(detailRes)
+                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
+                    setTextColor(ConsoleStyle.text(context))
+                })
+            }
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.settings_get_to_know)
+            .setView(ScrollView(activity).apply { addView(body) })
+            .setPositiveButton(R.string.close, null)
+            .show()
+    }
+
+    private fun pickLanguage() {
+        val codes = AppLanguage.CODES
+        val labels = codes.map { AppLanguage.labelFor(activity, it) }.toTypedArray()
+        val current = AppLanguage.get(activity)
+        val checked = codes.indexOf(current).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.settings_language)
+            .setSingleChoiceItems(labels, checked) { picker, which ->
+                val chosen = codes[which]
+                picker.dismiss()
+                if (chosen != current) {
+                    AppLanguage.set(activity, chosen)
+                    dialog.dismiss()
+                    activity.recreate()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun confirmForgetEverything() {
         MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.forget_everything)
@@ -306,5 +405,49 @@ class SettingsSheet(
                 }
             }
         }, "oyna-forget").start()
+    }
+}
+
+object AppLanguage {
+    private const val PREFS = "oyna_settings"
+    private const val KEY = "app_language"
+    val CODES = listOf("", "en", "ru", "uz", "es")
+
+    fun get(context: android.content.Context): String =
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(KEY, "") ?: ""
+
+    fun set(context: android.content.Context, code: String) {
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY, code)
+            .apply()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val locales = if (code.isEmpty()) {
+                android.os.LocaleList.getEmptyLocaleList()
+            } else {
+                android.os.LocaleList.forLanguageTags(code)
+            }
+            context.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales = locales
+        }
+    }
+
+    fun label(context: android.content.Context): String = labelFor(context, get(context))
+
+    fun labelFor(context: android.content.Context, code: String): String = when (code) {
+        "en" -> "English"
+        "ru" -> "Русский"
+        "uz" -> "O'zbekcha"
+        "es" -> "Español"
+        else -> context.getString(R.string.language_system)
+    }
+
+    fun wrap(base: android.content.Context): android.content.Context {
+        val code = get(base)
+        if (code.isEmpty()) return base
+        val locale = java.util.Locale.forLanguageTag(code)
+        java.util.Locale.setDefault(locale)
+        val config = android.content.res.Configuration(base.resources.configuration)
+        config.setLocale(locale)
+        return base.createConfigurationContext(config)
     }
 }

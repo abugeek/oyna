@@ -43,7 +43,7 @@ final class TrustedDevicesWindowController {
         }
         let view = TrustedDevicesView(directory: directory)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Trusted devices"
+        window.title = L("devices_manage.title", "My Devices & Saved")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()

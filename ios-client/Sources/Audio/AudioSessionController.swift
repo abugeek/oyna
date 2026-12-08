@@ -15,7 +15,7 @@ actor AudioSessionController {
             if let previous { _ = await previous.result }
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
-            try session.setPreferredIOBufferDuration(0.01)
+            try session.setPreferredIOBufferDuration(0.005)
             guard try await session.activate(options: []) else {
                 throw ClientError.message("Audio output activation was declined.")
             }

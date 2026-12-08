@@ -2,22 +2,17 @@ package oyna.abugeek.mobile
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.Toast
 import com.google.android.material.button.MaterialButton as Button
 import com.google.android.material.checkbox.MaterialCheckBox as CheckBox
 import android.widget.LinearLayout
@@ -25,8 +20,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.net.Inet4Address
 import java.net.NetworkInterface
-import java.security.MessageDigest
-import java.security.SecureRandom
 import kotlin.math.roundToInt
 
 /**
@@ -103,9 +96,6 @@ class HostActivity : Activity() {
             addView(requirePairing)
             addView(option(getString(R.string.console_consent), KEY_ASK_CONSENT, true))
             addView(option(getString(R.string.console_view_only), KEY_VIEW_ONLY, false))
-            addView(option("Room mode: a shared panel with its own trust list", KEY_ROOM_MODE, false))
-            addView(button("Set room admin PIN") { setRoomPin() })
-            addView(button("Clear room pairings") { clearRoomPairings() })
             pairingGroup = LinearLayout(this@HostActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = android.view.View.GONE
@@ -116,13 +106,7 @@ class HostActivity : Activity() {
             addView(pairingGroup)
             rotateCode = button(getString(R.string.console_new_code)) {
                 if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) {
-                    val core = runCatching {
-                        if (preferences.getBoolean(KEY_ROOM_MODE, false)) {
-                            DeviceCore.getRoom(this@HostActivity)
-                        } else {
-                            DeviceCore.get(this@HostActivity)
-                        }
-                    }.getOrNull()
+                    val core = runCatching { DeviceCore.get(this@HostActivity) }.getOrNull()
                     if (core != null) {
                         runCatching { core.openPairingOffer() }
                             .onSuccess { status.text = "Pairing offer open until $it" }
@@ -208,68 +192,6 @@ class HostActivity : Activity() {
         status.text = "Sharing on ${localAddress() ?: "this device"}:5901"
     }
 
-    private fun setRoomPin() {
-        askPin(if (roomPinSet()) "Change room admin PIN" else "Set room admin PIN") { pin ->
-            val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-            preferences.edit()
-                .putString(KEY_ROOM_PIN_SALT, salt.toHex())
-                .putString(KEY_ROOM_PIN_HASH, hashPin(pin, salt))
-                .apply()
-            Toast.makeText(this, "Room admin PIN saved.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun clearRoomPairings() {
-        if (!roomPinSet()) {
-            Toast.makeText(this, "Set the room admin PIN first.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        askPin("Room admin PIN") { pin ->
-            val salt = preferences.getString(KEY_ROOM_PIN_SALT, null) ?: return@askPin
-            val expected = preferences.getString(KEY_ROOM_PIN_HASH, null)
-            if (expected == null || hashPin(pin, salt.hexToBytes()) != expected) {
-                Toast.makeText(this, "Wrong room admin PIN.", Toast.LENGTH_SHORT).show()
-                return@askPin
-            }
-            runCatching { DeviceCore.getRoom(this).clearRoomDevices() }
-                .onSuccess { removed ->
-                    Toast.makeText(this, "Cleared $removed room pairing(s).", Toast.LENGTH_SHORT).show()
-                }
-                .onFailure {
-                    Toast.makeText(this, "Could not clear room pairings: $it", Toast.LENGTH_LONG).show()
-                }
-        }
-    }
-
-    private fun askPin(title: String, onPin: (String) -> Unit) {
-        val field = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            hint = "4-8 digits"
-        }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(field)
-            .setPositiveButton("OK") { _, _ ->
-                val pin = field.text.toString().trim()
-                if (pin.length in 4..8) onPin(pin) else
-                    Toast.makeText(this, "PIN must be 4-8 digits.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun roomPinSet(): Boolean = preferences.contains(KEY_ROOM_PIN_HASH)
-
-    private fun hashPin(pin: String, salt: ByteArray): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(salt + pin.toByteArray(Charsets.UTF_8))
-            .toHex()
-
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
-    private fun String.hexToBytes(): ByteArray =
-        chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-
     private fun localAddress(): String? =
         NetworkInterface.getNetworkInterfaces().asSequence()
             .filter { it.isUp && !it.isLoopback }
@@ -291,9 +213,6 @@ class HostActivity : Activity() {
         const val KEY_REQUIRE_PAIRING = "requirePairing"
         const val KEY_ASK_CONSENT = "askConsent"
         const val KEY_VIEW_ONLY = "viewOnly"
-        const val KEY_ROOM_MODE = "roomMode"
-        const val KEY_ROOM_PIN_SALT = "roomPinSalt"
-        const val KEY_ROOM_PIN_HASH = "roomPinHash"
         private const val REQUEST_CAPTURE = 7
     }
 }

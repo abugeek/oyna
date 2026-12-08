@@ -2,6 +2,11 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import SystemConfiguration
+#endif
 
 /// Why the shared core could not be opened or asked to do something.
 public enum CoreDeviceError: Error, LocalizedError {
@@ -189,14 +194,43 @@ public final class CoreDevice: @unchecked Sendable {
     }()
 
     public let core: Core
-    public let info: DeviceInfo
+    public var info: DeviceInfo { core.thisDevice() }
     private let trustSyncLock = NSLock()
     private var trustSyncStarted: Set<Data> = []
+
+    public static func defaultDeviceName() -> String {
+        #if os(iOS)
+        let raw: String
+        if Thread.isMainThread {
+            raw = MainActor.assumeIsolated { UIDevice.current.model }
+        } else {
+            raw = DispatchQueue.main.sync {
+                MainActor.assumeIsolated { UIDevice.current.model }
+            }
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "iPhone" : String(trimmed.prefix(64))
+        #elseif os(macOS)
+        if let dynamicName = SCDynamicStoreCopyComputerName(nil, nil) as String? {
+            let trimmed = dynamicName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return String(trimmed.prefix(64))
+            }
+        }
+        if let localized = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !localized.isEmpty {
+            return String(localized.prefix(64))
+        }
+        return String(ProcessInfo.processInfo.hostName.prefix(64))
+        #else
+        return String(ProcessInfo.processInfo.hostName.prefix(64))
+        #endif
+    }
 
     public init(dataDir: URL? = nil, deviceName: String? = nil, forceFileKeyStore: Bool = false) throws {
         let directory = dataDir ?? CoreDevice.defaultDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = deviceName ?? ProcessInfo.processInfo.hostName
+        let name = deviceName ?? CoreDevice.defaultDeviceName()
         let keyStore: PlatformKeyStore
         let keychain = KeychainKeyStore()
         let keychainWorks = !forceFileKeyStore
@@ -210,12 +244,16 @@ public final class CoreDevice: @unchecked Sendable {
             keyStore = FileKeyStore(directory: directory)
         }
         func open(_ store: PlatformKeyStore) throws -> Core {
-            try Core(
+            #if os(iOS)
+            let localPlatform: Platform = .ios
+            #else
+            let localPlatform: Platform = .macOs
+            #endif
+            return try Core(
                 keyStore: store,
                 dataDir: directory.path,
-                mode: .personal,
                 deviceName: String(name.prefix(64)),
-                platform: .macOs
+                platform: localPlatform
             )
         }
         let opened: Core
@@ -258,7 +296,6 @@ public final class CoreDevice: @unchecked Sendable {
             throw CoreDeviceError.core("\(error)")
         }
         core = opened
-        info = opened.thisDevice()
     }
 
     public static func defaultDirectory() -> URL {
@@ -373,14 +410,106 @@ public final class CoreDevice: @unchecked Sendable {
         try core.addLocalSibling(peerKey: peerKey, name: name, platform: .macOs)
     }
 
+    public func deviceName() -> String {
+        core.deviceName()
+    }
+
+    public func setDeviceName(_ name: String) throws {
+        do {
+            try core.setDeviceName(name: name)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func hasChosenName() -> Bool {
+        core.hasChosenName()
+    }
+
+    public func myDevices() throws -> [TrustedDevice] {
+        do {
+            return try core.myDevices()
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func savedDevices() throws -> [TrustedDevice] {
+        do {
+            return try core.savedDevices()
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func staleMyDevices() throws -> [TrustedDevice] {
+        do {
+            return try core.staleMyDevices()
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public var myDevicesSoftCap: Int {
+        Int(core.myDevicesSoftCap())
+    }
+
+    @discardableResult
+    public func promoteToMine(_ publicKey: Data) throws -> DeviceEvent {
+        do {
+            return try core.promoteToMine(publicKey: publicKey)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func removeSavedDevice(_ publicKey: Data) throws {
+        do {
+            try core.removeSavedDevice(publicKey: publicKey)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func setAskEachTime(_ publicKey: Data, ask: Bool) throws {
+        do {
+            try core.setAskEachTime(publicKey: publicKey, ask: ask)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func setDeviceNickname(_ publicKey: Data, nickname: String?) throws {
+        do {
+            try core.setDeviceNickname(publicKey: publicKey, nickname: nickname)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public func setPermissions(_ publicKey: Data, permissions: Permissions) throws {
+        do {
+            try core.setPermissions(publicKey: publicKey, permissions: permissions)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    @discardableResult
+    public func revoke(_ publicKey: Data) throws -> Data {
+        do {
+            return try core.revoke(publicKey: publicKey)
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
     public func allows(_ key: Data, view: Bool, control: Bool) -> Bool {
         let permissions = Permissions(
             view: view,
             control: control,
             clipboard: false,
-            files: false,
-            cast: false,
-            touchBack: false
+            files: false
         )
         return (try? core.allows(publicKey: key, permissions: permissions)) ?? false
     }
@@ -440,11 +569,29 @@ public final class CoreDevice: @unchecked Sendable {
         }
     }
 
-    public func finishPairing(_ session: PairingHandle) throws {
+    @discardableResult
+    public func finishPairing(_ session: PairingHandle) throws -> PairingChoice {
         do {
-            _ = try core.finishPairing(session: session, kind: .personal, peerPlatform: .macOs)
+            let peerPlatform = (try? session.pairedPeer())?.platform ?? .unknown
+            _ = try core.finishPairing(session: session, peerPlatform: peerPlatform)
+            return try session.tier()
         } catch {
             throw CoreDeviceError.pairing("\(error)")
         }
     }
+}
+
+public extension TrustedDevice {
+    var displayName: String {
+        if let nickname {
+            let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return name
+    }
+
+    var isMine: Bool { kind == .personal }
+    var isSaved: Bool { kind == .saved }
 }

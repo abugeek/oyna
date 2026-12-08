@@ -14,7 +14,9 @@ enum DevicesPlace: Hashable {
 struct DevicesView: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var host: HostModel
+    @ObservedObject var probe: PermissionProbe
     var onSettings: () -> Void
+    var onFixPermissions: () -> Void
     @State private var place: DevicesPlace? = .devices
     @State private var addressSheet = false
 
@@ -40,22 +42,27 @@ struct DevicesView: View {
         } detail: {
             switch place ?? .devices {
             case .devices:
-                DevicesGrid(model: model)
-                    .navigationTitle(L("devices.title", "Devices"))
-                    .toolbar {
-                        if DeveloperMode.isOn {
-                            ToolbarItem {
-                                Button {
-                                    addressSheet = true
-                                } label: {
-                                    Label(L("devices.by_address", "Open by address…"), systemImage: "network")
-                                }
-                                .help(L("devices.by_address", "Open by address…"))
+                DevicesGrid(
+                    model: model,
+                    host: host,
+                    probe: probe,
+                    onFixPermissions: onFixPermissions
+                )
+                .navigationTitle(L("devices.title", "Devices"))
+                .toolbar {
+                    if DeveloperMode.isOn {
+                        ToolbarItem {
+                            Button {
+                                addressSheet = true
+                            } label: {
+                                Label(L("devices.by_address", "Open by address…"), systemImage: "network")
                             }
+                            .help(L("devices.by_address", "Open by address…"))
                         }
                     }
+                }
             case .thisMac:
-                ThisMacView(host: host)
+                ThisMacView(host: host, probe: probe)
                     .navigationTitle(L("this_mac.title", "This Mac"))
             }
         }
@@ -63,7 +70,13 @@ struct DevicesView: View {
         .onAppear { model.startWatching() }
         .onDisappear { model.stopWatching() }
         .sheet(item: $model.pairing) { prompt in
-            PairingSheet(prompt: prompt) { choice in model.answerPairing(choice) }
+            PairingSheet(
+                prompt: prompt,
+                myDevicesCount: model.myDevices.count,
+                softCap: model.myDevicesSoftCap
+            ) { choice in
+                model.answerPairing(choice)
+            }
         }
         .sheet(isPresented: $addressSheet) {
             AddressSheet { address, code in
@@ -80,27 +93,153 @@ struct DevicesView: View {
 
 struct DevicesGrid: View {
     @ObservedObject var model: ViewerModel
+    @ObservedObject var host: HostModel
+    @ObservedObject var probe: PermissionProbe
+    var onFixPermissions: () -> Void
+
+    @State private var managingDevice: TrustedDevice?
+    @State private var renamingDevice: TrustedDevice?
+    @State private var pendingRemove: TrustedDevice?
 
     private let columns = [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 18)]
 
     var body: some View {
         Group {
-            if model.cards.isEmpty {
+            if model.cards.isEmpty && !showsBanners {
                 EmptyDevicesView(looking: !model.hasScannedOnce)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        section(L("devices.yours", "Your devices"), cards: model.cards.filter(\.isKnown))
-                        section(L("devices.nearby", "Nearby"), cards: model.cards.filter { !$0.isKnown })
+                        banners
+                        if model.cards.isEmpty {
+                            EmptyDevicesView(looking: !model.hasScannedOnce)
+                                .frame(minHeight: 260)
+                        } else {
+                            section(L("devices.section_mine", "My Devices"), cards: model.cards.filter(\.isMine))
+                            section(L("devices.section_saved", "Saved"), cards: model.cards.filter(\.isSaved))
+                            section(L("devices.nearby", "Nearby"), cards: model.cards.filter { !$0.isKnown })
+                        }
                         if !model.status.isEmpty {
                             Text(model.status)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
+                        if let actionError = model.deviceActionError {
+                            Text(actionError)
+                                .font(.callout)
+                                .foregroundStyle(.red)
+                        }
                     }
                     .padding(24)
                 }
             }
+        }
+        .sheet(item: $managingDevice) { device in
+            DeviceManageSheet(
+                device: device,
+                model: model,
+                onDismiss: { managingDevice = nil }
+            )
+        }
+        .sheet(item: $renamingDevice) { device in
+            NicknameEditSheet(device: device) { newNickname in
+                model.setNickname(device, nickname: newNickname)
+                renamingDevice = nil
+            } onCancel: {
+                renamingDevice = nil
+            }
+        }
+        .confirmationDialog(
+            Text(LF("devices.remove_title",
+                    "Remove %@?",
+                    pendingRemove?.displayName ?? L("devices.this_device", "this device"))),
+            isPresented: Binding(get: { pendingRemove != nil },
+                                 set: { if !$0 { pendingRemove = nil } })) {
+            Button(L("devices.remove", "Remove"), role: .destructive) {
+                if let device = pendingRemove {
+                    model.removeStoredDevice(device)
+                }
+                pendingRemove = nil
+            }
+            Button(L("devices.cancel", "Cancel"), role: .cancel) { pendingRemove = nil }
+        } message: {
+            if pendingRemove?.tier == .mine {
+                Text(L("devices.remove_mine_message", "Removes it from all your devices."))
+            } else {
+                Text(L("devices.remove_saved_message", "It will have to pair again before it can see this Mac."))
+            }
+        }
+    }
+
+    private var showsBanners: Bool {
+        (probe.role.needsHostPermissions && host.needsPermissions)
+            || model.pairingNotice != nil
+            || !model.staleMyDevices.isEmpty
+            || (!probe.hasSeenHint("first_drop") && !model.cards.filter(\.isKnown).isEmpty)
+    }
+
+    @ViewBuilder
+    private var banners: some View {
+        if probe.role.needsHostPermissions && host.needsPermissions {
+            HStack(spacing: 12) {
+                Image(systemName: "hand.raised.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("devices.permissions_banner_title", "Permissions needed to share this Mac"))
+                        .font(.callout.weight(.semibold))
+                    Text(host.permissionsSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(L("devices.permissions_banner_action", "Review Permissions…"), action: onFixPermissions)
+                    .oynaGlassButton()
+            }
+            .padding(12)
+            .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+
+        if let notice = model.pairingNotice {
+            HStack(spacing: 12) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(Color.oynaAccent)
+                Text(notice)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(L("devices.dismiss", "Dismiss")) {
+                    model.pairingNotice = nil
+                }
+                .oynaGlassButton()
+            }
+            .padding(12)
+            .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+
+        if !model.staleMyDevices.isEmpty {
+            StaleDevicesBanner(
+                devices: model.staleMyDevices,
+                onKeep: { model.keepStaleDevices() },
+                onRemove: { model.removeStaleDevices() }
+            )
+        }
+
+        if !probe.hasSeenHint("first_drop") && !model.cards.filter(\.isKnown).isEmpty {
+            HStack(spacing: 12) {
+                Image(systemName: "lightbulb.fill")
+                    .foregroundStyle(Color.oynaAccent)
+                Text(L("hint.first_drop", "Tip: Drop files onto any open device window to send them directly."))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(L("devices.dismiss", "Got it")) {
+                    probe.markHintSeen("first_drop")
+                }
+                .oynaGlassButton()
+            }
+            .padding(12)
+            .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -132,13 +271,123 @@ struct DevicesGrid: View {
             Button(L("card.menu_send_files", "Send Files…")) { model.chooseAndSendFiles() }
             Button(L("card.menu_close", "Close")) { model.disconnect() }
         }
-        if card.isKnown {
+        if let stored = card.stored {
+            Divider()
+            Button(L("devices.manage", "Device Settings…")) { managingDevice = stored }
+            Button(L("devices.rename", "Rename…")) { renamingDevice = stored }
+            if stored.tier == .saved {
+                Button(L("devices.make_mine", "Make it my device")) { model.promoteToMine(stored) }
+            }
+            Divider()
+            Button(L("devices.remove", "Remove"), role: .destructive) { pendingRemove = stored }
+        } else if card.isKnown {
             Divider()
             Button(L("card.menu_forget", "Remove from This List")) { model.forget(card) }
         }
         if DeveloperMode.showsDetails {
             Divider()
             Text("\(card.host):\(card.port) · \(card.role)")
+        }
+    }
+}
+
+/// Row/card details sheet for Saved and My Devices actions (task 27).
+struct DeviceManageSheet: View {
+    let initialDevice: TrustedDevice
+    @ObservedObject var model: ViewerModel
+    let onDismiss: () -> Void
+
+    @State private var nicknameText: String
+    @State private var confirmRemove = false
+
+    init(device: TrustedDevice, model: ViewerModel, onDismiss: @escaping () -> Void) {
+        self.initialDevice = device
+        self.model = model
+        self.onDismiss = onDismiss
+        self._nicknameText = State(initialValue: device.nickname ?? "")
+    }
+
+    private var currentDevice: TrustedDevice {
+        (model.myDevices + model.savedDevices).first(where: { $0.publicKey == initialDevice.publicKey }) ?? initialDevice
+    }
+
+    var body: some View {
+        let device = currentDevice
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.displayName).font(.title3.weight(.semibold))
+                    Text("\(device.platform) · \(device.tier == .mine ? L("devices.section_mine", "My Devices") : L("devices.section_saved", "Saved"))")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(L("devices.done", "Done"), action: onDismiss)
+                    .keyboardShortcut(.defaultAction)
+            }
+
+            Form {
+                Section(L("devices.rename_title", "Rename on this device only")) {
+                    HStack {
+                        TextField(device.name, text: $nicknameText)
+                        Button(L("devices.save", "Save")) {
+                            model.setNickname(device, nickname: nicknameText)
+                        }
+                    }
+                }
+
+                if device.tier == .saved {
+                    Section(L("devices.saved_options", "Permissions & consent")) {
+                        Toggle(L("devices.ask_each_time", "Ask me each time"), isOn: Binding(
+                            get: { device.askEachTime },
+                            set: { model.setAskEachTime(device, ask: $0) }
+                        ))
+                        Toggle(L("devices.clipboard", "Clipboard"), isOn: Binding(
+                            get: { device.canClipboard },
+                            set: { model.setClipboardAllowed(device, allowed: $0) }
+                        ))
+                        Toggle(L("devices.files", "Files"), isOn: Binding(
+                            get: { device.canFiles },
+                            set: { model.setFilesAllowed(device, allowed: $0) }
+                        ))
+                    }
+                    Section {
+                        Button(L("devices.make_mine", "Make it my device")) {
+                            model.promoteToMine(device)
+                        }
+                    }
+                }
+
+                Section {
+                    Button(L("devices.remove", "Remove"), role: .destructive) {
+                        confirmRemove = true
+                    }
+                    if device.tier == .mine {
+                        Text(L("devices.remove_mine_message", "Removes it from all your devices."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .padding(20)
+        .frame(width: 440, height: device.tier == .saved ? 430 : 320)
+        .confirmationDialog(
+            Text(LF("devices.remove_title", "Remove %@?", device.displayName)),
+            isPresented: $confirmRemove
+        ) {
+            Button(L("devices.remove", "Remove"), role: .destructive) {
+                model.removeStoredDevice(device)
+                onDismiss()
+            }
+            Button(L("devices.cancel", "Cancel"), role: .cancel) {}
+        } message: {
+            if device.tier == .mine {
+                Text(L("devices.remove_mine_message", "Removes it from all your devices."))
+            } else {
+                Text(L("devices.remove_saved_message", "It will have to pair again before it can see this Mac."))
+            }
         }
     }
 }
@@ -168,7 +417,7 @@ struct DeviceCardView: View {
             }
             .shadow(color: .black.opacity(hovering ? 0.18 : 0.08), radius: hovering ? 14 : 6, y: hovering ? 6 : 2)
             .scaleEffect(hovering ? 1.02 : 1)
-                        .overlay {
+            .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(Color.oynaAccent, lineWidth: 3)
                     .opacity(bloomRing)
@@ -185,7 +434,7 @@ struct DeviceCardView: View {
         .onAppear { if justAdded { playBloom() } }
         .onChange(of: justAdded) { added in if added { playBloom() } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(card.name)
+        .accessibilityLabel(card.displayName)
         .accessibilityValue(card.statusLine)
         .accessibilityHint(card.isKnown
                            ? L("card.hint_open", "Opens this device in a window")
@@ -193,7 +442,7 @@ struct DeviceCardView: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    /// F2 step 3: the card blooms as the device becomes one of yours.
+    /// F2 step 3: the card blooms as the device becomes added.
     private func playBloom() {
         bloomRing = 1
         if !reduceMotion { bloomScale = 0.92 }
@@ -206,7 +455,7 @@ struct DeviceCardView: View {
             LinearGradient(colors: [Color.oynaAccent.opacity(card.isKnown ? 0.55 : 0.18),
                                     Color.oynaAccent.opacity(card.isKnown ? 0.22 : 0.06)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: card.isLoginWindow ? "lock.display" : "desktopcomputer")
+            Image(systemName: deviceSymbol(name: card.displayName, isLoginWindow: card.isLoginWindow))
                 .font(.system(size: 42, weight: .light))
                 .foregroundStyle(.white.opacity(0.85))
                 .offset(y: -14)
@@ -224,13 +473,19 @@ struct DeviceCardView: View {
     private var plate: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.name)
+                Text(card.displayName)
                     .font(.headline)
                     .lineLimit(1)
-                Text(card.statusLine)
-                    .font(.caption)
-                    .foregroundStyle(statusColor)
-                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(card.statusLine)
+                        .font(.caption)
+                        .foregroundStyle(statusColor)
+                        .lineLimit(2)
+                }
             }
             Spacer(minLength: 0)
             if !card.isKnown {
@@ -254,6 +509,31 @@ struct DeviceCardView: View {
     private var statusColor: Color {
         if case .failed = card.phase { return .orange }
         return .secondary
+    }
+
+    private var statusDotColor: Color {
+        if case .failed = card.phase { return .orange }
+        if card.phase == .unreachable { return .secondary }
+        if card.isLoginWindow { return .orange }
+        if !card.isKnown { return Color.oynaAccent }
+        return card.isNearby ? .green : .secondary
+    }
+
+    private func deviceSymbol(name: String, isLoginWindow: Bool) -> String {
+        if isLoginWindow { return "lock.display" }
+        let lower = name.lowercased()
+        if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
+            return "ipad"
+        }
+        if lower.contains("iphone") || lower.contains("phone") || lower.contains("android") || lower.contains("galaxy")
+            || lower.contains("pixel") || lower.contains("redmi") || lower.contains("honor") || lower.contains("xiaomi") || lower.contains("oneplus") {
+            return "iphone"
+        }
+        if lower.contains("macbook") || lower.contains("laptop") || lower.contains("notebook")
+            || lower.contains("thinkpad") || lower.contains("xps") || lower.contains("zenbook") {
+            return "laptopcomputer"
+        }
+        return "desktopcomputer"
     }
 }
 
@@ -289,6 +569,7 @@ struct EmptyDevicesView: View {
 /// "This device" on the Mac: whether it is shared, with whom, and one switch.
 struct ThisMacView: View {
     @ObservedObject var host: HostModel
+    @ObservedObject var probe: PermissionProbe
 
     var body: some View {
         Form {
@@ -334,7 +615,7 @@ struct ThisMacView: View {
                            "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page."))
                 }
             }
-            if !host.screenRecordingGranted || !host.accessibilityGranted {
+            if probe.role.needsHostPermissions && (!host.screenRecordingGranted || !host.accessibilityGranted) {
                 Section(L("this_mac.permissions", "Needed to share")) {
                     if !host.screenRecordingGranted {
                         PermissionRow(title: L("onboarding.screen_recording", "Screen Recording"),
@@ -377,12 +658,16 @@ struct PermissionRow: View {
 /// Typing the code is the escape hatch when only one screen is visible.
 struct PairingSheet: View {
     let prompt: ViewerPairingPrompt
-    let onAnswer: (PairingChoice) -> Void
+    let myDevicesCount: Int
+    let softCap: Int
+    let onAnswer: (OynaHostFfi.PairingChoice) -> Void
+
     @State private var typing = false
     @State private var typed = ""
+    @State private var isMyOwnDevice = false
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 16) {
             OynaMark(size: 36)
             VStack(spacing: 6) {
                 Text(LF("pair_sheet.title", "Add %@?", prompt.peerName))
@@ -409,33 +694,105 @@ struct PairingSheet: View {
                     .frame(width: 280)
             }
 
-            Text(L("pair_sheet.question", "Same on both screens?"))
+            Text(L("pair_sheet.question", "Do the codes match?"))
                 .font(.headline)
-            HStack(spacing: 12) {
-                Button(L("pair_sheet.no", "No")) { onAnswer(.reject) }
-                    .oynaGlassButton()
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                if typing {
-                    Button(L("pair_sheet.use_code", "Use This Code")) {
-                        onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
+
+            if !typing {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $isMyOwnDevice) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("pair_sheet.mine_checkbox", "This is my own device"))
+                                .font(.body.weight(.medium))
+                            Text(L("pair_sheet.mine_hint",
+                                   "Adds it to My Devices: your devices share clipboard, files and more, and learn about each other."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .oynaProminentButton()
-                    .controlSize(.large)
-                    .disabled(typed.count < 4)
-                } else {
-                    Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
+                    .toggleStyle(.checkbox)
+
+                    if isMyOwnDevice && myDevicesCount >= softCap {
+                        Label {
+                            Text(LF("pair_sheet.soft_cap_warning",
+                                    "You already have %d devices in My Devices. Are all of them yours?",
+                                    softCap))
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Button(L("pair_sheet.no", "No")) { onAnswer(.reject) }
                         .oynaGlassButton()
                         .controlSize(.large)
-                    Button(L("pair_sheet.trust", "Yes, Trust It")) { onAnswer(.accept) }
+                        .keyboardShortcut(.cancelAction)
+                    if typing {
+                        Button(L("pair_sheet.use_code", "Use This Code")) {
+                            onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        }
+                        .oynaProminentButton()
+                        .controlSize(.large)
+                        .disabled(typed.count < 4)
+                    } else {
+                        Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
+                            .oynaGlassButton()
+                            .controlSize(.large)
+                        Button(isMyOwnDevice
+                               ? L("pair_sheet.add_mine", "Add to My Devices")
+                               : L("pair_sheet.save", "Save Device")) {
+                            onAnswer(isMyOwnDevice ? .acceptMine : .acceptSaved)
+                        }
                         .oynaProminentButton()
                         .controlSize(.large)
                         .keyboardShortcut(.defaultAction)
+                    }
+                }
+
+                VStack(spacing: 10) {
+                    if typing {
+                        Button(L("pair_sheet.use_code", "Use This Code")) {
+                            onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .oynaProminentButton()
+                        .controlSize(.large)
+                        .disabled(typed.count < 4)
+                    } else {
+                        Button(isMyOwnDevice
+                               ? L("pair_sheet.add_mine", "Add to My Devices")
+                               : L("pair_sheet.save", "Save Device")) {
+                            onAnswer(isMyOwnDevice ? .acceptMine : .acceptSaved)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .oynaProminentButton()
+                        .controlSize(.large)
+                        .keyboardShortcut(.defaultAction)
+                        Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
+                            .frame(maxWidth: .infinity)
+                            .oynaGlassButton()
+                            .controlSize(.large)
+                    }
+                    Button(L("pair_sheet.no", "No")) { onAnswer(.reject) }
+                        .frame(maxWidth: .infinity)
+                        .oynaGlassButton()
+                        .controlSize(.large)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
             if !typing {
                 Text(L("pair_sheet.once_hint",
-                       "Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."))
+                       "Just This Once lets it in for this visit only. Nothing is saved."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -446,7 +803,7 @@ struct PairingSheet: View {
             }
         }
         .padding(32)
-        .frame(width: 520)
+        .frame(width: 540)
     }
 
     private func grouped(_ digits: String) -> String {
@@ -500,7 +857,9 @@ final class DevicesWindowController {
     let model = ViewerModel()
     /// Set by the app delegate at launch; "This Mac" reads it.
     var host: HostModel?
+    var probe: PermissionProbe?
     var onSettings: () -> Void = {}
+    var onFixPermissions: () -> Void = {}
 
     func sendFiles() {
         guard model.session != nil else {
@@ -517,8 +876,14 @@ final class DevicesWindowController {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        guard let host else { return }
-        let root = DevicesView(model: model, host: host, onSettings: { [weak self] in self?.onSettings() })
+        guard let host, let probe else { return }
+        let root = DevicesView(
+            model: model,
+            host: host,
+            probe: probe,
+            onSettings: { [weak self] in self?.onSettings() },
+            onFixPermissions: { [weak self] in self?.onFixPermissions() }
+        )
         let window = NSWindow(contentViewController: NSHostingController(rootView: root))
         window.title = "Oyna"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]

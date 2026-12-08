@@ -54,7 +54,7 @@
  <string name="this_device_add">Add a device</string>
  <string name="this_device_add_ready">On your other device, open Oyna and tap %1$s. Then check that both screens show the same code.</string>
  <string name="this_device_add_failed">Adding a device didn\'t start. Try again.</string>
- <string name="trusted_title">Trusted devices</string>
+ <string name="trusted_title">My Devices &amp; Saved</string>
  <string name="trusted_empty">Devices you add appear here.</string>
  <string name="trusted_footer">Removing a device means it has to be added again.</string>
  <string name="trusted_can_control">Can be opened and controlled</string>
@@ -63,12 +63,12 @@
  <string name="trusted_remove">Remove</string>
  <string name="trusted_remove_description">Remove %1$s</string>
  <string name="trusted_remove_confirm">Remove %1$s?</string>
- <string name="trusted_load_error">The list of trusted devices couldn\'t be read.</string>
+ <string name="trusted_load_error">The device list couldn\'t be read.</string>
  <string name="trusted_remove_error">That device couldn\'t be removed. Try again.</string>
  <string name="settings_title">Settings</string>
  <string name="settings_name">Name</string>
- <string name="settings_name_detail">Your other devices see this name.</string>
- <string name="settings_trusted_open">See trusted devices</string>
+ <string name="settings_name_detail">Your other devices see this name. Tap to edit.</string>
+ <string name="settings_trusted_open">See My Devices &amp; Saved</string>
  <string name="settings_controllers">Controllers</string>
  <string name="settings_controller_mouse">Use controller as mouse</string>
  <string name="settings_controller_mouse_detail">Sticks move the pointer and A, B and X click. Off, a controller plays the game.</string>

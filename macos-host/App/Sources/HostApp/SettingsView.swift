@@ -2,19 +2,75 @@ import AppKit
 import OynaHostKit
 import SwiftUI
 
-/// Settings: the rare choices (§4). Start with the Mac, the login window,
-/// waking from the network, trusted devices, help and about.
+/// Settings: the rare choices (§4). Device name & role, startup, login window,
+/// waking from the network, My Devices & Saved, help and about.
 struct SettingsView: View {
     @ObservedObject var model: HostModel
     @ObservedObject var loginItem: LoginItem
-    let onTrustedDevices: () -> Void
+    @ObservedObject var probe: PermissionProbe
+    let onManageDevices: () -> Void
     let onStoredData: () -> Void
-    let onSetup: () -> Void
+    let onReplayOnboarding: () -> Void
+    let onGetToKnow: () -> Void
     let report: () -> String
+
     @State private var developer = DeveloperMode.isOn
+    @State private var deviceNameDraft = ""
+    @State private var nameStatus: String?
+    @State private var nameIsError = false
+
+    private var trimmedDraft: String {
+        deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSaveName: Bool {
+        !trimmedDraft.isEmpty
+            && trimmedDraft != model.deviceName
+            && trimmedDraft.utf8.count <= 64
+            && !trimmedDraft.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+    }
 
     var body: some View {
         Form {
+            Section(L("settings.this_mac", "This Mac")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        TextField(L("settings.device_name", "Device name"), text: $deviceNameDraft)
+                            .onChange(of: deviceNameDraft) { _ in nameStatus = nil }
+                        Button(L("devices.save", "Save")) {
+                            do {
+                                try model.updateDeviceName(trimmedDraft)
+                                nameIsError = false
+                                nameStatus = L("settings.device_name_saved", "Saved")
+                            } catch {
+                                nameIsError = true
+                                nameStatus = "\(error)"
+                            }
+                        }
+                        .disabled(!canSaveName)
+                    }
+                    if let nameStatus {
+                        Text(nameStatus)
+                            .font(.caption)
+                            .foregroundStyle(nameIsError ? Color.red : Color.secondary)
+                    }
+                }
+                Picker(L("settings.role", "Role"), selection: $probe.role) {
+                    Text(L("onboarding.role_host", "Share this screen")).tag(OynaRole.host)
+                    Text(L("onboarding.role_viewer", "View other screens")).tag(OynaRole.viewer)
+                    Text(L("onboarding.role_both", "Both")).tag(OynaRole.both)
+                }
+                Picker(L("settings.language", "Language"), selection: Binding(
+                    get: { AppLanguage.current },
+                    set: { AppLanguage.current = $0 }
+                )) {
+                    Text(L("language.system", "System default")).tag("")
+                    Text("English").tag("en")
+                    Text("O'zbekcha").tag("uz")
+                    Text("Русский").tag("ru")
+                }
+            }
+
             Section {
                 Toggle(L("settings.start_at_login", "Start Oyna when I sign in"), isOn: Binding(
                     get: { loginItem.enabled },
@@ -36,12 +92,13 @@ struct SettingsView: View {
             }
 
             Section {
-                Button(L("settings.trusted_devices", "Trusted Devices…"), action: onTrustedDevices)
+                Button(L("settings.manage_devices", "My Devices & Saved…"), action: onManageDevices)
                 Button(L("settings.stored_data", "What Oyna Stores…"), action: onStoredData)
-                Button(L("settings.setup", "Set Up Sharing Again…"), action: onSetup)
             }
 
             Section(L("settings.help", "Help")) {
+                Button(L("settings.replay_onboarding", "Show the welcome tour again"), action: onReplayOnboarding)
+                Button(L("settings.get_to_know", "Get to know Oyna…"), action: onGetToKnow)
                 ShareLink(item: report()) {
                     Text(L("settings.send_report", "Send a Report…"))
                 }
@@ -54,9 +111,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
+            deviceNameDraft = model.deviceName
             loginItem.refresh()
             model.refreshEnergy()
         }
@@ -97,6 +155,7 @@ final class SettingsWindowController {
 
     func show(_ view: SettingsView) {
         if let window {
+            window.contentViewController = NSHostingController(rootView: view)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return

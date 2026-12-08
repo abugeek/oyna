@@ -32,6 +32,7 @@ settings:
       - -framework AppKit
       - -framework Network
       - -framework Security
+      - -framework SystemConfiguration
     # Signing happens in App/build.sh with a stable identity so the Screen
     # Recording grant survives rebuilds; xcodebuild must not re-sign.
     CODE_SIGNING_ALLOWED: NO

@@ -204,6 +204,17 @@ class PlaybackClock(
     }
 
     /**
+     * Resets only the audio arrival baseline and jitter window without disturbing
+     * video playout. Used after audio pauses, route switches, or PTS jumps so
+     * live audio resumes immediately instead of waiting for the 10 s baseline
+     * window to expire.
+     */
+    fun resetAudioTimeline() = synchronized(lock) {
+        audio.reset()
+        audioExcess.clear()
+    }
+
+    /**
      * Playout time for an audio packet received at [receivedNs].
      *
      * [frameDurationUs] is the packet's own duration, which the host varies by
@@ -215,6 +226,13 @@ class PlaybackClock(
         frameDurationUs: Long = 20_000L,
     ): Long = synchronized(lock) {
         val transit = receivedNs - ptsUs * 1_000L
+        val priorBaseline = audio.value
+        if (priorBaseline != null && kotlin.math.abs(transit - priorBaseline) > AUDIO_DISCONTINUITY_NS) {
+            // Audio paused, switched routes, or re-anchored on the host: drop
+            // the stale 10 s baseline immediately so audio never goes silent.
+            audio.reset()
+            audioExcess.clear()
+        }
         audio.observe(transit, receivedNs)
         val audioBaseline = audio.value ?: transit
         // Measured in both modes, so the target is already right when the mode
@@ -232,8 +250,18 @@ class PlaybackClock(
         if (videoBaseline != null && videoOffset != null &&
             kotlin.math.abs(audioBaseline - videoBaseline) < TIMELINE_MATCH_NS
         ) {
-            // Same timeline: play audio against the video mapping for A/V sync.
-            return@synchronized ptsUs * 1_000L + videoOffset
+            // Same timeline: play audio against the video mapping for A/V sync,
+            // but never schedule a packet in the past when host loopback audio
+            // arrives behind video PTS (e.g. WASAPI -31 ms while video jb is
+            // 22-28 ms) or during 2.4 GHz Wi-Fi jitter bursts. Flooring at
+            // audioBaseline + clamp(MIN_AUDIO_PLAYOUT_NS + audioJitterP95, 15..60 ms)
+            // preserves exact lip sync on calm links while keeping AudioPlayer
+            // pacing intact under loopback lag and Wi-Fi jitter.
+            val synced = ptsUs * 1_000L + videoOffset
+            val jitterP95Ns = audioExcess.percentile(AudioTargetRule.JITTER_PERCENTILE)
+            val floorDelayNs = (MIN_AUDIO_PLAYOUT_NS + jitterP95Ns).coerceAtMost(MAX_AUDIO_FLOOR_NS)
+            val floor = ptsUs * 1_000L + audioBaseline + floorDelayNs
+            return@synchronized maxOf(synced, floor)
         }
         ptsUs * 1_000L + audioBaseline + appliedDelayNs
     }
@@ -297,15 +325,22 @@ class PlaybackClock(
         const val EXCESS_BUCKET_NS = 1_000_000L
         /** High percentile of recent transit variation (85th: tails grow the floor). */
         const val EXCESS_PERCENTILE = 0.85
-        const val MARGIN_NS = 3_000_000L
-        const val MIN_LEAD_NS = 6_000_000L
+        const val MARGIN_NS = 2_000_000L
+        const val MIN_LEAD_NS = 4_000_000L
         /**
-         * Measured MediaCodec decode p50/p95 on the Honor TFY-LX1 is 13/20 ms.
-         * The hold is anchored at arrival, so this covers decoding before the
-         * display slot without folding decoder variation into network jitter.
+         * Measured MediaCodec decode p50/p95 on the Honor TFY-LX1 (with max VPU
+         * operating rate) is 9.8/11.8 ms. The hold is anchored at arrival, so
+         * this covers decoding before the display slot without folding decoder
+         * variation into network jitter.
          */
-        const val DECODE_ALLOWANCE_NS = 16_000_000L
+        const val DECODE_ALLOWANCE_NS = 12_000_000L
+        /** Minimum playout cushion above the fastest audio arrival path. */
+        const val MIN_AUDIO_PLAYOUT_NS = 15_000_000L
+        /** Upper bound on the adaptive Desk-mode audio jitter floor. */
+        const val MAX_AUDIO_FLOOR_NS = 60_000_000L
         /** Release the A/V anchor when no audio sample arrived for this long. */
         const val AV_SAMPLE_TIMEOUT_NS = 1_200_000_000L
+        /** Transit jump that marks an audio pause/re-anchor rather than Wi-Fi jitter. */
+        const val AUDIO_DISCONTINUITY_NS = 1_500_000_000L
     }
 }

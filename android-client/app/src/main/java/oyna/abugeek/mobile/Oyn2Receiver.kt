@@ -75,6 +75,11 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
         return if (current == 0L) null else nativeReport(current, rttMs, frameIntervalMs)
     }
 
+    fun setFrameIntervalUs(intervalUs: Int) {
+        val current = handle
+        if (current != 0L) nativeSetFrameIntervalUs(current, intervalUs)
+    }
+
     /**
      * Re-keys this receiver for a session whose host sent a per-session nonce in the hello
      * ack (see docs/design/oyn2-session-keys.md). Call before any datagram is ingested;
@@ -108,6 +113,7 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
     private external fun nativeRepairRttUs(handle: Long): Int
     private external fun nativeSealNack(handle: Long, control: ByteArray): ByteArray?
     private external fun nativeReport(handle: Long, rttMs: Int, frameIntervalMs: Int): ByteArray?
+    private external fun nativeSetFrameIntervalUs(handle: Long, intervalUs: Int)
     private external fun nativeFree(handle: Long)
 
     companion object {

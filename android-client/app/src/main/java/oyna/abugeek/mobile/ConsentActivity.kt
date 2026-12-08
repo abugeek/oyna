@@ -32,6 +32,7 @@ class ConsentActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var id = 0
     private lateinit var controlButton: MaterialButton
+    private var saveButton: MaterialButton? = null
     private lateinit var controlHint: TextView
 
     /** Closes the sheet when the request was answered elsewhere or timed out. */
@@ -57,6 +58,7 @@ class ConsentActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val name = intent.getStringExtra(EXTRA_NAME)?.takeIf { it.isNotBlank() } ?: getString(R.string.consent_someone)
         val askedAt = intent.getLongExtra(EXTRA_ASKED_AT, SystemClock.elapsedRealtime())
+        val isOneOff = intent.getBooleanExtra(EXTRA_ONE_OFF, false)
 
         fun text(value: String, appearance: Int, color: Int) = TextView(this).apply {
             text = value
@@ -105,6 +107,17 @@ class ConsentActivity : ComponentActivity() {
                 setOnClickListener { answer(ScreenHostService.ANSWER_CONTROL) }
             }
             addView(controlButton, wide(8.dp))
+            if (isOneOff) {
+                val save = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                    text = getString(R.string.consent_save_device)
+                    isAllCaps = false
+                    minHeight = 56.dp
+                    visibility = View.GONE
+                    setOnClickListener { answer(ScreenHostService.ANSWER_REMEMBER) }
+                }
+                saveButton = save
+                addView(save, wide(8.dp))
+            }
             controlHint = text(getString(R.string.consent_control_wait), MaterialR.style.TextAppearance_Material3_BodySmall, ConsoleStyle.muted(context)).apply {
                 setPadding(0, 8.dp, 0, 0)
             }
@@ -130,6 +143,7 @@ class ConsentActivity : ComponentActivity() {
         val wait = (askedAt + ScreenHostService.CONTROL_DELAY_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0)
         main.postDelayed({
             controlButton.visibility = View.VISIBLE
+            saveButton?.visibility = View.VISIBLE
             controlHint.visibility = View.GONE
         }, wait)
         main.post(watch)
@@ -149,6 +163,7 @@ class ConsentActivity : ComponentActivity() {
         const val EXTRA_ID = "consentId"
         const val EXTRA_NAME = "name"
         const val EXTRA_ASKED_AT = "askedAt"
+        const val EXTRA_ONE_OFF = "oneOff"
         /** Amber, as on the Mac's warning glyph; readable on both palettes. */
         private const val WARNING = 0xFFE08A00.toInt()
     }

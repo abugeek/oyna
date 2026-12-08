@@ -21,13 +21,22 @@ struct DeviceCard: Identifiable, Hashable {
     var host: String
     var port: UInt16
     var role: String
-    /// Paired before (opens in one tap); otherwise it is a "Nearby" card.
-    var isKnown: Bool
+    /// Which stored tier this device belongs to, or `nil` when it is only nearby.
+    var tier: DeviceTier?
+    /// Matching stored record from the core trust store, if available.
+    var stored: TrustedDevice?
     /// Seen in the last scan.
     var isNearby: Bool
     var phase: Phase = .idle
 
+    var isKnown: Bool { tier != nil }
+    var isMine: Bool { tier == .mine }
+    var isSaved: Bool { tier == .saved }
     var isLoginWindow: Bool { role == "loginwindow" }
+
+    var displayName: String {
+        stored?.displayName ?? name
+    }
 
     /// The one status line under the name (§3: no addresses, no protocol words).
     var statusLine: String {
@@ -68,7 +77,15 @@ struct ViewerPairingPrompt: Identifiable {
 @MainActor
 final class ViewerModel: ObservableObject {
     @Published private(set) var cards: [DeviceCard] = []
+    @Published private(set) var myDevices: [TrustedDevice] = []
+    @Published private(set) var savedDevices: [TrustedDevice] = []
+    @Published private(set) var staleMyDevices: [TrustedDevice] = []
+    @Published private(set) var myDevicesSoftCap: Int = 8
     @Published var pairing: ViewerPairingPrompt?
+    /// Shown when local chose Mine and peer resolved to a lower tier.
+    @Published var pairingNotice: String?
+    /// Shown when a device management operation fails.
+    @Published var deviceActionError: String?
     /// A short line under the grid for things that are not about one card.
     @Published var status = ""
     @Published private(set) var hasScannedOnce = false
@@ -79,20 +96,27 @@ final class ViewerModel: ObservableObject {
     private(set) var session: RemoteSession?
     private var pairingAttempt: ViewerPairing?
     private var pairingCardID: String?
+    private var pairingPeerName: String?
+    private var pairingLocalChoice: OynaHostFfi.PairingChoice?
     private var window: ViewerWindowController?
     private var isScanning = false
     private var scanTimer: Timer?
     private var remembered: [RememberedDevice] = []
+    private var lastFound: [DiscoveredHost] = []
 
     private static let rememberedKey = "rememberedDevices"
 
+    var deviceDirectoryURL: URL {
+        HostIdentity.defaultDeviceDirectory()
+    }
+
     var deviceDirectory: String {
-        HostIdentity.defaultDeviceDirectory().path
+        deviceDirectoryURL.path
     }
 
     var connectedName: String? {
         guard let openCardID else { return nil }
-        return cards.first { $0.id == openCardID }?.name
+        return cards.first { $0.id == openCardID }?.displayName
     }
 
     init() {
@@ -100,10 +124,112 @@ final class ViewerModel: ObservableObject {
            let decoded = try? JSONDecoder().decode([RememberedDevice].self, from: data) {
             remembered = decoded
         }
-        cards = remembered.map {
-            DeviceCard(name: $0.name, host: $0.host, port: $0.port, role: "host",
-                       isKnown: true, isNearby: false)
+        refreshStoredDevices()
+    }
+
+    // MARK: - Stored device management (Task 27)
+
+    func refreshStoredDevices() {
+        let dir = deviceDirectoryURL
+        do {
+            myDevices = try TrustedDeviceStore.myDevices(at: dir)
+            savedDevices = try TrustedDeviceStore.savedDevices(at: dir)
+            staleMyDevices = try TrustedDeviceStore.staleMyDevices(at: dir)
+            myDevicesSoftCap = TrustedDeviceStore.myDevicesSoftCap(at: dir)
+            deviceActionError = nil
+        } catch {
+            log("viewer: could not load stored devices: \(error)")
         }
+        merge(lastFound)
+    }
+
+    func promoteToMine(_ device: TrustedDevice) {
+        do {
+            try TrustedDeviceStore.promoteToMine(device.publicKey, at: deviceDirectoryURL)
+            refreshStoredDevices()
+        } catch {
+            deviceActionError = "\(error)"
+        }
+    }
+
+    func removeStoredDevice(_ device: TrustedDevice) {
+        do {
+            try TrustedDeviceStore.revoke(device, at: deviceDirectoryURL)
+            remembered.removeAll { $0.name == device.name || $0.name == device.displayName }
+            saveRemembered()
+            refreshStoredDevices()
+        } catch {
+            deviceActionError = "\(error)"
+        }
+    }
+
+    func setAskEachTime(_ device: TrustedDevice, ask: Bool) {
+        do {
+            try TrustedDeviceStore.setAskEachTime(device.publicKey, ask: ask, at: deviceDirectoryURL)
+            refreshStoredDevices()
+        } catch {
+            deviceActionError = "\(error)"
+        }
+    }
+
+    func setClipboardAllowed(_ device: TrustedDevice, allowed: Bool) {
+        do {
+            try TrustedDeviceStore.setPermissions(
+                device.publicKey,
+                view: device.canView,
+                control: device.canControl,
+                clipboard: allowed,
+                files: device.canFiles,
+                at: deviceDirectoryURL
+            )
+            refreshStoredDevices()
+        } catch {
+            deviceActionError = "\(error)"
+        }
+    }
+
+    func setFilesAllowed(_ device: TrustedDevice, allowed: Bool) {
+        do {
+            try TrustedDeviceStore.setPermissions(
+                device.publicKey,
+                view: device.canView,
+                control: device.canControl,
+                clipboard: device.canClipboard,
+                files: allowed,
+                at: deviceDirectoryURL
+            )
+            refreshStoredDevices()
+        } catch {
+            deviceActionError = "\(error)"
+        }
+    }
+
+    func setNickname(_ device: TrustedDevice, nickname: String?) {
+        do {
+            try TrustedDeviceStore.setNickname(device.publicKey, nickname: nickname, at: deviceDirectoryURL)
+            refreshStoredDevices()
+        } catch {
+            deviceActionError = "\(error)"
+        }
+    }
+
+    func keepStaleDevices() {
+        TrustedDeviceStore.keepStaleDevices(staleMyDevices)
+        refreshStoredDevices()
+    }
+
+    func removeStaleDevices() {
+        let stale = staleMyDevices
+        for device in stale {
+            do {
+                try TrustedDeviceStore.revoke(device, at: deviceDirectoryURL)
+                remembered.removeAll { $0.name == device.name || $0.name == device.displayName }
+            } catch {
+                deviceActionError = "\(error)"
+            }
+        }
+        saveRemembered()
+        refreshStoredDevices()
     }
 
     // MARK: - Lists update by themselves (§3: no Refresh)
@@ -114,6 +240,7 @@ final class ViewerModel: ObservableObject {
 
     func startWatching() {
         watchers += 1
+        refreshStoredDevices()
         scan()
         guard scanTimer == nil else { return }
         scanTimer?.invalidate()
@@ -138,34 +265,67 @@ final class ViewerModel: ObservableObject {
                 guard let self else { return }
                 self.isScanning = false
                 self.hasScannedOnce = true
+                self.lastFound = found
                 self.merge(found)
             }
         }
+    }
+
+    private func storedMatch(forName name: String) -> TrustedDevice? {
+        let all = myDevices + savedDevices
+        return all.first { $0.name == name || $0.displayName == name }
     }
 
     private func merge(_ found: [DiscoveredHost]) {
         var next: [DeviceCard] = []
         let previous = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for host in found {
-            let known = remembered.contains { $0.name == host.name }
-            var card = DeviceCard(name: host.name, host: host.host, port: host.port, role: host.role,
-                                  isKnown: known, isNearby: true)
+            let stored = storedMatch(forName: host.name)
+            let tier: DeviceTier? = if let stored {
+                stored.tier
+            } else if host.paired || remembered.contains(where: { $0.name == host.name }) {
+                .saved
+            } else {
+                nil
+            }
+            var card = DeviceCard(
+                name: host.name,
+                host: host.host,
+                port: host.port,
+                role: host.role,
+                tier: tier,
+                stored: stored,
+                isNearby: true
+            )
             if let old = previous[card.id] { card.phase = old.phase == .unreachable ? .idle : old.phase }
-            if known { updateRemembered(name: host.name, host: host.host, port: host.port) }
+            if tier != nil { updateRemembered(name: host.name, host: host.host, port: host.port) }
             next.append(card)
         }
-        for device in remembered where !next.contains(where: { $0.name == device.name }) {
-            var card = DeviceCard(name: device.name, host: device.host, port: device.port, role: "host",
-                                  isKnown: true, isNearby: false)
+        for device in remembered where !next.contains(where: {
+            $0.name.caseInsensitiveCompare(device.name) == .orderedSame ||
+                ($0.host == device.host && $0.tier != nil)
+        }) {
+            let stored = storedMatch(forName: device.name)
+            var card = DeviceCard(
+                name: device.name,
+                host: device.host,
+                port: device.port,
+                role: "host",
+                tier: stored?.tier ?? .saved,
+                stored: stored,
+                isNearby: false
+            )
             if let old = previous[card.id], old.phase == .open || old.phase == .connecting {
                 card.phase = old.phase
             }
             next.append(card)
         }
-        // Your devices first, then nearby ones; stable by name inside each group.
+        // My Devices first, then Saved, then nearby ones; stable by name inside each group.
         next.sort { lhs, rhs in
-            if lhs.isKnown != rhs.isKnown { return lhs.isKnown }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            let lhsRank = lhs.isMine ? 0 : (lhs.isSaved ? 1 : 2)
+            let rhsRank = rhs.isMine ? 0 : (rhs.isSaved ? 1 : 2)
+            if lhsRank != rhsRank { return lhsRank < rhsRank }
+            return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
         }
         if next != cards { cards = next }
     }
@@ -175,12 +335,36 @@ final class ViewerModel: ObservableObject {
         cards[index].phase = phase
     }
 
-    private func remember(_ card: DeviceCard) {
-        guard !remembered.contains(where: { $0.name == card.name }) else { return }
-        remembered.append(RememberedDevice(name: card.name, host: card.host, port: card.port))
-        saveRemembered()
+    private func remember(_ card: DeviceCard, as authenticatedName: String? = nil, tier: DeviceTier) {
+        let name = authenticatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (name?.isEmpty == false ? name! : card.name)
+        if remembered.contains(where: { $0.name == resolvedName }) {
+            updateRemembered(name: resolvedName, host: card.host, port: card.port)
+        } else {
+            remembered.append(RememberedDevice(name: resolvedName, host: card.host, port: card.port))
+            saveRemembered()
+        }
+        if resolvedName != card.id {
+            cards.removeAll { $0.id == resolvedName }
+        }
+        refreshStoredDevices()
         if let index = cards.firstIndex(where: { $0.id == card.id }) {
-            cards[index].isKnown = true
+            let stored = storedMatch(forName: resolvedName)
+            if resolvedName == card.name {
+                cards[index].tier = stored?.tier ?? tier
+                cards[index].stored = stored
+            } else {
+                cards[index] = DeviceCard(
+                    name: resolvedName,
+                    host: card.host,
+                    port: card.port,
+                    role: card.role,
+                    tier: stored?.tier ?? tier,
+                    stored: stored,
+                    isNearby: card.isNearby,
+                    phase: cards[index].phase
+                )
+            }
         }
     }
 
@@ -192,13 +376,16 @@ final class ViewerModel: ObservableObject {
         saveRemembered()
     }
 
-    /// Removes the card's memory on this Mac. The trust itself is managed in
-    /// Settings → Trusted devices.
+    /// Removes the card and its stored pairing.
     func forget(_ card: DeviceCard) {
+        if let stored = card.stored {
+            removeStoredDevice(stored)
+        }
         remembered.removeAll { $0.name == card.name }
         saveRemembered()
         if card.isNearby, let index = cards.firstIndex(where: { $0.id == card.id }) {
-            cards[index].isKnown = false
+            cards[index].tier = nil
+            cards[index].stored = nil
         } else {
             cards.removeAll { $0.id == card.id }
         }
@@ -229,6 +416,13 @@ final class ViewerModel: ObservableObject {
             return
         }
         if card.isKnown {
+            if !card.isNearby {
+                setPhase(
+                    .failed(LF("card.not_sharing", "%@ isn't sharing right now. Turn on sharing there to connect.", card.name)),
+                    for: card.id
+                )
+                return
+            }
             connect(card)
         } else {
             pair(card)
@@ -237,10 +431,17 @@ final class ViewerModel: ObservableObject {
 
     func pair(_ card: DeviceCard) {
         pairingCardID = card.id
+        pairingPeerName = nil
+        pairingLocalChoice = nil
+        pairingNotice = nil
         setPhase(.pairing, for: card.id)
         let bridge = PairingEventsBridge()
         bridge.onRequest = { [weak self] peer, digits, shapes, colors in
             Task { @MainActor in
+                let trimmed = peer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    self?.pairingPeerName = trimmed
+                }
                 self?.pairing = ViewerPairingPrompt(peerName: peer, digits: digits,
                                                     shapes: shapes, colors: colors)
             }
@@ -248,10 +449,11 @@ final class ViewerModel: ObservableObject {
         bridge.onResult = { [weak self] outcome in
             Task { @MainActor in self?.pairingResult(outcome) }
         }
+        let localName = TrustedDeviceStore.deviceName(at: deviceDirectoryURL)
         do {
             pairingAttempt = try ViewerPairing.start(
                 config: PairingConfig(host: card.host, port: card.port,
-                                      deviceDir: deviceDirectory, instanceName: DeviceName.thisMac),
+                                      deviceDir: deviceDirectory, instanceName: localName),
                 events: bridge
             )
         } catch {
@@ -260,37 +462,41 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    func answerPairing(_ choice: PairingChoice) {
+    func answerPairing(_ choice: OynaHostFfi.PairingChoice) {
         log("viewer: pairing answer \(choice), attempt=\(pairingAttempt != nil)")
+        pairingLocalChoice = choice
         pairingAttempt?.answer(choice: choice)
         pairingAttempt = nil
         pairing = nil
     }
 
-    private func pairingResult(_ outcome: PairingOutcome) {
+    private func pairingResult(_ outcome: OynaHostFfi.PairingOutcome) {
         log("viewer: pairing result \(outcome)")
+        let localChoice = pairingLocalChoice
+        pairingLocalChoice = nil
         pairingAttempt = nil
         pairing = nil
+        let authenticatedPeer = pairingPeerName
+        pairingPeerName = nil
         guard let id = pairingCardID, let card = cards.first(where: { $0.id == id }) else { return }
         pairingCardID = nil
+        let trimmedPeer = authenticatedPeer?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (trimmedPeer?.isEmpty == false ? trimmedPeer! : card.name)
         switch outcome {
         case .paired:
-            remember(card)
-            justAdded = card.id
-            // Clear it after the Bloom so reopening the window doesn't replay it.
-            Task { @MainActor [weak self] in
-                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
-                if self?.justAdded == id { self?.justAdded = nil }
+            if case .acceptMine = localChoice {
+                let notice = L("pair_sheet.mismatch_notice", "Saved. The other person did not add it to My Devices.")
+                pairingNotice = notice
+                Announce.say(notice)
             }
-            Announce.say(LF("card.added_announce", "%@ added", card.name))
-            // F2 → F3: the card becomes live and opens without another click.
-            setPhase(.idle, for: card.id)
-            if let fresh = cards.first(where: { $0.id == id }) { connect(fresh) }
+            finishPairedCard(card, as: resolvedName, tier: .saved)
+        case .pairedMine:
+            finishPairedCard(card, as: resolvedName, tier: .mine)
         case .pairedOnce:
             // Just this once: not remembered and not listed. Open it now; the
             // next visit compares a new code.
-            log("viewer: paired with \(card.name) just this once")
-            Announce.say(LF("card.once_announce", "Connecting to %@ just this once", card.name))
+            log("viewer: paired with \(resolvedName) just this once")
+            Announce.say(LF("card.once_announce", "Connecting to %@ just this once", resolvedName))
             setPhase(.idle, for: card.id)
             if let fresh = cards.first(where: { $0.id == id }) { connect(fresh) }
         case .declined:
@@ -299,6 +505,19 @@ final class ViewerModel: ObservableObject {
             log("viewer: pairing failed: \(detail)")
             setPhase(.failed(L("card.add_failed", "Couldn't reach it. Is Oyna open there?")), for: id)
         }
+    }
+
+    private func finishPairedCard(_ card: DeviceCard, as resolvedName: String, tier: DeviceTier) {
+        remember(card, as: resolvedName, tier: tier)
+        justAdded = resolvedName
+        // Clear it after the Bloom so reopening the window doesn't replay it.
+        Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            if self?.justAdded == resolvedName { self?.justAdded = nil }
+        }
+        Announce.say(LF("card.added_announce", "%@ added", resolvedName))
+        setPhase(.idle, for: resolvedName)
+        if let fresh = cards.first(where: { $0.id == resolvedName }) { connect(fresh) }
     }
 
     func connect(_ card: DeviceCard, pinnedCode: String? = nil) {
@@ -310,13 +529,14 @@ final class ViewerModel: ObservableObject {
         }
         let code = pinnedCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let auth: ViewerAuth = code.isEmpty ? .device : .pinned(code: code)
+        let localName = TrustedDeviceStore.deviceName(at: deviceDirectoryURL)
         // Quality and codec are our job (§2): the host picks the final values.
         let config = ViewerConfig(
-            host: card.host, port: card.port, deviceDir: deviceDirectory, instanceName: DeviceName.thisMac,
+            host: card.host, port: card.port, deviceDir: deviceDirectory, instanceName: localName,
             auth: auth, width: 2560, height: 1440, fps: 60, bitrateKbps: 20_000, codec: 2, udp: true
         )
         let id = card.id
-        let controller = ViewerWindowController(deviceName: card.name) { [weak self] in
+        let controller = ViewerWindowController(deviceName: card.displayName) { [weak self] in
             self?.session?.close()
             self?.sessionEnded()
         }
@@ -372,13 +592,14 @@ final class ViewerModel: ObservableObject {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var host = trimmed
-        var port: UInt16 = 5901
+        var port: UInt16 = EngineConfiguration.defaultPort
         if let colon = trimmed.lastIndex(of: ":"), trimmed.firstIndex(of: ":") == colon,
            let parsed = UInt16(trimmed[trimmed.index(after: colon)...]), parsed != 0 {
             host = String(trimmed[..<colon])
             port = parsed
         }
-        let card = DeviceCard(name: host, host: host, port: port, role: "host", isKnown: true, isNearby: true)
+        let card = DeviceCard(name: host, host: host, port: port, role: "host",
+                              tier: .saved, stored: nil, isNearby: true)
         if !cards.contains(where: { $0.id == card.id }) { cards.append(card) }
         connect(card, pinnedCode: pinnedCode)
     }
@@ -524,13 +745,13 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
 
 final class PairingEventsBridge: PairingEvents, @unchecked Sendable {
     var onRequest: ((String, String, [UInt8], [UInt8]) -> Void)?
-    var onResult: ((PairingOutcome) -> Void)?
+    var onResult: ((OynaHostFfi.PairingOutcome) -> Void)?
 
     func onRequest(peerName: String, digits: String, shapes: Data, colors: Data) {
         onRequest?(peerName, digits, [UInt8](shapes), [UInt8](colors))
     }
 
-    func onResult(outcome: PairingOutcome) {
+    func onResult(outcome: OynaHostFfi.PairingOutcome) {
         onResult?(outcome)
     }
 }

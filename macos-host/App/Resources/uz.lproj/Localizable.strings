@@ -1,0 +1,131 @@
+/*
+ * Oyna — user-facing strings (Uzbek Latin).
+ */
+
+/* MARK: - Onboarding steps (docs/onboarding/steps.json, task 28) */
+
+"onboarding.step.welcome" = "Oynaga xush kelibsiz";
+"onboarding.step.name" = "Ushbu qurilmaga nom bering";
+"onboarding.step.role" = "Bu yerda nima qilasiz?";
+"onboarding.step.connections" = "Ulanishning uch usuli";
+"onboarding.step.permissions" = "Ruxsatlar";
+"onboarding.step.pair_first" = "Birinchi qurilmani ulang";
+
+"onboarding.window_title" = "Oynaga xush kelibsiz";
+"onboarding.welcome_body" = "Oyna barcha qurilmalaringiz orasida ekran, sichqoncha, bufer va fayllarni bog'laydi.";
+"onboarding.continue" = "Davom etish";
+"onboarding.back" = "Orqaga";
+"onboarding.skip" = "Hozircha o'tkazib yuborish";
+"onboarding.name_body" = "Ulanganda yoki juftlashganda boshqa qurilmalar shu nomni ko'radi.";
+"onboarding.name_placeholder" = "Mac nomi";
+"onboarding.name_preview_platform" = "Mac";
+"onboarding.role_body" = "Buni istalgan vaqtda Sozlamalarda o'zgartirishingiz mumkin.";
+"onboarding.role_host" = "Bu ekranni ulashish";
+"onboarding.role_host_desc" = "Boshqa qurilmalaringiz ushbu Mac'ni ko'rishi va boshqarishiga ruxsat bering.";
+"onboarding.role_viewer" = "Boshqa ekranlarni ko'rish";
+"onboarding.role_viewer_desc" = "Ushbu Mac'dan boshqa kompyuterlaringizni oching.";
+"onboarding.role_both" = "Ikkalasi ham";
+"onboarding.role_both_desc" = "Bu Mac'ni ulashing va boshqa qurilmalaringizni oching.";
+"onboarding.connections_body" = "Juftlashganda har bir qurilma nimalarni ulashishini tanlang.";
+"onboarding.conn_once_title" = "Faqat shu safar";
+"onboarding.conn_once_desc" = "Qisqa tashrif. Hech narsa saqlanmaydi.";
+"onboarding.conn_saved_title" = "Saqlangan";
+"onboarding.conn_saved_desc" = "Tez-tez ishlatiladigan qurilma, masalan ish kompyuteri yoki do'stingiz noutbuki.";
+"onboarding.conn_mine_title" = "Mening qurilmalarim";
+"onboarding.conn_mine_desc" = "Faqat o'zingizning qurilmalaringiz. Ular bufer, fayllar va boshqalarni ulashadi.";
+"onboarding.permissions_body" = "macOS ikki narsaga ruxsat so'raydi. Oyna ulardan faqat qurilmalaringizdan biri bu Mac'ni ochganda foydalanadi.";
+"onboarding.permissions_viewer_body" = "Oyna yaqin atrofdagi qurilmalarni topishi uchun macOS so'raganda Mahalliy tarmoqqa ruxsat bering.";
+"onboarding.permissions_later" = "Yetishmayotgan ruxsatlar sozlashni to'xtatmaydi — ularni keyinroq Qurilmalar ekranidagi banner orqali berishingiz mumkin.";
+"onboarding.local_network" = "Mahalliy tarmoq";
+"onboarding.local_network_reason" = "Wi-Fi tarmog'ingizdagi qurilmalarni topadi va ulanadi.";
+"onboarding.screen_recording" = "Ekranni yozish";
+"onboarding.screen_recording_reason" = "Bu Mac ekranini qurilmalaringizga yuboradi.";
+"onboarding.accessibility" = "Maxsus imkoniyatlar";
+"onboarding.accessibility_reason" = "Siz ruxsat bergan qurilmaga kursor va klaviaturani boshqarish imkonini beradi.";
+"onboarding.allow" = "Ruxsat berish…";
+"onboarding.open_settings" = "Sozlamalarni ochish";
+"onboarding.granted" = "Berilgan";
+"onboarding.not_granted" = "Berilmagan";
+"onboarding.start_at_login" = "Tizimga kirganimda Oynani ishga tushirish";
+"onboarding.pair_first_body" = "Shu Wi-Fi tarmog'idagi boshqa qurilmada Oynani oching, so'ng Yaqin atrofdan tanlang yoki bu Mac kodini ko'rsating.";
+"onboarding.find_nearby" = "Yaqin qurilmalarni topish";
+"onboarding.show_pairing_code" = "Bu Mac juftlash kodini / QR ko'rsatish";
+
+/* MARK: - Pairing & tiers (task 27) */
+
+"pairing.title" = "%@ qo'shilsinmi?";
+"pair_sheet.title" = "%@ qo'shilsinmi?";
+"pair_sheet.instructions" = "Ikkala ekranda ham bir xil kod ko'rinayotganini tekshiring.";
+"pair_sheet.question" = "Kodlar mos keladimi?";
+"pair_sheet.no" = "Yo'q";
+"pair_sheet.once" = "Faqat shu safar";
+"pair_sheet.save" = "Qurilmani saqlash";
+"pair_sheet.add_mine" = "Mening qurilmalarimga qo'shish";
+"pair_sheet.mine_checkbox" = "Bu mening o'z qurilmam";
+"pair_sheet.mine_hint" = "Mening qurilmalarimga qo'shadi: qurilmalaringiz bufer, fayllar va boshqa imkoniyatlarni ulashadi hamda bir-birini taniydi.";
+"pair_sheet.soft_cap_warning" = "Mening qurilmalarimda allaqachon %d ta qurilma bor. Ularning barchasi siznikimi?";
+"pair_sheet.mismatch_notice" = "Saqlandi. Ikkinchi tomon uni Mening qurilmalarimga qo'shmadi.";
+"pair_sheet.once_hint" = "Faqat shu safar — faqat joriy tashrif uchun ruxsat beradi. Hech narsa saqlanmaydi.";
+"pair_sheet.type_instead" = "Boshqa ekran ko'rinmayaptimi? Kodini kiriting";
+"pair_sheet.use_code" = "Ushbu kodni ishlatish";
+"visitor.save_title" = "%@ saqlansinmi?";
+"visitor.save_body" = "Har safar kod solishtirmasdan qayta ulanishi uchun bu qurilmani saqlang. U Mening qurilmalarimga emas, Saqlanganlarga qo'shiladi.";
+"visitor.save_button" = "Ushbu qurilmani saqlash";
+
+/* MARK: - Devices & management */
+
+"devices.title" = "Qurilmalar";
+"devices.settings" = "Sozlamalar";
+"devices.section_mine" = "Mening qurilmalarim";
+"devices.section_saved" = "Saqlangan";
+"devices.nearby" = "Yaqin atrofda";
+"devices.stale_banner" = "90 kundan beri ko'rinmadi: %@. Hali ham siznikimi?";
+"devices.stale_keep" = "Qoldirish";
+"devices.ask_each_time" = "Har safar so'rash";
+"devices.clipboard" = "Bufer";
+"devices.files" = "Fayllar";
+"devices.make_mine" = "Mening qurilmam qilish";
+"devices.rename" = "Nomini o'zgartirish…";
+"devices.rename_title" = "Faqat shu qurilmada nomini o'zgartirish";
+"devices.rename_subtitle" = "Asl nomi: %@";
+"devices.rename_placeholder" = "Taxallus (asl nom uchun bo'sh qoldiring)";
+"devices.rename_reset" = "Asl nomni ishlatish";
+"devices.remove" = "Olib tashlash";
+"devices.remove_title" = "%@ olib tashlansinmi?";
+"devices.remove_mine_message" = "Barcha qurilmalaringizdan olib tashlanadi.";
+"devices.remove_saved_message" = "Bu Mac'ni ko'rish uchun yana juftlashishi kerak bo'ladi.";
+"devices.manage" = "Qurilma sozlamalari…";
+"devices.saved_options" = "Ruxsatlar va rozilik";
+"devices.save" = "Saqlash";
+"devices.cancel" = "Bekor qilish";
+"devices.done" = "Tayyor";
+"devices.dismiss" = "Yopish";
+"devices.permissions_banner_title" = "Bu Mac'ni ulashish uchun ruxsatlar kerak";
+"devices.permissions_banner_action" = "Ruxsatlarni tekshirish…";
+"devices_manage.title" = "Mening qurilmalarim va Saqlangan";
+"devices_manage.subtitle" = "Mening qurilmalarim sizga tegishli va guruh ichida imkoniyatlarni ulashadi. Saqlangan qurilmalar yakkama-yakka ulanadi.";
+"devices_manage.empty" = "Hali qurilmalar yo'q. Juftlash uchun “Qurilma qo'shish…” tugmasini bosing.";
+"devices_manage.refresh" = "Yangilash";
+
+/* MARK: - Settings & Help */
+
+"settings.title" = "Oyna sozlamalari";
+"settings.this_mac" = "Ushbu Mac";
+"settings.device_name" = "Qurilma nomi";
+"settings.device_name_saved" = "Saqlandi";
+"settings.role" = "Vazifa";
+"settings.manage_devices" = "Mening qurilmalarim va Saqlangan…";
+"settings.stored_data" = "Oyna saqlaydigan ma'lumotlar…";
+"settings.help" = "Yordam";
+"settings.replay_onboarding" = "Tanishtiruvni qayta ko'rsatish";
+"settings.get_to_know" = "Oyna bilan tanishish…";
+"settings.send_report" = "Hisobot yuborish…";
+"help.get_to_know_title" = "Oyna bilan tanishish";
+"help.connections_body" = "Faqat shu safar — bir marta ulanadi va hech narsa saqlamaydi. Saqlangan — har bir qurilma uchun Bufer, Fayllar va Har safar so'rash tugmalari bilan bitta juftlikni eslab qoladi. Mening qurilmalarim — o'z qurilmalaringizni bog'laydi.";
+"help.drop_title" = "Fayl yuborish (Drop)";
+"help.drop_body" = "Fayllarni ochiq qurilma oynasiga tashlang yoki menyudan Fayl yuborishni tanlang. Qabul qilingan fayllar Downloads/Oyna jildiga saqlanadi.";
+"help.privacy_title" = "Maxfiy va to'g'ridan-to'g'ri";
+"help.privacy_body" = "Ulanishlar to'g'ridan-to'g'ri qurilmalaringiz orasida shifrlangan TLS orqali amalga oshiriladi. Oyna telemetriya yig'maydi va serverga ma'lumot yubormaydi.";
+"hint.first_drop" = "Maslahat: Fayllarni to'g'ridan-to'g'ri yuborish uchun ularni ochiq qurilma oynasiga tashlang.";
+"whats_new.drop_title" = "Oynada yangilik: Drop";
+"whats_new.drop_body" = "Ulangan qurilma oynasiga fayllarni tashlab yuboring.";

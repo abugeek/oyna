@@ -1,0 +1,618 @@
+import OynaStreamCore
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Native SwiftUI onboarding flow driven by `steps.json` for iOS/iPadOS
+/// (`welcome`, `name`, `connections`, `permissions`, `pair_first` — skipping `role`).
+struct OnboardingView: View {
+    @Bindable var session: ClientSession
+    @Bindable var store: OnboardingStore
+    var onOpenByAddress: () -> Void = {}
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var stepIndex = 0
+    @State private var deviceNameDraft = ""
+    @State private var nameError: String?
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var localNetworkTriggered = false
+
+    private var steps: [OnboardingStepSpec] { store.iosSteps }
+
+    private var currentStep: OnboardingStepSpec {
+        guard !steps.isEmpty else {
+            return OnboardingStepSpec(id: "welcome", platforms: ["*"], required: nil, per_platform: nil, skippable: nil)
+        }
+        return steps[min(max(stepIndex, 0), steps.count - 1)]
+    }
+
+    private var isPadLayout: Bool {
+        sizeClass == .regular
+    }
+
+    var body: some View {
+        Group {
+            if isPadLayout {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 24) {
+                        stepHeader
+                        Spacer()
+                        stepProgress
+                    }
+                    .padding(36)
+                    .frame(maxWidth: 360, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Color.oynaSurface)
+
+                    Divider()
+
+                    VStack(spacing: 24) {
+                        ScrollView {
+                            stepContent
+                                .padding(36)
+                                .frame(maxWidth: 560, alignment: .leading)
+                        }
+                        Divider()
+                        navigationFooter
+                            .padding(.horizontal, 36)
+                            .padding(.bottom, 24)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    stepProgress
+                        .padding(.horizontal, 24)
+                        .padding(.top, 16)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            stepHeader
+                            stepContent
+                        }
+                        .padding(24)
+                    }
+                    Divider()
+                    navigationFooter
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 16)
+                }
+            }
+        }
+        .interactiveDismissDisabled()
+        .onAppear {
+            deviceNameDraft = session.myDeviceName
+            session.discovery.start()
+            Task { await refreshNotificationStatus() }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                Task { await refreshNotificationStatus() }
+            }
+        }
+        .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: stepIndex)
+    }
+
+    private var stepProgress: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ProgressView(value: Double(stepIndex + 1), total: Double(max(steps.count, 1)))
+                .tint(Color.oynaAccent)
+            Text("Step \(stepIndex + 1) of \(max(steps.count, 1))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var stepHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            OynaMarkView(size: isPadLayout ? 56 : 44)
+            Text(stepTitle(for: currentStep.id))
+                .font(.largeTitle.weight(.bold))
+            Text(stepSubtitle(for: currentStep.id))
+                .font(.body)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var stepContent: some View {
+        switch currentStep.id {
+        case "welcome":
+            welcomeStep
+        case "name":
+            nameStep
+        case "connections":
+            connectionsStep
+        case "permissions":
+            permissionsStep
+        case "pair_first":
+            pairFirstStep
+        default:
+            welcomeStep
+        }
+    }
+
+    private var welcomeStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            featureRow(icon: "rectangle.on.rectangle",
+                       title: "See and control your screens",
+                       detail: "Open your Mac, Windows PC, or Linux desktop right from here.")
+            featureRow(icon: "doc.on.clipboard",
+                       title: "Share clipboard and files",
+                       detail: "Move text and files directly between your own devices.")
+            featureRow(icon: "lock.shield",
+                       title: "Private and peer-to-peer",
+                       detail: "No accounts, no cloud servers, and no data collection.")
+        }
+    }
+
+    private var nameStep: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Device name")
+                    .font(.headline)
+                TextField("Device name", text: $deviceNameDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .submitLabel(.continue)
+                    .onSubmit { advance() }
+                    .accessibilityIdentifier("onboardingDeviceNameField")
+                    .onChange(of: deviceNameDraft) { nameError = nil }
+
+                if let nameError {
+                    Text(nameError)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Preview on other devices")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
+                        .font(.title2)
+                        .foregroundStyle(Color.oynaAccent)
+                        .frame(width: 40, height: 40)
+                        .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(previewName)
+                            .font(.headline)
+                        Text(UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    OynaMarkView(size: 20)
+                }
+                .padding(14)
+                .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+            }
+        }
+    }
+
+    private var previewName: String {
+        let trimmed = deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? CoreDevice.defaultDeviceName() : trimmed
+    }
+
+    private var connectionsStep: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            connectionCard(
+                icon: "clock",
+                title: "Just This Once",
+                description: "A quick visit. Nothing is saved."
+            )
+            connectionCard(
+                icon: "laptopcomputer",
+                title: "Saved",
+                description: "A device you use often, like a work PC or a friend's laptop."
+            )
+            connectionCard(
+                icon: "person.2.badge.key",
+                title: "My Devices",
+                description: "Only your own devices. They share clipboard, files and more."
+            )
+        }
+    }
+
+    private var permissionsStep: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            permissionCard(
+                icon: "wifi",
+                title: "Local Network",
+                reason: "Find and connect to your devices on the same Wi-Fi.",
+                granted: session.discovery.localNetworkPermission == .granted,
+                denied: session.discovery.localNetworkPermission == .denied,
+                buttonTitle: session.discovery.localNetworkPermission == .denied ? "Open Settings" : (localNetworkTriggered ? "Open Settings" : "Allow")
+            ) {
+                if session.discovery.localNetworkPermission == .denied || localNetworkTriggered {
+                    openAppSettings()
+                } else {
+                    localNetworkTriggered = true
+                    session.discovery.stop()
+                    session.discovery.start()
+                }
+            }
+
+            permissionCard(
+                icon: "bell.badge",
+                title: "Notifications",
+                reason: "Show alerts when a connection or pairing request arrives.",
+                granted: notificationStatus == .authorized || notificationStatus == .provisional,
+                denied: notificationStatus == .denied,
+                buttonTitle: notificationStatus == .denied ? "Open Settings" : "Allow"
+            ) {
+                if notificationStatus == .denied {
+                    openAppSettings()
+                } else {
+                    Task {
+                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                        await refreshNotificationStatus()
+                    }
+                }
+            }
+        }
+    }
+
+    private var pairFirstStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if session.discovery.hosts.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Looking for nearby hosts…")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+            } else {
+                Text("Nearby")
+                    .font(.headline)
+                ForEach(session.discovery.hosts) { host in
+                    Button {
+                        store.completeOnboarding()
+                        session.selectDiscovered(host)
+                        if host.paired {
+                            session.profileName = host.displayName
+                            session.connect()
+                        } else {
+                            session.pair()
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: host.advertisement.isLoginWindow ? "lock.display" : "desktopcomputer")
+                                .font(.title3)
+                                .foregroundStyle(Color.oynaAccent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(host.displayName)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text(host.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(host.paired ? "Open" : "Pair")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.oynaAccent)
+                        }
+                        .padding(14)
+                        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Button {
+                store.completeOnboarding()
+                onOpenByAddress()
+            } label: {
+                Label("Open by address", systemImage: "network")
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private var navigationFooter: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                if stepIndex > 0 {
+                    Button("Back") {
+                        stepIndex -= 1
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+                Spacer(minLength: 8)
+                if currentStep.isSkippable {
+                    Button("Skip for now") {
+                        store.completeOnboarding()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("onboardingSkipButton")
+                }
+                Button(stepIndex == steps.count - 1 ? "Done" : "Continue") {
+                    advance()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(currentStep.id == "name" && deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("onboardingContinueButton")
+            }
+
+            VStack(spacing: 10) {
+                Button(stepIndex == steps.count - 1 ? "Done" : "Continue") {
+                    advance()
+                }
+                .frame(maxWidth: .infinity)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(currentStep.id == "name" && deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                HStack(spacing: 10) {
+                    if stepIndex > 0 {
+                        Button("Back") {
+                            stepIndex -= 1
+                        }
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
+                    if currentStep.isSkippable {
+                        Button("Skip for now") {
+                            store.completeOnboarding()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
+                }
+            }
+        }
+    }
+
+    private func advance() {
+        if currentStep.id == "name" {
+            let trimmed = deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                nameError = String(localized: "Enter a name for this device.")
+                return
+            }
+            do {
+                try session.setDeviceName(trimmed)
+                nameError = nil
+            } catch {
+                nameError = String(localized: "That name couldn't be saved. Try a shorter name without special characters.")
+                return
+            }
+        }
+        if stepIndex + 1 < steps.count {
+            stepIndex += 1
+        } else {
+            store.completeOnboarding()
+        }
+    }
+
+    private func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationStatus = settings.authorizationStatus
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
+    }
+
+    private func stepTitle(for id: String) -> LocalizedStringKey {
+        switch id {
+        case "welcome": return "Welcome to Oyna"
+        case "name": return "Name this device"
+        case "connections": return "Three ways to connect"
+        case "permissions": return "Permissions"
+        case "pair_first": return "Pair your first device"
+        default: return "Welcome to Oyna"
+        }
+    }
+
+    private func stepSubtitle(for id: String) -> LocalizedStringKey {
+        switch id {
+        case "welcome":
+            return "Oyna connects your screens, mouse, clipboard and files across all your devices."
+        case "name":
+            return "Choose the name your other devices see when you connect."
+        case "connections":
+            return "Pick the level of access that fits each device."
+        case "permissions":
+            return "Allow these so Oyna can find your devices and let you know when they connect."
+        case "pair_first":
+            return "Open Oyna on another device on the same Wi-Fi, or skip and pair anytime later."
+        default:
+            return ""
+        }
+    }
+
+    private func featureRow(icon: String, title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(Color.oynaAccent)
+                .frame(width: 36, height: 36)
+                .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func connectionCard(icon: String, title: LocalizedStringKey, description: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(Color.oynaAccent)
+                .frame(width: 40, height: 40)
+                .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(description).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+    }
+
+    private func permissionCard(
+        icon: String,
+        title: LocalizedStringKey,
+        reason: LocalizedStringKey,
+        granted: Bool,
+        denied: Bool,
+        buttonTitle: LocalizedStringKey,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title2)
+                    .foregroundStyle(Color.oynaAccent)
+                    .frame(width: 40, height: 40)
+                    .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if granted {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        } else if denied {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    Text(reason)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack {
+                Spacer(minLength: 0)
+                if granted {
+                    Text("Allowed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                } else {
+                    Button(buttonTitle, action: action)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+    }
+}
+
+/// Deep-dive guide shown from Settings -> Help -> "Get to know Oyna" (Task 28 §4.3).
+struct GetToKnowOynaView: View {
+    var body: some View {
+        List {
+            Section("Three ways to connect") {
+                guideRow(
+                    icon: "clock",
+                    title: "Just This Once",
+                    body: "A quick visit. Nothing is saved on either device, and the next visit asks for a new code."
+                )
+                guideRow(
+                    icon: "laptopcomputer",
+                    title: "Saved",
+                    body: "Remembered one-to-one, such as a friend's laptop or a work PC. By default it asks before connecting, and clipboard and file sharing stay off unless you switch them on."
+                )
+                guideRow(
+                    icon: "person.2.badge.key",
+                    title: "My Devices",
+                    body: "Only your own devices. Both sides unlock to add one, they introduce each other automatically, and they share clipboard, files, and continuity features."
+                )
+            }
+
+            Section("Features") {
+                guideRow(
+                    icon: "doc.on.clipboard",
+                    title: "Clipboard",
+                    body: "Send text to another device or fetch its clipboard when you ask."
+                )
+                guideRow(
+                    icon: "tray.and.arrow.down",
+                    title: "Drop",
+                    body: "Send files directly over your encrypted connection without cloud uploads."
+                )
+            }
+
+            Section("Privacy") {
+                guideRow(
+                    icon: "lock.shield",
+                    title: "Peer-to-peer only",
+                    body: "Oyna never routes your screens, files, or keys through Oyna servers and collects no analytics."
+                )
+            }
+        }
+        .navigationTitle("Get to know Oyna")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func guideRow(icon: String, title: LocalizedStringKey, body: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(Color.oynaAccent)
+                .frame(width: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(body).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// One-card "New in Oyna" sheet shown after updates that cross a `whats_new` milestone.
+struct WhatsNewCardView: View {
+    let entry: WhatsNewEntry
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 20) {
+            OynaMarkView(size: 48)
+            Text("New in Oyna")
+                .font(.title2.weight(.bold))
+            Text(whatsNewBody(for: entry.id))
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Continue", action: onDismiss)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+        }
+        .padding(28)
+        .presentationDetents([.medium])
+    }
+
+    private func whatsNewBody(for id: String) -> LocalizedStringKey {
+        switch id {
+        case "drop":
+            return "Send files directly between your devices with Drop."
+        default:
+            return "Oyna has been updated with new improvements."
+        }
+    }
+}

@@ -68,22 +68,27 @@ public final class CommandLinePrompter: HostPrompter {
     public func pairRequest(_ confirmation: CoreConfirmation, peer: String) -> CorePairingChoice {
         if autoAcceptPairing {
             log("auto-accepting pairing from \(peer)")
-            return typedPairing ? .showOnly : .accept
+            return typedPairing ? .showOnly : .acceptSaved
         }
         print("Pair with \(peer)? code \(confirmation.groupedDigits)  emblem \(confirmation.emblemGlyphs)")
-        print("Allow? [y/N] ", terminator: "")
+        print("Allow? [s]ave / [m]y device / [o]nce / [N]o ", terminator: "")
         fflush(stdout)
         let semaphore = DispatchSemaphore(value: 0)
-        var allowed = false
+        var answer = ""
         DispatchQueue.global().async {
             if let line = readLine(strippingNewline: true) {
-                allowed = line.lowercased().hasPrefix("y")
+                answer = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + pairingTimeout) == .success {
-            if !allowed { return .reject }
-            return typedPairing ? .showOnly : .accept
+            if typedPairing && (answer.hasPrefix("y") || answer.hasPrefix("s") || answer.hasPrefix("m")) {
+                return .showOnly
+            }
+            if answer.hasPrefix("m") { return .acceptMine }
+            if answer.hasPrefix("o") { return .acceptOnce }
+            if answer.hasPrefix("y") || answer.hasPrefix("s") { return .acceptSaved }
+            return .reject
         }
         log("pairing prompt timed out")
         return .reject

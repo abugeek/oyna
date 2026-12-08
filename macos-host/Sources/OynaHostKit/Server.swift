@@ -1591,6 +1591,9 @@ final class ClientSession {
         injector?.releaseAll()
         injector = nil
         if let sender = udpSender {
+            var stats = Opv2SenderStats()
+            opv2_sender_get_stats(sender, &stats)
+            slog("OYN2 sender stats at session end frames_sent=\(stats.frames_sent) packets_sent=\(stats.packets_sent) bytes_sent=\(stats.bytes_sent) dropped_frames=\(stats.dropped_frames) dropped_packets=\(stats.dropped_packets) retransmits=\(stats.retransmits) send_errors=\(stats.send_errors)")
             logUplinkStats(sender, final: true)
             opv2_sender_free(sender)
             udpSender = nil
@@ -1828,6 +1831,9 @@ final class ClientSession {
         injector?.releaseAll()
 
         if let sender = udpSender {
+            var stats = Opv2SenderStats()
+            opv2_sender_get_stats(sender, &stats)
+            slog("OYN2 sender stats at session end frames_sent=\(stats.frames_sent) packets_sent=\(stats.packets_sent) bytes_sent=\(stats.bytes_sent) dropped_frames=\(stats.dropped_frames) dropped_packets=\(stats.dropped_packets) retransmits=\(stats.retransmits) send_errors=\(stats.send_errors)")
             logUplinkStats(sender, final: true)
             opv2_sender_free(sender)
             udpSender = nil

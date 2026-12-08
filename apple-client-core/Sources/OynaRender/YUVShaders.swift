@@ -31,11 +31,17 @@ public enum ColourMatrix: Sendable, Equatable {
     }
 
     /// Maps a `kCMFormatDescriptionExtension_YCbCrMatrix` value.
-    public init(matrixCFString value: String?) {
+    public init(matrixCFString value: String?, width: Int = 0, height: Int = 0) {
         let bt709: String = kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as String
-        // BT.601 is the safe default: it is what SD and most 720p streams use,
-        // and an untagged stream is more likely to be one of those.
-        self = value == bt709 ? .bt709 : .bt601
+        let bt601: String = kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4 as String
+        if value == bt709 {
+            self = .bt709
+        } else if value == bt601 {
+            self = .bt601
+        } else {
+            // Untagged HD (>= 720p) streams from VideoToolbox use BT.709; SD falls back to BT.601.
+            self = (width >= 1280 || height >= 720) ? .bt709 : .bt601
+        }
     }
 }
 

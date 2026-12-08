@@ -13,33 +13,35 @@ struct DiscoveredHost: Identifiable, Equatable, Sendable {
     let serviceName: String
     let domain: String
     let advertisement: HostAdvertisement
-    /// The trusted device behind `rid`, when this app already trusts the host.
+    /// The paired device behind `rid`, when this app already knows the host.
     let resolvedName: String?
     let resolvedKey: Data?
+    let resolvedKind: DeviceKind?
 
     /// What the row calls this host.
     var displayName: String {
         resolvedName ?? name
     }
 
-    /// Whether the host is one of this app's trusted devices.
+    /// Whether the host is one of this app's paired devices.
     var paired: Bool {
         resolvedKey != nil
     }
 
-    /// The second line: trust and role, never a guess about the owner.
+    /// The second line: tier and state, never a guess about the owner.
     var detail: String {
         if advertisement.needsPermission {
-            return "Needs a permission on the Mac"
+            return String(localized: "Needs a permission on the Mac")
         }
         if paired {
-            return advertisement.isLoginWindow ? "At the login window" : "Trusted"
+            if advertisement.isLoginWindow { return String(localized: "At the login window") }
+            return resolvedKind == .personal ? String(localized: "My Devices") : String(localized: "Saved")
         }
-        return advertisement.isLoginWindow ? "At the login window" : "Found nearby"
+        return advertisement.isLoginWindow ? String(localized: "At the login window") : String(localized: "Found nearby")
     }
 
     /// Maps matching hosts together: the login-window helper and the
-    /// user-session host of one Mac resolve to the same trusted key.
+    /// user-session host of one Mac resolve to the same device key.
     var groupingKey: String {
         if let resolvedKey {
             return resolvedKey.base64EncodedString()
@@ -53,13 +55,13 @@ struct DiscoveredHost: Identifiable, Equatable, Sendable {
     /// the list.
     private nonisolated(unsafe) static let device: CoreDevice? = try? CoreDevice()
 
-    static func resolve(_ advertisement: HostAdvertisement) -> (name: String?, key: Data?) {
+    static func resolve(_ advertisement: HostAdvertisement) -> (name: String?, key: Data?, kind: DeviceKind?) {
         guard let rid = advertisement.rid,
               let device,
-              let trusted = device.resolveAdvertisingRid(rid)
+              let resolved = device.resolveAdvertisingRid(rid)
         else {
-            return (nil, nil)
+            return (nil, nil, nil)
         }
-        return (trusted.name, trusted.publicKey)
+        return (resolved.displayName, resolved.publicKey, resolved.kind)
     }
 }

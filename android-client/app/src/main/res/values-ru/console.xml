@@ -53,7 +53,7 @@
  <string name="this_device_add">Добавить устройство</string>
  <string name="this_device_add_ready">На другом устройстве откройте Oyna и нажмите %1$s. Затем убедитесь, что на обоих экранах один и тот же код.</string>
  <string name="this_device_add_failed">Не удалось начать добавление. Попробуйте снова.</string>
- <string name="trusted_title">Доверенные устройства</string>
+ <string name="trusted_title">Мои устройства и сохранённые</string>
  <string name="trusted_empty">Здесь появятся устройства, которые вы добавите.</string>
  <string name="trusted_footer">Удалённое устройство придётся добавить снова.</string>
  <string name="trusted_can_control">Можно открыть и управлять</string>
@@ -62,12 +62,12 @@
  <string name="trusted_remove">Удалить</string>
  <string name="trusted_remove_description">Удалить %1$s</string>
  <string name="trusted_remove_confirm">Удалить %1$s?</string>
- <string name="trusted_load_error">Не удалось прочитать список доверенных устройств.</string>
+ <string name="trusted_load_error">Не удалось прочитать список устройств.</string>
  <string name="trusted_remove_error">Не удалось удалить это устройство. Попробуйте снова.</string>
  <string name="settings_title">Настройки</string>
  <string name="settings_name">Имя</string>
- <string name="settings_name_detail">Это имя видят другие ваши устройства.</string>
- <string name="settings_trusted_open">Доверенные устройства</string>
+ <string name="settings_name_detail">Это имя видят другие ваши устройства. Нажмите, чтобы изменить.</string>
+ <string name="settings_trusted_open">Мои устройства и сохранённые</string>
  <string name="settings_controllers">Контроллеры</string>
  <string name="settings_controller_mouse">Использовать контроллер как мышь</string>
  <string name="settings_controller_mouse_detail">Стики двигают указатель, A, B и X щёлкают. Если выключено, контроллер играет в игру.</string>

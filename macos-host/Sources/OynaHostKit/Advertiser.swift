@@ -59,6 +59,7 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
             service.delegate = self
 
             var txt: [String: Data] = [:]
+            txt["name"] = Data(label.utf8)
             if let rid {
                 txt["rid"] = Data(rid.utf8)
             }
@@ -90,7 +91,8 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
             )
             let code = try device.core.advertisingCode(platformWord: platformWord)
             let rid = code.rid.map { String(format: "%02x", $0) }.joined()
-            return (code.label, rid)
+            let deviceName = device.deviceName().trimmingCharacters(in: .whitespacesAndNewlines)
+            return (deviceName.isEmpty ? code.label : deviceName, rid)
         } catch {
             // No identity yet, or the Keychain is locked. A neutral label is
             // still safe; a machine name would not be.

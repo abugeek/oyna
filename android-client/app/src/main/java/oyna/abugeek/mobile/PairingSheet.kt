@@ -21,8 +21,10 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
+import uniffi.oyna_core_ffi.PairingChoice as FfiPairingChoice
 import kotlin.math.roundToInt
 
 /**
@@ -88,7 +90,11 @@ class PairingSheet(
      * Ends the sheet: a bloom when the device was added (or let in just this
      * once), a plain close otherwise.
      */
-    fun finish(added: Boolean, once: Boolean = false) = main.post {
+    fun finish(
+        added: Boolean,
+        once: Boolean = false,
+        downgradedFromMine: Boolean = false,
+    ) = main.post {
         if (finished) return@post
         finished = true
         if (!::dialog.isInitialized || !dialog.isShowing) return@post
@@ -97,10 +103,16 @@ class PairingSheet(
             return@post
         }
         column.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        if (once) {
-            header(named(R.string.pair_once_done, R.string.pair_once_done_unknown), activity.getString(R.string.add_once_hint))
-        } else {
-            header(named(R.string.pair_added, R.string.pair_added_unknown), null)
+        when {
+            once -> header(
+                named(R.string.pair_once_done, R.string.pair_once_done_unknown),
+                activity.getString(R.string.add_once_hint),
+            )
+            downgradedFromMine -> header(
+                named(R.string.pair_added, R.string.pair_added_unknown),
+                activity.getString(R.string.pair_downgraded_from_mine),
+            )
+            else -> header(named(R.string.pair_added, R.string.pair_added_unknown), null)
         }
         // Only the header and the code stay for the bloom.
         val card = codeCard
@@ -108,15 +120,16 @@ class PairingSheet(
             val child = column.getChildAt(index)
             if (child !== card && child.tag != HEADER) column.removeViewAt(index)
         }
+        val lingerMs = if (downgradedFromMine) 1400L else 350L
         if (reduceMotion() || card == null) {
             // Reduce motion: a 150 ms crossfade instead of the spring (§6 motion).
-            column.animate().alpha(0f).setDuration(150).setStartDelay(500).withEndAction { dismiss() }.start()
+            column.animate().alpha(0f).setDuration(150).setStartDelay(if (downgradedFromMine) 1400L else 500L).withEndAction { dismiss() }.start()
             return@post
         }
         // Bloom: the code card swells and settles, then the sheet fades.
         card.animate().scaleX(1.08f).scaleY(1.08f).setDuration(160).withEndAction {
             card.animate().scaleX(1f).scaleY(1f).setDuration(220).withEndAction {
-                column.animate().alpha(0f).setDuration(200).setStartDelay(350).withEndAction { dismiss() }.start()
+                column.animate().alpha(0f).setDuration(200).setStartDelay(lingerMs).withEndAction { dismiss() }.start()
             }.start()
         }.start()
     }
@@ -136,7 +149,7 @@ class PairingSheet(
 
     // MARK: States
 
-    /** Compare: the code, the emblems, No and Yes. */
+    /** Compare: the code, the emblems, tier choices, No and Yes. */
     private fun compare() {
         column.removeAllViews()
         header(named(R.string.add_title, R.string.pair_title_unknown), activity.getString(R.string.add_message))
@@ -144,30 +157,57 @@ class PairingSheet(
         column.addView(text(activity.getString(R.string.add_same), MaterialR.style.TextAppearance_Material3_TitleMedium, ConsoleStyle.text(activity)).apply {
             setPadding(0, 20.dp, 0, 12.dp)
         })
-        // Stacked, with Yes on top: side by side, each button got half the width
-        // and "Да, совпадает" wrapped mid-word ("совпада / ет") in Russian.
+        lateinit var primaryButton: MaterialButton
+        val ownDeviceCheck = MaterialCheckBox(activity).apply {
+            text = activity.getString(R.string.pair_my_own_device)
+            setTextColor(ConsoleStyle.text(activity))
+            setOnCheckedChangeListener { _, checked ->
+                primaryButton.text = activity.getString(
+                    if (checked) R.string.pair_add_to_mine else R.string.pair_save_device,
+                )
+            }
+        }
+        // Stacked, with primary action on top: side by side, each button got half
+        // the width and long translations wrapped mid-word.
         column.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(MaterialButton(activity).apply {
-                text = activity.getString(R.string.add_yes)
+            primaryButton = MaterialButton(activity).apply {
+                text = activity.getString(R.string.pair_save_device)
                 ConsoleStyle.button(this, true)
                 minHeight = 56.dp
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    answer(PairingChoice.Accept)
+                    val tier = if (ownDeviceCheck.isChecked) FfiPairingChoice.MINE else FfiPairingChoice.SAVE
+                    answer(PairingChoice.Accept(tier))
                     waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
                 }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            addView(primaryButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 text = activity.getString(R.string.add_once)
                 isAllCaps = false
                 minHeight = 56.dp
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    answer(PairingChoice.AcceptOnce)
+                    answer(PairingChoice.Accept(FfiPairingChoice.ONCE))
                     waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
                 }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
+            addView(ownDeviceCheck, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8.dp })
+            addView(TextView(activity).apply {
+                text = activity.getString(R.string.pair_my_own_device_hint)
+                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
+                setTextColor(ConsoleStyle.muted(activity))
+                setPadding(32.dp, 0, 8.dp, 4.dp)
+            })
+            if (comparison.myDevicesCount >= comparison.myDevicesSoftCap) {
+                addView(TextView(activity).apply {
+                    text = activity.getString(R.string.pair_my_devices_soft_cap, comparison.myDevicesCount)
+                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
+                    setTextColor(0xFFE08A00.toInt())
+                    setPadding(32.dp, 4.dp, 8.dp, 4.dp)
+                })
+            }
             addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 text = activity.getString(R.string.add_no)
                 isAllCaps = false

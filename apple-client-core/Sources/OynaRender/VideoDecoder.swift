@@ -129,11 +129,14 @@ public final class VideoDecoder {
         let description = try makeFormat(from: sets)
         format = description
         parameterSets = sets
+        let dimensions = CMVideoFormatDescriptionGetDimensions(description)
         colourMatrix = ColourMatrix(
             matrixCFString: CMFormatDescriptionGetExtension(
                 description,
                 extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix
-            ) as? String
+            ) as? String,
+            width: Int(dimensions.width),
+            height: Int(dimensions.height)
         )
         try makeSession(description)
     }

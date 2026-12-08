@@ -1,12 +1,7 @@
 /*
- * Oyna — user-facing strings (plan 15 AX1).
- *
- * Grouped by surface. English lives here so the app can be translated without
- * touching code; `Strings.swift` passes the same English as the lookup's
- * fallback value, so a missing key renders exactly what shipped before.
+ * Oyna — user-facing strings (English).
  *
  * Formats use String(format:) specifiers: %@ for text, %d for counts.
- * Do not translate the specifiers, and keep the punctuation of lists.
  */
 
 /* MARK: - Menu-bar menu */
@@ -16,6 +11,11 @@
 "menu.open_identity_folder" = "Open Identity Folder";
 "menu.copy_diagnostics" = "Copy Diagnostics";
 "menu.quit" = "Quit Oyna";
+"menu.send_files" = "Send Files…";
+"menu.needs_permission" = "Sharing needs your permission";
+"menu.no_devices" = "Devices you add appear here.";
+"menu.open_oyna" = "All Devices…";
+"menu.settings" = "Settings…";
 
 /* MARK: - Consent prompt (one-off viewer request, plan 06) */
 
@@ -23,6 +23,7 @@
 "consent.allow_control" = "Allow Control Too";
 "consent.watch_only" = "Allow Viewing";
 "consent.refuse" = "Don't Allow";
+"consent.warning" = "Did someone call or message you asking for this? If you don't know who it is, don't allow it.";
 
 /* MARK: - One-off file-transfer prompt (plan 13 rule 7) */
 
@@ -32,19 +33,50 @@
 "files.receive" = "Receive";
 "files.cancel" = "Cancel";
 "files.list_more" = "… and %d more";
+"files.send_to" = "Send files to %@";
+"files.send" = "Send";
 
-/* MARK: - Pairing prompt */
+/* MARK: - Pairing prompt & sheet (task 27) */
 
 "pairing.title" = "Add %@?";
+"pair_sheet.title" = "Add %@?";
+"pair_sheet.instructions" = "Check that both screens show the same code.";
+"pair_sheet.code_label" = "Code %@";
+"pair_sheet.type_placeholder" = "The six digits on the other screen";
+"pair_sheet.question" = "Do the codes match?";
+"pair_sheet.no" = "No";
+"pair_sheet.once" = "Just This Once";
+"pair_sheet.save" = "Save Device";
+"pair_sheet.add_mine" = "Add to My Devices";
+"pair_sheet.mine_checkbox" = "This is my own device";
+"pair_sheet.mine_hint" = "Adds it to My Devices: your devices share clipboard, files and more, and learn about each other.";
+"pair_sheet.soft_cap_warning" = "You already have %d devices in My Devices. Are all of them yours?";
+"pair_sheet.mismatch_notice" = "Saved. The other person did not add it to My Devices.";
+"pair_sheet.once_hint" = "Just This Once lets it in for this visit only. Nothing is saved.";
+"pair_sheet.use_code" = "Use This Code";
+"pair_sheet.type_instead" = "Can't see the other screen? Type its code";
+"visitor.save_title" = "Save %@?";
+"visitor.save_body" = "Save this device so it can connect again without comparing a code. It is stored in Saved, not My Devices.";
+"visitor.save_button" = "Save this device";
 
-/* MARK: - Pairing window (the offer countdown) */
+/* MARK: - Pairing window */
 
 "pairing_window.title" = "Ready to pair";
 "pairing_window.instructions" = "On your other device, choose this Mac and compare the code it shows.";
+"pairing_window.scan" = "Scan this with the Oyna app on your other device, or choose this Mac and compare the code it shows.";
+"pairing_window.qr" = "Pairing code";
+"pairing_window.qr_hint" = "Scan this with the Oyna app on the other device.";
 "pairing_window.closes_in" = "Offer closes in %@";
 "pairing_window.closed" = "Offer closed";
 
-/* MARK: - Session banner (someone is watching) */
+/* MARK: - Drag helper */
+
+"drag.help" = "Drag Oyna up into the list";
+"drag.icon_label" = "Oyna app icon. Drag it into the list above.";
+"drag.title" = "Drag Oyna up into “%@”";
+"drag.body" = "Then switch it on. This bar goes away by itself.";
+
+/* MARK: - Session banner */
 
 "banner.paused_title" = "Sharing paused";
 "banner.viewer_one" = "%@ is watching";
@@ -56,7 +88,7 @@
 "banner.pause" = "Pause";
 "banner.stop" = "Stop";
 
-/* MARK: - Files received banner (plan 06 M4) */
+/* MARK: - Files received banner */
 
 "files_banner.title_one" = "Received %d file from %@";
 "files_banner.title_many" = "Received %d files from %@";
@@ -64,63 +96,132 @@
 "files_banner.show_in_finder" = "Show in Finder";
 "files_banner.dismiss" = "Dismiss";
 
-/* MARK: - Trusted devices */
+/* MARK: - Devices & tiers (task 27) */
 
-"trusted.title" = "Trusted devices";
-"trusted.subtitle" = "These devices can view this Mac without asking again.";
-"trusted.empty" = "No devices yet. Use “Pair a Device…” to add one.";
-"trusted.revoke" = "Revoke";
-"trusted.refresh" = "Refresh";
-"trusted.revoke_title" = "Revoke %@?";
-"trusted.this_device" = "this device";
-"trusted.revoke_message" = "It will have to pair again before it can see this Mac.";
-"trusted.cancel" = "Cancel";
+"devices.title" = "Devices";
+"devices.settings" = "Settings";
+"devices.by_address" = "Open by address…";
+"devices.section_mine" = "My Devices";
+"devices.section_saved" = "Saved";
+"devices.nearby" = "Nearby";
+"devices.empty_title" = "Open Oyna on your other device";
+"devices.empty_body" = "Both devices need to be on the same Wi-Fi. It will appear here by itself.";
+"devices.looking" = "Looking nearby…";
+"devices.watching" = "Watching for devices";
+"devices.open_first" = "Open one of your devices first, then send files to it.";
+"devices.unnamed" = "Unnamed device";
+"devices.origin_paired" = "Paired here";
+"devices.origin_introduced" = "Introduced";
+"devices.access_control" = "View and control";
+"devices.access_view_only" = "View only";
+"devices.stale_banner" = "Not seen in 90 days: %@. Still yours?";
+"devices.stale_keep" = "Keep";
+"devices.ask_each_time" = "Ask me each time";
+"devices.clipboard" = "Clipboard";
+"devices.files" = "Files";
+"devices.make_mine" = "Make it my device";
+"devices.rename" = "Rename…";
+"devices.rename_title" = "Rename on this device only";
+"devices.rename_subtitle" = "Original name: %@";
+"devices.rename_placeholder" = "Nickname (leave blank to use original)";
+"devices.rename_reset" = "Use Original";
+"devices.remove" = "Remove";
+"devices.remove_title" = "Remove %@?";
+"devices.remove_mine_message" = "Removes it from all your devices.";
+"devices.remove_saved_message" = "It will have to pair again before it can see this Mac.";
+"devices.this_device" = "this device";
+"devices.manage" = "Device Settings…";
+"devices.saved_options" = "Permissions & consent";
+"devices.save" = "Save";
+"devices.cancel" = "Cancel";
+"devices.done" = "Done";
+"devices.dismiss" = "Dismiss";
+"devices.permissions_banner_title" = "Permissions needed to share this Mac";
+"devices.permissions_banner_action" = "Review Permissions…";
+"devices_manage.title" = "My Devices & Saved";
+"devices_manage.subtitle" = "My Devices belong to you and share features across your group. Saved devices connect one-to-one.";
+"devices_manage.empty" = "No devices yet. Use “Add a device…” or click a nearby device to pair.";
+"devices_manage.refresh" = "Refresh";
+"errors.could_not_remove" = "Could not remove %@: %@";
 
-/* MARK: - Errors surfaced in this app's own UI */
+/* MARK: - Onboarding steps (docs/onboarding/steps.json, task 28) */
 
-"errors.could_not_revoke" = "Could not revoke %@: %@";
+"onboarding.step.welcome" = "Welcome to Oyna";
+"onboarding.step.name" = "Name this device";
+"onboarding.step.role" = "What will you do here?";
+"onboarding.step.connections" = "Three ways to connect";
+"onboarding.step.permissions" = "Permissions";
+"onboarding.step.pair_first" = "Pair your first device";
 
-/* MARK: - Onboarding */
-
-"onboarding.title" = "Welcome to Oyna";
-"onboarding.subtitle" = "See and use your other devices as if you were there.";
+"onboarding.window_title" = "Welcome to Oyna";
+"onboarding.welcome_body" = "Oyna connects your screens, mouse, clipboard and files across all your devices.";
+"onboarding.continue" = "Continue";
+"onboarding.back" = "Back";
+"onboarding.skip" = "Skip for now";
+"onboarding.name_body" = "Other devices see this name when you connect or pair.";
+"onboarding.name_placeholder" = "Mac name";
+"onboarding.name_preview_platform" = "Mac";
+"onboarding.role_body" = "You can change this anytime in Settings.";
+"onboarding.role_host" = "Share this screen";
+"onboarding.role_host_desc" = "Let your other devices view and control this Mac.";
+"onboarding.role_viewer" = "View other screens";
+"onboarding.role_viewer_desc" = "Open your other computers from this Mac.";
+"onboarding.role_both" = "Both";
+"onboarding.role_both_desc" = "Share this Mac and open your other devices.";
+"onboarding.connections_body" = "Choose how much each device shares when you pair.";
+"onboarding.conn_once_title" = "Just This Once";
+"onboarding.conn_once_desc" = "A quick visit. Nothing is saved.";
+"onboarding.conn_saved_title" = "Saved";
+"onboarding.conn_saved_desc" = "A device you use often, like a work PC or a friend's laptop.";
+"onboarding.conn_mine_title" = "My Devices";
+"onboarding.conn_mine_desc" = "Only your own devices. They share clipboard, files and more.";
+"onboarding.permissions_body" = "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open.";
+"onboarding.permissions_viewer_body" = "Allow Local Network access when macOS asks so Oyna can find your nearby devices.";
+"onboarding.permissions_later" = "Missing permissions won't block setup — you can grant them later from the banner on the Devices screen.";
+"onboarding.local_network" = "Local Network";
+"onboarding.local_network_reason" = "Finds and connects to devices on your Wi-Fi.";
+"onboarding.pair_first_body" = "Open Oyna on another device on the same Wi-Fi, then choose it from Nearby or show this Mac's pairing code.";
+"onboarding.find_nearby" = "Find nearby devices";
+"onboarding.show_pairing_code" = "Show this Mac's pairing code / QR";
 "onboarding.sleep_title" = "Leaving this Mac on its own?";
 "onboarding.sleep_body" = "In Settings, turn on “Reachable at the login window” so this Mac can still be opened after a restart or when nobody is signed in.";
 "onboarding.filevault_body" = "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”.";
 "onboarding.wake_body" = "To wake this Mac from another device, “Wake for network access” must stay on; Settings shows whether it is.";
 "onboarding.start_at_login" = "Start Oyna when I sign in";
-"onboarding.done" = "Done";
-
-/* MARK: - Permission rows (the two grants, and what they mean) */
-
 "onboarding.screen_recording" = "Screen Recording";
 "onboarding.screen_recording_reason" = "Sends this Mac's screen to your devices.";
 "onboarding.accessibility" = "Accessibility";
 "onboarding.accessibility_reason" = "Lets a device you allow move the pointer and type.";
 "onboarding.open_settings" = "Open Settings";
-"onboarding.open_settings_label" = "Open %@ settings";
+"onboarding.allow" = "Allow…";
+"onboarding.allow_label" = "Allow %@";
+"onboarding.allow_hint" = "macOS asks you to confirm";
 "onboarding.permission_label" = "%@. %@";
 "onboarding.granted" = "Granted";
 "onboarding.not_granted" = "Not granted";
+"onboarding.not_listed" = "Don't see Oyna in the list?";
+"onboarding.not_listed_body" = "Drag this icon into the list, or press + under the list and choose Oyna. Then switch it on.";
+"onboarding.drag_help" = "Drag Oyna into the list in System Settings";
+"onboarding.drag_label" = "Oyna app icon, drag it into the list";
+"onboarding.open_screen_list" = "Open Screen Recording";
+"onboarding.open_access_list" = "Open Accessibility";
 
-/* MARK: - What Oyna stores (plan 14 D) */
+/* MARK: - What Oyna stores */
 
 "stored.title" = "What Oyna stores on this Mac";
 "stored.subtitle" = "Nothing here leaves this Mac unless you send it.";
 "stored.reveal_folder" = "Reveal Folder";
 "stored.forget_button" = "Forget Everything…";
 "stored.forget_title" = "Forget everything on this Mac?";
-"stored.forget_message" = "This Mac's identity, its trusted-device list and its logs will be deleted, and setup starts again from the beginning.\n\nOther devices keep a stale entry for this Mac until you remove it there.";
+"stored.forget_message" = "This Mac's identity, its saved devices and My Devices list, and its logs will be deleted, and setup starts again from the beginning.\n\nYour other My Devices keep a stale entry for this Mac until you remove it there.";
 "stored.forget_confirm" = "Forget Everything";
 "stored.cancel" = "Cancel";
 "stored.forgotten_title" = "Everything forgotten";
 "stored.forgotten_message" = "Quit and open Oyna again to set it up from scratch.";
 "stored.ok" = "OK";
-"menu.send_files" = "Send Files…";
 
-/* MARK: - Phase 2 native experience (docs/design/native-experience.md) */
+/* MARK: - Quality & Cards */
 
-/* quality */
 "quality.connecting" = "Connecting…";
 "quality.sharp" = "Sharp";
 "quality.adjusting" = "Adjusting for Wi-Fi";
@@ -128,25 +229,13 @@
 "quality.paused" = "Paused";
 "quality.ended" = "Ended";
 
-/* devices */
-"devices.title" = "Devices";
-"devices.settings" = "Settings";
-"devices.by_address" = "Open by address…";
-"devices.yours" = "Your devices";
-"devices.nearby" = "Nearby";
-"devices.empty_title" = "Open Oyna on your other device";
-"devices.empty_body" = "Both devices need to be on the same Wi-Fi. It will appear here by itself.";
-"devices.looking" = "Looking nearby…";
-"devices.watching" = "Watching for devices";
-"devices.open_first" = "Open one of your devices first, then send files to it.";
-
-/* this_mac */
 "this_mac.title" = "This Mac";
 "this_mac.share" = "Share this Mac";
 "this_mac.watching" = "Watching now";
 "this_mac.can_control" = "Can control";
 "this_mac.view_only" = "View only";
 "this_mac.add_device" = "Add a device…";
+"this_mac.add_device_off" = "Turn on “Share this Mac” first, then add a device.";
 "this_mac.add_device_footer" = "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page.";
 "this_mac.permissions" = "Needed to share";
 "this_mac.failed" = "Sharing stopped unexpectedly. Turn it on again.";
@@ -155,7 +244,6 @@
 "this_mac.on" = "On · Your devices can open this Mac";
 "this_mac.nobody" = "No one is watching";
 
-/* card */
 "card.menu_open" = "Open";
 "card.menu_add" = "Add";
 "card.menu_send_files" = "Send Files…";
@@ -170,54 +258,35 @@
 "card.unreachable" = "Turned off or on another network";
 "card.login_window" = "At the login window";
 "card.ready" = "Ready";
-"card.nearby" = "Nearby · Click to add";
+"card.nearby" = "New device nearby · Click to add";
 "card.login_window_hint" = "Open it after someone signs in";
 "card.add_failed" = "Couldn't reach it. Is Oyna open there?";
 "card.added_announce" = "%@ added";
+"card.once_announce" = "Connecting to %@ just this once";
 "card.codes_differed" = "The codes were different. Nothing was added.";
+"card.waiting_for_other" = "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.";
+"card.refused" = "The other device didn't accept this connection. Add it again from its Devices page.";
 "card.not_reachable" = "Couldn't open it. It may be asleep or on another network.";
 
-/* pair_sheet */
-"pair_sheet.title" = "Add %@?";
-"pair_sheet.instructions" = "Check that both screens show the same code.";
-"pair_sheet.code_label" = "Code %@";
-"pair_sheet.type_placeholder" = "The six digits on the other screen";
-"pair_sheet.question" = "Same on both screens?";
-"pair_sheet.no" = "No";
-"pair_sheet.use_code" = "Use This Code";
-"pair_sheet.yes" = "Yes, They Match";
-"pair_sheet.type_instead" = "Can't see the other screen? Type its code";
-
-/* address */
 "address.field" = "Address";
 "address.code" = "Long code (older devices only)";
 "address.cancel" = "Cancel";
 "address.open" = "Open";
 
-/* onboarding */
-"onboarding.window_title" = "Welcome to Oyna";
-"onboarding.continue" = "Continue";
-"onboarding.permissions_title" = "Let your devices open this Mac";
-"onboarding.permissions_body" = "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open.";
-"onboarding.allow" = "Allow…";
+/* MARK: - Settings & Help */
 
-/* menu */
-"menu.needs_permission" = "Sharing needs your permission";
-"menu.no_devices" = "Devices you add appear here.";
-"menu.open_oyna" = "All Devices…";
-"menu.settings" = "Settings…";
-
-/* consent */
-"consent.warning" = "Did someone call or message you asking for this? If you don't know who it is, don't allow it.";
-
-/* settings */
+"settings.this_mac" = "This Mac";
+"settings.device_name" = "Device name";
+"settings.device_name_saved" = "Saved";
+"settings.role" = "Role";
 "settings.start_at_login" = "Start Oyna when I sign in";
 "settings.login_window" = "Reachable at the login window";
 "settings.login_window_footer" = "So your devices can reach this Mac after a restart, before anyone signs in.";
-"settings.trusted_devices" = "Trusted Devices…";
+"settings.manage_devices" = "My Devices & Saved…";
 "settings.stored_data" = "What Oyna Stores…";
-"settings.setup" = "Set Up Sharing Again…";
 "settings.help" = "Help";
+"settings.replay_onboarding" = "Show the welcome tour again";
+"settings.get_to_know" = "Get to know Oyna…";
 "settings.send_report" = "Send a Report…";
 "settings.about" = "About";
 "settings.developer" = "Show technical details";
@@ -227,11 +296,18 @@
 "settings.on" = "On";
 "settings.title" = "Oyna Settings";
 
-/* files */
-"files.send_to" = "Send files to %@";
-"files.send" = "Send";
+"help.get_to_know_title" = "Get to know Oyna";
+"help.connections_body" = "Just This Once connects for one visit without saving anything. Saved remembers a single pair with per-device Clipboard, Files, and Ask-each-time switches. My Devices connects your own devices so they recognize each other across your group.";
+"help.drop_title" = "Sending files (Drop)";
+"help.drop_body" = "Drag and drop files onto any open device window, or choose Send Files from the menu. Received files are saved to Downloads/Oyna.";
+"help.privacy_title" = "Private & peer-to-peer";
+"help.privacy_body" = "Connections go directly between your devices with end-to-end TLS encryption. Oyna collects no telemetry and sends no screen or input data to any server.";
+"hint.first_drop" = "Tip: Drop files onto any open device window to send them directly.";
+"whats_new.drop_title" = "New in Oyna: Drop";
+"whats_new.drop_body" = "Send files to any connected device by dropping them onto its window.";
 
-/* session */
+/* MARK: - Session */
+
 "session.sending_one" = "Sending 1 file…";
 "session.sending_many" = "Sending %d files…";
 "session.send_failed" = "The files couldn't be sent";

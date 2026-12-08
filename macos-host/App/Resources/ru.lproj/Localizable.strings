@@ -1,0 +1,131 @@
+/*
+ * Oyna — user-facing strings (Russian).
+ */
+
+/* MARK: - Onboarding steps (docs/onboarding/steps.json, task 28) */
+
+"onboarding.step.welcome" = "Добро пожаловать в Oyna";
+"onboarding.step.name" = "Назовите это устройство";
+"onboarding.step.role" = "Что вы будете здесь делать?";
+"onboarding.step.connections" = "Три способа подключения";
+"onboarding.step.permissions" = "Разрешения";
+"onboarding.step.pair_first" = "Подключите первое устройство";
+
+"onboarding.window_title" = "Добро пожаловать в Oyna";
+"onboarding.welcome_body" = "Oyna объединяет экраны, мышь, буфер обмена и файлы на всех ваших устройствах.";
+"onboarding.continue" = "Продолжить";
+"onboarding.back" = "Назад";
+"onboarding.skip" = "Пропустить";
+"onboarding.name_body" = "Другие устройства видят это имя при подключении и создании пары.";
+"onboarding.name_placeholder" = "Имя Mac";
+"onboarding.name_preview_platform" = "Mac";
+"onboarding.role_body" = "Это можно изменить в любой момент в Настройках.";
+"onboarding.role_host" = "Делиться этим экраном";
+"onboarding.role_host_desc" = "Позвольте другим вашим устройствам видеть этот Mac и управлять им.";
+"onboarding.role_viewer" = "Смотреть другие экраны";
+"onboarding.role_viewer_desc" = "Открывайте другие ваши компьютеры с этого Mac.";
+"onboarding.role_both" = "Оба варианта";
+"onboarding.role_both_desc" = "Делитесь этим Mac и открывайте другие свои устройства.";
+"onboarding.connections_body" = "Выберите, чем делится устройство при сопряжении.";
+"onboarding.conn_once_title" = "Только в этот раз";
+"onboarding.conn_once_desc" = "Разовый доступ. Ничего не сохраняется.";
+"onboarding.conn_saved_title" = "Сохранённые";
+"onboarding.conn_saved_desc" = "Устройство, которым вы часто пользуетесь, например рабочий ПК или ноутбук друга.";
+"onboarding.conn_mine_title" = "Мои устройства";
+"onboarding.conn_mine_desc" = "Только ваши собственные устройства. Они делятся буфером, файлами и другим.";
+"onboarding.permissions_body" = "macOS попросит разрешить два пункта. Oyna использует их только пока одно из ваших устройств открыло этот Mac.";
+"onboarding.permissions_viewer_body" = "Разрешите доступ к локальной сети при запросе macOS, чтобы Oyna находила устройства поблизости.";
+"onboarding.permissions_later" = "Отсутствующие разрешения не мешают завершить настройку — их можно выдать позже через баннер на экране «Устройства».";
+"onboarding.local_network" = "Локальная сеть";
+"onboarding.local_network_reason" = "Находит устройства в вашей сети Wi-Fi и подключается к ним.";
+"onboarding.screen_recording" = "Запись экрана";
+"onboarding.screen_recording_reason" = "Передаёт экран этого Mac на ваши устройства.";
+"onboarding.accessibility" = "Универсальный доступ";
+"onboarding.accessibility_reason" = "Позволяет разрешённому устройству двигать курсор и печатать.";
+"onboarding.allow" = "Разрешить…";
+"onboarding.open_settings" = "Открыть Настройки";
+"onboarding.granted" = "Разрешено";
+"onboarding.not_granted" = "Не разрешено";
+"onboarding.start_at_login" = "Запускать Oyna при входе в систему";
+"onboarding.pair_first_body" = "Откройте Oyna на другом устройстве в той же сети Wi-Fi, затем выберите его в разделе «Рядом» или покажите код этого Mac.";
+"onboarding.find_nearby" = "Найти устройства рядом";
+"onboarding.show_pairing_code" = "Показать код / QR этого Mac";
+
+/* MARK: - Pairing & tiers (task 27) */
+
+"pairing.title" = "Добавить %@?";
+"pair_sheet.title" = "Добавить %@?";
+"pair_sheet.instructions" = "Убедитесь, что на обоих экранах один и тот же код.";
+"pair_sheet.question" = "Коды совпадают?";
+"pair_sheet.no" = "Нет";
+"pair_sheet.once" = "Только в этот раз";
+"pair_sheet.save" = "Сохранить устройство";
+"pair_sheet.add_mine" = "Добавить в «Мои устройства»";
+"pair_sheet.mine_checkbox" = "Это моё собственное устройство";
+"pair_sheet.mine_hint" = "Добавляет в «Мои устройства»: ваши устройства делятся буфером обмена, файлами и узнают друг о друге.";
+"pair_sheet.soft_cap_warning" = "В «Моих устройствах» уже %d устройств. Все ли они ваши?";
+"pair_sheet.mismatch_notice" = "Сохранено. Собеседник не добавил устройство в «Мои устройства».";
+"pair_sheet.once_hint" = "«Только в этот раз» пускает только на один сеанс. Ничего не сохраняется.";
+"pair_sheet.type_instead" = "Не видите другой экран? Введите его код";
+"pair_sheet.use_code" = "Использовать этот код";
+"visitor.save_title" = "Сохранить %@?";
+"visitor.save_body" = "Сохраните это устройство, чтобы оно могло подключаться без сверки кода. Оно попадёт в «Сохранённые», а не в «Мои устройства».";
+"visitor.save_button" = "Сохранить это устройство";
+
+/* MARK: - Devices & management */
+
+"devices.title" = "Устройства";
+"devices.settings" = "Настройки";
+"devices.section_mine" = "Мои устройства";
+"devices.section_saved" = "Сохранённые";
+"devices.nearby" = "Рядом";
+"devices.stale_banner" = "Не появлялись 90 дней: %@. Всё ещё ваши?";
+"devices.stale_keep" = "Оставить";
+"devices.ask_each_time" = "Спрашивать каждый раз";
+"devices.clipboard" = "Буфер обмена";
+"devices.files" = "Файлы";
+"devices.make_mine" = "Сделать моим устройством";
+"devices.rename" = "Переименовать…";
+"devices.rename_title" = "Переименовать только на этом устройстве";
+"devices.rename_subtitle" = "Исходное имя: %@";
+"devices.rename_placeholder" = "Псевдоним (оставьте пустым для исходного имени)";
+"devices.rename_reset" = "Исходное имя";
+"devices.remove" = "Удалить";
+"devices.remove_title" = "Удалить %@?";
+"devices.remove_mine_message" = "Удаляет устройство со всех ваших устройств.";
+"devices.remove_saved_message" = "Чтобы снова видеть этот Mac, потребуется заново создать пару.";
+"devices.manage" = "Параметры устройства…";
+"devices.saved_options" = "Разрешения и запрос";
+"devices.save" = "Сохранить";
+"devices.cancel" = "Отмена";
+"devices.done" = "Готово";
+"devices.dismiss" = "Закрыть";
+"devices.permissions_banner_title" = "Нужны разрешения для показа этого Mac";
+"devices.permissions_banner_action" = "Проверить разрешения…";
+"devices_manage.title" = "Мои устройства и сохранённые";
+"devices_manage.subtitle" = "«Мои устройства» принадлежат вам и объединяются в группу. «Сохранённые» подключаются один на один.";
+"devices_manage.empty" = "Пока нет устройств. Нажмите «Добавить устройство…» или выберите устройство рядом.";
+"devices_manage.refresh" = "Обновить";
+
+/* MARK: - Settings & Help */
+
+"settings.title" = "Настройки Oyna";
+"settings.this_mac" = "Этот Mac";
+"settings.device_name" = "Имя устройства";
+"settings.device_name_saved" = "Сохранено";
+"settings.role" = "Роль";
+"settings.manage_devices" = "Мои устройства и сохранённые…";
+"settings.stored_data" = "Что хранит Oyna…";
+"settings.help" = "Справка";
+"settings.replay_onboarding" = "Показать приветственный тур снова";
+"settings.get_to_know" = "Познакомиться с Oyna…";
+"settings.send_report" = "Отправить отчёт…";
+"help.get_to_know_title" = "Познакомиться с Oyna";
+"help.connections_body" = "«Только в этот раз» подключает на один визит без сохранения. «Сохранённые» запоминает пару с отдельными переключателями буфера, файлов и подтверждения. «Мои устройства» объединяют ваши устройства.";
+"help.drop_title" = "Передача файлов (Drop)";
+"help.drop_body" = "Перетащите файлы в окно открытого устройства или выберите «Отправить файлы…» в меню. Полученные файлы сохраняются в Загрузки/Oyna.";
+"help.privacy_title" = "Приватность и P2P";
+"help.privacy_body" = "Соединения идут напрямую между вашими устройствами с шифрованием TLS. Oyna не собирает телеметрию и не отправляет данные на серверы.";
+"hint.first_drop" = "Совет: перетащите файлы в окно подключённого устройства, чтобы отправить их напрямую.";
+"whats_new.drop_title" = "Новое в Oyna: Drop";
+"whats_new.drop_body" = "Отправляйте файлы на подключённое устройство, просто перетащив их в его окно.";

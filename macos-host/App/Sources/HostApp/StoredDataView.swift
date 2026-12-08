@@ -58,7 +58,7 @@ struct StoredDataView: View {
         alert.messageText = L("stored.forget_title", "Forget everything on this Mac?")
         alert.informativeText = L(
             "stored.forget_message",
-            "This Mac's identity, its trusted-device list and its logs will be deleted, and setup starts again from the beginning.\n\nOther devices keep a stale entry for this Mac until you remove it there.")
+            "This Mac's identity, its saved devices and My Devices list, and its logs will be deleted, and setup starts again from the beginning.\n\nYour other My Devices keep a stale entry for this Mac until you remove it there.")
         alert.addButton(withTitle: L("stored.forget_confirm", "Forget Everything"))
         alert.addButton(withTitle: L("stored.cancel", "Cancel"))
         alert.alertStyle = .critical

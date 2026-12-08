@@ -68,7 +68,9 @@ public enum EngineStatus: Equatable {
 /// Everything the app decides that the engine needs. Keeping it a value type
 /// means a restart is just `stop()` followed by `start(newConfiguration)`.
 public struct EngineConfiguration: Equatable {
-    public var port: UInt16 = 5901
+    public static let defaultPort: UInt16 = 5901
+
+    public var port: UInt16 = Self.defaultPort
     public var serviceName: String = DeviceName.thisMac
     public var maxViewers: Int = 4
     public var requireConsent: Bool = true

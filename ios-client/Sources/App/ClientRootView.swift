@@ -4,20 +4,37 @@ import UIKit
 
 struct ClientRootView: View {
     @State private var session = ClientSession()
+    @State private var onboarding = OnboardingStore()
+    @State private var whatsNewEntry: WhatsNewEntry?
+    @State private var showsAddressFromOnboarding = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             if session.hasShownPicture {
-                SessionView(session: session)
+                SessionView(session: session, onboarding: onboarding)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
             } else {
-                DevicesHome(session: session)
+                DevicesHome(session: session, onboarding: onboarding)
                     .transition(.opacity)
             }
         }
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.hasShownPicture)
+        .sheet(isPresented: $onboarding.isPresentingOnboarding) {
+            OnboardingView(session: session, store: onboarding) {
+                showsAddressFromOnboarding = true
+            }
+        }
+        .sheet(isPresented: $showsAddressFromOnboarding) {
+            AddressSheet(session: session)
+        }
+        .sheet(item: $whatsNewEntry) { entry in
+            WhatsNewCardView(entry: entry) {
+                onboarding.dismissWhatsNew(entry.id)
+                whatsNewEntry = nil
+            }
+        }
         .sheet(item: Binding(get: { session.pairingPrompt },
                              set: { if $0 == nil { session.answerPairing(.reject) } })) { prompt in
             PairingSheet(prompt: prompt) { session.answerPairing($0) }
@@ -28,7 +45,14 @@ struct ClientRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
-        .task { session.autoConnect() }
+        .task {
+            if onboarding.shouldPresentOnLaunch {
+                onboarding.isPresentingOnboarding = true
+            } else if let pending = onboarding.pendingWhatsNew {
+                whatsNewEntry = pending
+            }
+            session.autoConnect()
+        }
         .onChange(of: session.isConnected) {
             UIApplication.shared.isIdleTimerDisabled = session.isConnected
         }

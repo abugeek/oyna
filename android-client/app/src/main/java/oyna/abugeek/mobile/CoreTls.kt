@@ -8,17 +8,15 @@ import java.net.Socket
 import uniffi.oyna_core_ffi.Confirmation
 import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.CoreException
-import uniffi.oyna_core_ffi.DeviceKind
+import uniffi.oyna_core_ffi.PairingChoice as FfiPairingChoice
 import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.TlsSession
 import uniffi.oyna_core_ffi.UpgradeRole
 
 /** What the person chose after comparing the code. */
 sealed class PairingChoice {
-    /** The codes match: trust the device from now on (asks for the unlock). */
-    object Accept : PairingChoice()
-    /** The codes match, for this visit only: nothing is stored, no unlock. */
-    object AcceptOnce : PairingChoice()
+    /** The codes match: let in for this visit, save, or add to My Devices. */
+    data class Accept(val tier: FfiPairingChoice) : PairingChoice()
     object Reject : PairingChoice()
     object ShowOnly : PairingChoice()
     data class EnterCode(val digits: String) : PairingChoice()
@@ -28,10 +26,28 @@ sealed class PairingChoice {
 enum class PairResult {
     /** Someone said no; nothing was kept. */
     DECLINED,
-    /** Both devices now trust each other. */
-    TRUSTED,
     /** Someone chose "Just this once": trusted for this visit only, not listed. */
     ONCE,
+    /** Saved one-to-one (remembered, never in My Devices). */
+    SAVED,
+    /** Added to My Devices. */
+    MINE;
+
+    val isStored: Boolean get() = this == SAVED || this == MINE
+}
+
+/** Result and authenticated peer name from pairing. */
+data class PairOutcome(
+    val result: PairResult,
+    val peerName: String? = null,
+    val tier: FfiPairingChoice? = null,
+    val localTier: FfiPairingChoice? = null,
+    val peerTier: FfiPairingChoice? = null,
+) {
+    val downgradedFromMine: Boolean
+        get() = localTier == FfiPairingChoice.MINE &&
+            peerTier != null &&
+            peerTier != FfiPairingChoice.MINE
 }
 
 /** The code and emblem the person compares on both screens. */
@@ -40,6 +56,8 @@ data class PairingComparison(
     val shapes: ByteArray,
     val colors: ByteArray,
     val peerName: String,
+    val myDevicesCount: Int = 0,
+    val myDevicesSoftCap: Int = 8,
 )
 
 /**
@@ -173,7 +191,7 @@ internal object CoreTls {
         socket: Socket,
         peerName: String,
         confirm: suspend (PairingComparison) -> PairingChoice,
-    ): PairResult {
+    ): PairOutcome {
         val session = connect(core, socket, pairing = true)
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
@@ -186,53 +204,15 @@ internal object CoreTls {
             ?: throw IOException("the host did not send a pairing response")
         writeFrame(output, reveal)
 
-        val confirmation = initiator.session.confirmation()
-            ?: throw IOException("the host did not reveal its pairing nonce")
-        val choice = confirm(
-            PairingComparison(
-                digits = confirmation.digits,
-                shapes = confirmation.emblemShapes,
-                colors = confirmation.emblemColors,
-                peerName = peerName,
-            ),
+        return completePairingExchange(
+            core = core,
+            pairingSession = initiator.session,
+            input = input,
+            output = output,
+            peerName = peerName,
+            missingNonceMessage = "the host did not reveal its pairing nonce",
+            confirm = confirm,
         )
-        when (choice) {
-            PairingChoice.Reject -> {
-                writeFrame(output, initiator.session.reject())
-                return PairResult.DECLINED
-            }
-            PairingChoice.Accept, PairingChoice.AcceptOnce -> {
-                writeFrame(
-                    output,
-                    if (choice == PairingChoice.AcceptOnce) initiator.session.acceptOnce() else initiator.session.accept(),
-                )
-                val peerConfirm = readFrame(input)
-                initiator.session.handleMessage(peerConfirm)
-            }
-            is PairingChoice.EnterCode -> {
-                val accept = try {
-                    initiator.session.enterCode(choice.digits)
-                } catch (error: Exception) {
-                    runCatching { initiator.session.reject() }.getOrNull()?.let {
-                        writeFrame(output, it)
-                    }
-                    throw IOException("the typed code did not match", error)
-                }
-                writeFrame(output, accept)
-                val peerConfirm = readFrame(input)
-                initiator.session.handleMessage(peerConfirm)
-            }
-            PairingChoice.ShowOnly -> {
-                initiator.session.showOnly()?.let { writeFrame(output, it) }
-                while (initiator.session.pairedPeer() == null) {
-                    val reply = readFrame(input)
-                    initiator.session.handleMessage(reply)?.let { writeFrame(output, it) }
-                }
-            }
-        }
-        val once = initiator.session.isOnce()
-        core.finishPairing(initiator.session, DeviceKind.PERSONAL, Platform.ANDROID)
-        return if (once) PairResult.ONCE else PairResult.TRUSTED
     }
 
     /**
@@ -243,9 +223,8 @@ internal object CoreTls {
         core: Core,
         socket: Socket,
         session: TlsSession,
-        kind: DeviceKind = DeviceKind.PERSONAL,
         confirm: suspend (PairingComparison) -> PairingChoice,
-    ): PairResult {
+    ): PairOutcome {
         val input = TlsInput(socket, session)
         val output = TlsOutput(socket, session)
         val commit = readFrame(input)
@@ -254,54 +233,83 @@ internal object CoreTls {
         val reveal = readFrame(input)
         responder.session.handleMessage(reveal)
 
-        val confirmation = responder.session.confirmation()
-            ?: throw IOException("the viewer did not reveal its pairing nonce")
+        return completePairingExchange(
+            core = core,
+            pairingSession = responder.session,
+            input = input,
+            output = output,
+            // The responder learns the name only when pairing finishes.
+            peerName = "",
+            missingNonceMessage = "the viewer did not reveal its pairing nonce",
+            confirm = confirm,
+        )
+    }
+
+    private suspend fun completePairingExchange(
+        core: Core,
+        pairingSession: uniffi.oyna_core_ffi.PairingHandle,
+        input: InputStream,
+        output: OutputStream,
+        peerName: String,
+        missingNonceMessage: String,
+        confirm: suspend (PairingComparison) -> PairingChoice,
+    ): PairOutcome {
+        val confirmation = pairingSession.confirmation()
+            ?: throw IOException(missingNonceMessage)
+        val myCount = runCatching { core.myDevices().size }.getOrDefault(0)
+        val softCap = core.myDevicesSoftCap().toInt()
         val choice = confirm(
             PairingComparison(
                 digits = confirmation.digits,
                 shapes = confirmation.emblemShapes,
                 colors = confirmation.emblemColors,
-                // The responder learns the name only when pairing finishes.
-                peerName = "",
+                peerName = peerName,
+                myDevicesCount = myCount,
+                myDevicesSoftCap = softCap,
             ),
         )
         when (choice) {
             PairingChoice.Reject -> {
-                writeFrame(output, responder.session.reject())
-                return PairResult.DECLINED
+                writeFrame(output, pairingSession.reject())
+                return PairOutcome(PairResult.DECLINED)
             }
-            PairingChoice.Accept, PairingChoice.AcceptOnce -> {
-                writeFrame(
-                    output,
-                    if (choice == PairingChoice.AcceptOnce) responder.session.acceptOnce() else responder.session.accept(),
-                )
+            is PairingChoice.Accept -> {
+                writeFrame(output, pairingSession.accept(choice.tier))
                 val peerConfirm = readFrame(input)
-                responder.session.handleMessage(peerConfirm)
+                pairingSession.handleMessage(peerConfirm)
             }
             is PairingChoice.EnterCode -> {
                 val accept = try {
-                    responder.session.enterCode(choice.digits)
+                    pairingSession.enterCode(choice.digits)
                 } catch (error: Exception) {
-                    runCatching { responder.session.reject() }.getOrNull()?.let {
+                    runCatching { pairingSession.reject() }.getOrNull()?.let {
                         writeFrame(output, it)
                     }
                     throw IOException("the typed code did not match", error)
                 }
                 writeFrame(output, accept)
                 val peerConfirm = readFrame(input)
-                responder.session.handleMessage(peerConfirm)
+                pairingSession.handleMessage(peerConfirm)
             }
             PairingChoice.ShowOnly -> {
-                responder.session.showOnly()?.let { writeFrame(output, it) }
-                while (responder.session.pairedPeer() == null) {
+                pairingSession.showOnly()?.let { writeFrame(output, it) }
+                while (pairingSession.pairedPeer() == null) {
                     val reply = readFrame(input)
-                    responder.session.handleMessage(reply)?.let { writeFrame(output, it) }
+                    pairingSession.handleMessage(reply)?.let { writeFrame(output, it) }
                 }
             }
         }
-        val once = responder.session.isOnce()
-        core.finishPairing(responder.session, kind, Platform.ANDROID)
-        return if (once) PairResult.ONCE else PairResult.TRUSTED
+        val tier = pairingSession.tier()
+        val localTier = pairingSession.localTier()
+        val peerTier = pairingSession.peerTier()
+        val peer = pairingSession.pairedPeer()
+        core.finishPairing(pairingSession, peer?.platform ?: Platform.UNKNOWN)
+        val result = when (tier) {
+            FfiPairingChoice.ONCE -> PairResult.ONCE
+            FfiPairingChoice.SAVE -> PairResult.SAVED
+            FfiPairingChoice.MINE -> PairResult.MINE
+        }
+        return PairOutcome(result, peer?.name, tier, localTier, peerTier)
     }
 
     fun writeFrame(output: OutputStream, message: ByteArray) {

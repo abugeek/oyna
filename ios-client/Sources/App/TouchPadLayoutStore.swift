@@ -70,8 +70,8 @@ enum TouchPadSetting {
     static var isOn: Bool {
         get {
             // `object(forKey:)` rather than `bool(forKey:)`, so an unset key is
-            // "on" rather than "off".
-            UserDefaults.standard.object(forKey: key) as? Bool ?? true
+            // "off" rather than "on" — toggleable on demand from the toolbar.
+            UserDefaults.standard.object(forKey: key) as? Bool ?? false
         }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }

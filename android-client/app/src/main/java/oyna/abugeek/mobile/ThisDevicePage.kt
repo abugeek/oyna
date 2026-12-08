@@ -18,19 +18,21 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.widget.TextViewCompat
 import com.google.android.material.R as MaterialR
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import uniffi.oyna_core_ffi.TrustedDevice
 import kotlin.math.roundToInt
 
 /**
- * "This device" (§4): whether this phone is shared, with whom, and one switch.
- * Sharing itself runs in [ScreenHostService]; the detailed host options stay in
- * [HostActivity], reachable from Settings with technical details on.
+ * "This device" (§4): whether this phone is shared, its chosen name, and the
+ * **My Devices** / **Saved** lists (Task 27 & Task 28).
  */
 class ThisDevicePage(
     private val activity: ConnectActivity,
@@ -40,9 +42,13 @@ class ThisDevicePage(
         get() = (this * activity.resources.displayMetrics.density).roundToInt()
 
     private val main = Handler(Looper.getMainLooper())
-    private var trusted: List<TrustedDevice> = emptyList()
+    private var myDevices: List<TrustedDevice> = emptyList()
+    private var savedDevices: List<TrustedDevice> = emptyList()
+    private var staleMyDevices: List<TrustedDevice> = emptyList()
+    private var currentDeviceName: String = DeviceCore.deviceName(activity)
     private var loadError: String? = null
     private var root: ScrollView? = null
+    private var nameText: TextView? = null
     private var shareSwitch: MaterialSwitch? = null
     private var shareStatus: TextView? = null
     private var addButton: MaterialButton? = null
@@ -69,9 +75,16 @@ class ThisDevicePage(
             setPadding(16.dp, 8.dp, 16.dp, 24.dp)
         }
         body.addView(shareCard())
-        body.addView(sectionTitle(string(R.string.trusted_title)))
-        body.addView(trustedList())
-        body.addView(caption(string(R.string.trusted_footer)))
+        val unkeptStale = visibleStaleDevices()
+        if (unkeptStale.isNotEmpty()) {
+            body.addView(staleBanner(unkeptStale))
+        }
+        body.addView(sectionTitle(string(R.string.my_devices_title)))
+        body.addView(myDevicesList())
+        body.addView(caption(string(R.string.my_devices_footer)))
+        body.addView(sectionTitle(string(R.string.saved_devices_title)))
+        body.addView(savedDevicesList())
+        body.addView(caption(string(R.string.saved_devices_footer)))
         column.addView(body)
         val scroll = ScrollView(activity).apply { addView(column) }
         root = scroll
@@ -84,19 +97,53 @@ class ThisDevicePage(
     fun dispose() = main.removeCallbacks(poll)
 
     fun reload() {
-        activity.loadTrusted { result ->
-            val loaded = result.getOrDefault(emptyList())
+        activity.loadDeviceLists { result ->
+            val snapshot = result.getOrNull()
+            val nextMy = snapshot?.myDevices ?: emptyList()
+            val nextSaved = snapshot?.savedDevices ?: emptyList()
+            val nextStale = snapshot?.staleMyDevices ?: emptyList()
+            val nextName = snapshot?.deviceName ?: DeviceCore.deviceName(activity)
             val error = if (result.isFailure) string(R.string.trusted_load_error) else null
-            fun keys(list: List<TrustedDevice>) = list.map { it.publicKey.toList() to it.name }
-            if (keys(loaded) == keys(trusted) && error == loadError) return@loadTrusted
-            trusted = loaded
+            fun signature(list: List<TrustedDevice>) = list.map {
+                listOf(
+                    it.publicKey.toList(),
+                    it.name,
+                    it.nickname,
+                    it.kind,
+                    it.askEachTime,
+                    it.permissions.view,
+                    it.permissions.control,
+                    it.permissions.clipboard,
+                    it.permissions.files,
+                )
+            }
+            if (signature(nextMy) == signature(myDevices) &&
+                signature(nextSaved) == signature(savedDevices) &&
+                signature(nextStale) == signature(staleMyDevices) &&
+                nextName == currentDeviceName &&
+                error == loadError
+            ) {
+                return@loadDeviceLists
+            }
+            myDevices = nextMy
+            savedDevices = nextSaved
+            staleMyDevices = nextStale
+            currentDeviceName = nextName
             loadError = error
-            onTrustedChanged(trusted)
+            nameText?.text = currentDeviceName
+            onTrustedChanged(myDevices + savedDevices)
             if (root?.isAttachedToWindow == true) activity.show(R.id.place_this_device)
         }
     }
 
-    // MARK: Sharing
+    private fun visibleStaleDevices(): List<TrustedDevice> =
+        staleMyDevices.filterNot { OnboardingPrefs.isStaleKept(activity, it.publicKey.toHex()) }
+
+    private fun displayName(device: TrustedDevice): String =
+        device.nickname?.takeIf { it.isNotBlank() }
+            ?: device.name.ifEmpty { string(R.string.trusted_unnamed) }
+
+    // MARK: Sharing & Device Name
 
     private fun shareCard(): View = MaterialCardView(activity).apply {
         radius = 20f * activity.resources.displayMetrics.density
@@ -106,18 +153,25 @@ class ThisDevicePage(
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(20.dp, 20.dp, 20.dp, 16.dp)
+            setPadding(20.dp, 18.dp, 20.dp, 16.dp)
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_place_this_device)
                 imageTintList = android.content.res.ColorStateList.valueOf(ConsoleStyle.accent(context))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(48.dp, 48.dp))
-            addView(TextView(context).apply {
-                text = deviceName(activity)
+            }, LinearLayout.LayoutParams(40.dp, 40.dp))
+            nameText = TextView(context).apply {
+                text = currentDeviceName
                 gravity = Gravity.CENTER
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleLarge)
                 setTextColor(ConsoleStyle.text(context))
-                setPadding(0, 8.dp, 0, 4.dp)
+                setPadding(0, 8.dp, 0, 0)
+            }
+            addView(nameText)
+            addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = string(R.string.device_name_edit)
+                isAllCaps = false
+                minHeight = 40.dp
+                setOnClickListener { promptEditThisDeviceName() }
             })
             shareStatus = TextView(context).apply {
                 gravity = Gravity.CENTER
@@ -130,20 +184,24 @@ class ThisDevicePage(
                 text = string(R.string.this_device_share)
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleMedium)
                 setTextColor(ConsoleStyle.text(context))
-                minHeight = 56.dp
+                minHeight = 52.dp
                 setOnClickListener { if (isChecked) startSharing() else stopSharing() }
             }
-            addView(shareSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 12.dp })
+            addView(shareSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
             addView(TextView(context).apply {
                 text = string(if (touchControlEnabled()) R.string.this_device_control_on else R.string.this_device_control_off)
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
                 setTextColor(ConsoleStyle.muted(context))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            if (!touchControlEnabled()) addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            if (!touchControlEnabled()) addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 text = string(R.string.this_device_control_turn_on)
                 isAllCaps = false
+                minHeight = 40.dp
                 setOnClickListener { explainTouchControl() }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.START })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.START
+                topMargin = 8.dp
+            })
             addButton = MaterialButton(context).apply {
                 text = string(R.string.this_device_add)
                 ConsoleStyle.button(this, true)
@@ -159,6 +217,44 @@ class ThisDevicePage(
             }
             addView(notice)
         })
+    }
+
+    private fun promptEditThisDeviceName() {
+        val layout = TextInputLayout(activity).apply {
+            hint = string(R.string.onboarding_name_hint)
+            setPadding(20.dp, 8.dp, 20.dp, 0)
+        }
+        val input = TextInputEditText(activity).apply {
+            setText(currentDeviceName)
+            setSingleLine()
+        }
+        layout.addView(input)
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.device_name_edit_title)
+            .setView(layout)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val next = input.text?.toString()?.trim().orEmpty()
+                if (next.isEmpty()) {
+                    layout.error = string(R.string.onboarding_name_error)
+                    return@setOnClickListener
+                }
+                activity.updateDeviceName(next) { ok ->
+                    if (ok) {
+                        currentDeviceName = next
+                        nameText?.text = next
+                        dialog.dismiss()
+                        reload()
+                    } else {
+                        layout.error = string(R.string.onboarding_name_error)
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun updateSharing() {
@@ -226,13 +322,12 @@ class ThisDevicePage(
 
     /** Opens a two-minute window in which another device can add this one (F2). */
     private fun openAddOffer() {
-        val room = activity.getSharedPreferences(HostActivity.PREFS, Context.MODE_PRIVATE).getBoolean(HostActivity.KEY_ROOM_MODE, false)
         Thread({
             val opened = runCatching {
-                (if (room) DeviceCore.getRoom(activity) else DeviceCore.get(activity)).openPairingOffer()
+                DeviceCore.get(activity).openPairingOffer()
             }.onFailure { Log.w(TAG, "pairing offer failed", it) }.isSuccess
             main.post {
-                show(if (opened) string(R.string.this_device_add_ready, deviceName(activity)) else string(R.string.this_device_add_failed))
+                show(if (opened) string(R.string.this_device_add_ready, currentDeviceName) else string(R.string.this_device_add_failed))
             }
         }, "oyna-offer").start()
     }
@@ -257,58 +352,299 @@ class ThisDevicePage(
         notice?.visibility = View.VISIBLE
     }
 
-    // MARK: Trusted devices
+    // MARK: 90-day stale review banner
 
-    private fun trustedList(): View = LinearLayout(activity).apply {
+    private fun staleBanner(stale: List<TrustedDevice>): View = MaterialCardView(activity).apply {
+        radius = 16f * activity.resources.displayMetrics.density
+        cardElevation = 0f
+        setCardBackgroundColor(ConsoleStyle.surface(context))
+        strokeWidth = 1.dp
+        strokeColor = 0xFFE08A00.toInt()
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = 16.dp }
+        val names = stale.joinToString(", ") { displayName(it) }
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16.dp, 14.dp, 16.dp, 10.dp)
+            addView(TextView(context).apply {
+                text = string(R.string.stale_review_message, names)
+                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(ConsoleStyle.text(context))
+            })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, 8.dp, 0, 0)
+                addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                    text = string(R.string.stale_keep)
+                    isAllCaps = false
+                    setOnClickListener {
+                        OnboardingPrefs.keepStaleKeys(activity, stale.map { it.publicKey.toHex() })
+                        activity.show(R.id.place_this_device)
+                    }
+                })
+                addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                    text = string(R.string.trusted_remove)
+                    isAllCaps = false
+                    setTextColor(activity.getColor(android.R.color.holo_red_dark))
+                    setOnClickListener {
+                        if (stale.size == 1) {
+                            confirmRemoveMyDevice(stale.first(), displayName(stale.first()))
+                        } else {
+                            confirmRemoveStaleDevices(stale, names)
+                        }
+                    }
+                })
+            })
+        })
+    }
+
+    private fun confirmRemoveStaleDevices(stale: List<TrustedDevice>, names: String) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(string(R.string.trusted_remove_confirm, names))
+            .setMessage(R.string.my_device_remove_confirm_message)
+            .setPositiveButton(R.string.trusted_remove) { _, _ ->
+                activity.revokeAll(stale) { ok ->
+                    if (!ok) Toast.makeText(activity, R.string.trusted_remove_error, Toast.LENGTH_LONG).show()
+                    reload()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    // MARK: My Devices & Saved lists
+
+    private fun myDevicesList(): View = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 16f * activity.resources.displayMetrics.density
             setColor(ConsoleStyle.surface(context))
         }
-        if (trusted.isEmpty()) {
+        if (myDevices.isEmpty()) {
             addView(TextView(context).apply {
-                text = loadError ?: string(R.string.trusted_empty)
+                text = loadError ?: string(R.string.my_devices_empty)
                 setTextColor(ConsoleStyle.muted(context))
                 setPadding(16.dp, 16.dp, 16.dp, 16.dp)
             })
         }
-        trusted.forEach { device -> addView(trustedRow(device)) }
+        myDevices.forEachIndexed { index, device ->
+            if (index > 0) addView(rowDivider())
+            addView(myDeviceRow(device))
+        }
     }
 
-    private fun trustedRow(device: TrustedDevice): View = LinearLayout(activity).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(16.dp, 8.dp, 4.dp, 8.dp)
-        minimumHeight = 56.dp
-        val name = device.name.ifEmpty { string(R.string.trusted_unnamed) }
+    private fun myDeviceRow(device: TrustedDevice): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(16.dp, 12.dp, 16.dp, 10.dp)
+        val shown = displayName(device)
+        val permSummary = string(if (device.permissions.control) R.string.trusted_can_control else R.string.trusted_can_view)
+        val subtitle = if (!device.nickname.isNullOrBlank() && device.name.isNotBlank() && device.nickname != device.name) {
+            "${device.name} · $permSummary"
+        } else {
+            permSummary
+        }
+        addView(TextView(context).apply {
+            text = shown
+            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleMedium)
+            setTextColor(ConsoleStyle.text(context))
+        })
+        addView(TextView(context).apply {
+            text = subtitle
+            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
+            setTextColor(ConsoleStyle.muted(context))
+            setPadding(0, 2.dp, 0, 0)
+        })
         addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply {
-                text = name
-                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyLarge)
-                setTextColor(ConsoleStyle.text(context))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, 6.dp, 0, 0)
+            addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = string(R.string.device_rename_local)
+                isAllCaps = false
+                minHeight = 40.dp
+                setOnClickListener { promptEditNickname(device, shown) }
             })
-            addView(TextView(context).apply {
-                text = string(if (device.permissions.control) R.string.trusted_can_control else R.string.trusted_can_view)
-                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
-                setTextColor(ConsoleStyle.muted(context))
+            addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = string(R.string.trusted_remove)
+                isAllCaps = false
+                minHeight = 40.dp
+                setTextColor(activity.getColor(android.R.color.holo_red_dark))
+                contentDescription = string(R.string.trusted_remove_description, shown)
+                setOnClickListener { confirmRemoveMyDevice(device, shown) }
             })
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = string(R.string.trusted_remove)
-            isAllCaps = false
-            contentDescription = string(R.string.trusted_remove_description, name)
-            setOnClickListener { confirmRemove(device, name) }
         })
     }
 
-    private fun confirmRemove(device: TrustedDevice, name: String) {
+    private fun savedDevicesList(): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 16f * activity.resources.displayMetrics.density
+            setColor(ConsoleStyle.surface(context))
+        }
+        if (savedDevices.isEmpty()) {
+            addView(TextView(context).apply {
+                text = loadError ?: string(R.string.saved_devices_empty)
+                setTextColor(ConsoleStyle.muted(context))
+                setPadding(16.dp, 16.dp, 16.dp, 16.dp)
+            })
+        }
+        savedDevices.forEachIndexed { index, device ->
+            if (index > 0) addView(rowDivider())
+            addView(savedDeviceRow(device))
+        }
+    }
+
+    private fun rowDivider(): View = View(activity).apply {
+        setBackgroundColor(ConsoleStyle.muted(context) and 0x22FFFFFF)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+            setMargins(16.dp, 0, 16.dp, 0)
+        }
+    }
+
+    private fun savedDeviceRow(device: TrustedDevice): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(16.dp, 14.dp, 16.dp, 12.dp)
+        val shown = displayName(device)
+        addView(TextView(context).apply {
+            text = shown
+            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleMedium)
+            setTextColor(ConsoleStyle.text(context))
+        })
+        if (!device.nickname.isNullOrBlank() && device.name.isNotBlank() && device.nickname != device.name) {
+            addView(TextView(context).apply {
+                text = device.name
+                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
+                setTextColor(ConsoleStyle.muted(context))
+                setPadding(0, 2.dp, 0, 0)
+            })
+        }
+
+        addView(MaterialSwitch(context).apply {
+            text = string(R.string.saved_ask_each_time)
+            isChecked = device.askEachTime
+            setTextColor(ConsoleStyle.text(context))
+            setOnCheckedChangeListener { _, checked ->
+                activity.setAskEachTime(device, checked) { ok ->
+                    if (!ok) Toast.makeText(activity, R.string.saved_update_error, Toast.LENGTH_SHORT).show()
+                    reload()
+                }
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8.dp })
+        addView(MaterialSwitch(context).apply {
+            text = string(R.string.saved_perm_clipboard)
+            isChecked = device.permissions.clipboard
+            setTextColor(ConsoleStyle.text(context))
+            setOnCheckedChangeListener { _, checked ->
+                activity.setDevicePermissions(device, device.permissions.copy(clipboard = checked)) { ok ->
+                    if (!ok) Toast.makeText(activity, R.string.saved_update_error, Toast.LENGTH_SHORT).show()
+                    reload()
+                }
+            }
+        })
+        addView(MaterialSwitch(context).apply {
+            text = string(R.string.saved_perm_files)
+            isChecked = device.permissions.files
+            setTextColor(ConsoleStyle.text(context))
+            setOnCheckedChangeListener { _, checked ->
+                activity.setDevicePermissions(device, device.permissions.copy(files = checked)) { ok ->
+                    if (!ok) Toast.makeText(activity, R.string.saved_update_error, Toast.LENGTH_SHORT).show()
+                    reload()
+                }
+            }
+        })
+        addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+            text = string(R.string.saved_make_mine)
+            isAllCaps = false
+            setOnClickListener { confirmPromoteToMine(device, shown) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8.dp })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, 4.dp, 0, 0)
+            addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = string(R.string.device_rename_local)
+                isAllCaps = false
+                minHeight = 40.dp
+                setOnClickListener { promptEditNickname(device, shown) }
+            })
+            addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = string(R.string.trusted_remove)
+                isAllCaps = false
+                minHeight = 40.dp
+                setTextColor(activity.getColor(android.R.color.holo_red_dark))
+                contentDescription = string(R.string.trusted_remove_description, shown)
+                setOnClickListener { confirmRemoveSavedDevice(device, shown) }
+            })
+        })
+    }
+
+    private fun promptEditNickname(device: TrustedDevice, shown: String) {
+        val layout = TextInputLayout(activity).apply {
+            hint = string(R.string.device_rename_local_hint, device.name)
+            setPadding(20.dp, 8.dp, 20.dp, 0)
+        }
+        val input = TextInputEditText(activity).apply {
+            setText(device.nickname.orEmpty())
+            setSingleLine()
+        }
+        layout.addView(input)
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(string(R.string.device_rename_local_title, shown))
+            .setView(layout)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val next = input.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                activity.setDeviceNickname(device, next) { ok ->
+                    if (!ok) Toast.makeText(activity, R.string.saved_update_error, Toast.LENGTH_SHORT).show()
+                    reload()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmPromoteToMine(device: TrustedDevice, name: String) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(string(R.string.saved_make_mine_confirm_title, name))
+            .setMessage(R.string.pair_my_own_device_hint)
+            .setPositiveButton(R.string.saved_make_mine) { _, _ ->
+                activity.promoteToMine(device) { ok ->
+                    if (!ok) {
+                        Toast.makeText(activity, R.string.saved_make_mine_error, Toast.LENGTH_LONG).show()
+                    }
+                    reload()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmRemoveMyDevice(device: TrustedDevice, name: String) {
         MaterialAlertDialogBuilder(activity)
             .setTitle(string(R.string.trusted_remove_confirm, name))
-            .setMessage(R.string.trusted_footer)
+            .setMessage(R.string.my_device_remove_confirm_message)
             .setPositiveButton(R.string.trusted_remove) { _, _ ->
                 activity.revoke(device) { removed ->
                     if (!removed) {
-                        android.widget.Toast.makeText(activity, R.string.trusted_remove_error, android.widget.Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, R.string.trusted_remove_error, Toast.LENGTH_LONG).show()
+                    }
+                    reload()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmRemoveSavedDevice(device: TrustedDevice, name: String) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(string(R.string.trusted_remove_confirm, name))
+            .setMessage(R.string.saved_devices_footer)
+            .setPositiveButton(R.string.trusted_remove) { _, _ ->
+                activity.removeSavedDevice(device) { removed ->
+                    if (!removed) {
+                        Toast.makeText(activity, R.string.trusted_remove_error, Toast.LENGTH_LONG).show()
                     }
                     reload()
                 }
@@ -332,11 +668,12 @@ class ThisDevicePage(
         setPadding(4.dp, 8.dp, 4.dp, 0)
     }
 
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
     companion object {
         private const val TAG = "OynaThisDevice"
 
-        /** The name other devices see: the core and [ScreenHostService] both use the model name. */
-        @Suppress("UNUSED_PARAMETER")
-        fun deviceName(context: Context): String = Build.MODEL ?: "Android"
+        /** The name other devices see: chosen name from core, or friendly guess. */
+        fun deviceName(context: Context): String = DeviceCore.deviceName(context)
     }
 }

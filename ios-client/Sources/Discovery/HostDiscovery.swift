@@ -3,10 +3,17 @@ import Network
 import Observation
 import OynaStreamCore
 
+enum LocalNetworkPermissionState: Equatable, Sendable {
+    case unknown
+    case granted
+    case denied
+}
+
 @MainActor @Observable
 final class HostDiscovery {
     private(set) var hosts: [DiscoveredHost] = []
     private(set) var status = ""
+    private(set) var localNetworkPermission: LocalNetworkPermissionState = .unknown
     private var browser: NWBrowser?
 
     func start() {
@@ -15,12 +22,27 @@ final class HostDiscovery {
         self.browser = browser
         browser.stateUpdateHandler = { [weak self] state in
             let message: String
+            let permission: LocalNetworkPermissionState?
             switch state {
-            case .failed(let error), .waiting(let error): message = "Discovery unavailable: \(error.localizedDescription)"
-            case .ready: message = "Looking for nearby hosts…"
-            default: return
+            case .failed(let error), .waiting(let error):
+                message = "Discovery unavailable: \(error.localizedDescription)"
+                if case .dns(let code) = error, code == -65555 {
+                    permission = .denied
+                } else {
+                    permission = nil
+                }
+            case .ready:
+                message = "Looking for nearby hosts…"
+                permission = .granted
+            default:
+                return
             }
-            Task { @MainActor in self?.status = message }
+            Task { @MainActor in
+                self?.status = message
+                if let permission {
+                    self?.localNetworkPermission = permission
+                }
+            }
         }
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let hosts = results.compactMap { result -> DiscoveredHost? in
@@ -34,17 +56,18 @@ final class HostDiscovery {
                     }
                 }
                 let advertisement = HostAdvertisement(txt: txt)
-                // Plan 14 PR2: a trusted host's rid resolves to its real name;
-                // a stranger's stays the neutral label it advertised.
                 let resolved = DiscoveredHost.resolve(advertisement)
+                let advertisedName = txt["name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let displayName = (advertisedName?.isEmpty == false) ? advertisedName! : name
                 return DiscoveredHost(
                     id: name + "." + domain,
-                    name: name,
+                    name: displayName,
                     serviceName: name,
                     domain: domain,
                     advertisement: advertisement,
                     resolvedName: resolved.name,
-                    resolvedKey: resolved.key
+                    resolvedKey: resolved.key,
+                    resolvedKind: resolved.kind
                 )
             }.sorted { lhs, rhs in
                 // One Mac's login-window and user-session records sit next to
@@ -53,7 +76,10 @@ final class HostDiscovery {
                 let right = rhs.displayName
                 return left.localizedStandardCompare(right) == .orderedAscending
             }
-            Task { @MainActor in self?.hosts = hosts }
+            Task { @MainActor in
+                self?.localNetworkPermission = .granted
+                self?.hosts = hosts
+            }
         }
         browser.start(queue: DispatchQueue(label: "oyna.abugeek.discovery"))
     }

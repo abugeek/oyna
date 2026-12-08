@@ -10,27 +10,41 @@ import OynaStreamCore
 /// TLS handshake. There is no plaintext path: a host that offers neither is
 /// refused before the TCP connection is opened (plan 13 SEC1).
 actor HostTransport {
-    private let connection: NWConnection
+    private let settings: ConnectionSettings
+    private var connection: NWConnection
     private var sequence: UInt32 = 0
     private var timedOut = false
     private let paired: Bool
     private let legacyCode: String?
     private var link: AsyncCoreTls?
+    private var pinnedLegacyToken: Data?
+    private var prefetchedRaw = Data()
 
     init(settings: ConnectionSettings, legacyCode: String? = nil) throws {
-        guard settings.isValid, let port = NWEndpoint.Port(rawValue: UInt16(settings.port)) else {
+        guard settings.isValid, NWEndpoint.Port(rawValue: UInt16(settings.port)) != nil else {
             throw ClientError.message("Enter a host and a port from 1 to 65535.")
         }
+        self.settings = settings
         self.paired = settings.paired
         self.legacyCode = legacyCode
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
-        let parameters = NWParameters(tls: nil, tcp: tcp)
+        self.connection = Self.makeConnection(settings: settings, parameters: NWParameters(tls: nil, tcp: tcp))
+    }
+
+    private static func makeConnection(settings: ConnectionSettings, parameters: NWParameters) -> NWConnection {
+        let port = NWEndpoint.Port(rawValue: UInt16(settings.port))!
         if let name = settings.serviceName {
-            connection = NWConnection(to: .service(name: name, type: "_oyna._tcp", domain: settings.serviceDomain ?? "local.", interface: nil), using: parameters)
-        } else {
-            connection = NWConnection(host: NWEndpoint.Host(settings.host.trimmingCharacters(in: .whitespacesAndNewlines)), port: port, using: parameters)
+            return NWConnection(
+                to: .service(name: name, type: "_oyna._tcp", domain: settings.serviceDomain ?? "local.", interface: nil),
+                using: parameters
+            )
         }
+        return NWConnection(
+            host: NWEndpoint.Host(settings.host.trimmingCharacters(in: .whitespacesAndNewlines)),
+            port: port,
+            using: parameters
+        )
     }
 
     func open() async throws {
@@ -52,18 +66,26 @@ actor HostTransport {
                 guard let legacyCode, !legacyCode.isEmpty else {
                     throw ClientError.insecureHost
                 }
-                link = try await AsyncCoreTls.connectLegacy(
-                    code: legacyCode,
-                    core: CoreDevice.shared,
-                    readRecord: { [weak self] in
-                        guard let self else { throw CancellationError() }
-                        return try await self.receiveRecord()
-                    },
-                    writeRecord: { [weak self] data in
-                        guard let self else { throw CancellationError() }
-                        try await self.sendRaw(data)
+                do {
+                    link = try await AsyncCoreTls.connectLegacy(
+                        code: legacyCode,
+                        core: CoreDevice.shared,
+                        readRecord: { [weak self] in
+                            guard let self else { throw CancellationError() }
+                            return try await self.receiveRecord()
+                        },
+                        writeRecord: { [weak self] data in
+                            guard let self else { throw CancellationError() }
+                            try await self.sendRaw(data)
+                        }
+                    )
+                } catch let upgradeError {
+                    guard let credential = PairingCode.key(from: legacyCode), credential.count == 64 else {
+                        throw upgradeError
                     }
-                )
+                    DebugLog.write("long-code upgrade unavailable (\(upgradeError)); trying OPA1 pinned TLS")
+                    try await openPinnedLegacyOPA1(credential: credential)
+                }
             case .deviceTLS:
                 link = try await AsyncCoreTls.connect(
                     core: CoreDevice.shared,
@@ -99,11 +121,40 @@ actor HostTransport {
         DebugLog.write("transport ready")
     }
 
+    private func openPinnedLegacyOPA1(credential: Data) async throws {
+        connection.cancel()
+        connection = Self.makeConnection(settings: settings, parameters: TLSParameters.paired(key: credential))
+        timedOut = false
+        try await waitReady()
+        let token = Data(credential.suffix(32))
+        var auth = Data("OPA1".utf8)
+        auth.append(token)
+        try await sendRaw(auth)
+        var reply = Data()
+        while reply.count < 5 {
+            reply.append(try await receiveRecord())
+        }
+        guard reply.prefix(4) == Data("OPA1".utf8), reply[4] == 1 else {
+            throw ClientError.authentication
+        }
+        if reply.count > 5 {
+            prefetchedRaw = Data(reply.dropFirst(5))
+        }
+        pinnedLegacyToken = token
+        DebugLog.write("OPA1 pairing authenticated")
+    }
+
+    struct PairingOutcome: Sendable {
+        let resolvedTier: PairingChoice?
+        let downgradedFromMine: Bool
+        let peerKey: Data?
+    }
+
     /// Runs the pairing comparison after the host opens an offer.
-    func pair(prompt: @escaping @Sendable (CoreConfirmation) async -> CorePairingChoice) async throws {
+    func pair(prompt: @escaping @Sendable (CoreConfirmation) async -> CorePairingChoice) async throws -> PairingOutcome {
         try await waitReady()
         do {
-            _ = try await AsyncCoreTls.pair(
+            let tls = try await AsyncCoreTls.pair(
                 core: CoreDevice.shared,
                 readRecord: { [weak self] in
                     guard let self else { throw CancellationError() }
@@ -115,16 +166,21 @@ actor HostTransport {
                 },
                 prompt: prompt
             )
+            return PairingOutcome(
+                resolvedTier: tls.resolvedPairingTier,
+                downgradedFromMine: tls.pairingDowngradedFromMine,
+                peerKey: tls.session.peerPublicKey()
+            )
         } catch {
             throw ClientError.authentication
         }
     }
 
     /// Runs scan-to-pair after scanning the host's QR code (Phase 2 N8).
-    func pairScan(qrUrl: String) async throws {
+    func pairScan(qrUrl: String) async throws -> PairingOutcome {
         try await waitReady()
         do {
-            _ = try await AsyncCoreTls.pairScan(
+            let tls = try await AsyncCoreTls.pairScan(
                 qrUrl: qrUrl,
                 core: CoreDevice.shared,
                 readRecord: { [weak self] in
@@ -135,6 +191,11 @@ actor HostTransport {
                     guard let self else { throw CancellationError() }
                     try await self.sendRaw(data)
                 }
+            )
+            return PairingOutcome(
+                resolvedTier: tls.resolvedPairingTier,
+                downgradedFromMine: tls.pairingDowngradedFromMine,
+                peerKey: tls.session.peerPublicKey()
             )
         } catch {
             throw ClientError.authentication
@@ -167,6 +228,11 @@ actor HostTransport {
     }
 
     func receive(minimum: Int = 1, maximum: Int = 256 * 1024) async throws -> Data {
+        if !prefetchedRaw.isEmpty {
+            let chunk = Data(prefetchedRaw.prefix(maximum))
+            prefetchedRaw.removeFirst(chunk.count)
+            return chunk
+        }
         if let link {
             return try await link.read(max: maximum)
         }
@@ -215,9 +281,9 @@ actor HostTransport {
         try? link?.sessionKeys()
     }
 
-    /// The token for an upgraded long-code session, if this is one.
+    /// The token for an upgraded long-code or OPA1 session, if this is one.
     func legacyToken() -> Data? {
-        link?.legacyToken
+        link?.legacyToken ?? pinnedLegacyToken
     }
 
     /// The host's identity key for a trusted-device session.
