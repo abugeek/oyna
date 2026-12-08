@@ -19,6 +19,22 @@
             <Color x:Key="SystemAccentColorDark1">#0E7872</Color>
             <Color x:Key="SystemAccentColorDark2">#0A5F5A</Color>
             <Color x:Key="SystemAccentColorDark3">#074641</Color>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="OynaCanvasBrush" Color="#F4EFE6" />
+                    <SolidColorBrush x:Key="OynaSurfaceBrush" Color="#E9E3D8" />
+                    <SolidColorBrush x:Key="OynaTextPrimaryBrush" Color="#0C141D" />
+                    <SolidColorBrush x:Key="OynaTextMutedBrush" Color="#4E5963" />
+                    <SolidColorBrush x:Key="OynaAccentBrush" Color="#0E7872" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="OynaCanvasBrush" Color="#0C141D" />
+                    <SolidColorBrush x:Key="OynaSurfaceBrush" Color="#16212D" />
+                    <SolidColorBrush x:Key="OynaTextPrimaryBrush" Color="#EEF1F2" />
+                    <SolidColorBrush x:Key="OynaTextMutedBrush" Color="#A3AEB8" />
+                    <SolidColorBrush x:Key="OynaAccentBrush" Color="#55C6BE" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

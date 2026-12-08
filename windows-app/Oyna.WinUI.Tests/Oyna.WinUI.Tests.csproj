@@ -19,6 +19,13 @@
     <Compile Include="..\Oyna.WinUI\Input\ControllerMapping.cs" Link="ControllerMapping.cs" />
     <Compile Include="..\Oyna.WinUI\Input\RawMouse.cs" Link="RawMouse.cs" />
     <Compile Include="..\Oyna.WinUI\QrCodeRenderer.cs" Link="QrCodeRenderer.cs" />
+    <Compile Include="..\Oyna.WinUI\Strings.cs" Link="Strings.cs" />
+    <Compile Include="..\Oyna.WinUI\DeviceNameHelper.cs" Link="DeviceNameHelper.cs" />
+    <Compile Include="..\Oyna.WinUI\OnboardingState.cs" Link="OnboardingState.cs" />
+    <Compile Include="..\Oyna.WinUI\ConsoleExperience.cs" Link="ConsoleExperience.cs" />
+    <Compile Include="..\Oyna.WinUI\OynaMotionPolicy.cs" Link="OynaMotionPolicy.cs" />
+    <Compile Include="..\Oyna.WinUI\WindowsFirewallPolicy.cs" Link="WindowsFirewallPolicy.cs" />
+    <Compile Include="..\Oyna.WinUI\LaunchArguments.cs" Link="LaunchArguments.cs" />
   </ItemGroup>
 
   <ItemGroup>

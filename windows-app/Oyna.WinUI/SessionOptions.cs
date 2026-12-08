@@ -5,7 +5,7 @@ internal sealed class SessionOptions
 {
     public required string Host { get; init; }
 
-    public ushort Port { get; init; } = 5901;
+    public ushort Port { get; init; } = Native.DefaultPort;
 
     /// <summary>What the window title calls the device; the address when empty.</summary>
     public string DisplayName { get; init; } = string.Empty;
@@ -20,7 +20,7 @@ internal sealed class SessionOptions
 
     public ushort Fps { get; init; } = 60;
 
-    // 20 Mbit/s is the host's ceiling and gives 1440p60 HEVC room for motion;
+    // 20 Mbit/s is the host's ceiling and gives 1440p60 HEVC headroom for motion;
     // the quality-first ABR only steps down on sustained heavy loss.
     public uint BitrateKbps { get; init; } = 20_000;
 
@@ -29,4 +29,7 @@ internal sealed class SessionOptions
 
     /// <summary>Codecs to offer; zero asks for <see cref="Codec"/> alone.</summary>
     public byte CodecMask { get; init; } = Native.CodecMaskAll;
+
+    /// <summary>Optional file paths to send as soon as the session starts streaming.</summary>
+    public IReadOnlyList<string>? InitialFilesToSend { get; init; }
 }

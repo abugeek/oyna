@@ -28,7 +28,14 @@ public sealed partial class SharingBanner : Window
         presenter.IsMinimizable = false;
         presenter.SetBorderAndTitleBar(true, false);
         AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
+        try
+        {
+            AppWindow.IsShownInSwitchers = false;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("banner", $"IsShownInSwitchers unsupported: {ex.Message}");
+        }
         // Alt+F4 must not lose the only always-visible Stop: hide is the
         // main window's call, through Update.
         AppWindow.Closing += (_, args) => args.Cancel = !_closing;

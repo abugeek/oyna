@@ -13,7 +13,8 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 12;
+    internal const uint AbiVersionExpected = 14;
+    internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
     internal const int ErrorInvalidArgument = 1;
@@ -50,6 +51,7 @@ internal static unsafe class Native
     internal const int PairingFailed = 1;
     internal const int PairingDeclined = 2;
     internal const int PairingPairedOnce = 3;
+    internal const int PairingPairedMine = 4;
     internal const int HostStopped = 0;
     internal const int HostRunning = 1;
     internal const int HostFailed = 2;
@@ -59,8 +61,9 @@ internal static unsafe class Native
     internal const int PairReject = 1;
     internal const int PairEnterCode = 2;
     internal const int PairAcceptOnce = 3;
+    internal const int PairAcceptMine = 4;
 
-    // ABI 6: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
+    // ABI 6/14: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
     internal const int PromptConsent = 0;
     internal const int PromptPairing = 1;
     internal const int PromptDeny = 0;
@@ -69,6 +72,17 @@ internal static unsafe class Native
     internal const int PromptNo = 0;
     internal const int PromptYes = 1;
     internal const int PromptOnce = 2;
+    internal const int PromptMine = 3;
+
+    // ABI 14: device tiers and 4-bit permission mask.
+    internal const byte DeviceKindPersonal = 0;
+    internal const byte DeviceKindSaved = 1;
+    internal const byte PermView = 1;
+    internal const byte PermControl = 2;
+    internal const byte PermClipboard = 4;
+    internal const byte PermFiles = 8;
+    internal const byte PermAllPersonal = 15;
+    internal const byte PermSavedDefault = 3;
 
     // ABI 11: match the viewer's screen (Phase 3 plan 11 M2).
     internal const byte MatchScreenOff = 0;
@@ -151,9 +165,6 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_is_paused(IntPtr host, out int paused);
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int oyna_host_cast_to(IntPtr host, [MarshalAs(UnmanagedType.LPUTF8Str)] string target);
-
     /// <summary>
     /// on_prompt: (user_data, id, kind, peer, digits, shapes, colors);
     /// on_cancel: (user_data, id). Both run on an engine thread.
@@ -174,6 +185,73 @@ internal static unsafe class Native
     internal static extern void oyna_identity_free(IntPtr identity);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_identity_trusted_count(IntPtr identity, out uint count);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_trusted_get(
+        IntPtr identity,
+        uint index,
+        byte* nameBuf,
+        nuint nameCap,
+        out byte platform,
+        out byte control,
+        byte* keyOut);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_revoke(IntPtr identity, byte* publicKey);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_device_name(
+        IntPtr identity,
+        byte* nameBuf,
+        nuint nameCap);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_identity_set_device_name(
+        IntPtr identity,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_identity_has_chosen_name(IntPtr identity, out byte chosen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_trusted_meta(
+        IntPtr identity,
+        uint index,
+        out byte kind,
+        out byte askEachTime,
+        out byte permissionsBits,
+        out ulong lastSeen,
+        byte* nicknameBuf,
+        nuint nicknameCap);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_set_ask_each_time(
+        IntPtr identity,
+        byte* publicKey,
+        byte ask);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_set_permissions(
+        IntPtr identity,
+        byte* publicKey,
+        byte permissionsBits);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_set_nickname(
+        IntPtr identity,
+        byte* publicKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? nickname);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_promote_to_mine(
+        IntPtr identity,
+        byte* publicKey);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint oyna_identity_my_devices_soft_cap();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr oyna_pairing_start(
         IntPtr identity,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string host,
@@ -186,6 +264,9 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_pairing_answer(
         IntPtr pairing, int choice, [MarshalAs(UnmanagedType.LPUTF8Str)] string? code);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_pairing_was_downgraded(IntPtr pairing);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_pairing_free(IntPtr pairing);

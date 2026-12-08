@@ -14,10 +14,7 @@ namespace Oyna.WinUI;
 /// </remarks>
 internal sealed class MatchScreenSettings
 {
-    private static readonly string SettingsPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "OynaData",
-        "match_screen.json");
+    private string _path = string.Empty;
 
     /// <summary>
     /// The persistent setting. Null means it has never been touched, so the
@@ -45,16 +42,19 @@ internal sealed class MatchScreenSettings
     /// </summary>
     internal bool IsOn => Session ?? Enabled ?? true;
 
-    internal static MatchScreenSettings Load()
+    internal static MatchScreenSettings Load(string? dataDirectory = null)
     {
+        var dir = string.IsNullOrWhiteSpace(dataDirectory) ? App.DataDirectory : dataDirectory;
+        var path = Path.Combine(dir, "match_screen.json");
         try
         {
-            if (File.Exists(SettingsPath))
+            if (File.Exists(path))
             {
-                var json = File.ReadAllText(SettingsPath);
+                var json = File.ReadAllText(path);
                 var loaded = JsonSerializer.Deserialize<MatchScreenSettings>(json);
                 if (loaded is not null)
                 {
+                    loaded._path = path;
                     return loaded;
                 }
                 Log.Write("match", "the saved screen-matching choice was empty; using the default");
@@ -73,19 +73,22 @@ internal sealed class MatchScreenSettings
             // A damaged file is the default, not a shell that will not start.
             Log.Write("match", $"the saved screen-matching choice is unreadable: {error.Message}");
         }
-        return new MatchScreenSettings();
+        return new MatchScreenSettings { _path = path };
     }
 
     internal void Save()
     {
+        var path = string.IsNullOrEmpty(_path)
+            ? Path.Combine(App.DataDirectory, "match_screen.json")
+            : _path;
         try
         {
-            var directory = Path.GetDirectoryName(SettingsPath);
+            var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);
             }
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this));
+            File.WriteAllText(path, JsonSerializer.Serialize(this));
         }
         catch (IOException error)
         {

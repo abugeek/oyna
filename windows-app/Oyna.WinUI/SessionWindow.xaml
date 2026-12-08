@@ -7,14 +7,18 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
     <Grid
+        x:Name="SessionRoot"
         Background="Black"
         AllowDrop="True"
+        PointerMoved="SessionRoot_PointerMoved"
         DragEnter="Root_DragEnter"
         DragOver="Root_DragOver"
         DragLeave="Root_DragLeave"
         Drop="Root_Drop">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="T" Modifiers="Control,Shift" Invoked="FallbackTcpAccelerator_Invoked" />
+            <KeyboardAccelerator Key="F" Modifiers="Control,Shift" Invoked="SendFilesAccelerator_Invoked" />
+            <KeyboardAccelerator Key="O" Modifiers="Control,Menu" Invoked="ToggleTopBarAccelerator_Invoked" />
             <!-- Phase 3 plan 08 M3: F11 in, Escape out. Full screen is what
                  lets the panel follow our frames instead of the compositor's. -->
             <KeyboardAccelerator Key="F11" Invoked="FullScreenAccelerator_Invoked" />
@@ -22,27 +26,39 @@
             <KeyboardAccelerator Key="Escape" Invoked="ExitFullScreenAccelerator_Invoked" />
         </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" MinHeight="36" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border x:Name="TopBar" Grid.Row="0" Background="#141414" Padding="12,0" MinHeight="36">
-            <Grid ColumnSpacing="12">
+        <Border x:Name="TopBar" Grid.Row="0" Background="#141414" Padding="12,4" MinHeight="36" SizeChanged="TopBar_SizeChanged">
+            <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" MinWidth="0" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock
-                    x:Name="MetricsText"
-                    VerticalAlignment="Center"
-                    Foreground="#E6E6E6"
-                    FontSize="12"
-                    TextWrapping="Wrap"
-                    Text="Connecting…"
-                    AutomationProperties.Name="Connection metrics"
-                    AutomationProperties.LiveSetting="Off"
-                    IsTextScaleFactorEnabled="True" />
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Ellipse
+                        x:Name="QualityDot"
+                        Width="8"
+                        Height="8"
+                        Fill="#F59E0B"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock
+                        x:Name="MetricsText"
+                        VerticalAlignment="Center"
+                        Foreground="#E6E6E6"
+                        FontSize="12"
+                        Typography.NumeralAlignment="Tabular"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap"
+                        Text="Connecting…"
+                        AutomationProperties.Name="Connection metrics"
+                        AutomationProperties.LiveSetting="Off"
+                        IsTextScaleFactorEnabled="True" />
+                </StackPanel>
                 <StackPanel
                     x:Name="FileStatusPanel"
                     Grid.Column="1"
@@ -67,7 +83,15 @@
                         FontSize="12"
                         AutomationProperties.Name="Cancel the file transfer" />
                 </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <ScrollViewer
+                    x:Name="TopBarActionsScroll"
+                    Grid.Column="2"
+                    HorizontalAlignment="Right"
+                    HorizontalScrollMode="Auto"
+                    HorizontalScrollBarVisibility="Hidden"
+                    VerticalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Disabled">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
                     <!-- Phase 3 plan 02 M3: Desk | Game | Auto. Hidden until the
                          host advertises the `game` capability, because a host
                          that cannot apply the settings must not be asked to. -->
@@ -149,6 +173,30 @@
                         AutomationProperties.LiveSetting="Polite"
                         IsTextScaleFactorEnabled="True" />
                     <Button
+                        x:Name="SendFilesButton"
+                        Content="Send files…"
+                        Click="SendFiles_Click"
+                        Padding="10,4"
+                        FontSize="12"
+                        AutomationProperties.Name="Send files to the other device"
+                        AutomationProperties.AutomationId="SendFilesButton" />
+                    <ToggleButton
+                        x:Name="DetailsToggleButton"
+                        Content="Details"
+                        Click="DetailsToggle_Click"
+                        Padding="10,4"
+                        FontSize="12"
+                        AutomationProperties.Name="Show technical connection details"
+                        AutomationProperties.AutomationId="DetailsToggleButton" />
+                    <ToggleButton
+                        x:Name="AutoHideButton"
+                        Content="Auto-hide bar"
+                        Click="AutoHide_Click"
+                        Padding="10,4"
+                        FontSize="12"
+                        AutomationProperties.Name="Automatically hide the top control bar"
+                        AutomationProperties.AutomationId="AutoHideButton" />
+                    <Button
                         x:Name="FullScreenButton"
                         Content="Full screen"
                         Click="FullScreen_Click"
@@ -169,7 +217,17 @@
                         Padding="10,4"
                         FontSize="12"
                         AutomationProperties.Name="Disconnect the session" />
-                </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+                <Button
+                    x:Name="TopBarOverflowButton"
+                    Grid.Column="3"
+                    Content="⋯"
+                    Click="TopBarOverflow_Click"
+                    Padding="10,2"
+                    FontSize="14"
+                    Visibility="Collapsed"
+                    AutomationProperties.Name="Session actions" />
             </Grid>
         </Border>
 
@@ -196,18 +254,72 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Top" />
             </Grid>
-            <TextBlock
-                x:Name="HintText"
+            <Border
+                x:Name="SessionVeilCard"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                TextAlignment="Center"
-                Foreground="#E6E6E6"
-                FontSize="14"
-                IsHitTestVisible="False"
-                Text="Waiting for the first frame…"
-                AutomationProperties.Name="Session status"
-                AutomationProperties.LiveSetting="Assertive"
-                IsTextScaleFactorEnabled="True" />
+                Padding="24,16"
+                CornerRadius="16"
+                Background="#D9141414"
+                BorderBrush="#33FFFFFF"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <FontIcon
+                        x:Name="VeilDeviceIcon"
+                        Glyph="&#xE7F4;"
+                        FontSize="20"
+                        Foreground="{ThemeResource OynaAccentBrush}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw" />
+                    <ProgressRing
+                        x:Name="VeilSpinner"
+                        IsActive="True"
+                        Width="18"
+                        Height="18"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        x:Name="HintText"
+                        VerticalAlignment="Center"
+                        TextAlignment="Center"
+                        MaxWidth="360"
+                        TextWrapping="Wrap"
+                        Foreground="#F0F0F0"
+                        FontSize="14"
+                        Text="Waiting for the first frame…"
+                        AutomationProperties.Name="Session status"
+                        AutomationProperties.LiveSetting="Polite"
+                        IsTextScaleFactorEnabled="True" />
+                </StackPanel>
+            </Border>
+            <Border
+                x:Name="ContinuityToast"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,16,0,0"
+                Padding="14,7"
+                CornerRadius="16"
+                Background="#E6141414"
+                BorderBrush="#4C55C6BE"
+                BorderThickness="1"
+                Visibility="Collapsed"
+                IsHitTestVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon
+                        Glyph="&#xE77F;"
+                        FontSize="14"
+                        Foreground="{ThemeResource OynaAccentBrush}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock
+                        x:Name="ContinuityToastText"
+                        VerticalAlignment="Center"
+                        Foreground="#F0F0F0"
+                        FontSize="12"
+                        AutomationProperties.LiveSetting="Polite"
+                        IsTextScaleFactorEnabled="True" />
+                </StackPanel>
+            </Border>
             <!-- Phase 3 plan 07 M2: while the mouse is captured the person has
                  no cursor, so the way out has to be on screen. -->
             <Border
@@ -247,6 +359,7 @@
                     Foreground="#E6E6E6"
                     FontFamily="Consolas"
                     FontSize="12"
+                    Typography.NumeralAlignment="Tabular"
                     IsTextScaleFactorEnabled="True"
                     AutomationProperties.Name="Telemetry overlay" />
             </Border>

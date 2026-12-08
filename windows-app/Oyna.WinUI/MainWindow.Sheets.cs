@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI.ViewManagement;
@@ -25,7 +26,6 @@ public sealed partial class MainWindow
     /// Prompts the engine cancelled before their sheet was created.
     private readonly HashSet<uint> _cancelledPrompts = [];
 
-    private SharingBanner? _banner;
     private bool _promptsRegistered;
 
     // ------------------------------------------------------------------
@@ -80,28 +80,124 @@ public sealed partial class MainWindow
     // F2, this PC's half: add a device
     // ------------------------------------------------------------------
 
-    private async Task AddDeviceAsync(string host, ushort port, string name, Action<string, bool> onPaired)
+    private async Task AddDeviceAsync(string host, ushort port, string name, Action<string, int, bool> onPaired)
     {
         var root = await EnsureShownAsync(toFront: false);
         if (root is null)
         {
             return;
         }
-        var pairing = new ViewerPairing(host, port, name, root, onPaired);
+        var (myCount, softCap) = ReadMyDevicesCountAndCap();
+        var pairing = new ViewerPairing(host, port, name, root, myCount, softCap, onPaired);
         pairing.Start();
         await _dialogs.ShowAsync(pairing.Sheet);
     }
 
-    /// The new card grows into place (Bloom), or fades in when animations are off.
-    private void BloomCard(string name)
+    private async Task ShowQuickQrPairAsync()
     {
-        var card = _yours.FirstOrDefault(candidate => candidate.Name == name);
-        if (card is null)
+        var root = await EnsureShownAsync(toFront: false);
+        if (root is null)
         {
             return;
         }
-        YoursGrid.UpdateLayout();
-        if (YoursGrid.ContainerFromItem(card) is not UIElement container)
+        if (_host == IntPtr.Zero)
+        {
+            ShareToggle.IsOn = true;
+            if (_host == IntPtr.Zero && !_shareBusy)
+            {
+                await StartSharingAsync();
+            }
+            var waited = 0;
+            while (_shareBusy && _host == IntPtr.Zero && waited < 4000)
+            {
+                await Task.Delay(100);
+                waited += 100;
+            }
+        }
+        if (_host == IntPtr.Zero)
+        {
+            ShowDevicesInfo("Couldn't turn on sharing to create a QR code. Try again from This PC.", InfoBarSeverity.Warning);
+            return;
+        }
+        _ = Native.oyna_host_allow_pairing(_host);
+        RefreshShareStatus();
+        var qr = QrCodeRenderer.RenderQrFromHost(_host);
+        if (qr is null)
+        {
+            ShowDevicesInfo("Couldn't create a pairing QR code right now. Try again in a moment.", InfoBarSeverity.Warning);
+            return;
+        }
+
+        var qrImage = new Image
+        {
+            Source = qr,
+            Width = 200,
+            Height = 200,
+            Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, "Pairing QR code");
+
+        var qrBorder = new Border
+        {
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = qrImage,
+        };
+
+        var panel = new StackPanel { Spacing = 14, MaxWidth = 380 };
+        panel.Children.Add(qrBorder);
+        panel.Children.Add(new TextBlock
+        {
+            Text = App.DeviceName,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = Strings.Get("devices.qr_pair_body"),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = Strings.Get("devices.qr_pair_title"),
+            Content = panel,
+            CloseButtonText = "Done",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = root,
+        };
+        await _dialogs.ShowAsync(dialog);
+    }
+
+    /// The new card grows into place (Bloom), or fades in when animations are off.
+    private void BloomCard(string canonicalOrDisplayName)
+    {
+        GridView? targetGrid = null;
+        var card = _yours.FirstOrDefault(candidate =>
+            candidate.CanonicalName == canonicalOrDisplayName || candidate.Name == canonicalOrDisplayName);
+        if (card is not null)
+        {
+            targetGrid = YoursGrid;
+        }
+        else
+        {
+            card = _saved.FirstOrDefault(candidate =>
+                candidate.CanonicalName == canonicalOrDisplayName || candidate.Name == canonicalOrDisplayName);
+            if (card is not null)
+            {
+                targetGrid = SavedGrid;
+            }
+        }
+        if (card is null || targetGrid is null)
+        {
+            return;
+        }
+        targetGrid.UpdateLayout();
+        if (targetGrid.ContainerFromItem(card) is not UIElement container)
         {
             return;
         }
@@ -297,12 +393,9 @@ public sealed partial class MainWindow
             XamlRoot = root,
             StaysOpenAfterAnswer = false,
         };
-        WriteableBitmap? qr = null;
-        if (_host != IntPtr.Zero)
-        {
-            qr = QrCodeRenderer.RenderQrFromHost(_host);
-        }
-        sheet.ShowCode(peer, digits, shapes, colors, allowTyping: false, qr);
+        var (myCount, softCap) = ReadMyDevicesCountAndCap();
+        sheet.SetMyDevicesInfo(myCount, softCap);
+        sheet.ShowCode(peer, digits, shapes, colors, allowTyping: false);
         var dismissed = false;
         sheet.Answered += (choice, _) =>
         {
@@ -310,6 +403,7 @@ public sealed partial class MainWindow
             {
                 Native.PairAccept => Native.PromptYes,
                 Native.PairAcceptOnce => Native.PromptOnce,
+                Native.PairAcceptMine => Native.PromptMine,
                 _ => Native.PromptNo,
             };
             Log.Write("host", $"pairing {id}: answer {answer}");
@@ -328,63 +422,6 @@ public sealed partial class MainWindow
         {
             _openPrompts.Remove(id);
             ReturnToTrayIf(wasVisible);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Sharing banner (F10)
-    // ------------------------------------------------------------------
-
-    private void UpdateBanner(uint viewers, uint controlling, bool paused)
-    {
-        if (viewers == 0)
-        {
-            // Nobody left to keep a frozen picture for: a later viewer starts live.
-            if (paused)
-            {
-                SetPaused(false);
-            }
-            _banner?.HideBanner();
-            return;
-        }
-        if (_banner is null)
-        {
-            var banner = new SharingBanner();
-            banner.PauseClicked += () => SetPaused(!banner.Paused);
-            banner.StopClicked += StopFromBanner;
-            _banner = banner;
-        }
-        _banner.Update(viewers, controlling, paused);
-        _banner.ShowAtTop();
-    }
-
-    private void SetPaused(bool paused)
-    {
-        if (_host == IntPtr.Zero)
-        {
-            return;
-        }
-        if (Native.oyna_host_set_paused(_host, paused ? 1 : 0) != Native.Ok)
-        {
-            Log.Write("host", $"pause failed: {Native.LastError()}");
-            return;
-        }
-        Log.Write("host", paused ? "sharing paused" : "sharing resumed");
-        RefreshShareStatus();
-    }
-
-    /// Stop is never behind a confirmation (F10).
-    private void StopFromBanner()
-    {
-        Log.Write("host", "stopped from the banner");
-        if (ShareToggle.IsOn)
-        {
-            // Toggled runs the normal stop path.
-            ShareToggle.IsOn = false;
-        }
-        else
-        {
-            _ = StopSharingAsync();
         }
     }
 }

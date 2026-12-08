@@ -7,8 +7,7 @@ namespace Oyna.WinUI;
 
 /// <summary>
 /// The pairing sheet (F2): "Add &lt;name&gt;?", the six digits, the four
-/// shapes, and "Same on both screens?". It only shows and reports; the
-/// caller owns the native pairing and answers it from <see cref="Answered"/>.
+/// shapes, "This is my own device", and "Same on both screens?".
 /// </summary>
 public sealed partial class PairingSheet : ContentDialog
 {
@@ -16,17 +15,27 @@ public sealed partial class PairingSheet : ContentDialog
     private bool _answered;
     private bool _finished;
     private bool _typing;
+    private int _myDevicesCount;
+    private uint _softCap = 8;
 
     internal PairingSheet(string name)
     {
         _name = name;
         InitializeComponent();
-        Title = $"Add {name}?";
+        Title = Strings.Format("pairing.title", name);
         PeerText.Text = name;
+        InstructionText.Text = Strings.Get("pairing.instruction");
+        QuestionText.Text = Strings.Get("pairing.question");
+        PrimaryButtonText = Strings.Get("pairing.save_device");
+        SecondaryButtonText = Strings.Get("pairing.just_once");
+        OwnDeviceCheckBox.Content = Strings.Get("pairing.own_device");
+        OwnDeviceDescriptionText.Text = Strings.Get("pairing.own_device_desc");
+        OnceHintText.Text = Strings.Get("pairing.once_hint");
     }
 
     /// <summary>
-    /// The person answered: <see cref="Native.PairAccept"/> (trust it),
+    /// The person answered: <see cref="Native.PairAccept"/> (save device),
+    /// <see cref="Native.PairAcceptMine"/> (add to My Devices),
     /// <see cref="Native.PairAcceptOnce"/> (just this once),
     /// <see cref="Native.PairReject"/>, or <see cref="Native.PairEnterCode"/>
     /// with the typed digits. Raised once.
@@ -39,6 +48,13 @@ public sealed partial class PairingSheet : ContentDialog
     /// device.
     /// </summary>
     internal bool StaysOpenAfterAnswer { get; set; }
+
+    internal void SetMyDevicesInfo(int myDevicesCount, uint softCap)
+    {
+        _myDevicesCount = myDevicesCount;
+        _softCap = softCap == 0 ? 8 : softCap;
+        UpdateOwnDeviceUi();
+    }
 
     internal void ShowStatus(string text)
     {
@@ -88,9 +104,11 @@ public sealed partial class PairingSheet : ContentDialog
         AutomationProperties.SetName(EmblemHost, Emblem.Spoken(shapes, colors));
         SetQrCode(qrBitmap);
         QuestionText.Visibility = Visibility.Visible;
+        OwnDevicePanel.Visibility = Visibility.Visible;
         OnceHintText.Visibility = Visibility.Visible;
         TypeCodeLink.Visibility = allowTyping ? Visibility.Visible : Visibility.Collapsed;
         StatusText.Text = string.Empty;
+        UpdateOwnDeviceUi();
         IsPrimaryButtonEnabled = true;
         IsSecondaryButtonEnabled = true;
     }
@@ -104,6 +122,9 @@ public sealed partial class PairingSheet : ContentDialog
         QrContainer.Visibility = Visibility.Collapsed;
         QrCodeImage.Source = null;
         QuestionText.Visibility = Visibility.Collapsed;
+        OwnDevicePanel.Visibility = Visibility.Collapsed;
+        SoftCapWarningBar.IsOpen = false;
+        SoftCapWarningBar.Visibility = Visibility.Collapsed;
         OnceHintText.Visibility = Visibility.Collapsed;
         TypeCodeLink.Visibility = Visibility.Collapsed;
         CodeBox.Visibility = Visibility.Collapsed;
@@ -124,10 +145,46 @@ public sealed partial class PairingSheet : ContentDialog
         Hide();
     }
 
+    private void OwnDeviceCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_typing || _answered || _finished)
+        {
+            return;
+        }
+        UpdateOwnDeviceUi();
+    }
+
+    private void UpdateOwnDeviceUi()
+    {
+        if (_typing || _finished)
+        {
+            return;
+        }
+        var isOwn = OwnDeviceCheckBox.IsChecked == true;
+        PrimaryButtonText = isOwn
+            ? Strings.Get("pairing.add_my_devices")
+            : Strings.Get("pairing.save_device");
+
+        var capReached = _myDevicesCount >= _softCap;
+        if (isOwn && capReached)
+        {
+            SoftCapWarningBar.Message = Strings.Format("pairing.soft_cap_warning", _softCap);
+            SoftCapWarningBar.IsOpen = true;
+            SoftCapWarningBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SoftCapWarningBar.IsOpen = false;
+            SoftCapWarningBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void Sheet_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         string? code = null;
-        var choice = Native.PairAccept;
+        var choice = OwnDeviceCheckBox.IsChecked == true
+            ? Native.PairAcceptMine
+            : Native.PairAccept;
         if (_typing)
         {
             code = new string(CodeBox.Text.Where(char.IsAsciiDigit).ToArray());
@@ -158,6 +215,9 @@ public sealed partial class PairingSheet : ContentDialog
             args.Cancel = true;
             CloseButtonText = "Close";
             QuestionText.Visibility = Visibility.Collapsed;
+            OwnDevicePanel.Visibility = Visibility.Collapsed;
+            SoftCapWarningBar.IsOpen = false;
+            SoftCapWarningBar.Visibility = Visibility.Collapsed;
             OnceHintText.Visibility = Visibility.Collapsed;
             TypeCodeLink.Visibility = Visibility.Collapsed;
             StatusText.Text = choice == Native.PairAcceptOnce
@@ -182,6 +242,9 @@ public sealed partial class PairingSheet : ContentDialog
         _typing = true;
         TypeCodeLink.Visibility = Visibility.Collapsed;
         QuestionText.Visibility = Visibility.Collapsed;
+        OwnDevicePanel.Visibility = Visibility.Collapsed;
+        SoftCapWarningBar.IsOpen = false;
+        SoftCapWarningBar.Visibility = Visibility.Collapsed;
         OnceHintText.Visibility = Visibility.Collapsed;
         CodeBox.Visibility = Visibility.Visible;
         IsSecondaryButtonEnabled = false;

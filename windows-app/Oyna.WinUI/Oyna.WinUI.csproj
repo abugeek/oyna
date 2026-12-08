@@ -4,7 +4,7 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Oyna.WinUI</RootNamespace>
-    <AssemblyName>Oyna.WinUI</AssemblyName>
+    <AssemblyName>Oyna</AssemblyName>
     <Product>Oyna</Product>
     <AssemblyTitle>Oyna</AssemblyTitle>
     <Description>Oyna</Description>
@@ -30,6 +30,7 @@
   <ItemGroup>
     <!-- Beside the exe so every window can set its title-bar icon. -->
     <Content Include="..\packaging\Oyna.ico" Link="Oyna.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\onboarding\steps.json" Link="onboarding\steps.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

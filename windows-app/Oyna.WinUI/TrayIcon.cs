@@ -34,7 +34,6 @@ internal static unsafe class TrayIcon
     private const int IDIOpen = 1;
     private const int IDIQuit = 2;
     private const int IDIPause = 3;
-    private const int IDICast = 4;
 
     private static TrayIconState? _state;
 
@@ -42,11 +41,9 @@ internal static unsafe class TrayIcon
         Action open,
         Action quit,
         Action? togglePause = null,
-        Action? cast = null,
-        Func<bool>? isPaused = null,
-        Func<string?>? getRememberedRoom = null)
+        Func<bool>? isPaused = null)
     {
-        _state = new TrayIconState(open, quit, togglePause, cast, isPaused, getRememberedRoom);
+        _state = new TrayIconState(open, quit, togglePause, isPaused);
     }
 
     internal static void Uninstall()
@@ -55,35 +52,37 @@ internal static unsafe class TrayIcon
         _state = null;
     }
 
+    internal static void SetSharing(bool sharing, bool paused = false)
+    {
+        _state?.SetSharing(sharing, paused);
+    }
+
     private sealed class TrayIconState : IDisposable
     {
         private readonly Action _open;
         private readonly Action _quit;
         private readonly Action? _togglePause;
-        private readonly Action? _cast;
         private readonly Func<bool>? _isPaused;
-        private readonly Func<string?>? _getRememberedRoom;
         private readonly IntPtr _instance;
         private readonly string _className = $"OynaTray_{Environment.ProcessId}";
         private IntPtr _window;
         private IntPtr _icon;
+        private IntPtr _dimmedIcon;
         private bool _ownsIcon;
+        private bool _sharing;
+        private bool _paused;
         private bool _added;
 
         internal TrayIconState(
             Action open,
             Action quit,
             Action? togglePause,
-            Action? cast,
-            Func<bool>? isPaused,
-            Func<string?>? getRememberedRoom)
+            Func<bool>? isPaused)
         {
             _open = open;
             _quit = quit;
             _togglePause = togglePause;
-            _cast = cast;
             _isPaused = isPaused;
-            _getRememberedRoom = getRememberedRoom;
             _instance = GetModuleHandleW(null);
             Register();
             CreateMessageWindow();
@@ -147,6 +146,7 @@ internal static unsafe class TrayIcon
                 {
                     _icon = small;
                     _ownsIcon = true;
+                    _dimmedIcon = CreateDimmedIcon(_icon);
                     return;
                 }
                 Log.Write("tray", $"ExtractIconExW found no icon in {path}");
@@ -156,6 +156,22 @@ internal static unsafe class TrayIcon
             {
                 Log.Write("tray", $"LoadIconW failed: {Marshal.GetLastWin32Error()}");
             }
+        }
+
+        internal void SetSharing(bool sharing, bool paused)
+        {
+            if (_sharing == sharing && _paused == paused)
+            {
+                return;
+            }
+            _sharing = sharing;
+            _paused = paused;
+            if (!_added || _window == IntPtr.Zero)
+            {
+                return;
+            }
+            var data = CreateData();
+            _ = ShellNotifyIconW(NIMModify, ref data);
         }
 
         private void AddIcon()
@@ -178,6 +194,10 @@ internal static unsafe class TrayIcon
 
         private NOTIFYICONDATAW CreateData()
         {
+            var activeIcon = _sharing ? _icon : (_dimmedIcon != IntPtr.Zero ? _dimmedIcon : _icon);
+            var tip = _sharing
+                ? (_paused ? "Oyna — Sharing paused" : "Oyna — Sharing is on")
+                : "Oyna — Sharing is off";
             return new NOTIFYICONDATAW
             {
                 cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
@@ -185,8 +205,8 @@ internal static unsafe class TrayIcon
                 uID = 1,
                 uFlags = NIFMessage | NIFIcon | NIFTip | NIFShowTip,
                 uCallbackMessage = WMTray,
-                hIcon = _icon,
-                szTip = "Oyna",
+                hIcon = activeIcon,
+                szTip = tip,
                 szInfo = string.Empty,
                 szInfoTitle = string.Empty,
             };
@@ -222,9 +242,6 @@ internal static unsafe class TrayIcon
                     case IDIPause:
                         _togglePause?.Invoke();
                         break;
-                    case IDICast:
-                        _cast?.Invoke();
-                        break;
                     case IDIQuit:
                         _quit();
                         break;
@@ -243,22 +260,11 @@ internal static unsafe class TrayIcon
             }
             try
             {
-                var rememberedRoom = _getRememberedRoom?.Invoke();
-                if (!string.IsNullOrEmpty(rememberedRoom))
-                {
-                    // Phase 2 D3: Top item is one-click recast to remembered room.
-                    _ = AppendMenuW(menu, MFString, IDICast, $"Cast to {rememberedRoom}");
-                    _ = AppendMenuW(menu, MFSeparator, 0, null);
-                }
                 _ = AppendMenuW(menu, MFString, IDIOpen, "Open Oyna");
                 if (_togglePause is not null)
                 {
                     var isPaused = _isPaused?.Invoke() ?? false;
                     _ = AppendMenuW(menu, MFString, IDIPause, isPaused ? "Resume sharing" : "Pause sharing");
-                }
-                if (string.IsNullOrEmpty(rememberedRoom) && _cast is not null)
-                {
-                    _ = AppendMenuW(menu, MFString, IDICast, "Cast to Room…");
                 }
                 _ = AppendMenuW(menu, MFSeparator, 0, null);
                 _ = AppendMenuW(menu, MFString, IDIQuit, "Quit Oyna");
@@ -292,6 +298,11 @@ internal static unsafe class TrayIcon
             {
                 _ = DestroyWindow(_window);
                 _window = IntPtr.Zero;
+            }
+            if (_dimmedIcon != IntPtr.Zero)
+            {
+                _ = DestroyIcon(_dimmedIcon);
+                _dimmedIcon = IntPtr.Zero;
             }
             if (_ownsIcon && _icon != IntPtr.Zero)
             {
@@ -417,6 +428,137 @@ internal static unsafe class TrayIcon
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    private static IntPtr CreateDimmedIcon(IntPtr sourceIcon)
+    {
+        if (sourceIcon == IntPtr.Zero || !GetIconInfo(sourceIcon, out var info))
+        {
+            return IntPtr.Zero;
+        }
+        var dimmedColor = IntPtr.Zero;
+        var hdc = GetDC(IntPtr.Zero);
+        try
+        {
+            if (info.hbmColor == IntPtr.Zero ||
+                GetObjectW(info.hbmColor, Marshal.SizeOf<BITMAP>(), out var bmp) == 0 ||
+                bmp.bmWidth <= 0 || bmp.bmHeight <= 0)
+            {
+                return IntPtr.Zero;
+            }
+            var width = bmp.bmWidth;
+            var height = bmp.bmHeight;
+            var pixels = new byte[width * height * 4];
+            var bi = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = width,
+                biHeight = -height,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0, // BI_RGB
+            };
+            if (GetDIBits(hdc, info.hbmColor, 0, (uint)height, pixels, ref bi, 0) == 0)
+            {
+                return IntPtr.Zero;
+            }
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                var b = pixels[i];
+                var g = pixels[i + 1];
+                var r = pixels[i + 2];
+                var a = pixels[i + 3];
+                var gray = (byte)((b * 29 + g * 150 + r * 77) >> 8);
+                pixels[i] = gray;
+                pixels[i + 1] = gray;
+                pixels[i + 2] = gray;
+                pixels[i + 3] = (byte)(a * 130 / 255);
+            }
+            dimmedColor = CreateBitmap(width, height, 1, 32, pixels);
+            if (dimmedColor == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+            var newInfo = new ICONINFO
+            {
+                fIcon = true,
+                xHotspot = info.xHotspot,
+                yHotspot = info.yHotspot,
+                hbmMask = info.hbmMask,
+                hbmColor = dimmedColor,
+            };
+            return CreateIconIndirect(ref newInfo);
+        }
+        finally
+        {
+            if (hdc != IntPtr.Zero) _ = ReleaseDC(IntPtr.Zero, hdc);
+            if (dimmedColor != IntPtr.Zero) _ = DeleteObject(dimmedColor);
+            if (info.hbmColor != IntPtr.Zero) _ = DeleteObject(info.hbmColor);
+            if (info.hbmMask != IntPtr.Zero) _ = DeleteObject(info.hbmMask);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)] public bool fIcon;
+        public uint xHotspot;
+        public uint yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAP
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetObjectW(IntPtr h, int c, out BITMAP pv);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern int GetDIBits(
+        IntPtr hdc, IntPtr hbm, uint start, uint cLines, [Out] byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint usage);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, byte[] lpBits);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool DeleteObject(IntPtr ho);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandleW(string? name);

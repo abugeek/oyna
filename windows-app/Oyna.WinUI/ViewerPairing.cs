@@ -7,25 +7,33 @@ namespace Oyna.WinUI;
 
 /// <summary>
 /// This PC adds a device (F2): runs the native pairing and drives a
-/// <see cref="PairingSheet"/>. On success the device is in this PC's trust
-/// store, so the next session uses the device identity.
+/// <see cref="PairingSheet"/>. On success (unless Just This Once) the device is
+/// in this PC's trust store as Saved or My Devices.
 /// </summary>
 internal sealed class ViewerPairing
 {
     private readonly string _host;
     private readonly ushort _port;
     private readonly string _name;
-    private readonly Action<string, bool> _onPaired;
+    private readonly Action<string, int, bool> _onPaired;
     private readonly PairingSheet _sheet;
     private readonly DispatcherQueue _dispatcher;
     private readonly PairingState _state;
     private string _peerName = string.Empty;
 
     /// <param name="onPaired">
-    /// Called on the UI thread with the name the other device gave, and whether
-    /// the pairing is "Just this once" (then open it now and do not save it).
+    /// Called on the UI thread with the name the other device gave, the
+    /// <c>Native.PairingPaired*</c> status, and whether the peer chose a lower
+    /// tier than requested (<c>oyna_pairing_was_downgraded</c>).
     /// </param>
-    internal ViewerPairing(string host, ushort port, string name, XamlRoot root, Action<string, bool> onPaired)
+    internal ViewerPairing(
+        string host,
+        ushort port,
+        string name,
+        XamlRoot root,
+        int myDevicesCount,
+        uint softCap,
+        Action<string, int, bool> onPaired)
     {
         _host = host;
         _port = port;
@@ -37,6 +45,7 @@ internal sealed class ViewerPairing
             XamlRoot = root,
             StaysOpenAfterAnswer = true,
         };
+        _sheet.SetMyDevicesInfo(myDevicesCount, softCap);
         _sheet.Answered += OnAnswered;
         _state = new PairingState(this);
         _state.Handle = GCHandle.Alloc(_state);
@@ -125,39 +134,41 @@ internal sealed class ViewerPairing
             Log.Write("pairing", "result callback had no state");
             return;
         }
+        // Read downgrade flag before Complete() frees the native pairing handle.
+        var downgraded = state.Pairing != IntPtr.Zero &&
+            Native.oyna_pairing_was_downgraded(state.Pairing) != 0;
         var text = detail is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)detail) ?? string.Empty;
         var owner = state.Owner;
-        owner?._dispatcher.TryEnqueue(() => owner.ShowResult(status, text));
+        owner?._dispatcher.TryEnqueue(() => owner.ShowResult(status, text, downgraded));
         state.Complete();
     }
 
-    private void ShowResult(int status, string detail)
+    private void ShowResult(int status, string detail, bool downgraded)
     {
         switch (status)
         {
+            case Native.PairingPairedMine:
+                Log.Write("pairing", $"paired (My Devices) with {_host}:{_port} ({_peerName})");
+                _sheet.Finish(Strings.Format("pairing.added_mine", _name));
+                _onPaired(_peerName, status, false);
+                ScheduleSheetHide(900);
+                break;
             case Native.PairingPaired:
-                Log.Write("pairing", $"paired with {_host}:{_port} ({_peerName})");
-                _sheet.Finish($"Added. {_name} is now one of your devices.");
-                _onPaired(_peerName, false);
-                // Close by itself so the new card's bloom is what the person sees.
-                var timer = _dispatcher.CreateTimer();
-                timer.Interval = TimeSpan.FromMilliseconds(900);
-                timer.IsRepeating = false;
-                timer.Tick += (_, _) => _sheet.Hide();
-                timer.Start();
+                Log.Write("pairing", $"paired (Saved, downgraded={downgraded}) with {_host}:{_port} ({_peerName})");
+                _sheet.Finish(downgraded
+                    ? Strings.Get("pairing.downgraded_saved")
+                    : Strings.Format("pairing.added_saved", _name));
+                _onPaired(_peerName, status, downgraded);
+                ScheduleSheetHide(downgraded ? 1600 : 900);
                 break;
             case Native.PairingPairedOnce:
-            {
-                Log.Write("pairing", $"paired just this once with {_host}:{_port} ({_peerName})");
-                _sheet.Finish($"Connecting to {_name} just this once. It is not saved.");
-                _onPaired(_peerName, true);
-                var onceTimer = _dispatcher.CreateTimer();
-                onceTimer.Interval = TimeSpan.FromMilliseconds(900);
-                onceTimer.IsRepeating = false;
-                onceTimer.Tick += (_, _) => _sheet.Hide();
-                onceTimer.Start();
+                Log.Write("pairing", $"paired just this once (downgraded={downgraded}) with {_host}:{_port} ({_peerName})");
+                _sheet.Finish(downgraded
+                    ? Strings.Get("pairing.downgraded_once")
+                    : Strings.Format("pairing.added_once", _name));
+                _onPaired(_peerName, status, downgraded);
+                ScheduleSheetHide(downgraded ? 1400 : 900);
                 break;
-            }
             case Native.PairingDeclined:
                 Log.Write("pairing", $"declined: {detail}");
                 _sheet.Finish($"Not added. {_name} said no or the time ran out. Try again.");
@@ -167,6 +178,16 @@ internal sealed class ViewerPairing
                 _sheet.Finish($"Couldn't add {_name}. Try again.");
                 break;
         }
+    }
+
+    private void ScheduleSheetHide(int milliseconds)
+    {
+        // Close by itself so the new card's bloom is what the person sees.
+        var timer = _dispatcher.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(milliseconds);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => _sheet.Hide();
+        timer.Start();
     }
 
     /// <summary>

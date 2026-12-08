@@ -1,16 +1,21 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Oyna.WinUI.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage;
+using Windows.Storage.Pickers;
 using Windows.System;
+using Windows.UI.ViewManagement;
 using WinRT;
 
 namespace Oyna.WinUI;
@@ -67,6 +72,16 @@ public sealed partial class SessionWindow : Window
     private readonly DispatcherTimer _rawMouseTimer;
     private RawMouseInput? _rawMouseInput;
     private bool _mouseLocked;
+    private bool _showTechnicalDetails;
+    private bool _autoHideTopBar;
+    private readonly DispatcherTimer _topBarHideTimer;
+    private readonly DispatcherTimer _reconnectGraceTimer;
+    private readonly DispatcherTimer _reconnectLongWaitTimer;
+    private readonly DispatcherTimer _continuityToastTimer;
+    private int _veilGeneration;
+    private bool _isStreaming;
+    private bool _isReconnecting;
+    private IReadOnlyList<string>? _pendingInitialFiles;
 
     // Auto-relative (Phase 3 plan 07 M6): the host's cursor capture and the
     // shared Rust rule decide when to lock, unless the person chose themselves.
@@ -162,6 +177,61 @@ public sealed partial class SessionWindow : Window
         // a coarse timer batches the motion instead of losing it.
         _rawMouseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) };
         _rawMouseTimer.Tick += (_, _) => FlushRawMouse();
+
+        _topBarHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _topBarHideTimer.Tick += (_, _) =>
+        {
+            _topBarHideTimer.Stop();
+            if (_autoHideTopBar && _isStreaming && TopBar.Visibility == Visibility.Visible)
+            {
+                SetTopBarVisible(false);
+            }
+        };
+
+        _reconnectLongWaitTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _reconnectLongWaitTimer.Tick += (_, _) =>
+        {
+            _reconnectLongWaitTimer.Stop();
+            if (_isReconnecting)
+            {
+                HintText.Text = ConsoleExperience.FormatUnreachableMessage(_options.DisplayName);
+            }
+        };
+
+        // 300ms Wi-Fi hiccup grace buffer: short radio blips recover before
+        // flashing a "Reconnecting…" veil over the picture.
+        _reconnectGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _reconnectGraceTimer.Tick += (_, _) =>
+        {
+            _reconnectGraceTimer.Stop();
+            if (_isReconnecting)
+            {
+                ShowVeil(ConsoleExperience.GetQualityWord(StreamQualityLevel.Reconnecting), showSpinner: true);
+                _reconnectLongWaitTimer.Stop();
+                _reconnectLongWaitTimer.Start();
+            }
+        };
+
+        _continuityToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _continuityToastTimer.Tick += (_, _) =>
+        {
+            _continuityToastTimer.Stop();
+            HideContinuityToast();
+        };
+
+        _pendingInitialFiles = options.InitialFilesToSend;
+        _showTechnicalDetails = DeviceMemory.Load(App.DataDirectory).ShowDetails;
+        DetailsToggleButton.IsChecked = _showTechnicalDetails;
+        SendFilesButton.Content = Strings.Get("session.send_files");
+        DetailsToggleButton.Content = Strings.Get("session.details_toggle");
+        AutoHideButton.Content = Strings.Get("session.auto_hide");
+        VeilDeviceIcon.Glyph = ConsoleExperience.ClassifyDeviceGlyph(_options.DisplayName, "host");
+        UpdateQualityIndicator(StreamQualityLevel.Connecting);
+        MetricsText.Text = ConsoleExperience.FormatSessionStatusLine(
+            _options.DisplayName,
+            StreamQualityLevel.Connecting,
+            null,
+            _showTechnicalDetails);
     }
 
     internal unsafe void Start()
@@ -211,9 +281,9 @@ public sealed partial class SessionWindow : Window
             {
                 var message = Native.LastError();
                 var friendly = FriendlyConnectError(message);
+                UpdateQualityIndicator(StreamQualityLevel.Disconnected);
                 MetricsText.Text = friendly;
-                HintText.Text = friendly;
-                HintText.Visibility = Visibility.Visible;
+                ShowVeil(friendly, showSpinner: false);
                 // The technical text stays in the log, where a report picks it up.
                 Log.Write("session", $"connect to {_options.Host}:{_options.Port} failed ({error}): {message}");
                 FreeHandle();
@@ -232,7 +302,12 @@ public sealed partial class SessionWindow : Window
                 $"{_options.Width}x{_options.Height}@{_options.Fps}");
             _metricsTimer.Start();
             _decodeWatchTimer.Start();
-            MetricsText.Text = "Connecting…";
+            UpdateQualityIndicator(StreamQualityLevel.Connecting);
+            MetricsText.Text = ConsoleExperience.FormatSessionStatusLine(
+                _options.DisplayName,
+                StreamQualityLevel.Connecting,
+                null,
+                _showTechnicalDetails);
         }
         finally
         {
@@ -278,7 +353,287 @@ public sealed partial class SessionWindow : Window
         Native.oyna_session_set_paused(_session, _isPaused ? 1 : 0);
         PauseButton.Content = _isPaused ? "Resume" : "Pause";
         AutomationProperties.SetName(PauseButton, _isPaused ? "Resume the session" : "Pause the session");
+        if (_isPaused)
+        {
+            UpdateQualityIndicator(StreamQualityLevel.Paused);
+            MetricsText.Text = ConsoleExperience.FormatSessionStatusLine(
+                _options.DisplayName,
+                StreamQualityLevel.Paused,
+                null,
+                _showTechnicalDetails);
+        }
+        else
+        {
+            UpdateMetrics();
+        }
         Log.Write("session", _isPaused ? "session paused" : "session resumed");
+    }
+
+    private async void SendFiles_Click(object sender, RoutedEventArgs e) => await PickAndSendFilesAsync();
+
+    private void SendFilesAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _ = PickAndSendFilesAsync();
+    }
+
+    private async Task PickAndSendFilesAsync()
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var files = await picker.PickMultipleFilesAsync();
+        if (files is null || files.Count == 0)
+        {
+            return;
+        }
+        var paths = files.Where(f => !string.IsNullOrEmpty(f.Path)).Select(f => f.Path).ToList();
+        if (paths.Count > 0)
+        {
+            SendDroppedFiles(paths);
+        }
+    }
+
+    private void DetailsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _showTechnicalDetails = DetailsToggleButton.IsChecked == true;
+        UpdateMetrics();
+    }
+
+    private void AutoHide_Click(object sender, RoutedEventArgs e)
+    {
+        _autoHideTopBar = AutoHideButton.IsChecked == true;
+        if (_autoHideTopBar)
+        {
+            ScheduleTopBarHide();
+        }
+        else
+        {
+            _topBarHideTimer.Stop();
+            SetTopBarVisible(true);
+        }
+    }
+
+    private void TopBar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = e.NewSize.Width < 720;
+        TopBarActionsScroll.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        TopBarOverflowButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void TopBarOverflow_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout();
+        if (MouseLockButton.Visibility == Visibility.Visible)
+        {
+            var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? "Lock mouse" };
+            lockItem.Click += (_, _) => MouseLock_Click(MouseLockButton, new RoutedEventArgs());
+            menu.Items.Add(lockItem);
+        }
+        var muteItem = new MenuFlyoutItem { Text = MuteButton.IsChecked == true ? "Unmute" : "Mute" };
+        muteItem.Click += (_, _) =>
+        {
+            MuteButton.IsChecked = MuteButton.IsChecked != true;
+            Mute_Click(MuteButton, new RoutedEventArgs());
+        };
+        menu.Items.Add(muteItem);
+        if (FallbackTcpButton.Visibility == Visibility.Visible)
+        {
+            var tcpItem = new MenuFlyoutItem { Text = FallbackTcpButton.Content?.ToString() ?? "Use TCP" };
+            tcpItem.Click += (_, _) => FallbackTcp_Click(FallbackTcpButton, new RoutedEventArgs());
+            menu.Items.Add(tcpItem);
+        }
+        var sendItem = new MenuFlyoutItem { Text = "Send files…" };
+        sendItem.Click += (_, _) => SendFiles_Click(SendFilesButton, new RoutedEventArgs());
+        menu.Items.Add(sendItem);
+        var detailsItem = new MenuFlyoutItem { Text = DetailsToggleButton.IsChecked == true ? "Hide details" : "Details" };
+        detailsItem.Click += (_, _) =>
+        {
+            DetailsToggleButton.IsChecked = DetailsToggleButton.IsChecked != true;
+            DetailsToggle_Click(DetailsToggleButton, new RoutedEventArgs());
+        };
+        menu.Items.Add(detailsItem);
+        var autoHideItem = new MenuFlyoutItem { Text = AutoHideButton.IsChecked == true ? "Keep bar visible" : "Auto-hide bar" };
+        autoHideItem.Click += (_, _) =>
+        {
+            AutoHideButton.IsChecked = AutoHideButton.IsChecked != true;
+            AutoHide_Click(AutoHideButton, new RoutedEventArgs());
+        };
+        menu.Items.Add(autoHideItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var fsItem = new MenuFlyoutItem { Text = FullScreenButton.Content?.ToString() ?? "Full screen" };
+        fsItem.Click += (_, _) => FullScreen_Click(FullScreenButton, new RoutedEventArgs());
+        menu.Items.Add(fsItem);
+        var pauseItem = new MenuFlyoutItem { Text = PauseButton.Content?.ToString() ?? "Pause" };
+        pauseItem.Click += (_, _) => Pause_Click(PauseButton, new RoutedEventArgs());
+        menu.Items.Add(pauseItem);
+        var disconnectItem = new MenuFlyoutItem { Text = "Disconnect" };
+        disconnectItem.Click += (_, _) => Disconnect_Click(DisconnectButton, new RoutedEventArgs());
+        menu.Items.Add(disconnectItem);
+        menu.ShowAt((FrameworkElement)sender);
+    }
+
+    private void ToggleTopBarAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (TopBar.Visibility == Visibility.Visible)
+        {
+            _topBarHideTimer.Stop();
+            SetTopBarVisible(false);
+        }
+        else
+        {
+            SetTopBarVisible(true);
+            if (_autoHideTopBar)
+            {
+                ScheduleTopBarHide();
+            }
+        }
+    }
+
+    private void SessionRoot_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_autoHideTopBar)
+        {
+            return;
+        }
+        var y = e.GetCurrentPoint(SessionRoot).Position.Y;
+        if (y <= TopBarHeight)
+        {
+            if (TopBar.Visibility != Visibility.Visible)
+            {
+                SetTopBarVisible(true);
+            }
+            _topBarHideTimer.Stop();
+        }
+        else if (TopBar.Visibility == Visibility.Visible && !_topBarHideTimer.IsEnabled)
+        {
+            ScheduleTopBarHide();
+        }
+    }
+
+    private void ScheduleTopBarHide()
+    {
+        if (!_autoHideTopBar || !_isStreaming)
+        {
+            return;
+        }
+        _topBarHideTimer.Stop();
+        _topBarHideTimer.Start();
+    }
+
+    private void SetTopBarVisible(bool visible)
+    {
+        TopBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePresenterRect();
+    }
+
+    private int CurrentTopBarHeight() => TopBar.Visibility == Visibility.Visible ? TopBarHeight : 0;
+
+    private void ShowVeil(string text, bool showSpinner = true)
+    {
+        var generation = ++_veilGeneration;
+        HintText.Text = text;
+        HintText.Visibility = Visibility.Visible;
+        VeilSpinner.IsActive = showSpinner;
+        VeilSpinner.Visibility = showSpinner ? Visibility.Visible : Visibility.Collapsed;
+        var wasCollapsed = SessionVeilCard.Visibility != Visibility.Visible;
+        SessionVeilCard.Visibility = Visibility.Visible;
+        if (wasCollapsed && new UISettings().AnimationsEnabled)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(SessionVeilCard);
+            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, 0f);
+            fade.InsertKeyFrame(1f, 1f);
+            fade.Duration = TimeSpan.FromMilliseconds(220);
+            visual.StartAnimation("Opacity", fade);
+        }
+        else if (_veilGeneration == generation)
+        {
+            ElementCompositionPreview.GetElementVisual(SessionVeilCard).Opacity = 1f;
+        }
+    }
+
+    private void HideVeil()
+    {
+        var generation = ++_veilGeneration;
+        if (SessionVeilCard.Visibility != Visibility.Visible)
+        {
+            HintText.Visibility = Visibility.Collapsed;
+            VeilSpinner.IsActive = false;
+            return;
+        }
+        if (!new UISettings().AnimationsEnabled)
+        {
+            HintText.Visibility = Visibility.Collapsed;
+            VeilSpinner.IsActive = false;
+            SessionVeilCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var visual = ElementCompositionPreview.GetElementVisual(SessionVeilCard);
+        var compositor = visual.Compositor;
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0f, visual.Opacity);
+        fade.InsertKeyFrame(1f, 0f);
+        fade.Duration = TimeSpan.FromMilliseconds(180);
+        visual.StartAnimation("Opacity", fade);
+        batch.End();
+        batch.Completed += (_, _) =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_veilGeneration == generation)
+                {
+                    HintText.Visibility = Visibility.Collapsed;
+                    VeilSpinner.IsActive = false;
+                    SessionVeilCard.Visibility = Visibility.Collapsed;
+                    visual.Opacity = 1f;
+                }
+            });
+        };
+    }
+
+    private void ShowContinuityToast(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+        ContinuityToastText.Text = message;
+        ContinuityToast.Visibility = Visibility.Visible;
+        if (new UISettings().AnimationsEnabled)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(ContinuityToast);
+            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, 0f);
+            fade.InsertKeyFrame(1f, 1f);
+            fade.Duration = TimeSpan.FromMilliseconds(180);
+            visual.StartAnimation("Opacity", fade);
+        }
+        _continuityToastTimer.Stop();
+        _continuityToastTimer.Start();
+    }
+
+    private void HideContinuityToast()
+    {
+        ContinuityToast.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateQualityIndicator(StreamQualityLevel level)
+    {
+        var color = level switch
+        {
+            StreamQualityLevel.Sharp => Windows.UI.Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E),
+            StreamQualityLevel.Adjusting or StreamQualityLevel.Connecting or StreamQualityLevel.Reconnecting =>
+                Windows.UI.Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B),
+            _ => Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x94, 0x9E),
+        };
+        QualityDot.Fill = new SolidColorBrush(color);
     }
 
     private void Disconnect_Click(object sender, RoutedEventArgs e)
@@ -368,11 +723,25 @@ public sealed partial class SessionWindow : Window
             $"pongs={metrics.Pongs} presented={presentedFps:0} decoded={stats.Decoded} failures={stats.Failures}");
 
         var display = _hasInfo ? $"{_info.Width}×{_info.Height} · {_info.Fps} fps · " : string.Empty;
-        MetricsText.Text =
+        var technicalSummary =
             $"{display}{codec} · {transport} · {metrics.RttMs:0} ms" +
             $" · {metrics.PacketLossPct:0.0}% loss · {presentedFps:0} fps presented" +
             (_audio.IsRunning ? " · audio 48 kHz" : string.Empty) +
             (stats.Failures > 0 ? $" · {stats.Failures} decode errors" : string.Empty);
+
+        var qualityLevel = ConsoleExperience.EvaluateStreamQuality(
+            _isStreaming || _hasInfo,
+            _isPaused,
+            _isReconnecting,
+            metrics.RttMs,
+            metrics.PacketLossPct,
+            stats.Failures);
+        UpdateQualityIndicator(qualityLevel);
+        MetricsText.Text = ConsoleExperience.FormatSessionStatusLine(
+            _options.DisplayName,
+            qualityLevel,
+            technicalSummary,
+            _showTechnicalDetails);
 
         if (_hudVisible)
         {
@@ -446,7 +815,11 @@ public sealed partial class SessionWindow : Window
         {
             case Native.StateStreaming:
                 Log.Write("session", $"streaming: {detail}");
-                HintText.Visibility = Visibility.Collapsed;
+                _reconnectGraceTimer.Stop();
+                _reconnectLongWaitTimer.Stop();
+                _isStreaming = true;
+                _isReconnecting = false;
+                HideVeil();
                 // Ask for Opus; the C# player decodes it to the same 48 kHz
                 // stereo 16-bit frames and still accepts PCM from an older host.
                 _ = Native.oyna_session_set_audio(_session, 1, 1);
@@ -457,23 +830,54 @@ public sealed partial class SessionWindow : Window
                 // already took the mouse before this shell listened would be
                 // missed; read the state once.
                 RefreshCursorState();
+                UpdateMetrics();
+                if (_pendingInitialFiles is { Count: > 0 } filesToSend)
+                {
+                    _pendingInitialFiles = null;
+                    SendDroppedFiles(filesToSend.ToList());
+                }
+                if (_autoHideTopBar)
+                {
+                    ScheduleTopBarHide();
+                }
                 break;
             case Native.StateResuming:
-                // Plan 18 A: keep the last frame and say what is happening.
+                // Plan 18 A: keep the last frame, wait 300ms before flashing a
+                // reconnecting veil so brief Wi-Fi blips vanish invisibly.
                 Log.Write("session", $"reconnecting: {detail}");
-                HintText.Text = "Reconnecting…";
-                HintText.Visibility = Visibility.Visible;
+                _isReconnecting = true;
+                UpdateQualityIndicator(StreamQualityLevel.Reconnecting);
+                MetricsText.Text = ConsoleExperience.FormatSessionStatusLine(
+                    _options.DisplayName,
+                    StreamQualityLevel.Reconnecting,
+                    null,
+                    _showTechnicalDetails);
+                _reconnectGraceTimer.Stop();
+                _reconnectGraceTimer.Start();
                 break;
             case Native.StateFailed:
                 Log.Write("session", $"failed: {detail}");
-                MetricsText.Text = FriendlyConnectError(detail);
-                HintText.Text = MetricsText.Text;
-                HintText.Visibility = Visibility.Visible;
+                _reconnectGraceTimer.Stop();
+                _reconnectLongWaitTimer.Stop();
+                _isStreaming = false;
+                _isReconnecting = false;
+                UpdateQualityIndicator(StreamQualityLevel.Disconnected);
+                var friendlyFailure = FriendlyConnectError(detail);
+                MetricsText.Text = friendlyFailure;
+                ShowVeil(friendlyFailure, showSpinner: false);
+                SetTopBarVisible(true);
                 Cleanup();
                 break;
             case Native.StateClosed:
                 Log.Write("session", "closed");
-                MetricsText.Text = "Disconnected.";
+                _reconnectGraceTimer.Stop();
+                _reconnectLongWaitTimer.Stop();
+                _isStreaming = false;
+                _isReconnecting = false;
+                UpdateQualityIndicator(StreamQualityLevel.Disconnected);
+                MetricsText.Text = ConsoleExperience.GetQualityWord(StreamQualityLevel.Disconnected);
+                ShowVeil(ConsoleExperience.GetQualityWord(StreamQualityLevel.Disconnected), showSpinner: false);
+                SetTopBarVisible(true);
                 Cleanup();
                 if (_closeWhenClosed)
                 {
@@ -551,9 +955,10 @@ public sealed partial class SessionWindow : Window
                 else if (Win32.GetClientRect(
                     WinRT.Interop.WindowNative.GetWindowHandle(this), out var rect))
                 {
+                    var top = CurrentTopBarHeight();
                     _ = Native.oyna_presenter_set_frame(
-                        _presenter, 0, TopBarHeight,
-                        Math.Max(2, rect.Width), Math.Max(2, rect.Height - TopBarHeight));
+                        _presenter, 0, top,
+                        Math.Max(2, rect.Width), Math.Max(2, rect.Height - top));
                 }
                 return;
             }
@@ -564,7 +969,7 @@ public sealed partial class SessionWindow : Window
             // surface that can tear (Phase 3 plan 08 M3).
             if (!_fullscreen && TryCreateCompositionPresenter())
             {
-                HintText.Visibility = Visibility.Collapsed;
+                HideVeil();
                 return;
             }
             EnsurePopupPresenter();
@@ -648,13 +1053,14 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
+        var top = CurrentTopBarHeight();
         var width = Math.Max(2, rect.Width);
-        var height = Math.Max(2, rect.Height - TopBarHeight);
+        var height = Math.Max(2, rect.Height - top);
 
         var presenter = Native.oyna_presenter_create(
             WinRT.Interop.WindowNative.GetWindowHandle(this),
             0,
-            TopBarHeight,
+            top,
             width,
             height,
             _info.Codec,
@@ -665,8 +1071,7 @@ public sealed partial class SessionWindow : Window
         {
             var message = Native.LastError();
             MetricsText.Text = $"Video could not start: {message}";
-            HintText.Text = MetricsText.Text;
-            HintText.Visibility = Visibility.Visible;
+            ShowVeil(MetricsText.Text, showSpinner: false);
             Log.Write("presenter", $"create failed: {message}");
             return;
         }
@@ -729,12 +1134,13 @@ public sealed partial class SessionWindow : Window
             {
                 return;
             }
+            var top = CurrentTopBarHeight();
             _ = Native.oyna_presenter_set_frame(
                 _presenter,
                 0,
-                TopBarHeight,
+                top,
                 Math.Max(2, rect.Width),
-                Math.Max(2, rect.Height - TopBarHeight));
+                Math.Max(2, rect.Height - top));
         }
     }
 
@@ -1167,6 +1573,7 @@ public sealed partial class SessionWindow : Window
         FileStatusText.Text = string.IsNullOrEmpty(detail)
             ? "File transfer finished."
             : detail;
+        ShowContinuityToast(FileStatusText.Text);
         Log.Write("files", FileStatusText.Text);
     }
 
@@ -1201,6 +1608,10 @@ public sealed partial class SessionWindow : Window
         _modeChipTimer.Stop();
         _moveTimer.Stop();
         _rawMouseTimer.Stop();
+        _topBarHideTimer.Stop();
+        _reconnectGraceTimer.Stop();
+        _reconnectLongWaitTimer.Stop();
+        _continuityToastTimer.Stop();
         _moveScheduled = false;
         ReleaseMouse();
         // The session is over: the next one starts with the rule in charge and
@@ -1258,6 +1669,10 @@ public sealed partial class SessionWindow : Window
         {
             return "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.";
         }
+        if (text.Contains("actively refused") || text.Contains("connection refused") || text.Contains("10061"))
+        {
+            return Strings.Get("session.sharing_off");
+        }
         if (text.Contains("refused") || text.Contains("not trusted"))
         {
             return "The other device didn't accept this connection. Add it again from its Devices page.";
@@ -1282,6 +1697,10 @@ public sealed partial class SessionWindow : Window
         _modeChipTimer.Stop();
         _moveTimer.Stop();
         _rawMouseTimer.Stop();
+        _topBarHideTimer.Stop();
+        _reconnectGraceTimer.Stop();
+        _reconnectLongWaitTimer.Stop();
+        _continuityToastTimer.Stop();
         _moveScheduled = false;
         ReleaseMouse();
         _rawMouseInput?.Dispose();
@@ -1338,7 +1757,7 @@ public sealed partial class SessionWindow : Window
             package.SetText(text);
             Clipboard.SetContent(package);
             Clipboard.Flush();
-            MetricsText.Text = "Clipboard received.";
+            ShowContinuityToast(Strings.Get("session.clipboard_synced"));
         }
         catch (Exception error)
         {
@@ -1463,6 +1882,17 @@ public sealed partial class SessionWindow : Window
             _fullscreen = false;
         }
         FullScreenButton.Content = _fullscreen ? "Windowed" : "Full screen";
+        _autoHideTopBar = _fullscreen;
+        AutoHideButton.IsChecked = _fullscreen;
+        if (_fullscreen)
+        {
+            ScheduleTopBarHide();
+        }
+        else
+        {
+            _topBarHideTimer.Stop();
+            SetTopBarVisible(true);
+        }
         RebuildPresenterForSurface();
         ApplyTearing();
     }

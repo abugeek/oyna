@@ -6,8 +6,8 @@ namespace Oyna.WinUI;
 /// </summary>
 internal static class SingleInstance
 {
-    private const string MutexName = @"Local\Oyna.WinUI.Instance";
-    private const string EventName = @"Local\Oyna.WinUI.Activate";
+    private const string DefaultMutexName = @"Local\Oyna.WinUI.Instance";
+    private const string DefaultEventName = @"Local\Oyna.WinUI.Activate";
 
     private static Mutex? _mutex;
     private static EventWaitHandle? _activate;
@@ -15,14 +15,15 @@ internal static class SingleInstance
 
     public static event Action? Activated;
 
-    public static bool TryAcquire()
+    public static bool TryAcquire(string? instanceId = null, bool allowMultiInstance = false)
     {
-        _mutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
+        var (mutexName, eventName) = NamesFor(instanceId, allowMultiInstance);
+        _mutex = new Mutex(initiallyOwned: true, mutexName, out var createdNew);
         if (!createdNew)
         {
             try
             {
-                using var existing = EventWaitHandle.OpenExisting(EventName);
+                using var existing = EventWaitHandle.OpenExisting(eventName);
                 existing.Set();
             }
             catch (Exception error) when (error is WaitHandleCannotBeOpenedException or UnauthorizedAccessException)
@@ -34,7 +35,7 @@ internal static class SingleInstance
             return false;
         }
 
-        _activate = new EventWaitHandle(false, EventResetMode.AutoReset, EventName);
+        _activate = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
         _wait = ThreadPool.RegisterWaitForSingleObject(
             _activate,
             (_, _) => Activated?.Invoke(),
@@ -42,6 +43,27 @@ internal static class SingleInstance
             Timeout.Infinite,
             executeOnlyOnce: false);
         return true;
+    }
+
+    private static (string MutexName, string EventName) NamesFor(string? instanceId, bool allowMultiInstance)
+    {
+        if (!string.IsNullOrWhiteSpace(instanceId))
+        {
+            var suffix = SanitizeKernelSuffix(instanceId);
+            return ($"{DefaultMutexName}.{suffix}", $"{DefaultEventName}.{suffix}");
+        }
+        if (allowMultiInstance)
+        {
+            var suffix = $"pid-{Environment.ProcessId}";
+            return ($"{DefaultMutexName}.{suffix}", $"{DefaultEventName}.{suffix}");
+        }
+        return (DefaultMutexName, DefaultEventName);
+    }
+
+    private static string SanitizeKernelSuffix(string value)
+    {
+        var chars = value.Trim().Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' ? ch : '_').ToArray();
+        return chars.Length == 0 ? $"pid-{Environment.ProcessId}" : new string(chars);
     }
 
     public static void Release()

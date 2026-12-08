@@ -42,10 +42,10 @@ internal sealed class DeviceMemory
         }
     }
 
-    internal static DeviceMemory Load()
+    internal static DeviceMemory Load(string? dataDirectory = null)
     {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var memory = new DeviceMemory(Path.Combine(local, "OynaData", "devices.json"));
+        var dir = string.IsNullOrWhiteSpace(dataDirectory) ? App.DataDirectory : dataDirectory;
+        var memory = new DeviceMemory(Path.Combine(dir, "devices.json"));
         try
         {
             if (File.Exists(memory._path))
@@ -66,6 +66,11 @@ internal sealed class DeviceMemory
 
     internal bool Contains(string name) =>
         _stored.Devices.Any(device => device.Name == name);
+
+    internal static bool IsTemporaryNeutralName(string name) =>
+        name.StartsWith("Mac \u00b7 ", StringComparison.Ordinal) ||
+        name.StartsWith("Windows \u00b7 ", StringComparison.Ordinal) ||
+        name.StartsWith("Computer \u00b7 ", StringComparison.Ordinal);
 
     internal void Remember(string name, string host, ushort port)
     {
@@ -95,9 +100,41 @@ internal sealed class DeviceMemory
         }
     }
 
+    internal void ReplaceNeutralEndpoint(string realName, string host, ushort port)
+    {
+        if (string.IsNullOrWhiteSpace(realName) || IsTemporaryNeutralName(realName))
+        {
+            UpdateAddress(realName, host, port);
+            return;
+        }
+        var removed = _stored.Devices.RemoveAll(device =>
+            IsTemporaryNeutralName(device.Name) &&
+            string.Equals(device.Host, host, StringComparison.OrdinalIgnoreCase) &&
+            device.Port == port);
+        var beforeCount = _stored.Devices.Count;
+        Remember(realName, host, port);
+        if (removed > 0 && _stored.Devices.Count == beforeCount)
+        {
+            // Remember returned early because realName/host/port was already present.
+            Save();
+        }
+    }
+
     internal void Forget(string name)
     {
         if (_stored.Devices.RemoveAll(device => device.Name == name) > 0)
+        {
+            Save();
+        }
+    }
+
+    internal void Forget(string name, string host, ushort port)
+    {
+        var removed = _stored.Devices.RemoveAll(device =>
+            device.Name == name &&
+            string.Equals(device.Host, host, StringComparison.OrdinalIgnoreCase) &&
+            device.Port == port);
+        if (removed > 0)
         {
             Save();
         }
@@ -138,5 +175,5 @@ internal sealed class RememberedDevice
 
     public string Host { get; set; } = string.Empty;
 
-    public ushort Port { get; set; } = 5901;
+    public ushort Port { get; set; } = Native.DefaultPort;
 }

@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 
 namespace Oyna.WinUI;
 
@@ -20,14 +21,26 @@ public sealed class DeviceCard
     /// <summary>"pinned-tls13" or "legacy" from discovery; empty when not seen.</summary>
     public string Security { get; init; } = string.Empty;
 
-    /// <summary>You added this device (it is in <see cref="DeviceMemory"/>).</summary>
+    /// <summary>You added this device (it is in <see cref="DeviceMemory"/> or trusted by identity).</summary>
     public bool IsKnown { get; init; }
+
+    /// <summary>Trust store resolved this advertised host as paired.</summary>
+    public bool Paired { get; init; }
 
     /// <summary>Discovery saw it in the latest scans.</summary>
     public bool IsNearby { get; init; }
 
     /// <summary>Show the address line (Settings → Show technical details).</summary>
     public bool ShowDetails { get; init; }
+
+    /// <summary>Canonical device name in the trust store / discovery.</summary>
+    public string CanonicalName { get; init; } = string.Empty;
+
+    /// <summary>Hex-encoded 32-byte Ed25519 key when paired, else empty.</summary>
+    public string PublicKeyHex { get; init; } = string.Empty;
+
+    /// <summary>Trust tier: 0 = My Devices, 1 = Saved, null = not paired.</summary>
+    public byte? Kind { get; init; }
 
     public bool NeedsUpdate => Security == "legacy";
 
@@ -61,13 +74,46 @@ public sealed class DeviceCard
 
     public Visibility NearbyTagVisibility => IsKnown ? Visibility.Collapsed : Visibility.Visible;
 
+    public string TierBadgeText => !IsKnown
+        ? Strings.Get("devices.tier_nearby")
+        : Kind == Native.DeviceKindSaved
+            ? Strings.Get("devices.tier_saved")
+            : Strings.Get("devices.tier_mine");
+
+    public Visibility TierBadgeVisibility => Visibility.Visible;
+
+    public SolidColorBrush StatusDotBrush
+    {
+        get
+        {
+            if (NeedsUpdate || IsLoginScreen)
+            {
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B));
+            }
+            if (!IsKnown)
+            {
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x55, 0xC6, 0xBE));
+            }
+            if (!IsNearby)
+            {
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x94, 0x9E));
+            }
+            return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E));
+        }
+    }
+
+    public string CardKey => string.IsNullOrEmpty(CanonicalName) ? Name : CanonicalName;
+
     /// <summary>Nearby and not-seen cards are dimmed (§6 Nearby card).</summary>
     public double CardOpacity => IsKnown && IsNearby ? 1.0 : 0.72;
 
     public double ThumbnailOpacity => IsKnown ? 0.85 : 0.3;
 
-    /// <summary>Segoe Fluent Icons: Lock for the login screen, otherwise a monitor.</summary>
-    public string Glyph => IsLoginScreen ? "" : "";
+    /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
+    public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
+
+    public bool MatchesFilter(string? query) =>
+        ConsoleExperience.MatchesDeviceFilter(query, Name, CanonicalName, StatusLine, Host, ShowDetails);
 
     /// <summary>One spoken label for the card: name first, then the status line.</summary>
     public string AccessibleName => $"{Name}, {StatusLine}";
@@ -77,8 +123,10 @@ public sealed class DeviceCard
         : "Adds this device after you compare a code";
 
     internal bool SameAs(DeviceCard other) =>
-        Name == other.Name && Host == other.Host && Port == other.Port &&
+        Name == other.Name && CanonicalName == other.CanonicalName &&
+        PublicKeyHex == other.PublicKeyHex && Kind == other.Kind &&
+        Host == other.Host && Port == other.Port &&
         Role == other.Role && Security == other.Security &&
-        IsKnown == other.IsKnown && IsNearby == other.IsNearby &&
-        ShowDetails == other.ShowDetails;
+        IsKnown == other.IsKnown && Paired == other.Paired &&
+        IsNearby == other.IsNearby && ShowDetails == other.ShowDetails;
 }

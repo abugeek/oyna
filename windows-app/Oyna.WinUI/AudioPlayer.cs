@@ -18,11 +18,14 @@ namespace Oyna.WinUI;
 /// </summary>
 internal sealed class AudioPlayer : IDisposable
 {
+    private const ulong MaxQueuedSamples = 48_000 * 100 / 1_000; // 100 ms backlog cap
+    private const ulong MaxConcealQueuedSamples = 48_000 * 40 / 1_000; // skip PLC above 40 ms
     private readonly object _gate = new();
     private AudioGraph? _graph;
     private AudioFrameInputNode? _node;
     private long _frames;
     private long _dropped;
+    private long _trims;
     private int _peak;
     private IOpusDecoder? _opus;
     private short[] _pcm = Array.Empty<short>();
@@ -54,7 +57,7 @@ internal sealed class AudioPlayer : IDisposable
 
         try
         {
-            var settings = new AudioGraphSettings(AudioRenderCategory.Media)
+            var settings = new AudioGraphSettings(AudioRenderCategory.GameEffects)
             {
                 QuantumSizeSelectionMode = QuantumSizeSelectionMode.LowestLatency,
             };
@@ -174,8 +177,12 @@ internal sealed class AudioPlayer : IDisposable
             var pcm = _pcm.AsSpan(0, needed);
 
             // The host tells us how many packets were lost; decode concealment
-            // frames so the graph keeps its 20 ms cadence.
-            var conceal = (int)Math.Min(lostBefore, 5);
+            // frames only when the output node is not already deep in backlog,
+            // so loss bursts never lock in permanent audio lag.
+            var queued = QueuedSamples();
+            var conceal = queued <= MaxConcealQueuedSamples
+                ? (int)Math.Min(lostBefore, 5)
+                : 0;
             for (var i = 0; i < conceal; i++)
             {
                 var filled = _opus.Decode(ReadOnlySpan<byte>.Empty, pcm, frameSize, false);
@@ -223,6 +230,17 @@ internal sealed class AudioPlayer : IDisposable
 
         try
         {
+            // Keep AudioGraph near the live edge: without a cap, a Wi-Fi
+            // burst or startup spike stays permanently queued in the node.
+            if (node.QueuedSampleCount > MaxQueuedSamples)
+            {
+                node.DiscardQueuedFrames();
+                var trims = Interlocked.Increment(ref _trims);
+                if (trims == 1 || trims % 20 == 0)
+                {
+                    Log.Write("audio", $"trimmed AudioGraph backlog to live edge (count={trims})");
+                }
+            }
             var frame = new AudioFrame((uint)length);
             using (var buffer = frame.LockBuffer(AudioBufferAccessMode.Write))
             using (var reference = buffer.CreateReference())
@@ -257,6 +275,16 @@ internal sealed class AudioPlayer : IDisposable
                 Log.Write("audio", $"AddFrame failed: {error.Message}");
             }
         }
+    }
+
+    private ulong QueuedSamples()
+    {
+        AudioFrameInputNode? node;
+        lock (_gate)
+        {
+            node = _node;
+        }
+        return node?.QueuedSampleCount ?? 0;
     }
 
     private static unsafe int Peak(byte* data, nuint length)

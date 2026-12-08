@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     F2, both halves: this PC adding a device (ViewerPairing) and another device
-    adding this PC (the host prompt). Wording follows the Mac's PairingSheet
-    and HostPairingPrompt (native-experience.md §5 F2, §6 "Pairing sheet").
+    adding this PC (the host prompt). Task 27 §6 three-tier choices.
 -->
 <ContentDialog
     x:Class="Oyna.WinUI.PairingSheet"
@@ -13,7 +12,7 @@
     mc:Ignorable="d"
     Style="{StaticResource DefaultContentDialogStyle}"
     Title="Add this device?"
-    PrimaryButtonText="Yes, Trust It"
+    PrimaryButtonText="Save Device"
     SecondaryButtonText="Just This Once"
     CloseButtonText="No"
     DefaultButton="Primary"
@@ -43,6 +42,7 @@
                     FontSize="52"
                     FontWeight="SemiBold"
                     CharacterSpacing="60"
+                    Typography.NumeralAlignment="Tabular"
                     HorizontalAlignment="Center"
                     IsTextScaleFactorEnabled="True"
                     AutomationProperties.Name="Code"
@@ -98,9 +98,37 @@
             Visibility="Collapsed"
             Style="{StaticResource BodyStrongTextBlockStyle}" />
 
+        <StackPanel
+            x:Name="OwnDevicePanel"
+            Spacing="4"
+            Visibility="Collapsed"
+            MaxWidth="380">
+            <CheckBox
+                x:Name="OwnDeviceCheckBox"
+                Content="This is my own device"
+                Checked="OwnDeviceCheckBox_Changed"
+                Unchecked="OwnDeviceCheckBox_Changed"
+                AutomationProperties.AutomationId="OwnDeviceCheckBox" />
+            <TextBlock
+                x:Name="OwnDeviceDescriptionText"
+                Text="Adds it to My Devices: your devices share clipboard, files and more, and learn about each other."
+                TextWrapping="Wrap"
+                Margin="28,0,0,0"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <InfoBar
+                x:Name="SoftCapWarningBar"
+                IsOpen="False"
+                IsClosable="False"
+                Severity="Warning"
+                Visibility="Collapsed"
+                Margin="0,6,0,0"
+                AutomationProperties.AutomationId="SoftCapWarningBar" />
+        </StackPanel>
+
         <TextBlock
             x:Name="OnceHintText"
-            Text="Just This Once lets it in for this visit only. It is not saved, and next time it needs a new code."
+            Text="Just This Once lets it in for this visit only. Nothing is saved."
             TextWrapping="Wrap"
             HorizontalAlignment="Center"
             TextAlignment="Center"

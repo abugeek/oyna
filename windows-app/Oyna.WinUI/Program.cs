@@ -18,7 +18,24 @@ public static class Program
         // before any window or single-instance state exists.
         VelopackApp.Build().Run();
 
-        if (!SingleInstance.TryAcquire())
+        var launch = LaunchArguments.Parse(args);
+        App.ConfigureLaunch(
+            launch.InstanceId,
+            launch.Port,
+            launch.DataDir,
+            launch.AllowMultiInstance);
+        if (launch.AllowLocalhostDiscovery)
+        {
+            Environment.SetEnvironmentVariable("OYNA_ALLOW_LOCALHOST_DISCOVERY", "1");
+        }
+        if (launch.AllowLocalhostDiscovery ||
+            launch.Port.HasValue ||
+            !string.IsNullOrWhiteSpace(App.InstanceId))
+        {
+            Environment.SetEnvironmentVariable("OYNA_SELF_PORT", App.HostPort.ToString());
+        }
+
+        if (!SingleInstance.TryAcquire(App.InstanceId, App.AllowMultiInstance))
         {
             return;
         }

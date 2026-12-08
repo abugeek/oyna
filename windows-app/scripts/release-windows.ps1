@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Builds, signs and packs the Oyna WinUI app into a Velopack channel.
@@ -181,15 +181,15 @@ if (-not $SkipBuild) {
     # app dies in `InitializeComponent`. Copy them from the build output and
     # fail the release if they are missing.
     $BuildRoot = Join-Path $AppRoot 'Oyna.WinUI\bin\Release'
-    $xaml = @(Get-ChildItem -LiteralPath $BuildRoot -Recurse -File -Include '*.xbf','Oyna.WinUI.pri' -ErrorAction SilentlyContinue)
+    $xaml = @(Get-ChildItem -LiteralPath $BuildRoot -Recurse -File -Include '*.xbf','Oyna.pri' -ErrorAction SilentlyContinue)
     if ($xaml.Count -eq 0) {
         throw "no compiled XAML under $BuildRoot; the app would not start"
     }
     foreach ($file in $xaml) {
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $PackDir $file.Name) -Force
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $PackDir 'Oyna.WinUI.pri'))) {
-        throw "publish output has no Oyna.WinUI.pri after the XAML copy"
+    if (-not (Test-Path -LiteralPath (Join-Path $PackDir 'Oyna.pri'))) {
+        throw "publish output has no Oyna.pri after the XAML copy"
     }
 }
 

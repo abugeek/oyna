@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Oyna.WinUI.OnboardingWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="BaseAlt" />
+    </Window.SystemBackdrop>
+
+    <Grid Background="{ThemeResource OynaCanvasBrush}" Padding="40,32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header: step progress & language selector -->
+        <Grid Grid.Row="0" Margin="0,0,0,24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Spacing="6">
+                <TextBlock
+                    x:Name="StepCounterText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ProgressBar
+                    x:Name="StepProgress"
+                    Minimum="1"
+                    Maximum="6"
+                    Value="1"
+                    Width="220"
+                    HorizontalAlignment="Left" />
+            </StackPanel>
+            <ComboBox
+                x:Name="LanguageCombo"
+                Grid.Column="1"
+                MinWidth="140"
+                SelectionChanged="LanguageCombo_SelectionChanged"
+                AutomationProperties.AutomationId="OnboardingLanguageCombo">
+                <ComboBoxItem Content="English" Tag="en" />
+                <ComboBoxItem Content="O'zbekcha" Tag="uz" />
+                <ComboBoxItem Content="Русский" Tag="ru" />
+            </ComboBox>
+        </Grid>
+
+        <!-- Step content area -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="560" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="20">
+                <!-- Step 1: welcome -->
+                <StackPanel x:Name="WelcomePanel" Spacing="16" Visibility="Collapsed">
+                    <FontIcon
+                        Glyph="&#xE7F4;"
+                        FontSize="52"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        HorizontalAlignment="Left"
+                        AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock
+                        x:Name="WelcomeTitleText"
+                        Style="{StaticResource TitleLargeTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="WelcomeBodyText"
+                        Style="{StaticResource BodyLargeTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- Step 2: name -->
+                <StackPanel x:Name="NamePanel" Spacing="14" Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="NameTitleText"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="NameBodyText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <TextBox
+                        x:Name="NameInputBox"
+                        MaxLength="64"
+                        TextChanged="NameInputBox_TextChanged"
+                        AutomationProperties.AutomationId="OnboardingNameBox" />
+                    <TextBlock
+                        x:Name="NameErrorText"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Visibility="Collapsed" />
+                    <Border
+                        Padding="16"
+                        CornerRadius="8"
+                        BorderThickness="1"
+                        Background="{ThemeResource OynaSurfaceBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <StackPanel Spacing="6">
+                            <TextBlock
+                                x:Name="NamePreviewCaptionText"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon
+                                    x:Name="NamePreviewIcon"
+                                    Glyph="&#xE7F4;"
+                                    FontSize="24"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock
+                                    x:Name="NamePreviewText"
+                                    Style="{StaticResource SubtitleTextBlockStyle}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Step 3: role -->
+                <StackPanel x:Name="RolePanel" Spacing="14" Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="RoleTitleText"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="RoleBodyText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <RadioButtons
+                        x:Name="RoleRadioButtons"
+                        SelectionChanged="RoleRadioButtons_SelectionChanged"
+                        AutomationProperties.AutomationId="OnboardingRoleRadioButtons">
+                        <RadioButton Tag="share">
+                            <StackPanel Spacing="2" Margin="4,4">
+                                <TextBlock x:Name="RoleShareTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="RoleShareDesc" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Tag="view">
+                            <StackPanel Spacing="2" Margin="4,4">
+                                <TextBlock x:Name="RoleViewTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="RoleViewDesc" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Tag="both">
+                            <StackPanel Spacing="2" Margin="4,4">
+                                <TextBlock x:Name="RoleBothTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="RoleBothDesc" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </RadioButton>
+                    </RadioButtons>
+                </StackPanel>
+
+                <!-- Step 4: connections -->
+                <StackPanel x:Name="ConnectionsPanel" Spacing="12" Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="ConnectionsTitleText"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="ConnectionsBodyText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <Border Padding="14" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Name="ConnOnceTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="ConnOnceDesc" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Border Padding="14" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Name="ConnSavedTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="ConnSavedDesc" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Border Padding="14" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Name="ConnMineTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="ConnMineDesc" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Step 5: permissions -->
+                <StackPanel x:Name="PermissionsPanel" Spacing="14" Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="PermissionsTitleText"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="PermissionsBodyText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <Border Padding="16" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="PermNetworkTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="PermNetworkReasonText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="PermNetworkStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button
+                                x:Name="OpenNetworkSettingsButton"
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Click="OpenNetworkSettings_Click"
+                                AutomationProperties.AutomationId="OpenNetworkSettingsButton" />
+                        </Grid>
+                    </Border>
+                    <Border
+                        x:Name="PermHostCard"
+                        Padding="16"
+                        CornerRadius="8"
+                        BorderThickness="1"
+                        Background="{ThemeResource OynaSurfaceBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <TextBlock x:Name="PermHostNoteText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
+                </StackPanel>
+
+                <!-- Step 6: pair_first -->
+                <StackPanel x:Name="PairFirstPanel" Spacing="16" Visibility="Collapsed">
+                    <FontIcon
+                        Glyph="&#xE8CE;"
+                        FontSize="44"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        HorizontalAlignment="Left"
+                        AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock
+                        x:Name="PairFirstTitleText"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="PairFirstBodyText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <Button
+                        x:Name="FindNearbyButton"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Click="FindNearby_Click"
+                        AutomationProperties.AutomationId="OnboardingFindNearbyButton" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer navigation -->
+        <Grid Grid.Row="2" Margin="0,24,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="BackButton"
+                Click="Back_Click"
+                Visibility="Collapsed"
+                AutomationProperties.AutomationId="OnboardingBackButton" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10">
+                <Button
+                    x:Name="SkipButton"
+                    Click="Skip_Click"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="OnboardingSkipButton" />
+                <Button
+                    x:Name="NextButton"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Click="Next_Click"
+                    AutomationProperties.AutomationId="OnboardingNextButton" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

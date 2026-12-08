@@ -187,7 +187,7 @@ internal sealed class RawMouseInput : IDisposable
             return;
         }
         // One RAWMOUSE is 24 bytes and the header 24, so a 64-byte buffer holds
-        // any mouse report with room to spare.
+        // any mouse report with space to spare.
         var buffer = stackalloc byte[64];
         var size = 64u;
         var read = GetRawInputData(lparam, RidInput, (IntPtr)buffer, ref size, (uint)RawInputHeaderSize);
