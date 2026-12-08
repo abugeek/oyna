@@ -5,60 +5,38 @@ port forwarding, and run hosts/viewers on Linux.
 
 ## 1. Outside the LAN
 
+### Core rule: no traffic through Oyna servers
+
+Oyna is free (donations / sponsors) and does not run a hosted media relay or require accounts. All traffic stays end-to-end encrypted with device keys and per-session keys derived from the mutually authenticated TLS 1.3 exporter (`export_keying_material`), so any relay or forwarder sees only ciphertext.
+
 ### Constraints from the current stack
-- OYN2 is UDP video with a TLS 1.3 control channel, pinned by a pairing key.
-  The pinned certificate already authenticates the host, so a relay does not
-  need to be trusted with content.
-- Discovery is mDNS; the pairing code is entered by hand.
+- Sessions use mutually authenticated TLS 1.3 over the control channel (`OYN1`) and AES-256-GCM UDP media (`OYN2`), with per-session keys from the TLS exporter on core-backed paths.
+- Local discovery is mDNS with daily-rotating resolvable IDs (`rid` in `crates/core/src/advertising.rs`).
 
-### Proposed shape: rendezvous + hole punching, relay as fallback
-1. **Rendezvous server** (small, stateless-ish, TLS): hosts register
-   `host_id` (hash of the pairing public key) over a long-lived connection and
-   report their observed public UDP endpoint (STUN-style). Viewers look up a
-   `host_id` and receive the host's candidate endpoints; the server tells the
-   host about the viewer at the same time.
-2. **UDP hole punching**: both sides send OYN2 probe packets to each other's
-   candidates simultaneously. Works for most home NATs; fails for symmetric
-   NAT and some CGNAT.
-3. **Relay fallback (TURN-like)**: if punching fails within ~3 s, both sides
-   connect outbound to a relay that forwards opaque UDP/TLS bytes keyed by a
-   session token. Content stays end-to-end protected by the existing pinned
-   TLS and (to add) OYN2 packet encryption keyed from the TLS exporter, so the
-   relay sees only ciphertext. Relay bandwidth is the real cost: cap bitrate
-   (ABR already exists) and require sign-in.
-4. **Identity**: host_id is derived from the pairing key already stored by
-   hosts (Windows, macOS Swift, Android Keystore). The pairing code remains the
-   first-time trust step; afterwards the viewer pins the key and ignores the
-   code. The rendezvous never learns the code.
+### Connection fallback order
 
-### Work items
-- Wire: add a `candidates` exchange and a `relay_token` field to the OYN2
-  handshake; keep OYN1/LAN paths unchanged (feature-gated by capability bit).
-- OYN2 packet encryption (audited 2026-10-26, `crates/oyna-transport/src/crypto.rs`):
-  paired sessions already seal every UDP datagram with AES-256-GCM. The header and
-  counter are authenticated but not encrypted, so a relay would see packet types,
-  sizes, timing and PTS, never the picture or audio. Findings:
-  - **Fixed:** the key comes from the long-lived pairing token and the nonce is a
-    viewer-chosen 32-bit session id plus a counter that restarted at zero. The
-    desktop client's session id has about 30 bits of entropy, so two sessions under
-    one token could eventually reuse nonces (fatal for GCM). Senders and the uplink
-    sealer now start the counter at a random 63-bit value; the counter is already on
-    the wire and the replay window accepts any first value, so no protocol change.
-  - **Open:** no forward secrecy. Anyone who learns the pairing token can decrypt
-    recorded traffic. A per-session key (a random salt returned in the handshake ACK,
-    or the TLS exporter on stacks that expose it) should replace the token-only key
-    before a relay carries traffic. That needs a handshake change in every host and
-    client, so it is design work, not a patch.
-  - **Open:** the same token is shared by all viewers of a host, so a relay cannot
-    tell viewers apart cryptographically. Per-viewer tokens would fix this.
-- Crate `oyna-rendezvous` (server) and client module in `oyna-transport`.
-- Abuse limits: per-account rate limits, relay bandwidth quotas, host consent
-  still enforced host-side (`--require-consent`).
-- Hosting: one small VM is enough for rendezvous; relay scales with traffic.
+When connecting outside the local network, devices try paths in this order:
 
-### Open questions for the owner
-- Run a public service, or ship a self-hostable server only?
-- Account model (none/anonymous tokens vs sign-in) — affects abuse handling.
+1. **Same LAN:** Free, direct connection over local addresses.
+2. **Direct over the internet:** IPv6 when both sides have it, router port mapping (`UPnP-IGD` / `NAT-PMP` / `PCP`), then UDP hole punching. Works for most home networks; often fails when both sides are behind symmetric or carrier-grade NAT.
+3. **The person's own VPN:** If Tailscale, ZeroTier, Headscale, or plain WireGuard is running, Oyna stores and tries the device's VPN addresses (for example, Tailscale `100.x` addresses). Costs Oyna nothing and leverages the user's own VPN relays in hard NAT cases.
+4. **One of My Devices as relay:** An always-on reachable own PC (port-mapped or on the VPN) forwards end-to-end encrypted bytes for the person's other devices.
+5. **Self-hosted relay:** One Docker container on the person's own server forwarding opaque ciphertext.
+
+### Finding each other: tiny self-hostable address-only rendezvous
+
+Before trying steps 2–5, devices register their current candidate addresses (LAN, public, IPv6, VPN) and look up a peer's candidates via a tiny rendezvous service:
+
+- **Address-only, no traffic:** The rendezvous carries only candidate addresses—never video, audio, input, clipboard, or files—so one small server or serverless function is enough. Oyna runs a free public instance; the same binary is self-hostable and its URL is a client setting.
+- **Rotating per-pair lookup keys:** Lookup keys are **not** device IDs. Each pair of `Saved` or `My Devices` peers derives a rotating lookup key from a secret shared at pairing time (mirroring the daily `rid` pattern in `crates/core/src/advertising.rs`), so the rendezvous server cannot correlate who talks to whom over time.
+- **Signed, short-lived, accountless:** Entries are signed by the device's Ed25519 identity key, expire after a few minutes, and are rate-limited per source IP with no user accounts.
+- **Graceful offline fallback:** If the rendezvous is unreachable, devices still try their last known addresses and stored VPN addresses.
+
+### Work items and `iroh` spike
+- **Spike `iroh`:** Evaluate the Rust library `iroh`, which already implements UDP hole punching, relay fallback, self-hostable relays, and DHT discovery.
+- Wire: add a `candidates` exchange and relay forwarding path for `OYN1`/`OYN2` while keeping LAN paths unchanged.
+- OYN2 packet encryption (`crates/oyna-transport/src/crypto.rs`): paired sessions seal every UDP datagram with AES-256-GCM; senders and the uplink sealer start the counter at a random 63-bit value to avoid nonce reuse. Before traffic crosses untrusted relays, ensure all platforms (including macOS/mobile) use per-session TLS exporter keys rather than long-lived tokens, and keep per-viewer identity separation over mutually authenticated TLS 1.3.
+- Rate limits and host consent (`ask_each_time` for `Saved` devices, Allow prompt for `Just This Once`) remain enforced host-side.
 
 ## 2. Linux
 

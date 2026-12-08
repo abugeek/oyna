@@ -73,13 +73,19 @@ Connections and ZRTP, built only on primitives we already ship in `ring`
 5. **Confirm**, in one of two ways:
    - **Compare** (default): both screens show the code and emblem; the person
      taps Yes on both.
-   - **Type** (fallback, when one screen is out of sight, such as a panel
-     across the room or a headless Mac): one device shows the code and the
-     person types it on the other, which compares it automatically.
+   - **Type** (fallback, when one screen is out of sight, such as a distant
+     display or a headless Mac): one device shows the code and the person types
+     it on the other, which compares it automatically.
    A man-in-the-middle succeeds with a chance of one in a million per attempt.
-6. Each side stores the other's identity public key, name and permissions. The
-   code is never needed again.
-7. A pairing offer expires after 2 minutes. The host refuses new pairing
+6. Both people also choose the trust tier on the confirm step (`PairingTier`:
+   `Once = 1`, `Saved = 2`, or `Mine = 3`), carried inside the signed
+   `Confirm` message (pairing protocol **v3**). The resolved tier is
+   `min(local_tier, peer_tier)` (`Once < Saved < Mine`), so adding a device to
+   My Devices requires both sides to choose `Mine`. Pairing v2 peers are
+   refused (`Malformed("update Oyna")`).
+7. Each side stores the other's identity public key, name, platform, and tier
+   (or holds it in memory only for `Once`). The code is never needed again.
+8. A pairing offer expires after 2 minutes. The host refuses new pairing
    attempts for 30 seconds after 5 rejected ones. Rejections are logged with
    `tracing::warn!`.
 
@@ -88,26 +94,34 @@ No PAKE is used. The two Rust PAKE crates we looked at (RustCrypto `spake2`,
 typed in advance. A PAKE would only be needed if users had to type a code
 before the devices connected, which no flow here requires.
 
-Room mode adds an admin PIN that guards settings only; it is never used for
-pairing keys.
-
 ### 3. Trust store and device group
 
-- A `TrustStore` in the core holds paired devices: public key, name, platform,
-  permissions, paired date, and who introduced it.
-- **Introductions:** when device A pairs with B, A sends B a record of A's
-  other trusted devices, each signed by A. B accepts records signed by a device
-  it trusts and marks them "introduced by A". The other devices learn about B
-  the same way the next time they talk to A or B.
+- A `TrustStore` in the core (`FORMAT_VERSION = 2`) holds stored devices
+  (`DeviceKind::Personal` for "My Devices" and `DeviceKind::Saved` for
+  one-to-one remembered peers): public key, name, optional local nickname,
+  platform, kind, permissions, `ask_each_time`, `last_seen`, `feature_switches`,
+  paired date, `name_counter`, and who introduced it.
+- When opening an existing `trust.sealed` at `version == 1`, `TrustStore` moves
+  it aside to `trust.sealed.v1.bak`, logs `tracing::warn!`, and creates an empty
+  v2 store so the person re-pairs cleanly; corrupt v2 files still return
+  `TrustError::Unusable`.
+- **Introductions:** when device A pairs with B as **My Devices** (`Personal`),
+  A sends B a record of A's other `Personal` devices, each signed by A. B accepts
+  records signed by a `Personal` device it trusts and marks them "introduced by
+  A". The other devices learn about B the same way the next time they talk to A
+  or B. `MY_DEVICES_SOFT_CAP = 8` warns when adding beyond 8 devices in My
+  Devices (without blocking), and `MY_DEVICES_REVIEW_AFTER` (90 days) prompts
+  the person to review stale My Devices.
 - **Revocation** is a signed record too, and it spreads the same way. A revoked
   key is refused even if an old introduction arrives later (records carry a
   monotonic counter per signer).
 - Stored as a small JSON file sealed with a key from `KeyStore`.
-- **Adding a device needs the person's presence.** Confirming a pairing, and
-  sending an introduction, first asks for the device's own unlock (system
-  passcode, Touch ID / Face ID, Windows Hello, Android screen lock). A stolen
-  but locked device cannot add anyone, and the "added by…" notice with Undo
-  covers the rest.
+- **Adding a device needs the person's presence.** Confirming a persistent
+  pairing (`Saved` or `Mine`), promoting a device to My Devices, and sending an
+  introduction first ask for the device's own unlock (system passcode,
+  Touch ID / Face ID, Windows Hello, Android screen lock). A stolen but locked
+  device cannot add anyone, and the "added by…" notice with Undo covers the
+  rest.
 
 #### Devices without a screen (headless hosts)
 
@@ -123,20 +137,34 @@ Nobody can tap Yes on a headless Mac mini, so:
   signed by the approving device and accepted by the host because it trusts
   that device.
 
-#### Room trust (classroom panels)
+#### Saved devices
 
-A panel in Room mode is shared by many people and must never join anyone's
-personal group.
+A friend's, work, or shared computer is remembered one to one as a **Saved**
+device (`DeviceKind::Saved`) and must never join anyone's My Devices group.
 
-- Room pairings are **one to one**: a teacher's laptop and the panel trust each
-  other, and nothing else. Room devices never send or accept introductions, so
-  a panel cannot add a teacher's devices to each other or to itself.
-- The permissions are fixed and narrow: the panel may **receive** the laptop's
-  screen and audio and **send touch and pen input back** to that laptop during
-  a cast the laptop started. It can never view or control the laptop on its own,
-  or reach any other device.
-- Each teacher's pairing is independent; the room admin (admin PIN) can list and
-  clear them all. Recasting from a remembered laptop is one click.
+- **One to one, no group graph:** Saved devices are never included in
+  `records_for` / `records_for_without_prompt` (neither as subject nor as
+  recipient), never receive or spread introductions, and cannot sign
+  `SignedRecord`s (`TrustError::NotTrusted`) or headless `Approval`s.
+  (An `Introduction` signed by a My Device for a locally Saved key upgrades it
+  to `Personal`, and a `Revocation` from a My Device removes it and stays
+  sticky.)
+- **Consent and default permissions:** `"Ask me each time"` (`ask_each_time`)
+  defaults to `true`, so the host raises the Allow prompt on each connect
+  (skipping code comparison); the person can toggle `"Connect without asking"`
+  per device. Default permissions are `Permissions::SAVED_DEFAULT`
+  (`VIEW | CONTROL`). In-session clipboard and files are per-device toggles,
+  off by default (`FeatureSwitches::default_for(DeviceKind::Saved)`).
+- **Personal features excluded:** Personal continuity features (universal
+  clipboard, shared pointer and keyboard, handoff, webcam, notification
+  mirroring, find) are gated on `DeviceKind::Personal`
+  (`TrustedDevice::is_mine()`) in `crates/core/src/features.rs`, never on
+  permission bits, so a Saved device can never be widened into them.
+- **Promotion to My Devices:** A Saved device can be promoted to My Devices from
+  the device page (`TierUpgradeRequest` / `TierUpgradeAccept` over a mutually
+  authenticated session) after OS unlock on **both** devices
+  (`promote_to_mine`, no new pairing code required); signed introductions then
+  spread it to the person's other My Devices.
 
 ### 4. Sessions
 
@@ -152,23 +180,30 @@ personal group.
 
 ### 5. Permissions and strangers
 
-- Per device: `view`, `control`, `clipboard`, `files`. Own devices default to
-  all four. An introduced device gets the same permissions as the device that
-  introduced it, and each of your other devices shows a one-time notice
-  ("iPad was added by Mac mini") with **Undo**, which revokes it everywhere.
+- Per device: `view`, `control`, `clipboard`, `files`. Own devices (`Personal`,
+  "My Devices") default to `ALL_PERSONAL` (all four); Saved devices default to
+  `SAVED_DEFAULT` (`VIEW | CONTROL`) with clipboard and files opt-in. An
+  introduced My Device gets the same permissions as the device that introduced
+  it, and each of your other My Devices shows a one-time notice ("iPad was
+  added by Mac mini") with **Undo**, which revokes it everywhere.
 - A device outside the group can still connect for a one-off session after the
   host's Allow prompt: view-only by default, control after a 10-second wait, a
   one-hour cap, and a warning about callers asking for access. Nothing is
-  stored unless the person chooses "Remember this device".
-- **Just this once.** The pairing comparison offers two yeses: "Yes, Trust It"
-  (unlock, then stored for good) and "Just This Once". If either person picks
-  "Just This Once", the choice travels in the signed `Confirm` and both devices
-  keep the other in memory only: no unlock, nothing written, never listed,
-  never part of the group (no introductions, records or approvals). The host
-  lets it open a session within two minutes, holds it while that session runs
-  (visitor rules: control after 10 seconds, no clipboard or files, one-hour
-  cap) and forgets it 30 seconds after the session ends. A device that is
-  already stored keeps its stored trust. See `crates/core/src/trust/once.rs`.
+  stored unless the person chooses **"Save this device"**, which stores the
+  visitor as `DeviceKind::Saved` (not `Personal`), with `SAVED_DEFAULT`
+  permissions and `ask_each_time = true`.
+- **Just this once.** The compare-codes screen offers **Just This Once**,
+  **Save Device**, and a **"This is my own device"** checkbox (which turns the
+  primary button into **Add to My Devices**). The chosen `PairingTier`
+  (`Once = 1`, `Saved = 2`, `Mine = 3`) travels in the signed `Confirm`
+  (pairing v3), and `min(local, peer)` decides the result. If either person
+  picks **Just This Once**, both devices keep the other in memory only: no
+  unlock, nothing written, never listed, never part of the group (no
+  introductions, records or approvals). The host lets it open a session within
+  two minutes, holds it while that session runs (visitor rules: control after
+  10 seconds, no clipboard or files, one-hour cap) and forgets it 30 seconds
+  after the session ends. A device that is already stored keeps its stored
+  trust. See `crates/core/src/trust/once.rs`.
 
 ### 6. Core API (UniFFI)
 
@@ -207,8 +242,8 @@ screens always match.
   connection after the update, the client runs the identity exchange inside the
   existing pinned channel (the pin already authenticates the host, so no code
   is shown), both sides store each other's identity key, and the token is
-  forgotten. The upgrade path stays for the 12-month compatibility window, so a
-  rarely updated classroom panel is still covered.
+  forgotten. The upgrade path stays for the 12-month compatibility window, so an
+  infrequently updated device is still covered.
 - The 12-month compatibility promise starts with the first release that ships
   this design; older Oyna builds are not covered.
 
@@ -216,14 +251,17 @@ screens always match.
 
 - Unit: matching codes on both sides, a wrong typed code, a reveal that does
   not match its commitment, offer expiry, the attempt limit, and transcript
-  binding (a relayed exchange with swapped certificates gives different codes).
-- Trust: introductions accepted only from trusted signers; revocation beats a
-  late introduction; counter rollback refused.
-- Room trust: a room device's introductions are refused and it is never
-  introduced; a room device cannot open a session it did not receive; clearing
-  room pairings removes every teacher.
-- Headless approval: a host accepts an approval signed by a trusted device and
-  refuses one signed by an untrusted or revoked device.
+  binding (a relayed exchange with swapped certificates gives different codes);
+  pairing v3 `PairingTier` round-trip and `min(local, peer)` resolution,
+  unknown tier byte refused, pairing v2 refused.
+- Trust: introductions accepted only from `Personal` signers; revocation beats
+  a late introduction; counter rollback refused; `Saved` devices excluded from
+  `records_for`, refused as record/approval signers, default to `SAVED_DEFAULT`
+  and `ask_each_time = true`, upgraded when introduced by a `Personal` device,
+  and promoted via `promote_to_mine`; v1 `trust.sealed` moved to
+  `trust.sealed.v1.bak` on load.
+- Headless approval: a host accepts an approval signed by a trusted `Personal`
+  device and refuses one signed by a `Saved`, untrusted, or revoked device.
 - Sessions: mutual TLS refuses an unknown key; media keys differ per session and
   match on both sides.
 - Emblem test vectors shared by the Rust, Swift, Kotlin and C# renderers.
@@ -245,10 +283,11 @@ family computers (several people's groups on one device), noted for later.
 3. Long-code pairings upgrade automatically within the compatibility window.
 4. No PAKE: commitment-based numeric comparison on `ring` primitives, because
    the available PAKE crates are unaudited and no flow needs a pre-shared code.
-5. Classroom panels use room trust (one to one, no introductions, receive and
-   touch-back only), never the personal group.
-6. Headless hosts join through any group device with a screen; direct requests
-   are approved from the owner's other devices.
+5. Non-personal remembered pairings use the one-to-one `Saved` tier (no
+   introductions, no record or approval signing, `SAVED_DEFAULT` permissions),
+   never the personal My Devices group (see ADR 0006).
+6. Headless hosts join through any My Devices peer with a screen; direct
+   requests are approved from the owner's other My Devices.
 7. Adding a device requires the confirming device's own unlock.
 
 ## Implementation notes
@@ -344,8 +383,7 @@ What changed from the plan while building it, in the order it was built.
 - **Android host on the core.** The Android screen host now accepts the same
   mutual-TLS sessions as the desktop hosts, runs the pairing comparison in
   `CoreTls.pairAccept`, stores peers in the shared trust store, and applies the
-  stored view/control permissions. Room mode uses a separate room identity and
-  store, opens an offer, and pairs room devices.
+  stored view/control permissions.
 - **Long-code `OPA2` on Android and Apple.** The core now runs the old pinned
   TLS configuration itself (`legacy_client_config` / `startLegacySession`) so a
   platform without a TLS exporter can still compute the upgrade binding.
@@ -354,40 +392,47 @@ What changed from the plan while building it, in the order it was built.
 - **iOS app adoption.** `ios-client` now uses `apple-client-core` for
   device TLS, pairing, trust sync, approvals and the long-code upgrade. It
   builds for the iOS Simulator with the shared core and transport libraries.
-- **Hardware pass (M9).** The Android room host accepts core TLS sessions and
+- **Hardware pass (M9).** The Android host accepts core TLS sessions and
   serves video; long-code `OPA2` upgraded the Honor to a device identity on the
   Windows host; a live headless approval request went from a macOS host to a
   connected Windows approver and back before the Honor's one-off session. The
   iOS app pairs and streams in the Simulator against the same shared core. The
   Android host pairing dialog and a large-frame TLS send bug were found and
   fixed in this pass.
-- **One-off control, Remember and room admin (M10).** When the host person
+- **One-off control and Save this device (M10).** When the host person
   allows control, a one-off viewer is view-only for ten seconds and then may
   type, click and use the clipboard; choosing "watch only" keeps it view-only
   for the hour. The Windows prompt and the Android notification also offer
-  "Remember", which stores the visitor as a personal device after the unlock.
-  The Android room panel stores a salted admin PIN and requires it before
-  clearing room pairings.
+  **"Save this device"**, which stores the visitor as a `Saved` device after
+  the unlock.
 - **Stabilization after M10.** The iOS UI suite pairs through the shipping
   device path (the Simulator skips the unusable LocalAuthentication prompt) and
   all nine tests pass. Trust listing and revocation were exercised on the macOS
   host and in the desktop sharing panel; the latter exposed a synchronous Tauri
   command that deadlocked on the Windows Hello prompt and is now async. The
-  Android room-PIN clear was driven by hand (wrong PIN refused, right PIN
-  cleared), and the desktop showed clear errors for a stopped host and a wrong
-  pairing code. One-off hints now describe the host person's control choice,
-  the ten-second delay and the hour cap, and a headless Windows host honours the
-  control bit in the signed approval.
+  desktop showed clear errors for a stopped host and a wrong pairing code.
+  One-off hints now describe the host person's control choice, the ten-second
+  delay and the hour cap, and a headless Windows host honours the control bit
+  in the signed approval.
 - **Platform key stores (M10).** Windows now wraps a random AES-GCM key with a
   persisted CNG key from the Microsoft Platform Crypto Provider (TPM), keeps
   draft-DPAPI blobs readable, and falls back to DPAPI when TPM wrapping is not
   available; `keystore_probe` reports `TPM/CNG + AES-GCM`. Android Keystore
   prefers StrongBox and falls back to the normal hardware-backed Keystore key.
   Apple continues to use a device-only Keychain item.
+- **Three device tiers (Task 27).** Pairing protocol bumped to v3 with
+  `PairingTier` (`Once`, `Saved`, `Mine`) inside `Confirm` and `min(local, peer)`
+  resolution (`PairingSession::tier()`). `TrustStore` bumped to
+  `FORMAT_VERSION = 2` (moving v1 `trust.sealed` aside to `trust.sealed.v1.bak`),
+  replacing the legacy shared-panel mode with `DeviceKind::Saved` (`SAVED_DEFAULT`,
+  `ask_each_time`, `last_seen`, `nickname`, `FeatureSwitches`) and adding
+  `promote_to_mine`, `MY_DEVICES_SOFT_CAP = 8`, and `MY_DEVICES_REVIEW_AFTER`
+  (90 days). Personal continuity features are gated on `DeviceKind::Personal`
+  (`TrustedDevice::is_mine()`) in `crates/core/src/features.rs`.
 - **Still open after M10.** The macOS headless fallback is still a mode-0600
   file key when Keychain is unavailable over SSH. A two-Mac pass remains
   verification work; the desktop pairing/streaming click-through, real-UI
-  headless approval, ten-second control and room-PIN dialog now pass. Generated
+  headless approval, and ten-second control dialog now pass. Generated
   bindings are not committed; `crates/core-ffi/README.md` says how to produce
   them.
 

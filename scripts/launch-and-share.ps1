@@ -12,7 +12,7 @@ Add-Type -AssemblyName UIAutomationTypes
 
 Get-Process Oyna.WinUI -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
-$exe = Join-Path $env:LOCALAPPDATA 'Oyna\current\Oyna.WinUI.exe'
+$exe = Join-Path $env:LOCALAPPDATA 'Oyna\current\Oyna.exe'
 Start-Process -FilePath $exe
 Start-Sleep -Seconds 4
 

@@ -22,6 +22,7 @@ archive/
 .claude/settings.local.json
 .perch/
 graphify-out/
+/rig/
 
 # Kotlin daemon session markers.
 android-client/.kotlin/

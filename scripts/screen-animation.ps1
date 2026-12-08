@@ -7,11 +7,24 @@
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class WinMmTimer {
+    [DllImport("winmm.dll")]
+    public static extern uint timeBeginPeriod(uint uPeriod);
+    [DllImport("winmm.dll")]
+    public static extern uint timeEndPeriod(uint uPeriod);
+}
+"@
 
 $logPath = Join-Path $env:TEMP 'oyna-motion.log'
 "starting" | Set-Content $logPath
 
+$timerStarted = $false
 try {
+    [void][WinMmTimer]::timeBeginPeriod(1)
+    $timerStarted = $true
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "OynaStream Motion Generator"
     $form.WindowState = [System.Windows.Forms.FormWindowState]::Maximized
@@ -31,7 +44,7 @@ try {
     $form.Controls.Add($script:label)
 
     $timer = New-Object System.Windows.Forms.Timer
-    $timer.Interval = 8
+    $timer.Interval = 4
     $timer.Add_Tick({
         $script:frame += 1
         $elapsed = ([DateTime]::UtcNow - $script:started).TotalSeconds
@@ -48,4 +61,8 @@ try {
     $form.ShowDialog() | Out-Null
 } catch {
     $_ | Out-String | Add-Content $logPath
+} finally {
+    if ($timerStarted) {
+        [void][WinMmTimer]::timeEndPeriod(1)
+    }
 }

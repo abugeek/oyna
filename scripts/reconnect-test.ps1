@@ -11,7 +11,7 @@ try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
 
-    $process = Get-Process Oyna.WinUI -ErrorAction Stop | Select-Object -First 1
+    $process = Get-Process Oyna -ErrorAction Stop | Select-Object -First 1
     Write-Log ("process {0}" -f $process.Id)
 
     $root = [System.Windows.Automation.AutomationElement]::RootElement

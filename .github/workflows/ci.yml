@@ -22,6 +22,17 @@ jobs:
       - name: Run Workspace Tests
         run: cargo test --workspace
 
+  winui-tests:
+    name: Windows UI Unit & Contract Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Run Oyna.WinUI.Tests
+        run: dotnet test windows-app/Oyna.WinUI.Tests/Oyna.WinUI.Tests.csproj
+
   msrv-check:
     name: Minimum Supported Rust Version (1.99.1)
     runs-on: ubuntu-latest
@@ -50,3 +61,8 @@ jobs:
       # Plan 13 rule 8 / SEC8: no secret values in log calls.
       - name: Check logs for secret values
         run: python3 scripts/check-log-secrets.py
+      # Enforce crate layering, zero empty catches, zero ignored I/O, library stdio.
+      - name: Check repository invariants
+        run: |
+          python3 scripts/check-repo-invariants.py --selftest
+          python3 scripts/check-repo-invariants.py
