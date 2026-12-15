@@ -1,0 +1,381 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="pairing.title" xml:space="preserve">
+    <value>{0} qo'shilsinmi?</value>
+  </data>
+  <data name="pairing.instruction" xml:space="preserve">
+    <value>Ikkala ekranda ham bir xil kod ko'rinayotganini tekshiring.</value>
+  </data>
+  <data name="pairing.question" xml:space="preserve">
+    <value>Ikkala ekranda bir xilmi?</value>
+  </data>
+  <data name="pairing.just_once" xml:space="preserve">
+    <value>Faqat shu safar</value>
+  </data>
+  <data name="pairing.save_device" xml:space="preserve">
+    <value>Qurilmani saqlash</value>
+  </data>
+  <data name="pairing.add_my_devices" xml:space="preserve">
+    <value>Mening qurilmalarimga qo'shish</value>
+  </data>
+  <data name="pairing.own_device" xml:space="preserve">
+    <value>Bu mening shaxsiy qurilmam</value>
+  </data>
+  <data name="pairing.own_device_desc" xml:space="preserve">
+    <value>Mening qurilmalarimga qo'shadi: qurilmalaringiz bufer, fayllar va boshqa imkoniyatlarni baham ko'radi hamda bir-birini taniydi.</value>
+  </data>
+  <data name="pairing.once_hint" xml:space="preserve">
+    <value>Faqat shu safar — faqat ushbu ulanish uchun ruxsat beradi. Hech narsa saqlanmaydi.</value>
+  </data>
+  <data name="pairing.soft_cap_warning" xml:space="preserve">
+    <value>Mening qurilmalarim ro'yxatida allaqachon {0} ta qurilma bor. Ularning barchasi siznikimi?</value>
+  </data>
+  <data name="pairing.downgraded_saved" xml:space="preserve">
+    <value>Saqlandi. Ikkinchi tomon uni Mening qurilmalarimga qo'shmadi.</value>
+  </data>
+  <data name="pairing.downgraded_once" xml:space="preserve">
+    <value>Faqat shu safar ulandi. Ikkinchi tomon uni Mening qurilmalarimga qo'shmadi.</value>
+  </data>
+  <data name="pairing.added_mine" xml:space="preserve">
+    <value>Qo'shildi. {0} endi Mening qurilmalarim ro'yxatida.</value>
+  </data>
+  <data name="pairing.added_saved" xml:space="preserve">
+    <value>Saqlandi. {0} endi Saqlangan qurilmalarda.</value>
+  </data>
+  <data name="pairing.added_once" xml:space="preserve">
+    <value>{0} bilan faqat shu safar ulanilmoqda. U saqlanmaydi.</value>
+  </data>
+  <data name="pairing.save_this_device" xml:space="preserve">
+    <value>Ushbu qurilmani saqlash</value>
+  </data>
+  <data name="pairing.is_yours" xml:space="preserve">
+    <value>{0} sizning shaxsiy qurilmangizmi?</value>
+  </data>
+  <data name="pairing.is_yours_hint" xml:space="preserve">
+    <value>Shaxsiy qurilmalaringiz bufer, fayllar va boshqalarni ulashadi.</value>
+  </data>
+  <data name="pairing.yes_mine" xml:space="preserve">
+    <value>Ha, meniki</value>
+  </data>
+  <data name="pairing.no_save" xml:space="preserve">
+    <value>Yo'q, saqlash</value>
+  </data>
+  <data name="pairing.once_visit" xml:space="preserve">
+    <value>Faqat shu safar</value>
+  </data>
+  <data name="pairing.codes_differ" xml:space="preserve">
+    <value>Kodlar mos emas</value>
+  </data>
+  <data name="devices.my_devices" xml:space="preserve">
+    <value>Mening qurilmalarim</value>
+  </data>
+  <data name="devices.saved" xml:space="preserve">
+    <value>Saqlangan</value>
+  </data>
+  <data name="devices.nearby" xml:space="preserve">
+    <value>Yaqin atrofda</value>
+  </data>
+  <data name="devices.ask_each_time" xml:space="preserve">
+    <value>Har safar so'rash</value>
+  </data>
+  <data name="devices.clipboard" xml:space="preserve">
+    <value>Bufer</value>
+  </data>
+  <data name="devices.files" xml:space="preserve">
+    <value>Fayllar</value>
+  </data>
+  <data name="devices.make_mine" xml:space="preserve">
+    <value>Mening qurilmam qilish</value>
+  </data>
+  <data name="devices.wake" xml:space="preserve">
+    <value>Uyg'otish</value>
+  </data>
+  <data name="devices.waking" xml:space="preserve">
+    <value>{0} uyg'otilmoqda… Bu 30 soniyagacha davom etishi mumkin.</value>
+  </data>
+  <data name="devices.wake_unknown" xml:space="preserve">
+    <value>{0} hali qanday uyg'otilishini aytmagan. U uyg'oqligida bir marta ulaning va qayta urinib ko'ring.</value>
+  </data>
+  <data name="devices.wake_failed" xml:space="preserve">
+    <value>{0} ga uyg'otish signalini yuborib bo'lmadi.</value>
+  </data>
+  <data name="devices.wake_timeout" xml:space="preserve">
+    <value>{0} uyg'onmadi. Uyg'otish Ethernet orqali yoki Mac uchun yaqinda Apple TV yoki HomePod bo'lsa yaxshiroq ishlaydi.</value>
+  </data>
+  <data name="devices.rename" xml:space="preserve">
+    <value>Nomlash…</value>
+  </data>
+  <data name="devices.rename_title" xml:space="preserve">
+    <value>Mahalliy laqab</value>
+  </data>
+  <data name="devices.rename_hint" xml:space="preserve">
+    <value>Faqat shu qurilmada ko'rinadi. Asl nomidan foydalanish uchun bo'sh qoldiring.</value>
+  </data>
+  <data name="devices.remove" xml:space="preserve">
+    <value>O'chirish</value>
+  </data>
+  <data name="devices.remove_mine_hint" xml:space="preserve">
+    <value>Uni barcha qurilmalaringizdan o'chiradi</value>
+  </data>
+  <data name="devices.remove_mine_confirm" xml:space="preserve">
+    <value>{0} Mening qurilmalarimdan o'chirilsinmi? Bu uni barcha qurilmalaringizdan o'chiradi.</value>
+  </data>
+  <data name="devices.stale_banner" xml:space="preserve">
+    <value>90 kundan beri ko'rinmadi: {0}. Hali ham siznikimi?</value>
+  </data>
+  <data name="devices.keep" xml:space="preserve">
+    <value>Saqlab qolish</value>
+  </data>
+  <data name="settings.device_name" xml:space="preserve">
+    <value>Qurilma nomi</value>
+  </data>
+  <data name="settings.device_name_hint" xml:space="preserve">
+    <value>Ulanganda boshqa qurilmalar ushbu nomni ko'radi.</value>
+  </data>
+  <data name="settings.save" xml:space="preserve">
+    <value>Saqlash</value>
+  </data>
+  <data name="settings.name_saved" xml:space="preserve">
+    <value>Saqlandi. Ulangan qurilmalar yangi nomni ko'radi.</value>
+  </data>
+  <data name="settings.role" xml:space="preserve">
+    <value>Ushbu kompyuter vazifasi</value>
+  </data>
+  <data name="settings.language" xml:space="preserve">
+    <value>Til</value>
+  </data>
+  <data name="devices.not_sharing" xml:space="preserve">
+    <value>{0} hozir ekran ulashmayapti. Ulanish uchun {0} qurilmasida ulashishni yoqing.</value>
+  </data>
+  <data name="session.sharing_off" xml:space="preserve">
+    <value>Boshqa qurilmada ulashish o'chirilgan. Ulanish uchun u yerda ulashishni yoqing.</value>
+  </data>
+  <data name="settings.show_tour" xml:space="preserve">
+    <value>Tanishuvni qayta ko'rsatish</value>
+  </data>
+  <data name="settings.get_to_know" xml:space="preserve">
+    <value>Oyna bilan tanishing</value>
+  </data>
+  <data name="onboarding.step.welcome.title" xml:space="preserve">
+    <value>Oyna'ga xush kelibsiz</value>
+  </data>
+  <data name="onboarding.step.welcome.body" xml:space="preserve">
+    <value>Oyna barcha qurilmalaringiz o'rtasida ekran, sichqoncha, bufer va fayllarni bog'laydi.</value>
+  </data>
+  <data name="onboarding.step.name.title" xml:space="preserve">
+    <value>Ushbu qurilmani nomlang</value>
+  </data>
+  <data name="onboarding.step.name.body" xml:space="preserve">
+    <value>Boshqa qurilmalar ko'radigan tushunarli nom tanlang.</value>
+  </data>
+  <data name="onboarding.step.name.required" xml:space="preserve">
+    <value>Iltimos, qurilma uchun nom kiriting.</value>
+  </data>
+  <data name="onboarding.step.name.preview" xml:space="preserve">
+    <value>Boshqa qurilmalarda shunday ko'rinadi</value>
+  </data>
+  <data name="onboarding.step.role.title" xml:space="preserve">
+    <value>Bu yerda nima qilasiz?</value>
+  </data>
+  <data name="onboarding.step.role.body" xml:space="preserve">
+    <value>Buni keyinroq Sozlamalarda o'zgartirishingiz mumkin.</value>
+  </data>
+  <data name="onboarding.step.role.share" xml:space="preserve">
+    <value>Ushbu ekranni ulashish</value>
+  </data>
+  <data name="onboarding.step.role.share_desc" xml:space="preserve">
+    <value>Boshqa qurilmalaringizga ushbu kompyuterni ko'rish yoki boshqarish imkonini bering.</value>
+  </data>
+  <data name="onboarding.step.role.view" xml:space="preserve">
+    <value>Boshqa ekranlarni ko'rish</value>
+  </data>
+  <data name="onboarding.step.role.view_desc" xml:space="preserve">
+    <value>Ushbu kompyuterdan boshqa qurilmalaringizni oching va boshqaring.</value>
+  </data>
+  <data name="onboarding.step.role.both" xml:space="preserve">
+    <value>Ikkalasi ham</value>
+  </data>
+  <data name="onboarding.step.role.both_desc" xml:space="preserve">
+    <value>Ushbu kompyuterni ulashing va boshqa qurilmalarni oching.</value>
+  </data>
+  <data name="onboarding.step.connections.title" xml:space="preserve">
+    <value>Ulanishning uch usuli</value>
+  </data>
+  <data name="onboarding.step.connections.body" xml:space="preserve">
+    <value>Har safar bog'laganda kerakli ruxsat darajasini tanlang.</value>
+  </data>
+  <data name="onboarding.step.connections.once_desc" xml:space="preserve">
+    <value>Qisqa tashrif. Hech narsa saqlanmaydi.</value>
+  </data>
+  <data name="onboarding.step.connections.saved_desc" xml:space="preserve">
+    <value>Tez-tez ishlatadigan qurilma, masalan ish kompyuteri yoki do'stning noutbuki.</value>
+  </data>
+  <data name="onboarding.step.connections.mine_desc" xml:space="preserve">
+    <value>Faqat o'zingizning qurilmalaringiz. Ular bufer, fayllar va boshqalarni baham ko'radi.</value>
+  </data>
+  <data name="onboarding.step.permissions.title" xml:space="preserve">
+    <value>Ruxsatlar</value>
+  </data>
+  <data name="onboarding.step.permissions.body" xml:space="preserve">
+    <value>Oyna qurilmalar bir-birini topishi uchun mahalliy tarmoqdan foydalanadi.</value>
+  </data>
+  <data name="onboarding.step.permissions.network_title" xml:space="preserve">
+    <value>Shaxsiy tarmoq va brandmauer</value>
+  </data>
+  <data name="onboarding.step.permissions.network_reason" xml:space="preserve">
+    <value>Yaqindagi qurilmalar ulanishi uchun shaxsiy Wi-Fi yoki mahalliy tarmoqda Oyna'ga ruxsat bering.</value>
+  </data>
+  <data name="onboarding.step.permissions.network_action" xml:space="preserve">
+    <value>Brandmauerda ruxsat berish</value>
+  </data>
+  <data name="onboarding.step.permissions.network_allowed" xml:space="preserve">
+    <value>Ruxsat berilgan</value>
+  </data>
+  <data name="onboarding.step.permissions.host_note" xml:space="preserve">
+    <value>Ushbu kompyuterni ulashish Windows ekran yozuvidan foydalanadi va qo'shimcha ruxsat talab qilmaydi.</value>
+  </data>
+  <data name="onboarding.step.permissions.banner" xml:space="preserve">
+    <value>Tarmog'ingiz cheklangan yoki ommaviy ko'rinadi. Agar qurilmalar ushbu kompyuterni topa olmasa, Windows Sozlamalarida Shaxsiy tarmoqqa o'ting.</value>
+  </data>
+  <data name="onboarding.step.pair_first.title" xml:space="preserve">
+    <value>Birinchi qurilmangizni bog'lang</value>
+  </data>
+  <data name="onboarding.step.pair_first.body" xml:space="preserve">
+    <value>Bir xil Wi-Fi tarmog'idagi boshqa qurilmada Oyna'ni oching, so'ng Yaqinidan qidirish tugmasini bosing.</value>
+  </data>
+  <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
+    <value>Yaqinidan qidirish</value>
+  </data>
+  <data name="onboarding.back" xml:space="preserve">
+    <value>Orqaga</value>
+  </data>
+  <data name="onboarding.continue" xml:space="preserve">
+    <value>Davom etish</value>
+  </data>
+  <data name="onboarding.skip" xml:space="preserve">
+    <value>O'tkazib yuborish</value>
+  </data>
+  <data name="onboarding.finish" xml:space="preserve">
+    <value>Tugatish</value>
+  </data>
+  <data name="know.title" xml:space="preserve">
+    <value>Oyna bilan tanishing</value>
+  </data>
+  <data name="know.connections_title" xml:space="preserve">
+    <value>Ulanish turlari</value>
+  </data>
+  <data name="know.connections_body" xml:space="preserve">
+    <value>Faqat shu safar — hech narsani saqlamasdan bir seansga ruxsat beradi. Saqlangan — do'st yoki ish qurilmasini alohida sozlamalar bilan yodda tutadi. Mening qurilmalarim — faqat o'z qurilmalaringizni bog'lab, bufer va fayllarni ulashadi.</value>
+  </data>
+  <data name="know.drop_title" xml:space="preserve">
+    <value>Fayl almashish (Drop)</value>
+  </data>
+  <data name="know.drop_body" xml:space="preserve">
+    <value>Fayllarni shifrlangan to'g'ridan-to'g'ri ulanish orqali yuborish uchun ularni seans oynasiga tashlang.</value>
+  </data>
+  <data name="know.clipboard_title" xml:space="preserve">
+    <value>Bufer</value>
+  </data>
+  <data name="know.clipboard_body" xml:space="preserve">
+    <value>Mening qurilmalarim buferni avtomatik ulashadi. Saqlangan qurilmalarda bufer sukut bo'yicha o'chirilgan.</value>
+  </data>
+  <data name="know.privacy_title" xml:space="preserve">
+    <value>Maxfiy va to'g'ridan-to'g'ri</value>
+  </data>
+  <data name="know.privacy_body" xml:space="preserve">
+    <value>Oyna bulutli hisobsiz va ma'lumot yig'masdan qurilmalaringizni to'g'ridan-to'g'ri bog'laydi.</value>
+  </data>
+  <data name="whatsnew.drop.title" xml:space="preserve">
+    <value>Oyna'dagi yangilik: Qurilma darajalari va tushunarli nomlar</value>
+  </data>
+  <data name="whatsnew.drop.body" xml:space="preserve">
+    <value>Qurilmalarni Mening qurilmalarim va Saqlangan qismlariga ajrating, mahalliy laqablar qo'ying va qulay nom tanlang.</value>
+  </data>
+  <data name="hint.connections" xml:space="preserve">
+    <value>Maslahat: Kodlarni solishtirish va saqlash uchun Yaqin atrofdagi istalgan qurilmani bosing.</value>
+  </data>
+  <data name="quality.connecting" xml:space="preserve">
+    <value>Ulanmoqda…</value>
+  </data>
+  <data name="quality.sharp" xml:space="preserve">
+    <value>Tiniq</value>
+  </data>
+  <data name="quality.adjusting" xml:space="preserve">
+    <value>Wi-Fi ga moslashmoqda</value>
+  </data>
+  <data name="quality.reconnecting" xml:space="preserve">
+    <value>Qayta ulanmoqda…</value>
+  </data>
+  <data name="quality.paused" xml:space="preserve">
+    <value>To'xtatildi</value>
+  </data>
+  <data name="quality.disconnected" xml:space="preserve">
+    <value>Uzildi</value>
+  </data>
+  <data name="devices.search_placeholder" xml:space="preserve">
+    <value>Qurilmalarni qidirish (Ctrl+K)…</value>
+  </data>
+  <data name="devices.qr_pair" xml:space="preserve">
+    <value>QR kod bilan bog'lash</value>
+  </data>
+  <data name="devices.qr_pair_title" xml:space="preserve">
+    <value>Telefon yoki planshetni bog'lang</value>
+  </data>
+  <data name="devices.qr_pair_body" xml:space="preserve">
+    <value>Telefon yoki planshetda Oyna'ni ochib ushbu QR kodni skanerlang yoki 2 daqiqa ichida Yaqinidan ushbu kompyuterni tanlang.</value>
+  </data>
+  <data name="devices.send_files" xml:space="preserve">
+    <value>Fayl yuborish…</value>
+  </data>
+  <data name="devices.tier_mine" xml:space="preserve">
+    <value>Mening qurilmam</value>
+  </data>
+  <data name="devices.tier_saved" xml:space="preserve">
+    <value>Saqlangan</value>
+  </data>
+  <data name="devices.tier_nearby" xml:space="preserve">
+    <value>Yaqin atrofda</value>
+  </data>
+  <data name="devices.filter_empty" xml:space="preserve">
+    <value>"{0}" bo'yicha qurilma topilmadi.</value>
+  </data>
+  <data name="session.send_files" xml:space="preserve">
+    <value>Fayl yuborish…</value>
+  </data>
+  <data name="session.details_toggle" xml:space="preserve">
+    <value>Tafsilotlar</value>
+  </data>
+  <data name="session.auto_hide" xml:space="preserve">
+    <value>Panelni yashirish</value>
+  </data>
+  <data name="session.unreachable" xml:space="preserve">
+    <value>{0} hozircha ulanmayapti. Qayta paydo bo'lganda Oyna o'zi ulanadi.</value>
+  </data>
+  <data name="session.clipboard_synced" xml:space="preserve">
+    <value>Bufer sinxronlandi</value>
+  </data>
+  <data name="devices.last_used_today" xml:space="preserve">
+    <value>Bugun ishlatilgan</value>
+  </data>
+  <data name="devices.last_used_yesterday" xml:space="preserve">
+    <value>Kecha ishlatilgan</value>
+  </data>
+  <data name="devices.last_used_days" xml:space="preserve">
+    <value>{0} kun oldin ishlatilgan</value>
+  </data>
+  <data name="devices.last_used_date" xml:space="preserve">
+    <value>{0} ishlatilgan</value>
+  </data>
+</root>

@@ -10,6 +10,7 @@
 - Log secrets: `python3 scripts/check-log-secrets.py`
 - Rig data redactor: `python3 scripts/redact-rig-data.py --selftest`
 - Design tokens: `python3 tools/design/check_tokens.py` (shared values in `assets/brand/oyna/tokens/oyna-ui.tokens.json`)
+- Windows strings: `python3 scripts/check-resw.py` (the four `Strings/<lang>/Resources.resw` files)
 - Windows tests: `dotnet test windows-app/Oyna.WinUI.Tests/Oyna.WinUI.Tests.csproj`
 - Windows build: `dotnet build windows-app/Oyna.WinUI.sln`
 - Apple core tests: `swift test --package-path apple-client-core`

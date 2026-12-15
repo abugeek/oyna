@@ -28,6 +28,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- UI copy (Strings.cs reads these). Embedded so the text never depends on
+         the package layout; also PRI resources, for x:Uid and translators. -->
+    <EmbeddedResource Include="Strings\en\Resources.resw" LogicalName="Oyna.Strings.en.Resources.resw" />
+    <EmbeddedResource Include="Strings\uz\Resources.resw" LogicalName="Oyna.Strings.uz.Resources.resw" />
+    <EmbeddedResource Include="Strings\ru\Resources.resw" LogicalName="Oyna.Strings.ru.Resources.resw" />
+    <EmbeddedResource Include="Strings\es\Resources.resw" LogicalName="Oyna.Strings.es.Resources.resw" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Beside the exe so every window can set its title-bar icon. -->
     <Content Include="..\packaging\Oyna.ico" Link="Oyna.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\docs\onboarding\steps.json" Link="onboarding\steps.json" CopyToOutputDirectory="PreserveNewest" />

@@ -1,0 +1,381 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="pairing.title" xml:space="preserve">
+    <value>Добавить {0}?</value>
+  </data>
+  <data name="pairing.instruction" xml:space="preserve">
+    <value>Убедитесь, что на обоих экранах показан одинаковый код.</value>
+  </data>
+  <data name="pairing.question" xml:space="preserve">
+    <value>На обоих экранах совпадает?</value>
+  </data>
+  <data name="pairing.just_once" xml:space="preserve">
+    <value>Только в этот раз</value>
+  </data>
+  <data name="pairing.save_device" xml:space="preserve">
+    <value>Сохранить устройство</value>
+  </data>
+  <data name="pairing.add_my_devices" xml:space="preserve">
+    <value>Добавить в Мои устройства</value>
+  </data>
+  <data name="pairing.own_device" xml:space="preserve">
+    <value>Это моё собственное устройство</value>
+  </data>
+  <data name="pairing.own_device_desc" xml:space="preserve">
+    <value>Добавит в Мои устройства: ваши устройства делятся буфером обмена, файлами и узнают друг о друге.</value>
+  </data>
+  <data name="pairing.once_hint" xml:space="preserve">
+    <value>«Только в этот раз» даёт доступ только на этот сеанс. Ничего не сохраняется.</value>
+  </data>
+  <data name="pairing.soft_cap_warning" xml:space="preserve">
+    <value>В «Моих устройствах» уже {0} устройств. Все ли они ваши?</value>
+  </data>
+  <data name="pairing.downgraded_saved" xml:space="preserve">
+    <value>Сохранено. Собеседник не добавил устройство в Мои устройства.</value>
+  </data>
+  <data name="pairing.downgraded_once" xml:space="preserve">
+    <value>Подключение только на этот раз. Собеседник не добавил устройство в Мои устройства.</value>
+  </data>
+  <data name="pairing.added_mine" xml:space="preserve">
+    <value>Добавлено. {0} теперь в Моих устройствах.</value>
+  </data>
+  <data name="pairing.added_saved" xml:space="preserve">
+    <value>Сохранено. {0} теперь в Сохранённых устройствах.</value>
+  </data>
+  <data name="pairing.added_once" xml:space="preserve">
+    <value>Подключение к {0} только в этот раз. Устройство не сохранено.</value>
+  </data>
+  <data name="pairing.save_this_device" xml:space="preserve">
+    <value>Сохранить это устройство</value>
+  </data>
+  <data name="pairing.is_yours" xml:space="preserve">
+    <value>{0} — ваше собственное устройство?</value>
+  </data>
+  <data name="pairing.is_yours_hint" xml:space="preserve">
+    <value>Ваши устройства делятся буфером обмена, файлами и не только.</value>
+  </data>
+  <data name="pairing.yes_mine" xml:space="preserve">
+    <value>Да, моё</value>
+  </data>
+  <data name="pairing.no_save" xml:space="preserve">
+    <value>Нет, сохранить</value>
+  </data>
+  <data name="pairing.once_visit" xml:space="preserve">
+    <value>Только в этот раз</value>
+  </data>
+  <data name="pairing.codes_differ" xml:space="preserve">
+    <value>Коды не совпадают</value>
+  </data>
+  <data name="devices.my_devices" xml:space="preserve">
+    <value>Мои устройства</value>
+  </data>
+  <data name="devices.saved" xml:space="preserve">
+    <value>Сохранённые</value>
+  </data>
+  <data name="devices.nearby" xml:space="preserve">
+    <value>Рядом</value>
+  </data>
+  <data name="devices.ask_each_time" xml:space="preserve">
+    <value>Спрашивать каждый раз</value>
+  </data>
+  <data name="devices.clipboard" xml:space="preserve">
+    <value>Буфер обмена</value>
+  </data>
+  <data name="devices.files" xml:space="preserve">
+    <value>Файлы</value>
+  </data>
+  <data name="devices.make_mine" xml:space="preserve">
+    <value>Сделать моим устройством</value>
+  </data>
+  <data name="devices.wake" xml:space="preserve">
+    <value>Разбудить</value>
+  </data>
+  <data name="devices.waking" xml:space="preserve">
+    <value>Будим {0}… Это может занять до 30 секунд.</value>
+  </data>
+  <data name="devices.wake_unknown" xml:space="preserve">
+    <value>{0} ещё не сообщило, как его разбудить. Подключитесь к нему, пока оно не спит, и попробуйте снова.</value>
+  </data>
+  <data name="devices.wake_failed" xml:space="preserve">
+    <value>Не удалось отправить сигнал пробуждения на {0}.</value>
+  </data>
+  <data name="devices.wake_timeout" xml:space="preserve">
+    <value>{0} не проснулось. Пробуждение лучше работает по Ethernet, а для Mac — рядом с Apple TV или HomePod.</value>
+  </data>
+  <data name="devices.rename" xml:space="preserve">
+    <value>Переименовать…</value>
+  </data>
+  <data name="devices.rename_title" xml:space="preserve">
+    <value>Локальное имя</value>
+  </data>
+  <data name="devices.rename_hint" xml:space="preserve">
+    <value>Видно только на этом устройстве. Оставьте пустым, чтобы использовать исходное имя.</value>
+  </data>
+  <data name="devices.remove" xml:space="preserve">
+    <value>Удалить</value>
+  </data>
+  <data name="devices.remove_mine_hint" xml:space="preserve">
+    <value>Удаляет устройство со всех ваших устройств</value>
+  </data>
+  <data name="devices.remove_mine_confirm" xml:space="preserve">
+    <value>Удалить {0} из Моих устройств? Оно будет удалено со всех ваших устройств.</value>
+  </data>
+  <data name="devices.stale_banner" xml:space="preserve">
+    <value>Не появлялось 90 дней: {0}. Всё ещё ваше?</value>
+  </data>
+  <data name="devices.keep" xml:space="preserve">
+    <value>Оставить</value>
+  </data>
+  <data name="settings.device_name" xml:space="preserve">
+    <value>Имя устройства</value>
+  </data>
+  <data name="settings.device_name_hint" xml:space="preserve">
+    <value>Другие устройства видят это имя при подключении.</value>
+  </data>
+  <data name="settings.save" xml:space="preserve">
+    <value>Сохранить</value>
+  </data>
+  <data name="settings.name_saved" xml:space="preserve">
+    <value>Сохранено. Подключённые устройства увидят новое имя.</value>
+  </data>
+  <data name="settings.role" xml:space="preserve">
+    <value>Режим этого ПК</value>
+  </data>
+  <data name="settings.language" xml:space="preserve">
+    <value>Язык</value>
+  </data>
+  <data name="devices.not_sharing" xml:space="preserve">
+    <value>{0} сейчас не делится экраном. Включите общий доступ на {0} для подключения.</value>
+  </data>
+  <data name="session.sharing_off" xml:space="preserve">
+    <value>На другом устройстве выключен общий доступ. Включите его там для подключения.</value>
+  </data>
+  <data name="settings.show_tour" xml:space="preserve">
+    <value>Показать знакомство снова</value>
+  </data>
+  <data name="settings.get_to_know" xml:space="preserve">
+    <value>Познакомьтесь с Oyna</value>
+  </data>
+  <data name="onboarding.step.welcome.title" xml:space="preserve">
+    <value>Добро пожаловать в Oyna</value>
+  </data>
+  <data name="onboarding.step.welcome.body" xml:space="preserve">
+    <value>Oyna объединяет экраны, мышь, буфер обмена и файлы между всеми вашими устройствами.</value>
+  </data>
+  <data name="onboarding.step.name.title" xml:space="preserve">
+    <value>Назовите это устройство</value>
+  </data>
+  <data name="onboarding.step.name.body" xml:space="preserve">
+    <value>Выберите понятное имя, которое увидят другие устройства.</value>
+  </data>
+  <data name="onboarding.step.name.required" xml:space="preserve">
+    <value>Пожалуйста, введите имя для этого устройства.</value>
+  </data>
+  <data name="onboarding.step.name.preview" xml:space="preserve">
+    <value>Будет отображаться как</value>
+  </data>
+  <data name="onboarding.step.role.title" xml:space="preserve">
+    <value>Что вы будете делать здесь?</value>
+  </data>
+  <data name="onboarding.step.role.body" xml:space="preserve">
+    <value>Это можно изменить позже в Настройках.</value>
+  </data>
+  <data name="onboarding.step.role.share" xml:space="preserve">
+    <value>Показывать этот экран</value>
+  </data>
+  <data name="onboarding.step.role.share_desc" xml:space="preserve">
+    <value>Позвольте другим вашим устройствам видеть этот ПК и управлять им.</value>
+  </data>
+  <data name="onboarding.step.role.view" xml:space="preserve">
+    <value>Смотреть другие экраны</value>
+  </data>
+  <data name="onboarding.step.role.view_desc" xml:space="preserve">
+    <value>Открывайте другие устройства и управляйте ими с этого ПК.</value>
+  </data>
+  <data name="onboarding.step.role.both" xml:space="preserve">
+    <value>И то, и другое</value>
+  </data>
+  <data name="onboarding.step.role.both_desc" xml:space="preserve">
+    <value>Показывать этот ПК и открывать другие устройства.</value>
+  </data>
+  <data name="onboarding.step.connections.title" xml:space="preserve">
+    <value>Три способа подключения</value>
+  </data>
+  <data name="onboarding.step.connections.body" xml:space="preserve">
+    <value>Выбирайте нужный уровень доступа при каждом подключении.</value>
+  </data>
+  <data name="onboarding.step.connections.once_desc" xml:space="preserve">
+    <value>Разовый визит. Ничего не сохраняется.</value>
+  </data>
+  <data name="onboarding.step.connections.saved_desc" xml:space="preserve">
+    <value>Устройство, которым вы пользуетесь часто, например рабочий ПК или ноутбук друга.</value>
+  </data>
+  <data name="onboarding.step.connections.mine_desc" xml:space="preserve">
+    <value>Только ваши собственные устройства. Они делятся буфером обмена, файлами и многим другим.</value>
+  </data>
+  <data name="onboarding.step.permissions.title" xml:space="preserve">
+    <value>Разрешения</value>
+  </data>
+  <data name="onboarding.step.permissions.body" xml:space="preserve">
+    <value>Oyna использует локальную сеть, чтобы устройства находили друг друга.</value>
+  </data>
+  <data name="onboarding.step.permissions.network_title" xml:space="preserve">
+    <value>Частная сеть и брандмауэр</value>
+  </data>
+  <data name="onboarding.step.permissions.network_reason" xml:space="preserve">
+    <value>Разрешите Oyna работу в частной сети Wi-Fi, чтобы устройства рядом могли подключаться.</value>
+  </data>
+  <data name="onboarding.step.permissions.network_action" xml:space="preserve">
+    <value>Разрешить в брандмауэре</value>
+  </data>
+  <data name="onboarding.step.permissions.network_allowed" xml:space="preserve">
+    <value>Разрешено</value>
+  </data>
+  <data name="onboarding.step.permissions.host_note" xml:space="preserve">
+    <value>Для показа экрана используется захват экрана Windows, дополнительные разрешения не нужны.</value>
+  </data>
+  <data name="onboarding.step.permissions.banner" xml:space="preserve">
+    <value>Сеть настроена как общедоступная или ограничена. Переключите профиль сети на «Частная» в параметрах Windows.</value>
+  </data>
+  <data name="onboarding.step.pair_first.title" xml:space="preserve">
+    <value>Подключите первое устройство</value>
+  </data>
+  <data name="onboarding.step.pair_first.body" xml:space="preserve">
+    <value>Откройте Oyna на другом устройстве в той же сети Wi-Fi и нажмите «Найти рядом».</value>
+  </data>
+  <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
+    <value>Найти рядом</value>
+  </data>
+  <data name="onboarding.back" xml:space="preserve">
+    <value>Назад</value>
+  </data>
+  <data name="onboarding.continue" xml:space="preserve">
+    <value>Продолжить</value>
+  </data>
+  <data name="onboarding.skip" xml:space="preserve">
+    <value>Пропустить</value>
+  </data>
+  <data name="onboarding.finish" xml:space="preserve">
+    <value>Готово</value>
+  </data>
+  <data name="know.title" xml:space="preserve">
+    <value>Познакомьтесь с Oyna</value>
+  </data>
+  <data name="know.connections_title" xml:space="preserve">
+    <value>Типы подключений</value>
+  </data>
+  <data name="know.connections_body" xml:space="preserve">
+    <value>«Только в этот раз» пускает на один сеанс без сохранения. «Сохранённые» запоминает устройство один-на-один с отдельными переключателями. «Мои устройства» объединяет только ваши устройства для общего буфера и файлов.</value>
+  </data>
+  <data name="know.drop_title" xml:space="preserve">
+    <value>Передача файлов (Drop)</value>
+  </data>
+  <data name="know.drop_body" xml:space="preserve">
+    <value>Перетащите файлы в окно сеанса, чтобы отправить их напрямую по зашифрованному соединению.</value>
+  </data>
+  <data name="know.clipboard_title" xml:space="preserve">
+    <value>Буфер обмена</value>
+  </data>
+  <data name="know.clipboard_body" xml:space="preserve">
+    <value>Мои устройства делятся буфером автоматически. Для Сохранённых буфер по умолчанию выключен.</value>
+  </data>
+  <data name="know.privacy_title" xml:space="preserve">
+    <value>Приватно и напрямую</value>
+  </data>
+  <data name="know.privacy_body" xml:space="preserve">
+    <value>Oyna соединяет устройства напрямую без облачных аккаунтов и сбора данных.</value>
+  </data>
+  <data name="whatsnew.drop.title" xml:space="preserve">
+    <value>Новое в Oyna: уровни устройств и понятные имена</value>
+  </data>
+  <data name="whatsnew.drop.body" xml:space="preserve">
+    <value>Разделяйте устройства на Мои и Сохранённые, задавайте локальные имена и выбирайте понятное имя ПК.</value>
+  </data>
+  <data name="hint.connections" xml:space="preserve">
+    <value>Совет: нажмите на устройство в разделе «Рядом», чтобы сверить коды и сохранить его.</value>
+  </data>
+  <data name="quality.connecting" xml:space="preserve">
+    <value>Подключение…</value>
+  </data>
+  <data name="quality.sharp" xml:space="preserve">
+    <value>Чётко</value>
+  </data>
+  <data name="quality.adjusting" xml:space="preserve">
+    <value>Подстройка под Wi-Fi</value>
+  </data>
+  <data name="quality.reconnecting" xml:space="preserve">
+    <value>Переподключение…</value>
+  </data>
+  <data name="quality.paused" xml:space="preserve">
+    <value>Пауза</value>
+  </data>
+  <data name="quality.disconnected" xml:space="preserve">
+    <value>Отключено</value>
+  </data>
+  <data name="devices.search_placeholder" xml:space="preserve">
+    <value>Поиск устройств (Ctrl+K)…</value>
+  </data>
+  <data name="devices.qr_pair" xml:space="preserve">
+    <value>Подключить по QR-коду</value>
+  </data>
+  <data name="devices.qr_pair_title" xml:space="preserve">
+    <value>Подключите телефон или планшет</value>
+  </data>
+  <data name="devices.qr_pair_body" xml:space="preserve">
+    <value>Откройте Oyna на телефоне или планшете и отсканируйте этот QR-код или выберите этот ПК в разделе «Рядом» в течение двух минут.</value>
+  </data>
+  <data name="devices.send_files" xml:space="preserve">
+    <value>Отправить файлы…</value>
+  </data>
+  <data name="devices.tier_mine" xml:space="preserve">
+    <value>Моё устройство</value>
+  </data>
+  <data name="devices.tier_saved" xml:space="preserve">
+    <value>Сохранённое</value>
+  </data>
+  <data name="devices.tier_nearby" xml:space="preserve">
+    <value>Рядом</value>
+  </data>
+  <data name="devices.filter_empty" xml:space="preserve">
+    <value>Нет устройств по запросу «{0}».</value>
+  </data>
+  <data name="session.send_files" xml:space="preserve">
+    <value>Отправить файлы…</value>
+  </data>
+  <data name="session.details_toggle" xml:space="preserve">
+    <value>Детали</value>
+  </data>
+  <data name="session.auto_hide" xml:space="preserve">
+    <value>Скрывать панель</value>
+  </data>
+  <data name="session.unreachable" xml:space="preserve">
+    <value>Устройство «{0}» сейчас недоступно. Oyna переподключится, когда оно вернётся.</value>
+  </data>
+  <data name="session.clipboard_synced" xml:space="preserve">
+    <value>Буфер обмена синхронизирован</value>
+  </data>
+  <data name="devices.last_used_today" xml:space="preserve">
+    <value>Открывали сегодня</value>
+  </data>
+  <data name="devices.last_used_yesterday" xml:space="preserve">
+    <value>Открывали вчера</value>
+  </data>
+  <data name="devices.last_used_days" xml:space="preserve">
+    <value>Открывали {0} дн. назад</value>
+  </data>
+  <data name="devices.last_used_date" xml:space="preserve">
+    <value>Открывали {0}</value>
+  </data>
+</root>

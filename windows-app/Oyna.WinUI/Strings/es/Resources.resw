@@ -1,0 +1,381 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="pairing.title" xml:space="preserve">
+    <value>¿Añadir {0}?</value>
+  </data>
+  <data name="pairing.instruction" xml:space="preserve">
+    <value>Comprueba que ambas pantallas muestran el mismo código.</value>
+  </data>
+  <data name="pairing.question" xml:space="preserve">
+    <value>¿Es igual en ambas pantallas?</value>
+  </data>
+  <data name="pairing.just_once" xml:space="preserve">
+    <value>Solo esta vez</value>
+  </data>
+  <data name="pairing.save_device" xml:space="preserve">
+    <value>Guardar dispositivo</value>
+  </data>
+  <data name="pairing.add_my_devices" xml:space="preserve">
+    <value>Añadir a Mis dispositivos</value>
+  </data>
+  <data name="pairing.own_device" xml:space="preserve">
+    <value>Es mi propio dispositivo</value>
+  </data>
+  <data name="pairing.own_device_desc" xml:space="preserve">
+    <value>Lo añade a Mis dispositivos: tus dispositivos comparten portapapeles, archivos y más, y se conocen entre sí.</value>
+  </data>
+  <data name="pairing.once_hint" xml:space="preserve">
+    <value>Solo esta vez le da acceso solo durante esta visita. No se guarda nada.</value>
+  </data>
+  <data name="pairing.soft_cap_warning" xml:space="preserve">
+    <value>Ya tienes {0} dispositivos en Mis dispositivos. ¿Todos son tuyos?</value>
+  </data>
+  <data name="pairing.downgraded_saved" xml:space="preserve">
+    <value>Guardado. La otra persona no lo añadió a Mis dispositivos.</value>
+  </data>
+  <data name="pairing.downgraded_once" xml:space="preserve">
+    <value>Conectando solo esta vez. La otra persona no lo añadió a Mis dispositivos.</value>
+  </data>
+  <data name="pairing.added_mine" xml:space="preserve">
+    <value>Añadido. {0} ya está en Mis dispositivos.</value>
+  </data>
+  <data name="pairing.added_saved" xml:space="preserve">
+    <value>Guardado. {0} ya está en Dispositivos guardados.</value>
+  </data>
+  <data name="pairing.added_once" xml:space="preserve">
+    <value>Conectando con {0} solo esta vez. No se guarda.</value>
+  </data>
+  <data name="pairing.save_this_device" xml:space="preserve">
+    <value>Guardar este dispositivo</value>
+  </data>
+  <data name="pairing.is_yours" xml:space="preserve">
+    <value>¿{0} es tu propio dispositivo?</value>
+  </data>
+  <data name="pairing.is_yours_hint" xml:space="preserve">
+    <value>Tus propios dispositivos comparten portapapeles, archivos y más.</value>
+  </data>
+  <data name="pairing.yes_mine" xml:space="preserve">
+    <value>Sí, es mío</value>
+  </data>
+  <data name="pairing.no_save" xml:space="preserve">
+    <value>No, guardarlo</value>
+  </data>
+  <data name="pairing.once_visit" xml:space="preserve">
+    <value>Solo esta visita</value>
+  </data>
+  <data name="pairing.codes_differ" xml:space="preserve">
+    <value>Los códigos no coinciden</value>
+  </data>
+  <data name="devices.my_devices" xml:space="preserve">
+    <value>Mis dispositivos</value>
+  </data>
+  <data name="devices.saved" xml:space="preserve">
+    <value>Guardados</value>
+  </data>
+  <data name="devices.nearby" xml:space="preserve">
+    <value>Cerca</value>
+  </data>
+  <data name="devices.ask_each_time" xml:space="preserve">
+    <value>Preguntarme cada vez</value>
+  </data>
+  <data name="devices.clipboard" xml:space="preserve">
+    <value>Portapapeles</value>
+  </data>
+  <data name="devices.files" xml:space="preserve">
+    <value>Archivos</value>
+  </data>
+  <data name="devices.make_mine" xml:space="preserve">
+    <value>Hacerlo mi dispositivo</value>
+  </data>
+  <data name="devices.wake" xml:space="preserve">
+    <value>Despertar</value>
+  </data>
+  <data name="devices.waking" xml:space="preserve">
+    <value>Despertando {0}… Puede tardar hasta 30 segundos.</value>
+  </data>
+  <data name="devices.wake_unknown" xml:space="preserve">
+    <value>{0} aún no ha compartido cómo despertarlo. Conéctate una vez mientras esté encendido y vuelve a intentarlo.</value>
+  </data>
+  <data name="devices.wake_failed" xml:space="preserve">
+    <value>No se pudo enviar la señal para despertar a {0}.</value>
+  </data>
+  <data name="devices.wake_timeout" xml:space="preserve">
+    <value>{0} no despertó. Despertar funciona mejor con cable Ethernet, o con un Apple TV o HomePod cerca si es un Mac.</value>
+  </data>
+  <data name="devices.rename" xml:space="preserve">
+    <value>Cambiar nombre…</value>
+  </data>
+  <data name="devices.rename_title" xml:space="preserve">
+    <value>Apodo local</value>
+  </data>
+  <data name="devices.rename_hint" xml:space="preserve">
+    <value>Solo se muestra en este dispositivo. Déjalo en blanco para usar el nombre del propio dispositivo.</value>
+  </data>
+  <data name="devices.remove" xml:space="preserve">
+    <value>Quitar</value>
+  </data>
+  <data name="devices.remove_mine_hint" xml:space="preserve">
+    <value>Lo quita de todos tus dispositivos</value>
+  </data>
+  <data name="devices.remove_mine_confirm" xml:space="preserve">
+    <value>¿Quitar {0} de Mis dispositivos? Se quitará de todos tus dispositivos.</value>
+  </data>
+  <data name="devices.stale_banner" xml:space="preserve">
+    <value>Sin ver en 90 días: {0}. ¿Sigue siendo tuyo?</value>
+  </data>
+  <data name="devices.keep" xml:space="preserve">
+    <value>Conservar</value>
+  </data>
+  <data name="settings.device_name" xml:space="preserve">
+    <value>Nombre del dispositivo</value>
+  </data>
+  <data name="settings.device_name_hint" xml:space="preserve">
+    <value>Otros dispositivos ven este nombre cuando te conectas o emparejas.</value>
+  </data>
+  <data name="settings.save" xml:space="preserve">
+    <value>Guardar</value>
+  </data>
+  <data name="settings.name_saved" xml:space="preserve">
+    <value>Guardado. Los dispositivos conectados verán el nuevo nombre.</value>
+  </data>
+  <data name="settings.role" xml:space="preserve">
+    <value>Función en este PC</value>
+  </data>
+  <data name="settings.language" xml:space="preserve">
+    <value>Idioma</value>
+  </data>
+  <data name="devices.not_sharing" xml:space="preserve">
+    <value>{0} no está compartiendo ahora. Activa Compartir en {0} para conectarte.</value>
+  </data>
+  <data name="session.sharing_off" xml:space="preserve">
+    <value>Compartir está desactivado en el otro dispositivo. Actívalo allí para conectarte.</value>
+  </data>
+  <data name="settings.show_tour" xml:space="preserve">
+    <value>Volver a mostrar la bienvenida</value>
+  </data>
+  <data name="settings.get_to_know" xml:space="preserve">
+    <value>Conoce Oyna</value>
+  </data>
+  <data name="onboarding.step.welcome.title" xml:space="preserve">
+    <value>Te damos la bienvenida a Oyna</value>
+  </data>
+  <data name="onboarding.step.welcome.body" xml:space="preserve">
+    <value>Oyna conecta tus pantallas, ratón, portapapeles y archivos entre todos tus dispositivos.</value>
+  </data>
+  <data name="onboarding.step.name.title" xml:space="preserve">
+    <value>Pon nombre a este dispositivo</value>
+  </data>
+  <data name="onboarding.step.name.body" xml:space="preserve">
+    <value>Elige un nombre que verán los otros dispositivos.</value>
+  </data>
+  <data name="onboarding.step.name.required" xml:space="preserve">
+    <value>Escribe un nombre para este dispositivo.</value>
+  </data>
+  <data name="onboarding.step.name.preview" xml:space="preserve">
+    <value>Aparece en otros dispositivos como</value>
+  </data>
+  <data name="onboarding.step.role.title" xml:space="preserve">
+    <value>¿Qué harás aquí?</value>
+  </data>
+  <data name="onboarding.step.role.body" xml:space="preserve">
+    <value>Puedes cambiarlo más tarde en Configuración.</value>
+  </data>
+  <data name="onboarding.step.role.share" xml:space="preserve">
+    <value>Compartir esta pantalla</value>
+  </data>
+  <data name="onboarding.step.role.share_desc" xml:space="preserve">
+    <value>Deja que tus otros dispositivos vean o controlen este PC.</value>
+  </data>
+  <data name="onboarding.step.role.view" xml:space="preserve">
+    <value>Ver otras pantallas</value>
+  </data>
+  <data name="onboarding.step.role.view_desc" xml:space="preserve">
+    <value>Abre y controla tus otros dispositivos desde este PC.</value>
+  </data>
+  <data name="onboarding.step.role.both" xml:space="preserve">
+    <value>Ambas</value>
+  </data>
+  <data name="onboarding.step.role.both_desc" xml:space="preserve">
+    <value>Comparte este PC y abre tus otros dispositivos.</value>
+  </data>
+  <data name="onboarding.step.connections.title" xml:space="preserve">
+    <value>Tres formas de conectar</value>
+  </data>
+  <data name="onboarding.step.connections.body" xml:space="preserve">
+    <value>Elige el nivel de acceso adecuado cada vez que emparejes.</value>
+  </data>
+  <data name="onboarding.step.connections.once_desc" xml:space="preserve">
+    <value>Una visita rápida. No se guarda nada.</value>
+  </data>
+  <data name="onboarding.step.connections.saved_desc" xml:space="preserve">
+    <value>Un dispositivo que usas a menudo, como un PC del trabajo o el portátil de un amigo.</value>
+  </data>
+  <data name="onboarding.step.connections.mine_desc" xml:space="preserve">
+    <value>Solo tus propios dispositivos. Comparten portapapeles, archivos y más.</value>
+  </data>
+  <data name="onboarding.step.permissions.title" xml:space="preserve">
+    <value>Permisos</value>
+  </data>
+  <data name="onboarding.step.permissions.body" xml:space="preserve">
+    <value>Oyna usa tu red local para que los dispositivos se encuentren.</value>
+  </data>
+  <data name="onboarding.step.permissions.network_title" xml:space="preserve">
+    <value>Red privada y firewall</value>
+  </data>
+  <data name="onboarding.step.permissions.network_reason" xml:space="preserve">
+    <value>Permite Oyna en tu Wi-Fi privada o red local para que los dispositivos cercanos puedan conectarse.</value>
+  </data>
+  <data name="onboarding.step.permissions.network_action" xml:space="preserve">
+    <value>Permitir en el firewall</value>
+  </data>
+  <data name="onboarding.step.permissions.network_allowed" xml:space="preserve">
+    <value>Permitido</value>
+  </data>
+  <data name="onboarding.step.permissions.host_note" xml:space="preserve">
+    <value>Compartir este PC usa la captura de pantalla de Windows y no necesita permisos adicionales.</value>
+  </data>
+  <data name="onboarding.step.permissions.banner" xml:space="preserve">
+    <value>Tu red parece restringida o pública. Cambia a una red privada en Configuración de Windows si los dispositivos no encuentran este PC.</value>
+  </data>
+  <data name="onboarding.step.pair_first.title" xml:space="preserve">
+    <value>Empareja tu primer dispositivo</value>
+  </data>
+  <data name="onboarding.step.pair_first.body" xml:space="preserve">
+    <value>Abre Oyna en otro dispositivo en la misma Wi-Fi y haz clic en Buscar cerca o escanea un código.</value>
+  </data>
+  <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
+    <value>Buscar cerca</value>
+  </data>
+  <data name="onboarding.back" xml:space="preserve">
+    <value>Atrás</value>
+  </data>
+  <data name="onboarding.continue" xml:space="preserve">
+    <value>Continuar</value>
+  </data>
+  <data name="onboarding.skip" xml:space="preserve">
+    <value>Omitir</value>
+  </data>
+  <data name="onboarding.finish" xml:space="preserve">
+    <value>Terminar</value>
+  </data>
+  <data name="know.title" xml:space="preserve">
+    <value>Conoce Oyna</value>
+  </data>
+  <data name="know.connections_title" xml:space="preserve">
+    <value>Tipos de conexión</value>
+  </data>
+  <data name="know.connections_body" xml:space="preserve">
+    <value>Solo esta vez deja entrar a alguien durante una sesión sin guardar nada. Guardado recuerda el dispositivo de un amigo o del trabajo, uno a uno, con ajustes por dispositivo. Mis dispositivos une solo tus propios dispositivos para que compartan portapapeles, archivos y presentaciones.</value>
+  </data>
+  <data name="know.drop_title" xml:space="preserve">
+    <value>Compartir archivos (Soltar)</value>
+  </data>
+  <data name="know.drop_body" xml:space="preserve">
+    <value>Arrastra archivos a la ventana de una sesión para enviarlos directamente por tu conexión cifrada entre dispositivos.</value>
+  </data>
+  <data name="know.clipboard_title" xml:space="preserve">
+    <value>Portapapeles</value>
+  </data>
+  <data name="know.clipboard_body" xml:space="preserve">
+    <value>Mis dispositivos comparten el portapapeles automáticamente. En los dispositivos guardados está desactivado por defecto y se puede activar en cada uno.</value>
+  </data>
+  <data name="know.privacy_title" xml:space="preserve">
+    <value>Privado y entre dispositivos</value>
+  </data>
+  <data name="know.privacy_body" xml:space="preserve">
+    <value>Oyna conecta tus dispositivos directamente, sin cuenta en la nube y sin recopilar datos.</value>
+  </data>
+  <data name="whatsnew.drop.title" xml:space="preserve">
+    <value>Novedad en Oyna: niveles de dispositivo y nombres sencillos</value>
+  </data>
+  <data name="whatsnew.drop.body" xml:space="preserve">
+    <value>Organiza las conexiones en Mis dispositivos y Guardados, pon apodos locales y elige un nombre sencillo para el dispositivo.</value>
+  </data>
+  <data name="hint.connections" xml:space="preserve">
+    <value>Consejo: haz clic en cualquier dispositivo Cerca para comparar códigos y guardarlo o añadirlo a Mis dispositivos.</value>
+  </data>
+  <data name="quality.connecting" xml:space="preserve">
+    <value>Conectando…</value>
+  </data>
+  <data name="quality.sharp" xml:space="preserve">
+    <value>Nítido</value>
+  </data>
+  <data name="quality.adjusting" xml:space="preserve">
+    <value>Ajustando para la Wi-Fi</value>
+  </data>
+  <data name="quality.reconnecting" xml:space="preserve">
+    <value>Reconectando…</value>
+  </data>
+  <data name="quality.paused" xml:space="preserve">
+    <value>En pausa</value>
+  </data>
+  <data name="quality.disconnected" xml:space="preserve">
+    <value>Desconectado</value>
+  </data>
+  <data name="devices.search_placeholder" xml:space="preserve">
+    <value>Filtrar dispositivos o acciones (Ctrl+K)…</value>
+  </data>
+  <data name="devices.qr_pair" xml:space="preserve">
+    <value>Emparejar con código QR</value>
+  </data>
+  <data name="devices.qr_pair_title" xml:space="preserve">
+    <value>Empareja tu teléfono o tableta</value>
+  </data>
+  <data name="devices.qr_pair_body" xml:space="preserve">
+    <value>Abre Oyna en tu teléfono o tableta y escanea este código QR, o elige este PC en Cerca en los próximos dos minutos.</value>
+  </data>
+  <data name="devices.send_files" xml:space="preserve">
+    <value>Enviar archivos…</value>
+  </data>
+  <data name="devices.tier_mine" xml:space="preserve">
+    <value>Mi dispositivo</value>
+  </data>
+  <data name="devices.tier_saved" xml:space="preserve">
+    <value>Guardado</value>
+  </data>
+  <data name="devices.tier_nearby" xml:space="preserve">
+    <value>Cerca</value>
+  </data>
+  <data name="devices.filter_empty" xml:space="preserve">
+    <value>Ningún dispositivo coincide con "{0}".</value>
+  </data>
+  <data name="session.send_files" xml:space="preserve">
+    <value>Enviar archivos…</value>
+  </data>
+  <data name="session.details_toggle" xml:space="preserve">
+    <value>Detalles</value>
+  </data>
+  <data name="session.auto_hide" xml:space="preserve">
+    <value>Ocultar la barra</value>
+  </data>
+  <data name="session.unreachable" xml:space="preserve">
+    <value>{0} no está disponible ahora. Oyna se volverá a conectar cuando vuelva.</value>
+  </data>
+  <data name="session.clipboard_synced" xml:space="preserve">
+    <value>Portapapeles sincronizado</value>
+  </data>
+  <data name="devices.last_used_today" xml:space="preserve">
+    <value>Usado hoy</value>
+  </data>
+  <data name="devices.last_used_yesterday" xml:space="preserve">
+    <value>Usado ayer</value>
+  </data>
+  <data name="devices.last_used_days" xml:space="preserve">
+    <value>Usado hace {0} días</value>
+  </data>
+  <data name="devices.last_used_date" xml:space="preserve">
+    <value>Usado el {0}</value>
+  </data>
+</root>
