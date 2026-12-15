@@ -45,6 +45,7 @@
                 <ComboBoxItem Content="English" Tag="en" />
                 <ComboBoxItem Content="O'zbekcha" Tag="uz" />
                 <ComboBoxItem Content="Русский" Tag="ru" />
+                <ComboBoxItem Content="Español" Tag="es" />
             </ComboBox>
         </Grid>
 

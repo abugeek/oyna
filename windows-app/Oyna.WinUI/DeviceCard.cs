@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
@@ -81,10 +82,10 @@ public sealed class DeviceCard
         var days = (now.ToLocalTime().Date - then.Date).Days;
         return days switch
         {
-            <= 0 => "Last used today",
-            1 => "Last used yesterday",
-            < 7 => $"Last used {days} days ago",
-            _ => $"Last used {then:MMM d}",
+            <= 0 => Strings.Get("devices.last_used_today"),
+            1 => Strings.Get("devices.last_used_yesterday"),
+            < 7 => Strings.Format("devices.last_used_days", days),
+            _ => Strings.Format("devices.last_used_date", then.ToString("MMM d", CultureInfo.CurrentCulture)),
         };
     }
 

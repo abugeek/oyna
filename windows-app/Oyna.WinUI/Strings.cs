@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Oyna.WinUI;
 
 /// <summary>
-/// Localized UI copy for English (default/fallback), Uzbek (Latin), and Russian
+/// Localized UI copy for English (default/fallback), Uzbek (Latin), Russian and Spanish
 /// (Task 27 &amp; Task 28 §2, §4.1). Kept free of WinUI types so unit tests can
 /// validate every key and onboarding step ID against <c>docs/onboarding/steps.json</c>.
 /// </summary>
@@ -12,6 +12,7 @@ internal static class Strings
     internal const string LangEnglish = "en";
     internal const string LangUzbek = "uz";
     internal const string LangRussian = "ru";
+    internal const string LangSpanish = "es";
 
     private static string _language = DetectSystemLanguage();
 
@@ -22,7 +23,7 @@ internal static class Strings
     }
 
     internal static IReadOnlyList<string> SupportedLanguages { get; } =
-        [LangEnglish, LangUzbek, LangRussian];
+        [LangEnglish, LangUzbek, LangRussian, LangSpanish];
 
     internal static string NormalizeLanguage(string? code)
     {
@@ -38,6 +39,10 @@ internal static class Strings
         if (lower.StartsWith("ru", StringComparison.Ordinal))
         {
             return LangRussian;
+        }
+        if (lower.StartsWith("es", StringComparison.Ordinal))
+        {
+            return LangSpanish;
         }
         return LangEnglish;
     }
@@ -203,6 +208,10 @@ internal static class Strings
             ["session.auto_hide"] = "Auto-hide bar",
             ["session.unreachable"] = "{0} isn't reachable right now. Oyna will reconnect when it's back.",
             ["session.clipboard_synced"] = "Clipboard synced",
+            ["devices.last_used_today"] = "Last used today",
+            ["devices.last_used_yesterday"] = "Last used yesterday",
+            ["devices.last_used_days"] = "Last used {0} days ago",
+            ["devices.last_used_date"] = "Last used {0}",
         },
 
         [LangUzbek] = new(StringComparer.Ordinal)
@@ -330,6 +339,10 @@ internal static class Strings
             ["session.auto_hide"] = "Panelni yashirish",
             ["session.unreachable"] = "{0} hozircha ulanmayapti. Qayta paydo bo'lganda Oyna o'zi ulanadi.",
             ["session.clipboard_synced"] = "Bufer sinxronlandi",
+            ["devices.last_used_today"] = "Bugun ishlatilgan",
+            ["devices.last_used_yesterday"] = "Kecha ishlatilgan",
+            ["devices.last_used_days"] = "{0} kun oldin ishlatilgan",
+            ["devices.last_used_date"] = "{0} ishlatilgan",
         },
 
         [LangRussian] = new(StringComparer.Ordinal)
@@ -457,6 +470,135 @@ internal static class Strings
             ["session.auto_hide"] = "Скрывать панель",
             ["session.unreachable"] = "Устройство «{0}» сейчас недоступно. Oyna переподключится, когда оно вернётся.",
             ["session.clipboard_synced"] = "Буфер обмена синхронизирован",
+            ["devices.last_used_today"] = "Открывали сегодня",
+            ["devices.last_used_yesterday"] = "Открывали вчера",
+            ["devices.last_used_days"] = "Открывали {0} дн. назад",
+            ["devices.last_used_date"] = "Открывали {0}",
+        },
+        [LangSpanish] = new(StringComparer.Ordinal)
+        {
+            ["pairing.title"] = "¿Añadir {0}?",
+            ["pairing.instruction"] = "Comprueba que ambas pantallas muestran el mismo código.",
+            ["pairing.question"] = "¿Es igual en ambas pantallas?",
+            ["pairing.just_once"] = "Solo esta vez",
+            ["pairing.save_device"] = "Guardar dispositivo",
+            ["pairing.add_my_devices"] = "Añadir a Mis dispositivos",
+            ["pairing.own_device"] = "Es mi propio dispositivo",
+            ["pairing.own_device_desc"] = "Lo añade a Mis dispositivos: tus dispositivos comparten portapapeles, archivos y más, y se conocen entre sí.",
+            ["pairing.once_hint"] = "Solo esta vez le da acceso solo durante esta visita. No se guarda nada.",
+            ["pairing.soft_cap_warning"] = "Ya tienes {0} dispositivos en Mis dispositivos. ¿Todos son tuyos?",
+            ["pairing.downgraded_saved"] = "Guardado. La otra persona no lo añadió a Mis dispositivos.",
+            ["pairing.downgraded_once"] = "Conectando solo esta vez. La otra persona no lo añadió a Mis dispositivos.",
+            ["pairing.added_mine"] = "Añadido. {0} ya está en Mis dispositivos.",
+            ["pairing.added_saved"] = "Guardado. {0} ya está en Dispositivos guardados.",
+            ["pairing.added_once"] = "Conectando con {0} solo esta vez. No se guarda.",
+            ["pairing.save_this_device"] = "Guardar este dispositivo",
+            ["pairing.is_yours"] = "¿{0} es tu propio dispositivo?",
+            ["pairing.is_yours_hint"] = "Tus propios dispositivos comparten portapapeles, archivos y más.",
+            ["pairing.yes_mine"] = "Sí, es mío",
+            ["pairing.no_save"] = "No, guardarlo",
+            ["pairing.once_visit"] = "Solo esta visita",
+            ["pairing.codes_differ"] = "Los códigos no coinciden",
+            ["devices.my_devices"] = "Mis dispositivos",
+            ["devices.saved"] = "Guardados",
+            ["devices.nearby"] = "Cerca",
+            ["devices.ask_each_time"] = "Preguntarme cada vez",
+            ["devices.clipboard"] = "Portapapeles",
+            ["devices.files"] = "Archivos",
+            ["devices.make_mine"] = "Hacerlo mi dispositivo",
+            ["devices.wake"] = "Despertar",
+            ["devices.waking"] = "Despertando {0}… Puede tardar hasta 30 segundos.",
+            ["devices.wake_unknown"] = "{0} aún no ha compartido cómo despertarlo. Conéctate una vez mientras esté encendido y vuelve a intentarlo.",
+            ["devices.wake_failed"] = "No se pudo enviar la señal para despertar a {0}.",
+            ["devices.wake_timeout"] = "{0} no despertó. Despertar funciona mejor con cable Ethernet, o con un Apple TV o HomePod cerca si es un Mac.",
+            ["devices.rename"] = "Cambiar nombre…",
+            ["devices.rename_title"] = "Apodo local",
+            ["devices.rename_hint"] = "Solo se muestra en este dispositivo. Déjalo en blanco para usar el nombre del propio dispositivo.",
+            ["devices.remove"] = "Quitar",
+            ["devices.remove_mine_hint"] = "Lo quita de todos tus dispositivos",
+            ["devices.remove_mine_confirm"] = "¿Quitar {0} de Mis dispositivos? Se quitará de todos tus dispositivos.",
+            ["devices.stale_banner"] = "Sin ver en 90 días: {0}. ¿Sigue siendo tuyo?",
+            ["devices.keep"] = "Conservar",
+            ["settings.device_name"] = "Nombre del dispositivo",
+            ["settings.device_name_hint"] = "Otros dispositivos ven este nombre cuando te conectas o emparejas.",
+            ["settings.save"] = "Guardar",
+            ["settings.name_saved"] = "Guardado. Los dispositivos conectados verán el nuevo nombre.",
+            ["settings.role"] = "Función en este PC",
+            ["settings.language"] = "Idioma",
+            ["devices.not_sharing"] = "{0} no está compartiendo ahora. Activa Compartir en {0} para conectarte.",
+            ["session.sharing_off"] = "Compartir está desactivado en el otro dispositivo. Actívalo allí para conectarte.",
+            ["settings.show_tour"] = "Volver a mostrar la bienvenida",
+            ["settings.get_to_know"] = "Conoce Oyna",
+            ["onboarding.step.welcome.title"] = "Te damos la bienvenida a Oyna",
+            ["onboarding.step.welcome.body"] = "Oyna conecta tus pantallas, ratón, portapapeles y archivos entre todos tus dispositivos.",
+            ["onboarding.step.name.title"] = "Pon nombre a este dispositivo",
+            ["onboarding.step.name.body"] = "Elige un nombre que verán los otros dispositivos.",
+            ["onboarding.step.name.required"] = "Escribe un nombre para este dispositivo.",
+            ["onboarding.step.name.preview"] = "Aparece en otros dispositivos como",
+            ["onboarding.step.role.title"] = "¿Qué harás aquí?",
+            ["onboarding.step.role.body"] = "Puedes cambiarlo más tarde en Configuración.",
+            ["onboarding.step.role.share"] = "Compartir esta pantalla",
+            ["onboarding.step.role.share_desc"] = "Deja que tus otros dispositivos vean o controlen este PC.",
+            ["onboarding.step.role.view"] = "Ver otras pantallas",
+            ["onboarding.step.role.view_desc"] = "Abre y controla tus otros dispositivos desde este PC.",
+            ["onboarding.step.role.both"] = "Ambas",
+            ["onboarding.step.role.both_desc"] = "Comparte este PC y abre tus otros dispositivos.",
+            ["onboarding.step.connections.title"] = "Tres formas de conectar",
+            ["onboarding.step.connections.body"] = "Elige el nivel de acceso adecuado cada vez que emparejes.",
+            ["onboarding.step.connections.once_desc"] = "Una visita rápida. No se guarda nada.",
+            ["onboarding.step.connections.saved_desc"] = "Un dispositivo que usas a menudo, como un PC del trabajo o el portátil de un amigo.",
+            ["onboarding.step.connections.mine_desc"] = "Solo tus propios dispositivos. Comparten portapapeles, archivos y más.",
+            ["onboarding.step.permissions.title"] = "Permisos",
+            ["onboarding.step.permissions.body"] = "Oyna usa tu red local para que los dispositivos se encuentren.",
+            ["onboarding.step.permissions.network_title"] = "Red privada y firewall",
+            ["onboarding.step.permissions.network_reason"] = "Permite Oyna en tu Wi-Fi privada o red local para que los dispositivos cercanos puedan conectarse.",
+            ["onboarding.step.permissions.network_action"] = "Permitir en el firewall",
+            ["onboarding.step.permissions.network_allowed"] = "Permitido",
+            ["onboarding.step.permissions.host_note"] = "Compartir este PC usa la captura de pantalla de Windows y no necesita permisos adicionales.",
+            ["onboarding.step.permissions.banner"] = "Tu red parece restringida o pública. Cambia a una red privada en Configuración de Windows si los dispositivos no encuentran este PC.",
+            ["onboarding.step.pair_first.title"] = "Empareja tu primer dispositivo",
+            ["onboarding.step.pair_first.body"] = "Abre Oyna en otro dispositivo en la misma Wi-Fi y haz clic en Buscar cerca o escanea un código.",
+            ["onboarding.step.pair_first.find_nearby"] = "Buscar cerca",
+            ["onboarding.back"] = "Atrás",
+            ["onboarding.continue"] = "Continuar",
+            ["onboarding.skip"] = "Omitir",
+            ["onboarding.finish"] = "Terminar",
+            ["know.title"] = "Conoce Oyna",
+            ["know.connections_title"] = "Tipos de conexión",
+            ["know.connections_body"] = "Solo esta vez deja entrar a alguien durante una sesión sin guardar nada. Guardado recuerda el dispositivo de un amigo o del trabajo, uno a uno, con ajustes por dispositivo. Mis dispositivos une solo tus propios dispositivos para que compartan portapapeles, archivos y presentaciones.",
+            ["know.drop_title"] = "Compartir archivos (Soltar)",
+            ["know.drop_body"] = "Arrastra archivos a la ventana de una sesión para enviarlos directamente por tu conexión cifrada entre dispositivos.",
+            ["know.clipboard_title"] = "Portapapeles",
+            ["know.clipboard_body"] = "Mis dispositivos comparten el portapapeles automáticamente. En los dispositivos guardados está desactivado por defecto y se puede activar en cada uno.",
+            ["know.privacy_title"] = "Privado y entre dispositivos",
+            ["know.privacy_body"] = "Oyna conecta tus dispositivos directamente, sin cuenta en la nube y sin recopilar datos.",
+            ["whatsnew.drop.title"] = "Novedad en Oyna: niveles de dispositivo y nombres sencillos",
+            ["whatsnew.drop.body"] = "Organiza las conexiones en Mis dispositivos y Guardados, pon apodos locales y elige un nombre sencillo para el dispositivo.",
+            ["hint.connections"] = "Consejo: haz clic en cualquier dispositivo Cerca para comparar códigos y guardarlo o añadirlo a Mis dispositivos.",
+            ["quality.connecting"] = "Conectando…",
+            ["quality.sharp"] = "Nítido",
+            ["quality.adjusting"] = "Ajustando para la Wi-Fi",
+            ["quality.reconnecting"] = "Reconectando…",
+            ["quality.paused"] = "En pausa",
+            ["quality.disconnected"] = "Desconectado",
+            ["devices.search_placeholder"] = "Filtrar dispositivos o acciones (Ctrl+K)…",
+            ["devices.qr_pair"] = "Emparejar con código QR",
+            ["devices.qr_pair_title"] = "Empareja tu teléfono o tableta",
+            ["devices.qr_pair_body"] = "Abre Oyna en tu teléfono o tableta y escanea este código QR, o elige este PC en Cerca en los próximos dos minutos.",
+            ["devices.send_files"] = "Enviar archivos…",
+            ["devices.tier_mine"] = "Mi dispositivo",
+            ["devices.tier_saved"] = "Guardado",
+            ["devices.tier_nearby"] = "Cerca",
+            ["devices.filter_empty"] = "Ningún dispositivo coincide con \"{0}\".",
+            ["session.send_files"] = "Enviar archivos…",
+            ["session.details_toggle"] = "Detalles",
+            ["session.auto_hide"] = "Ocultar la barra",
+            ["session.unreachable"] = "{0} no está disponible ahora. Oyna se volverá a conectar cuando vuelva.",
+            ["session.clipboard_synced"] = "Portapapeles sincronizado",
+            ["devices.last_used_today"] = "Usado hoy",
+            ["devices.last_used_yesterday"] = "Usado ayer",
+            ["devices.last_used_days"] = "Usado hace {0} días",
+            ["devices.last_used_date"] = "Usado el {0}",
         },
     };
 }

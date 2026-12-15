@@ -68,6 +68,7 @@ struct SettingsView: View {
                     Text("English").tag("en")
                     Text("O'zbekcha").tag("uz")
                     Text("Русский").tag("ru")
+                    Text("Español").tag("es")
                 }
             }
 
