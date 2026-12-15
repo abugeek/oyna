@@ -275,6 +275,9 @@ struct DevicesGrid: View {
             Button(L("card.menu_close", "Close")) { model.disconnect() }
         }
         if let stored = card.stored {
+            if stored.canWake && !card.isNearby && card.phase != .waking {
+                Button(L("card.menu_wake", "Wake")) { model.wake(card) }
+            }
             Divider()
             Button(L("devices.manage", "Device Settings…")) { managingDevice = stored }
             Button(L("devices.rename", "Rename…")) { renamingDevice = stored }
@@ -462,7 +465,7 @@ struct DeviceCardView: View {
                 .font(.system(size: 42, weight: .light))
                 .foregroundStyle(.white.opacity(0.85))
                 .offset(y: -14)
-            if card.phase == .connecting || card.phase == .pairing {
+            if card.phase == .connecting || card.phase == .pairing || card.phase == .waking {
                 ProgressView()
                     .controlSize(.regular)
                     .offset(y: -14)

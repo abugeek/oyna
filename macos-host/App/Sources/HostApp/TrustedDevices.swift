@@ -24,6 +24,8 @@ public struct TrustedDevice: Identifiable, Equatable, Hashable {
     public let askEachTime: Bool
     public let lastSeen: UInt64
     public let publicKey: Data
+    /// The device said how to wake it, so it can be woken while it sleeps.
+    public let canWake: Bool
 
     public var id: Data { publicKey }
 
@@ -131,6 +133,12 @@ public enum TrustedDeviceStore {
         _ = try device.core.promoteToMine(publicKey: publicKey)
     }
 
+    /// Sends a sleeping device its magic packet. Blocks about 200 ms.
+    public static func wake(_ publicKey: Data, at directory: URL) throws -> UInt32 {
+        let device = try open(directory)
+        return try device.core.wakeDevice(publicKey: publicKey)
+    }
+
     public static func removeSavedDevice(_ publicKey: Data, at directory: URL) throws {
         let device = try open(directory)
         try device.core.removeSavedDevice(publicKey: publicKey)
@@ -204,7 +212,8 @@ public enum TrustedDeviceStore {
             canFiles: entry.permissions.files,
             askEachTime: entry.askEachTime,
             lastSeen: entry.lastSeen,
-            publicKey: entry.publicKey
+            publicKey: entry.publicKey,
+            canWake: entry.canWake
         )
     }
 

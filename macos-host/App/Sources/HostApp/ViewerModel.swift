@@ -10,6 +10,8 @@ struct DeviceCard: Identifiable, Hashable {
         case idle
         case pairing
         case connecting
+        /// A magic packet went out; waiting for the device to show up.
+        case waking
         case open
         case unreachable
         case failed(String)
@@ -43,6 +45,7 @@ struct DeviceCard: Identifiable, Hashable {
         switch phase {
         case .pairing: return L("card.pairing", "Checking the code…")
         case .connecting: return L("card.opening", "Opening…")
+        case .waking: return L("card.waking", "Waking…")
         case .open: return L("card.open", "Open in a window")
         case .failed(let message): return message
         case .unreachable, .idle: break
@@ -151,6 +154,50 @@ final class ViewerModel: ObservableObject {
             refreshStoredDevices()
         } catch {
             deviceActionError = "\(error)"
+        }
+    }
+
+    /// Sends a sleeping device its magic packet, then opens it as soon as a
+    /// scan finds it, giving it 30 seconds.
+    func wake(_ card: DeviceCard) {
+        guard let stored = card.stored, stored.canWake else { return }
+        let id = card.id
+        let name = card.name
+        let key = stored.publicKey
+        let directory = deviceDirectoryURL
+        setPhase(.waking, for: id)
+        Task.detached { [weak self] in
+            let sent: Bool
+            do {
+                _ = try TrustedDeviceStore.wake(key, at: directory)
+                sent = true
+            } catch {
+                sent = false
+            }
+            await self?.waitForWake(id: id, name: name, sent: sent)
+        }
+    }
+
+    private func waitForWake(id: String, name: String, sent: Bool) async {
+        guard sent else {
+            setPhase(.failed(LF("card.wake_failed", "Couldn't send the wake signal to %@.", name)), for: id)
+            return
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            try? await Task.sleep(for: .seconds(1))
+            guard let card = cards.first(where: { $0.id == id }), card.phase == .waking else { return }
+            if card.isNearby {
+                setPhase(.idle, for: id)
+                connect(card)
+                return
+            }
+            scan()
+        }
+        if cards.first(where: { $0.id == id })?.phase == .waking {
+            setPhase(.failed(LF("card.wake_timeout",
+                                "%@ didn't wake up. Waking works best on Ethernet, or with an Apple TV or HomePod nearby.",
+                                name)), for: id)
         }
     }
 
@@ -317,7 +364,7 @@ final class ViewerModel: ObservableObject {
                 stored: stored,
                 isNearby: false
             )
-            if let old = previous[card.id], old.phase == .open || old.phase == .connecting {
+            if let old = previous[card.id], old.phase == .open || old.phase == .connecting || old.phase == .waking {
                 card.phase = old.phase
             }
             next.append(card)
@@ -407,7 +454,7 @@ final class ViewerModel: ObservableObject {
     /// Click on a card: open a known device, or add a nearby one first.
     func activate(_ card: DeviceCard) {
         switch card.phase {
-        case .pairing, .connecting: return
+        case .pairing, .connecting, .waking: return
         case .open:
             window?.show()
             return
@@ -419,6 +466,10 @@ final class ViewerModel: ObservableObject {
         }
         if card.isKnown {
             if !card.isNearby {
+                if card.stored?.canWake == true {
+                    wake(card)
+                    return
+                }
                 setPhase(
                     .failed(LF("card.not_sharing", "%@ isn't sharing right now. Turn on sharing there to connect.", card.name)),
                     for: card.id
