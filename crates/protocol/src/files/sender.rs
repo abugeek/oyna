@@ -264,11 +264,8 @@ impl FileSender {
     ///
     /// When the offer cannot fit one frame.
     pub fn offer_packet(&self) -> Result<Vec<u8>, ProtocolError> {
-        let file_count = u16::try_from(self.files.len()).map_err(|_| {
-            ProtocolError::InvalidPayload {
-                kind: "fileOffer",
-            }
-        })?;
+        let file_count = u16::try_from(self.files.len())
+            .map_err(|_| ProtocolError::InvalidPayload { kind: "fileOffer" })?;
         let offer = FileOffer {
             transfer_id: self.id,
             file_count,
@@ -430,8 +427,8 @@ mod tests {
     use super::*;
     use crate::files::codec::{DoneStatus, credit_payload, done_payload};
     use crate::files::receiver::{FileReceiver, FileSink, OutPacket, SinkError};
-    use crate::header::HEADER_SIZE;
     use crate::files::{DATA_HEADER_LEN, FileLimits};
+    use crate::header::HEADER_SIZE;
     use alloc::collections::BTreeMap;
     use alloc::string::ToString;
     use alloc::vec;
@@ -714,7 +711,10 @@ mod tests {
         }
         assert_eq!(verdict, Some((DoneStatus::Ok.wire_id(), 3)));
         assert_eq!(sink.files.get("photo.jpg"), Some(&contents[0]));
-        assert_eq!(sink.files.get("note.txt").map(Vec::as_slice), Some(&b"hello"[..]));
+        assert_eq!(
+            sink.files.get("note.txt").map(Vec::as_slice),
+            Some(&b"hello"[..])
+        );
         assert_eq!(sink.files.get("empty.txt").map(Vec::len), Some(0));
     }
 }
