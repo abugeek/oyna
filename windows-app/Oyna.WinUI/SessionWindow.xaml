@@ -9,6 +9,7 @@
     <Grid
         x:Name="SessionRoot"
         Background="Black"
+        RequestedTheme="Dark"
         AllowDrop="True"
         PointerMoved="SessionRoot_PointerMoved"
         DragEnter="Root_DragEnter"
@@ -30,10 +31,11 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border x:Name="TopBar" Grid.Row="0" Background="#141414" Padding="12,4" MinHeight="36" SizeChanged="TopBar_SizeChanged">
+        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,4" MinHeight="36" SizeChanged="TopBar_SizeChanged">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="0" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -91,75 +93,10 @@
                     HorizontalScrollBarVisibility="Hidden"
                     VerticalScrollMode="Disabled"
                     VerticalScrollBarVisibility="Disabled">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                    <!-- Phase 3 plan 02 M3: Desk | Game | Auto. Hidden until the
-                         host advertises the `game` capability, because a host
-                         that cannot apply the settings must not be asked to. -->
-                    <StackPanel
-                        x:Name="ModeSwitch"
-                        Orientation="Horizontal"
-                        Spacing="0"
-                        VerticalAlignment="Center"
-                        Visibility="Collapsed"
-                        AutomationProperties.Name="Session mode">
-                        <RadioButton
-                            x:Name="DeskModeButton"
-                            Content="Desk"
-                            GroupName="SessionMode"
-                            Padding="10,4"
-                            FontSize="12"
-                            Checked="DeskMode_Checked"
-                            AutomationProperties.Name="Desk mode: ordinary desktop streaming" />
-                        <RadioButton
-                            x:Name="GameModeButton"
-                            Content="Game"
-                            GroupName="SessionMode"
-                            Padding="10,4"
-                            FontSize="12"
-                            Checked="GameMode_Checked"
-                            AutomationProperties.Name="Game mode: latency first, controller input" />
-                        <RadioButton
-                            x:Name="AutoModeButton"
-                            Content="Auto"
-                            GroupName="SessionMode"
-                            Padding="10,4"
-                            FontSize="12"
-                            Checked="AutoMode_Checked"
-                            AutomationProperties.Name="Automatic mode: follow the controller and the host's full-screen game" />
-                    </StackPanel>
-                    <!-- Phase 3 plan 07 M2: the manual override. Game mode also
-                         captures on a click into the picture; this is what a
-                         desk-mode session uses, and what releases it. -->
-                    <Button
-                        x:Name="MouseLockButton"
-                        Content="Lock mouse"
-                        Click="MouseLock_Click"
-                        Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Capture the mouse for aiming in a game" />
-                    <ToggleButton
-                        x:Name="MuteButton"
-                        Content="Mute"
-                        Click="Mute_Click"
-                        Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Mute the other device's sound" />
-                    <Slider
-                        x:Name="VolumeSlider"
-                        Width="90"
-                        Minimum="0"
-                        Maximum="100"
-                        Value="100"
-                        VerticalAlignment="Center"
-                        ValueChanged="Volume_ValueChanged"
-                        AutomationProperties.Name="Volume" />
-                    <Button
-                        x:Name="FallbackTcpButton"
-                        Content="Use TCP"
-                        Click="FallbackTcp_Click"
-                        Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Fallback to TCP video connection" />
+                    <!-- The capsule keeps what a person reaches for during a
+                         session: files, sound, full screen. Mode, mouse lock,
+                         pause and the technical extras live in More. -->
+                    <StackPanel Orientation="Horizontal" Spacing="4">
                     <!-- Phase 3 plan 08 M3: full screen is what lets a VRR
                          panel follow our frames. The note says why tearing is
                          not running when it is not. -->
@@ -180,22 +117,32 @@
                         FontSize="12"
                         AutomationProperties.Name="Send files to the other device"
                         AutomationProperties.AutomationId="SendFilesButton" />
-                    <ToggleButton
-                        x:Name="DetailsToggleButton"
-                        Content="Details"
-                        Click="DetailsToggle_Click"
+                    <Button
+                        x:Name="SoundButton"
                         Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Show technical connection details"
-                        AutomationProperties.AutomationId="DetailsToggleButton" />
-                    <ToggleButton
-                        x:Name="AutoHideButton"
-                        Content="Auto-hide bar"
-                        Click="AutoHide_Click"
-                        Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Automatically hide the top control bar"
-                        AutomationProperties.AutomationId="AutoHideButton" />
+                        ToolTipService.ToolTip="Sound"
+                        AutomationProperties.Name="Sound">
+                        <FontIcon x:Name="SoundGlyph" Glyph="&#xE767;" FontSize="14" />
+                        <Button.Flyout>
+                            <Flyout Placement="Bottom">
+                                <StackPanel Spacing="8" MinWidth="200">
+                                    <ToggleButton
+                                        x:Name="MuteButton"
+                                        Content="Mute"
+                                        Click="Mute_Click"
+                                        HorizontalAlignment="Stretch"
+                                        AutomationProperties.Name="Mute the other device's sound" />
+                                    <Slider
+                                        x:Name="VolumeSlider"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        Value="100"
+                                        ValueChanged="Volume_ValueChanged"
+                                        AutomationProperties.Name="Volume" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
                     <Button
                         x:Name="FullScreenButton"
                         Content="Full screen"
@@ -203,31 +150,61 @@
                         Padding="10,4"
                         FontSize="12"
                         AutomationProperties.Name="Full screen: lets a variable refresh display follow the stream" />
-                    <Button
-                        x:Name="PauseButton"
-                        Content="Pause"
-                        Click="Pause_Click"
-                        Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Pause the session" />
-                    <Button
-                        x:Name="DisconnectButton"
-                        Content="Disconnect"
-                        Click="Disconnect_Click"
-                        Padding="10,4"
-                        FontSize="12"
-                        AutomationProperties.Name="Disconnect the session" />
                     </StackPanel>
                 </ScrollViewer>
                 <Button
                     x:Name="TopBarOverflowButton"
                     Grid.Column="3"
-                    Content="⋯"
                     Click="TopBarOverflow_Click"
-                    Padding="10,2"
-                    FontSize="14"
-                    Visibility="Collapsed"
-                    AutomationProperties.Name="Session actions" />
+                    Padding="10,4"
+                    ToolTipService.ToolTip="More"
+                    AutomationProperties.Name="More session actions">
+                    <FontIcon Glyph="&#xE712;" FontSize="14" />
+                </Button>
+                <Button
+                    x:Name="DisconnectButton"
+                    Grid.Column="4"
+                    Content="End"
+                    Click="Disconnect_Click"
+                    Padding="12,4"
+                    FontSize="12"
+                    Style="{ThemeResource AccentButtonStyle}"
+                    AutomationProperties.Name="End the session" />
+                <!-- State holders for the actions that live in More. They are
+                     never shown; the menu reads and drives them so the session
+                     code keeps one source of truth for each control. -->
+                <StackPanel Visibility="Collapsed">
+                    <!-- Phase 3 plan 02 M3: Desk | Game | Auto. Hidden until the
+                         host advertises the `game` capability, because a host
+                         that cannot apply the settings must not be asked to. -->
+                    <StackPanel
+                        x:Name="ModeSwitch"
+                        Visibility="Collapsed"
+                        AutomationProperties.Name="Session mode">
+                        <RadioButton
+                            x:Name="DeskModeButton"
+                            Content="Desk"
+                            GroupName="SessionMode"
+                            Checked="DeskMode_Checked" />
+                        <RadioButton
+                            x:Name="GameModeButton"
+                            Content="Game"
+                            GroupName="SessionMode"
+                            Checked="GameMode_Checked" />
+                        <RadioButton
+                            x:Name="AutoModeButton"
+                            Content="Auto"
+                            GroupName="SessionMode"
+                            Checked="AutoMode_Checked" />
+                    </StackPanel>
+                    <!-- Phase 3 plan 07 M2: the manual override. Game mode also
+                         captures on a click into the picture. -->
+                    <Button x:Name="MouseLockButton" Content="Lock mouse" Click="MouseLock_Click" />
+                    <Button x:Name="FallbackTcpButton" Content="Use TCP" Click="FallbackTcp_Click" />
+                    <ToggleButton x:Name="DetailsToggleButton" Content="Details" Click="DetailsToggle_Click" AutomationProperties.AutomationId="DetailsToggleButton" />
+                    <ToggleButton x:Name="AutoHideButton" Content="Auto-hide bar" IsChecked="True" Click="AutoHide_Click" AutomationProperties.AutomationId="AutoHideButton" />
+                    <Button x:Name="PauseButton" Content="Pause" Click="Pause_Click" />
+                </StackPanel>
             </Grid>
         </Border>
 

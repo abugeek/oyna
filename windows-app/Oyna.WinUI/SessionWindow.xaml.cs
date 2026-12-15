@@ -73,7 +73,10 @@ public sealed partial class SessionWindow : Window
     private RawMouseInput? _rawMouseInput;
     private bool _mouseLocked;
     private bool _showTechnicalDetails;
-    private bool _autoHideTopBar;
+    // The bar hides itself by default once the picture is up; More can keep it.
+    private bool _autoHideTopBar = true;
+    // "Show technical details" in Settings: unlocks Details and Use TCP in More.
+    private readonly bool _developerExtras;
     private readonly DispatcherTimer _topBarHideTimer;
     private readonly DispatcherTimer _reconnectGraceTimer;
     private readonly DispatcherTimer _reconnectLongWaitTimer;
@@ -221,6 +224,7 @@ public sealed partial class SessionWindow : Window
 
         _pendingInitialFiles = options.InitialFilesToSend;
         _showTechnicalDetails = DeviceMemory.Load(App.DataDirectory).ShowDetails;
+        _developerExtras = _showTechnicalDetails;
         DetailsToggleButton.IsChecked = _showTechnicalDetails;
         SendFilesButton.Content = Strings.Get("session.send_files");
         DetailsToggleButton.Content = Strings.Get("session.details_toggle");
@@ -420,61 +424,80 @@ public sealed partial class SessionWindow : Window
 
     private void TopBar_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var narrow = e.NewSize.Width < 720;
+        // More is always there; on a narrow window it also takes the capsule's
+        // own buttons so nothing has to scroll.
+        var narrow = e.NewSize.Width < 560;
         TopBarActionsScroll.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        TopBarOverflowButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void TopBarOverflow_Click(object sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
-        if (MouseLockButton.Visibility == Visibility.Visible)
+        var narrow = TopBarActionsScroll.Visibility != Visibility.Visible;
+        if (narrow)
         {
-            var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? "Lock mouse" };
-            lockItem.Click += (_, _) => MouseLock_Click(MouseLockButton, new RoutedEventArgs());
-            menu.Items.Add(lockItem);
+            var sendItem = new MenuFlyoutItem { Text = SendFilesButton.Content?.ToString() ?? "Send files…" };
+            sendItem.Click += (_, _) => SendFiles_Click(SendFilesButton, new RoutedEventArgs());
+            menu.Items.Add(sendItem);
+            var muteItem = new ToggleMenuFlyoutItem { Text = "Mute", IsChecked = MuteButton.IsChecked == true };
+            muteItem.Click += (_, _) =>
+            {
+                MuteButton.IsChecked = muteItem.IsChecked;
+                Mute_Click(MuteButton, new RoutedEventArgs());
+            };
+            menu.Items.Add(muteItem);
+            var fsItem = new MenuFlyoutItem { Text = FullScreenButton.Content?.ToString() ?? "Full screen" };
+            fsItem.Click += (_, _) => FullScreen_Click(FullScreenButton, new RoutedEventArgs());
+            menu.Items.Add(fsItem);
+            menu.Items.Add(new MenuFlyoutSeparator());
         }
-        var muteItem = new MenuFlyoutItem { Text = MuteButton.IsChecked == true ? "Unmute" : "Mute" };
-        muteItem.Click += (_, _) =>
+        if (ModeSwitch.Visibility == Visibility.Visible)
         {
-            MuteButton.IsChecked = MuteButton.IsChecked != true;
-            Mute_Click(MuteButton, new RoutedEventArgs());
+            AddModeItem(menu, "Desk", DeskModeButton);
+            AddModeItem(menu, "Game", GameModeButton);
+            AddModeItem(menu, "Auto", AutoModeButton);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? "Lock mouse" };
+        lockItem.Click += (_, _) => MouseLock_Click(MouseLockButton, new RoutedEventArgs());
+        menu.Items.Add(lockItem);
+        var pauseItem = new MenuFlyoutItem { Text = PauseButton.Content?.ToString() ?? "Pause" };
+        pauseItem.Click += (_, _) => Pause_Click(PauseButton, new RoutedEventArgs());
+        menu.Items.Add(pauseItem);
+        var autoHideItem = new ToggleMenuFlyoutItem { Text = "Hide this bar automatically", IsChecked = _autoHideTopBar };
+        autoHideItem.Click += (_, _) =>
+        {
+            AutoHideButton.IsChecked = autoHideItem.IsChecked;
+            AutoHide_Click(AutoHideButton, new RoutedEventArgs());
         };
-        menu.Items.Add(muteItem);
-        if (FallbackTcpButton.Visibility == Visibility.Visible)
+        menu.Items.Add(autoHideItem);
+        if (_developerExtras)
         {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var detailsItem = new ToggleMenuFlyoutItem { Text = "Details", IsChecked = DetailsToggleButton.IsChecked == true };
+            detailsItem.Click += (_, _) =>
+            {
+                DetailsToggleButton.IsChecked = detailsItem.IsChecked;
+                DetailsToggle_Click(DetailsToggleButton, new RoutedEventArgs());
+            };
+            menu.Items.Add(detailsItem);
             var tcpItem = new MenuFlyoutItem { Text = FallbackTcpButton.Content?.ToString() ?? "Use TCP" };
             tcpItem.Click += (_, _) => FallbackTcp_Click(FallbackTcpButton, new RoutedEventArgs());
             menu.Items.Add(tcpItem);
         }
-        var sendItem = new MenuFlyoutItem { Text = "Send files…" };
-        sendItem.Click += (_, _) => SendFiles_Click(SendFilesButton, new RoutedEventArgs());
-        menu.Items.Add(sendItem);
-        var detailsItem = new MenuFlyoutItem { Text = DetailsToggleButton.IsChecked == true ? "Hide details" : "Details" };
-        detailsItem.Click += (_, _) =>
-        {
-            DetailsToggleButton.IsChecked = DetailsToggleButton.IsChecked != true;
-            DetailsToggle_Click(DetailsToggleButton, new RoutedEventArgs());
-        };
-        menu.Items.Add(detailsItem);
-        var autoHideItem = new MenuFlyoutItem { Text = AutoHideButton.IsChecked == true ? "Keep bar visible" : "Auto-hide bar" };
-        autoHideItem.Click += (_, _) =>
-        {
-            AutoHideButton.IsChecked = AutoHideButton.IsChecked != true;
-            AutoHide_Click(AutoHideButton, new RoutedEventArgs());
-        };
-        menu.Items.Add(autoHideItem);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var fsItem = new MenuFlyoutItem { Text = FullScreenButton.Content?.ToString() ?? "Full screen" };
-        fsItem.Click += (_, _) => FullScreen_Click(FullScreenButton, new RoutedEventArgs());
-        menu.Items.Add(fsItem);
-        var pauseItem = new MenuFlyoutItem { Text = PauseButton.Content?.ToString() ?? "Pause" };
-        pauseItem.Click += (_, _) => Pause_Click(PauseButton, new RoutedEventArgs());
-        menu.Items.Add(pauseItem);
-        var disconnectItem = new MenuFlyoutItem { Text = "Disconnect" };
-        disconnectItem.Click += (_, _) => Disconnect_Click(DisconnectButton, new RoutedEventArgs());
-        menu.Items.Add(disconnectItem);
         menu.ShowAt((FrameworkElement)sender);
+    }
+
+    private static void AddModeItem(MenuFlyout menu, string text, RadioButton source)
+    {
+        var item = new RadioMenuFlyoutItem
+        {
+            Text = text,
+            GroupName = "SessionMode",
+            IsChecked = source.IsChecked == true,
+        };
+        item.Click += (_, _) => source.IsChecked = true;
+        menu.Items.Add(item);
     }
 
     private void ToggleTopBarAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -778,6 +801,7 @@ public sealed partial class SessionWindow : Window
     {
         _audio.SetVolume(VolumeSlider.Value / 100.0, MuteButton.IsChecked == true);
         MuteButton.Content = MuteButton.IsChecked == true ? "Unmute" : "Mute";
+        SoundGlyph.Glyph = MuteButton.IsChecked == true ? "\uE74F" : "\uE767";
     }
 
     /// Consumes the presenter's one-shot "decoder reset" flag. The presenter
@@ -1882,9 +1906,10 @@ public sealed partial class SessionWindow : Window
             _fullscreen = false;
         }
         FullScreenButton.Content = _fullscreen ? "Windowed" : "Full screen";
-        _autoHideTopBar = _fullscreen;
-        AutoHideButton.IsChecked = _fullscreen;
-        if (_fullscreen)
+        // Full screen always hides the bar; windowed goes back to the person's
+        // own choice in More.
+        _autoHideTopBar = _fullscreen || AutoHideButton.IsChecked == true;
+        if (_autoHideTopBar)
         {
             ScheduleTopBarHide();
         }

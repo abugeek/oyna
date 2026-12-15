@@ -26,6 +26,7 @@
                     <SolidColorBrush x:Key="OynaTextPrimaryBrush" Color="#0C141D" />
                     <SolidColorBrush x:Key="OynaTextMutedBrush" Color="#4E5963" />
                     <SolidColorBrush x:Key="OynaAccentBrush" Color="#0E7872" />
+                    <SolidColorBrush x:Key="OynaSessionBarBrush" Color="#F20C141D" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="OynaCanvasBrush" Color="#0C141D" />
@@ -33,6 +34,7 @@
                     <SolidColorBrush x:Key="OynaTextPrimaryBrush" Color="#EEF1F2" />
                     <SolidColorBrush x:Key="OynaTextMutedBrush" Color="#A3AEB8" />
                     <SolidColorBrush x:Key="OynaAccentBrush" Color="#55C6BE" />
+                    <SolidColorBrush x:Key="OynaSessionBarBrush" Color="#F20C141D" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
