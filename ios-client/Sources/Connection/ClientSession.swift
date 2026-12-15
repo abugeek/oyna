@@ -305,6 +305,7 @@ final class ClientSession {
             self.stream = stream
             self.library.markUsed(self.settings.id)
             self.isConnected = true
+            SessionActivityController.shared.live(deviceID: self.settings.id, name: self.activityName)
             self.isConnecting = false
             self.hasShownPicture = true
             self.decodedFrames = 0
@@ -669,6 +670,7 @@ final class ClientSession {
         let oldEngine = engine
         engine = nil
         if let oldEngine { Task { @concurrent in await oldEngine.close() } }
+        if isConnected { SessionActivityController.shared.reconnecting() }
         isConnected = false
         stream = nil
         features = HostFeatures()
@@ -733,7 +735,16 @@ final class ClientSession {
     }
 
     /// Handles an incoming oyna:// deep link, e.g. from a camera scan of a QR code (Phase 2 N8).
+    /// The name the Live Activity shows: the saved name, else the address.
+    private var activityName: String {
+        library.hosts.first(where: { $0.id == settings.id })?.name ?? settings.host
+    }
+
     func handleOpenUrl(_ url: URL) {
+        if let id = SharedDevices.deviceToOpen(from: url) {
+            DeviceOpenRequests.shared.pendingID = id
+            return
+        }
         let raw = url.absoluteString
         if raw.hasPrefix("oyna://p#") || raw.contains("/p#") {
             do {
@@ -792,6 +803,7 @@ final class ClientSession {
     }
 
     func disconnect() {
+        SessionActivityController.shared.end()
         hasShownPicture = false
         wantsConnection = false
         resumeRequested = false

@@ -11,6 +11,7 @@ final class HostLibrary {
         if let data = defaults.data(forKey: "savedHosts"), let hosts = try? JSONDecoder().decode([SavedHost].self, from: data) {
             self.hosts = hosts
         }
+        SessionActivityController.publish(self.hosts)
     }
 
     func save(_ host: SavedHost) throws {
@@ -29,6 +30,7 @@ final class HostLibrary {
         defaults.set(try JSONEncoder().encode(updated), forKey: "savedHosts")
         hosts = updated
         OynaShortcuts.updateAppShortcutParameters()
+        SessionActivityController.publish(updated)
     }
 
     /// Stamps a saved host as just used, so it sorts first and says "today".
@@ -44,5 +46,6 @@ final class HostLibrary {
         defaults.set(try JSONEncoder().encode(updated), forKey: "savedHosts")
         hosts = updated
         OynaShortcuts.updateAppShortcutParameters()
+        SessionActivityController.publish(updated)
     }
 }

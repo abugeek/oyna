@@ -24,7 +24,11 @@ targets:
   Oyna:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources: [Sources, Shared]
+    entitlements:
+      path: Oyna.entitlements
+      properties:
+        com.apple.security.application-groups: [group.oyna.abugeek]
     info:
       path: Info.plist
       properties:
@@ -36,7 +40,15 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         # Handoff of an open device between Oyna on a Mac and on an iPhone or iPad.
         NSUserActivityTypes: [oyna.abugeek.open-device]
+        # The open session on the Lock Screen and in the Dynamic Island.
+        NSSupportsLiveActivities: true
+        # oyna://open?device=<id> from the Home Screen widget; oyna://p#… pairing.
+        CFBundleURLTypes:
+          - CFBundleURLName: oyna.abugeek.ios
+            CFBundleURLSchemes: [oyna]
     dependencies:
+      - target: OynaWidgets
+        embed: true
       - package: OynaStreamCore
       # Plan 09-M3: decode to the decoder's own surface and draw it with Metal.
       - package: OynaStreamCore
@@ -53,6 +65,29 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  OynaWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    entitlements:
+      path: OynaWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.oyna.abugeek]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Oyna
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.ios.widgets
+        TARGETED_DEVICE_FAMILY: '1,2'
+        GENERATE_INFOPLIST_FILE: YES
+        # The widgets link no Rust; only the app does.
+        OTHER_LDFLAGS: ''
+        LIBRARY_SEARCH_PATHS: ''
+        SKIP_INSTALL: YES
   OynaUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -64,5 +99,6 @@ schemes:
     build:
       targets:
         Oyna: all
+        OynaWidgets: all
     test:
       targets: [OynaUITests]
