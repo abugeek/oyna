@@ -81,6 +81,9 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Title = string.IsNullOrWhiteSpace(App.InstanceId) ? "Oyna" : $"Oyna ({App.DeviceName})";
         WindowIcon.Apply(AppWindow);
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        AppTitleText.Text = Title;
         AppWindow.Resize(new SizeInt32(960, 680));
         YoursGrid.ItemsSource = _yours;
         SavedGrid.ItemsSource = _saved;
