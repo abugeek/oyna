@@ -667,7 +667,6 @@ struct PairingSheet: View {
 
     @State private var typing = false
     @State private var typed = ""
-    @State private var isMyOwnDevice = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -697,112 +696,67 @@ struct PairingSheet: View {
                     .frame(width: 280)
             }
 
-            Text(L("pair_sheet.question", "Do the codes match?"))
-                .font(.headline)
-
-            if !typing {
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: $isMyOwnDevice) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("pair_sheet.mine_checkbox", "This is my own device"))
-                                .font(.body.weight(.medium))
-                            Text(L("pair_sheet.mine_hint",
-                                   "Adds it to My Devices: your devices share clipboard, files and more, and learn about each other."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-
-                    if isMyOwnDevice && myDevicesCount >= softCap {
-                        Label {
-                            Text(LF("pair_sheet.soft_cap_warning",
-                                    "You already have %d devices in My Devices. Are all of them yours?",
-                                    softCap))
-                                .font(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            ViewThatFits(in: .horizontal) {
+            if typing {
                 HStack(spacing: 12) {
                     Button(L("pair_sheet.no", "No")) { onAnswer(.reject) }
                         .oynaGlassButton()
-                        .controlSize(.large)
                         .keyboardShortcut(.cancelAction)
-                    if typing {
-                        Button(L("pair_sheet.use_code", "Use This Code")) {
-                            onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
-                        }
-                        .oynaProminentButton()
-                        .controlSize(.large)
-                        .disabled(typed.count < 4)
-                    } else {
-                        Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
-                            .oynaGlassButton()
-                            .controlSize(.large)
-                        Button(isMyOwnDevice
-                               ? L("pair_sheet.add_mine", "Add to My Devices")
-                               : L("pair_sheet.save", "Save Device")) {
-                            onAnswer(isMyOwnDevice ? .acceptMine : .acceptSaved)
-                        }
-                        .oynaProminentButton()
-                        .controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
+                    Button(L("pair_sheet.use_code", "Use This Code")) {
+                        onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
+                    .oynaProminentButton()
+                    .disabled(typed.count < 4)
+                    .keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.large)
+            } else {
+                // One question decides the trust level: mine, saved, or this visit only.
+                VStack(spacing: 4) {
+                    Text(LF("pair_sheet.is_yours", "Is %@ your own device?", prompt.peerName))
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    Text(L("pair_sheet.is_yours_hint", "Your own devices share clipboard, files and more."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
 
-                VStack(spacing: 10) {
-                    if typing {
-                        Button(L("pair_sheet.use_code", "Use This Code")) {
-                            onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .oynaProminentButton()
-                        .controlSize(.large)
-                        .disabled(typed.count < 4)
-                    } else {
-                        Button(isMyOwnDevice
-                               ? L("pair_sheet.add_mine", "Add to My Devices")
-                               : L("pair_sheet.save", "Save Device")) {
-                            onAnswer(isMyOwnDevice ? .acceptMine : .acceptSaved)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .oynaProminentButton()
-                        .controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
-                        Button(L("pair_sheet.once", "Just This Once")) { onAnswer(.acceptOnce) }
-                            .frame(maxWidth: .infinity)
-                            .oynaGlassButton()
-                            .controlSize(.large)
+                if myDevicesCount >= softCap {
+                    Label {
+                        Text(LF("pair_sheet.soft_cap_warning",
+                                "You already have %d devices in My Devices. Are all of them yours?",
+                                softCap))
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
                     }
-                    Button(L("pair_sheet.no", "No")) { onAnswer(.reject) }
-                        .frame(maxWidth: .infinity)
-                        .oynaGlassButton()
-                        .controlSize(.large)
-                        .keyboardShortcut(.cancelAction)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 }
-            }
-            if !typing {
-                Text(L("pair_sheet.once_hint",
-                       "Just This Once lets it in for this visit only. Nothing is saved."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(L("pair_sheet.type_instead", "Can't see the other screen? Type its code")) { typing = true }
-                    .buttonStyle(.link)
-                    .font(.callout)
+
+                HStack(spacing: 12) {
+                    Button(L("pair_sheet.no_save", "No, save it")) { onAnswer(.acceptSaved) }
+                        .oynaGlassButton()
+                    Button(L("pair_sheet.yes_mine", "Yes, it's mine")) { onAnswer(.acceptMine) }
+                        .oynaProminentButton()
+                        .keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.large)
+
+                VStack(spacing: 8) {
+                    HStack(spacing: 20) {
+                        Button(L("pair_sheet.once_visit", "Just this visit")) { onAnswer(.acceptOnce) }
+                            .help(L("pair_sheet.once_hint", "Just This Once lets it in for this visit only. Nothing is saved."))
+                        Button(L("pair_sheet.codes_differ", "The codes don't match")) { onAnswer(.reject) }
+                            .keyboardShortcut(.cancelAction)
+                    }
+                    Button(L("pair_sheet.type_instead", "Can't see the other screen? Type its code")) { typing = true }
+                }
+                .buttonStyle(.link)
+                .font(.callout)
             }
         }
         .padding(32)

@@ -163,8 +163,6 @@ struct HostPairingPrompt: View {
     let softCap: Int
     let finish: (NSApplication.ModalResponse) -> Void
 
-    @State private var isMyOwnDevice = false
-
     var body: some View {
         VStack(spacing: 16) {
             OynaMark(size: 36)
@@ -188,66 +186,60 @@ struct HostPairingPrompt: View {
             .padding(.horizontal, 32)
             .oynaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
-            Text(L("pair_sheet.question", "Do the codes match?"))
-                .font(.headline)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: $isMyOwnDevice) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("pair_sheet.mine_checkbox", "This is my own device"))
-                            .font(.body.weight(.medium))
-                        Text(L("pair_sheet.mine_hint",
-                               "Adds it to My Devices: your devices share clipboard, files and more, and learn about each other."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .toggleStyle(.checkbox)
-
-                if isMyOwnDevice && myDevicesCount >= softCap {
-                    Label {
-                        Text(LF("pair_sheet.soft_cap_warning",
-                                "You already have %d devices in My Devices. Are all of them yours?",
-                                softCap))
-                            .font(.caption)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                }
+            // One question decides the trust level: mine, saved, or this visit only.
+            VStack(spacing: 4) {
+                Text(LF("pair_sheet.is_yours", "Is %@ your own device?", peer))
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text(L("pair_sheet.is_yours_hint", "Your own devices share clipboard, files and more."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if myDevicesCount >= softCap {
+                Label {
+                    Text(LF("pair_sheet.soft_cap_warning",
+                            "You already have %d devices in My Devices. Are all of them yours?",
+                            softCap))
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            }
 
             HStack(spacing: 12) {
-                Button(L("pair_sheet.no", "No")) { finish(PairingModalCode.reject) }
-                    .oynaGlassButton()
-                    .keyboardShortcut(.cancelAction)
-                Button(L("pair_sheet.once", "Just This Once")) {
+                Button(L("pair_sheet.no_save", "No, save it")) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    finish(PairingModalCode.once)
+                    finish(PairingModalCode.save)
                 }
                 .oynaGlassButton()
-                Button(isMyOwnDevice
-                       ? L("pair_sheet.add_mine", "Add to My Devices")
-                       : L("pair_sheet.save", "Save Device")) {
+                Button(L("pair_sheet.yes_mine", "Yes, it's mine")) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                    finish(isMyOwnDevice ? PairingModalCode.mine : PairingModalCode.save)
+                    finish(PairingModalCode.mine)
                 }
                 .oynaProminentButton()
                 .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)
-            Text(L("pair_sheet.once_hint",
-                   "Just This Once lets it in for this visit only. Nothing is saved."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 20) {
+                Button(L("pair_sheet.once_visit", "Just this visit")) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    finish(PairingModalCode.once)
+                }
+                .buttonStyle(.link)
+                .help(L("pair_sheet.once_hint", "Just This Once lets it in for this visit only. Nothing is saved."))
+                Button(L("pair_sheet.codes_differ", "The codes don't match")) { finish(PairingModalCode.reject) }
+                    .buttonStyle(.link)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .font(.callout)
         }
         .padding(32)
         .frame(width: 540)
