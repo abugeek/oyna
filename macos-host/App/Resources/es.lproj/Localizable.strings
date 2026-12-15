@@ -289,3 +289,5 @@
 "card.menu_wake" = "Despertar";
 "card.wake_failed" = "No se pudo enviar la señal para despertar a %@.";
 "card.wake_timeout" = "%@ no despertó. Despertar funciona mejor con cable Ethernet, o con un Apple TV o HomePod cerca.";
+"handoff.not_paired" = "Ese dispositivo aún no está emparejado con este Mac. Añádelo aquí primero.";
+"handoff.not_paired_named" = "%@ aún no está emparejado con este Mac. Añádelo aquí primero.";

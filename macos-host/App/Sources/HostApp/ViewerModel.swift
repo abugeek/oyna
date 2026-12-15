@@ -42,6 +42,10 @@ struct DeviceCard: Identifiable, Hashable {
         stored?.displayName ?? name
     }
 
+    /// The id the iPhone and other Oyna apps know this device by; nil until
+    /// it is paired, because only pairing tells this Mac its key.
+    var deviceID: String? { stored?.deviceID }
+
     /// The one status line under the name (§3: no addresses, no protocol words).
     var statusLine: String {
         switch phase {
@@ -92,6 +96,9 @@ private struct RememberedDevice: Codable, Hashable {
     var port: UInt16
     /// When a session to it last opened.
     var lastUsed: Date? = nil
+    /// The shared device id (`DeviceID`), filled in once the device is paired.
+    /// Names change and repeat; this does not.
+    var deviceID: String? = nil
 }
 
 /// State for the pairing sheet: the code and emblem both screens compare.
@@ -137,6 +144,8 @@ final class ViewerModel: ObservableObject {
     /// The text both sides last agreed on, so a clipboard sync never echoes.
     private var lastClipboardText: String?
     private var lastFound: [DiscoveredHost] = []
+    /// Offered to the person's other Apple devices while a session is open.
+    private var handoff: NSUserActivity?
 
     private static let rememberedKey = "rememberedDevices"
 
@@ -174,6 +183,7 @@ final class ViewerModel: ObservableObject {
         } catch {
             log("viewer: could not load stored devices: \(error)")
         }
+        fillRememberedIDs()
         merge(lastFound)
     }
 
@@ -351,7 +361,26 @@ final class ViewerModel: ObservableObject {
 
     private func storedMatch(forName name: String) -> TrustedDevice? {
         let all = myDevices + savedDevices
+        if let id = remembered.first(where: { $0.name == name })?.deviceID,
+           let byID = all.first(where: { $0.deviceID == id }) {
+            return byID
+        }
         return all.first { $0.name == name || $0.displayName == name }
+    }
+
+    /// Writes the shared id onto remembered devices that are paired, so a
+    /// rename on the other side no longer loses the match.
+    private func fillRememberedIDs() {
+        let all = myDevices + savedDevices
+        var changed = false
+        for index in remembered.indices where remembered[index].deviceID == nil {
+            let name = remembered[index].name
+            if let match = all.first(where: { $0.name == name || $0.displayName == name }) {
+                remembered[index].deviceID = match.deviceID
+                changed = true
+            }
+        }
+        if changed { saveRemembered() }
     }
 
     private func merge(_ found: [DiscoveredHost]) {
@@ -681,6 +710,7 @@ final class ViewerModel: ObservableObject {
                     self.session = session
                     self.setPhase(.open, for: id)
                     self.markUsed(id)
+                    self.offerHandoff(for: id)
                     controller.bind(session: session)
                 }
             } catch {
@@ -714,6 +744,36 @@ final class ViewerModel: ObservableObject {
                  "Couldn't open it. It may be asleep or on another network.")
     }
 
+    // MARK: - Handoff
+
+    /// Lets the person pick the same device up on their iPhone or iPad. Only
+    /// paired devices are offered, because the other side opens a device only
+    /// through its own pairing.
+    private func offerHandoff(for id: String) {
+        handoff?.invalidate()
+        handoff = nil
+        guard let card = cards.first(where: { $0.id == id }), let deviceID = card.deviceID else { return }
+        let activity = NSUserActivity(activityType: DeviceHandoff.activityType)
+        activity.title = card.displayName
+        activity.addUserInfoEntries(from: DeviceHandoff.userInfo(deviceID: deviceID, name: card.displayName))
+        activity.isEligibleForHandoff = true
+        activity.becomeCurrent()
+        handoff = activity
+    }
+
+    /// A device handed over from another Apple device. Opens it when this Mac
+    /// already has it paired; otherwise says how to add it.
+    func continueHandoff(deviceID: String, name: String) {
+        refreshStoredDevices()
+        if let card = cards.first(where: { $0.deviceID == deviceID }) {
+            activate(card)
+            return
+        }
+        status = name.isEmpty
+            ? L("handoff.not_paired", "That device isn't paired with this Mac yet. Add it here first.")
+            : LF("handoff.not_paired_named", "%@ isn't paired with this Mac yet. Add it here first.", name)
+    }
+
     /// Developer path (N6): an address that discovery cannot see.
     func connect(address: String, pinnedCode: String) {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -738,6 +798,8 @@ final class ViewerModel: ObservableObject {
     }
 
     func sessionEnded() {
+        handoff?.invalidate()
+        handoff = nil
         if let openCardID { setPhase(.idle, for: openCardID) }
         session = nil
         openCardID = nil

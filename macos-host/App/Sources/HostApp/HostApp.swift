@@ -3,6 +3,7 @@ import AppKit
 import OynaHostKit
 import CoreGraphics
 import ApplicationServices
+import OynaStreamCore
 
 @main
 struct HostApp: App {
@@ -48,6 +49,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         } else {
             showOnboarding()
         }
+        return true
+    }
+
+    /// Handoff from the iPhone or iPad: open the same device here. A menu-bar
+    /// app may not be offered Handoff by macOS at all; when it is, this runs.
+    func application(_ application: NSApplication, willContinueUserActivityWithType type: String) -> Bool {
+        type == DeviceHandoff.activityType
+    }
+
+    func application(
+        _ application: NSApplication,
+        continue userActivity: NSUserActivity,
+        restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        guard probe.hasOnboarded,
+              let handed = DeviceHandoff.read(type: userActivity.activityType, userInfo: userActivity.userInfo)
+        else { return false }
+        showDevices()
+        DevicesWindowController.shared.model.continueHandoff(deviceID: handed.deviceID, name: handed.name)
         return true
     }
 

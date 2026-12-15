@@ -27,6 +27,11 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- Handoff of an open device between Oyna on a Mac and on an iPhone or iPad. -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>oyna.abugeek.open-device</string>
+	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>Oyna</string>
 </dict>

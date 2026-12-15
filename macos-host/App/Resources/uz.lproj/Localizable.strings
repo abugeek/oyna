@@ -131,3 +131,5 @@
 "whats_new.drop_body" = "Ulangan qurilma oynasiga fayllarni tashlab yuboring.";
 "session.display" = "Ekran";
 "session.display_number" = "Ekran %@";
+"handoff.not_paired" = "Bu qurilma hali bu Mac bilan juftlanmagan. Avval uni shu yerda qo‘shing.";
+"handoff.not_paired_named" = "%@ hali bu Mac bilan juftlanmagan. Avval uni shu yerda qo‘shing.";

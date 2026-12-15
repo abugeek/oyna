@@ -79,10 +79,37 @@ struct ClientRootView: View {
         .onChange(of: DeviceOpenRequests.shared.pendingID, initial: true) {
             openRequestedDevice()
         }
+        .userActivity(DeviceHandoff.activityType, isActive: session.isConnected && openHost?.deviceID != nil) { activity in
+            guard let host = openHost, let deviceID = host.deviceID else { return }
+            activity.title = host.name
+            activity.addUserInfoEntries(from: DeviceHandoff.userInfo(deviceID: deviceID, name: host.name))
+            activity.isEligibleForHandoff = true
+        }
+        .onContinueUserActivity(DeviceHandoff.activityType) { activity in
+            continueHandoff(activity)
+        }
     }
 }
 
 extension ClientRootView {
+    /// The saved device the open session belongs to, if it is one.
+    fileprivate var openHost: SavedHost? {
+        session.library.hosts.first { $0.id == session.settings.id }
+    }
+
+    /// A device handed over from the Mac: open it when this iPhone already has
+    /// it saved, otherwise say it needs adding here first.
+    fileprivate func continueHandoff(_ activity: NSUserActivity) {
+        guard let handed = DeviceHandoff.read(type: activity.activityType, userInfo: activity.userInfo) else { return }
+        if let host = session.library.hosts.first(where: { $0.deviceID == handed.deviceID }) {
+            session.selectHost(host)
+            session.connect()
+        } else {
+            let name = handed.name.isEmpty ? String(localized: "That device") : handed.name
+            session.errorMessage = String(localized: "\(name) isn't saved on this iPhone yet. Add it here first.")
+        }
+    }
+
     /// A device Siri, Spotlight or a shortcut asked for (OpenDeviceIntent).
     fileprivate func openRequestedDevice() {
         guard let id = DeviceOpenRequests.shared.pendingID else { return }

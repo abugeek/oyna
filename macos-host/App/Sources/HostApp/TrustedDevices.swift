@@ -29,6 +29,9 @@ public struct TrustedDevice: Identifiable, Equatable, Hashable {
 
     public var id: Data { publicKey }
 
+    /// The id every Oyna app knows this device by (`DeviceID`).
+    public var deviceID: String { DeviceID.of(publicKey: publicKey) }
+
     public var displayName: String {
         let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmed.isEmpty { return trimmed }

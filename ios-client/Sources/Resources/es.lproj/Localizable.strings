@@ -203,3 +203,5 @@
 "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices." = "Consejo: los dispositivos que guardas son uno a uno. Marca \"Es mi propio dispositivo\" para añadirlo a Mis dispositivos.";
 "Tip: Tap with three fingers or use the top handle anytime to show controls." = "Consejo: toca con tres dedos o usa el tirador superior en cualquier momento para mostrar los controles.";
 "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Consejo: los dispositivos que guardas son uno a uno. Responde \"Sí, es mío\" al emparejar para añadirlo a Mis dispositivos.";
+"That device" = "Ese dispositivo";
+"%@ isn't saved on this iPhone yet. Add it here first." = "%@ aún no está guardado en este iPhone. Añádelo aquí primero.";

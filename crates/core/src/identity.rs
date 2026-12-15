@@ -274,6 +274,17 @@ mod tests {
         assert_eq!(identity.public_key().len(), PUBLIC_KEY_LEN);
     }
 
+    /// The Apple apps compute the same id in Swift (`DeviceID.of`) to name a
+    /// device in Handoff; `DeviceHandoffTests` checks this same vector.
+    #[test]
+    fn device_id_text_form_is_stable() {
+        let key: Vec<u8> = (0u8..32).collect();
+        assert_eq!(
+            DeviceId::from_public_key(&key).to_string(),
+            "630dcd2966c4336691125448bbb25b4f"
+        );
+    }
+
     #[test]
     fn sealed_file_does_not_contain_the_plain_key() {
         let dir = tempfile::tempdir().unwrap();

@@ -322,3 +322,5 @@
 "session.close_window" = "Close window";
 "session.display" = "Display";
 "session.display_number" = "Display %@";
+"handoff.not_paired" = "That device isn't paired with this Mac yet. Add it here first.";
+"handoff.not_paired_named" = "%@ isn't paired with this Mac yet. Add it here first.";

@@ -34,6 +34,8 @@ targets:
         # Without it a phone caps the display link at 60 Hz whatever range it
         # asks for.
         CADisableMinimumFrameDurationOnPhone: true
+        # Handoff of an open device between Oyna on a Mac and on an iPhone or iPad.
+        NSUserActivityTypes: [oyna.abugeek.open-device]
     dependencies:
       - package: OynaStreamCore
       # Plan 09-M3: decode to the decoder's own surface and draw it with Metal.
