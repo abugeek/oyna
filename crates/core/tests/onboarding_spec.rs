@@ -92,7 +92,7 @@ fn every_step_has_localized_strings_in_all_four_apps() {
     let win_strings = std::fs::read_to_string(root.join("windows-app/Oyna.WinUI/Strings.cs"))
         .expect("read Windows Strings.cs");
 
-    let langs = ["en", "uz", "ru"];
+    let langs = ["en", "uz", "ru", "es"];
     let macos_tables: Vec<(&str, String)> = langs
         .iter()
         .map(|lang| {
@@ -119,25 +119,29 @@ fn every_step_has_localized_strings_in_all_four_apps() {
             )
         })
         .collect();
-    let android_tables: Vec<(&str, String)> =
-        [("en", "values"), ("uz", "values-uz"), ("ru", "values-ru")]
-            .iter()
-            .map(|(lang, dir)| {
-                let path = root.join(format!("android-client/app/src/main/res/{dir}/strings.xml"));
-                (
-                    *lang,
-                    std::fs::read_to_string(&path)
-                        .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
-                )
-            })
-            .collect();
+    let android_tables: Vec<(&str, String)> = [
+        ("en", "values"),
+        ("uz", "values-uz"),
+        ("ru", "values-ru"),
+        ("es", "values-es"),
+    ]
+    .iter()
+    .map(|(lang, dir)| {
+        let path = root.join(format!("android-client/app/src/main/res/{dir}/strings.xml"));
+        (
+            *lang,
+            std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+        )
+    })
+    .collect();
 
     for step in &spec.steps {
         let win_key = format!("[\"onboarding.step.{}.title\"]", step.id);
         assert_eq!(
             win_strings.matches(&win_key).count(),
-            3,
-            "Windows Strings.cs must define {win_key} in en, uz, and ru"
+            4,
+            "Windows Strings.cs must define {win_key} in en, uz, ru, and es"
         );
 
         let mac_key = format!("\"onboarding.step.{}\"", step.id);
