@@ -249,6 +249,12 @@ internal static unsafe class Native
         byte* publicKey);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_identity_wake(
+        IntPtr identity,
+        byte* publicKey,
+        out uint sent);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint oyna_identity_my_devices_soft_cap();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

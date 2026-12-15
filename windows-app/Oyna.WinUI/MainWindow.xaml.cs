@@ -1219,6 +1219,12 @@ public sealed partial class MainWindow : Window
                 var item = FindTrustedItem(card.PublicKeyHex);
                 if (item is not null)
                 {
+                    if (!card.IsNearby)
+                    {
+                        var wake = new MenuFlyoutItem { Text = Strings.Get("devices.wake") };
+                        wake.Click += (_, _) => _ = WakeDeviceAsync(card.CanonicalName, item);
+                        menu.Items.Insert(1, wake);
+                    }
                     menu.Items.Add(new MenuFlyoutSeparator());
                     var rename = new MenuFlyoutItem { Text = Strings.Get("devices.rename") };
                     rename.Click += (_, _) => _ = EditNicknameAsync(item);
@@ -2465,6 +2471,51 @@ public sealed partial class MainWindow : Window
         fixed (byte* ptr = publicKey)
         {
             return Native.oyna_identity_set_nickname(identity, ptr, nickname);
+        }
+    }
+
+    /// <summary>
+    /// Sends a sleeping device its magic packet, then opens it as soon as it
+    /// shows up nearby, giving it 30 seconds.
+    /// </summary>
+    private async Task WakeDeviceAsync(string canonicalName, TrustedDeviceItem item)
+    {
+        if (App.Identity == IntPtr.Zero || !TryParsePublicKey(item.PublicKeyHex, out var keyBytes))
+        {
+            return;
+        }
+        var status = await Task.Run(() => WakeKey(App.Identity, keyBytes));
+        if (status != Native.Ok)
+        {
+            Log.Write("wake", $"wake failed ({status}): {Native.LastError()}");
+            ShowDevicesInfo(
+                status == Native.ErrorNotAvailable
+                    ? Strings.Format("devices.wake_unknown", item.DisplayName)
+                    : Strings.Format("devices.wake_failed", item.DisplayName),
+                InfoBarSeverity.Warning);
+            return;
+        }
+        ShowDevicesInfo(Strings.Format("devices.waking", item.DisplayName), InfoBarSeverity.Informational);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(1000);
+            var card = FindCard(canonicalName);
+            if (card is { IsNearby: true })
+            {
+                DevicesInfo.IsOpen = false;
+                OpenOrAdd(card);
+                return;
+            }
+        }
+        ShowDevicesInfo(Strings.Format("devices.wake_timeout", item.DisplayName), InfoBarSeverity.Warning);
+    }
+
+    private static unsafe int WakeKey(IntPtr identity, byte[] publicKey)
+    {
+        fixed (byte* ptr = publicKey)
+        {
+            return Native.oyna_identity_wake(identity, ptr, out _);
         }
     }
 
