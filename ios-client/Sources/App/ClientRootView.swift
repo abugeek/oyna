@@ -76,5 +76,19 @@ struct ClientRootView: View {
         .onOpenURL { url in
             session.handleOpenUrl(url)
         }
+        .onChange(of: DeviceOpenRequests.shared.pendingID, initial: true) {
+            openRequestedDevice()
+        }
+    }
+}
+
+extension ClientRootView {
+    /// A device Siri, Spotlight or a shortcut asked for (OpenDeviceIntent).
+    fileprivate func openRequestedDevice() {
+        guard let id = DeviceOpenRequests.shared.pendingID else { return }
+        DeviceOpenRequests.shared.pendingID = nil
+        guard let host = session.library.hosts.first(where: { $0.id == id }) else { return }
+        session.selectHost(host)
+        session.connect()
     }
 }

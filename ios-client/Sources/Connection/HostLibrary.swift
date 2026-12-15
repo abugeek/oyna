@@ -28,6 +28,7 @@ final class HostLibrary {
         updated.insert(host, at: 0)
         defaults.set(try JSONEncoder().encode(updated), forKey: "savedHosts")
         hosts = updated
+        OynaShortcuts.updateAppShortcutParameters()
     }
 
     /// Stamps a saved host as just used, so it sorts first and says "today".
@@ -42,5 +43,6 @@ final class HostLibrary {
         let updated = hosts.filter { $0.id != id }
         defaults.set(try JSONEncoder().encode(updated), forKey: "savedHosts")
         hosts = updated
+        OynaShortcuts.updateAppShortcutParameters()
     }
 }
