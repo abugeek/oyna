@@ -35,9 +35,10 @@ public struct OYN1Packet: Sendable, Equatable {
     public static func hello(codec: VideoCodec, width: UInt16, height: UInt16,
                              fps: UInt16, bitrate: UInt32, quality: UInt8 = 72,
                              udpPort: UInt16 = 0, sessionID: UInt32 = 0,
-                             codecMask: UInt8? = nil) -> Self {
-        var payload = Data([0, 1, codec.rawValue, 0]) // v1, TCP; no display-mode switch
-        if udpPort != 0 { payload[3] = 2 }
+                             codecMask: UInt8? = nil, flags: UInt8 = 0) -> Self {
+        // v1, then the codec, then the flag byte (see `HelloFlags` in the protocol crate).
+        var payload = Data([0, 1, codec.rawValue, flags])
+        if udpPort != 0 { payload[3] |= 2 }
         payload.appendBE(width)
         payload.appendBE(height)
         payload.appendBE(fps)

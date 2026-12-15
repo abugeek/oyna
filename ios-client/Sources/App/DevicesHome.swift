@@ -102,6 +102,8 @@ struct DevicesPage: View {
     @State private var staleDevices: [TrustedDevice] = []
     @State private var notificationsDenied = false
     @State private var actionError: String?
+    /// Live pictures of the person's own nearby devices (wire command 30).
+    @State private var previews = CardPreviews()
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -235,6 +237,13 @@ struct DevicesPage: View {
             reloadCoreState()
             await refreshPermissions()
         }
+        .task {
+            // Each card is asked at most every 30 s; this only looks for cards that are due.
+            while !Task.isCancelled {
+                previews.refresh(cards, busy: session.isConnected || session.isConnecting)
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
     }
 
     @ViewBuilder
@@ -298,6 +307,7 @@ struct DevicesPage: View {
                         DeviceCardView(card: card,
                                        opening: openingID == card.id && session.isConnecting,
                                        waking: wakingID == card.id,
+                                       preview: previews.images[card.id],
                                        bloom: bloomID == card.id ? session.pairedCount : 0) {
                             open(card)
                         }
@@ -308,11 +318,13 @@ struct DevicesPage: View {
                             }
                             if case .saved(let host, _) = card.kind {
                                 Button("Remove", systemImage: "trash", role: .destructive) {
+                                    previews.forget(card.id)
                                     session.forgetHost(host)
                                 }
                             }
                         } preview: {
-                            DeviceCardView(card: card, opening: false, waking: false, bloom: 0) {}
+                            DeviceCardView(card: card, opening: false, waking: false,
+                                           preview: previews.images[card.id], bloom: 0) {}
                                 .frame(width: 300)
                         }
                     }
@@ -485,6 +497,8 @@ struct DeviceCardView: View {
     let card: DeviceCardModel
     let opening: Bool
     var waking: Bool = false
+    /// The last still picture of this device's screen, for the person's own devices.
+    var preview: UIImage? = nil
     /// Changes when this card's device was just added; 0 means no Bloom.
     let bloom: Int
     let action: () -> Void
@@ -499,12 +513,23 @@ struct DeviceCardView: View {
                 LinearGradient(colors: [Color.oynaAccent.opacity(card.isKnown ? 0.55 : 0.18),
                                         Color.oynaAccent.opacity(card.isKnown ? 0.2 : 0.06)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .overlay {
+                        if let preview {
+                            Image(uiImage: preview)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .transition(.opacity)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .overlay(alignment: .center) {
                         ZStack {
-                            Image(systemName: deviceSymbol(name: card.name, platform: card.device?.platform,
-                                                           isLoginWindow: card.isLoginWindow))
-                                .font(.system(size: 40, weight: .light))
-                                .foregroundStyle(.white.opacity(0.85))
+                            if preview == nil {
+                                Image(systemName: deviceSymbol(name: card.name, platform: card.device?.platform,
+                                                               isLoginWindow: card.isLoginWindow))
+                                    .font(.system(size: 40, weight: .light))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
                             if opening || waking {
                                 ProgressView()
                                     .padding(14)
