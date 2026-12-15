@@ -247,6 +247,11 @@ class ConnectActivity : ComponentActivity() {
      */
     private fun openFromLink(data: android.net.Uri?) {
         if (data == null || data.scheme != "oyna") return
+        if (data.host == "labs" && data.path == "/compose") {
+            ComposeFlag.set(this, data.getQueryParameter("on") == "1")
+            renderDevices()
+            return
+        }
         val raw = data.toString()
         var host = ""
         var port = RememberedDevices.DEFAULT_PORT
@@ -436,6 +441,10 @@ class ConnectActivity : ComponentActivity() {
             page.addView(emptyState(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             return
         }
+        if (ComposeFlag.isOn(this)) {
+            page.addView(composeDevices(all), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            return
+        }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16.dp, 0, 16.dp, 24.dp)
@@ -491,6 +500,33 @@ class ConnectActivity : ComponentActivity() {
                 })
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         })
+    }
+
+    /** The same cards and actions as the View grid, drawn by Compose (flagged). */
+    private fun composeDevices(all: List<Card>): View {
+        fun ui(card: Card) = DeviceCardUi(
+            id = card.id,
+            name = card.name,
+            status = statusLine(card),
+            known = card.known,
+            handheld = card.isHandheld,
+            busy = openingId == card.id || wakingId == card.id,
+        )
+        val byId = all.associateBy { it.id }
+        val view = androidx.compose.ui.platform.ComposeView(this)
+        view.setContent {
+            OynaComposeTheme {
+                DevicesGrid(
+                    yoursTitle = getString(R.string.devices_yours),
+                    nearbyTitle = getString(R.string.devices_nearby),
+                    yours = all.filter { it.known }.map(::ui),
+                    nearby = all.filterNot { it.known }.map(::ui),
+                    onOpen = { id -> byId[id]?.let(::open) },
+                    onMenu = { id -> byId[id]?.let { showCardMenu(view, it) } },
+                )
+            }
+        }
+        return view
     }
 
     private fun section(parent: LinearLayout, title: String, cards: List<Card>) {

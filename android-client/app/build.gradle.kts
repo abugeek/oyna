@@ -2,6 +2,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.zip.ZipFile
 plugins {
     alias(libs.plugins.android.application)
+    // The Compose compiler. The Devices page in Compose is behind ComposeFlag.
+    alias(libs.plugins.kotlin.compose)
 }
 
 
@@ -22,6 +24,10 @@ android {
         release {
             isMinifyEnabled = false
         }
+    }
+
+    buildFeatures {
+        compose = true
     }
 
     compileOptions {
@@ -90,6 +96,12 @@ dependencies {
     // ExploreByTouchHelper: the on-screen gamepad's virtual views (plan 06 M6).
     implementation(libs.androidx.customview)
     implementation(libs.kotlinx.coroutines.android)
+    // The Compose Devices page (ComposeDevices.kt), off by default.
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
