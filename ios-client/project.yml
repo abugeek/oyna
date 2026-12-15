@@ -46,6 +46,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Oyna
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Oyna host to stream its display and send touch and keyboard input.
+        INFOPLIST_KEY_NSCameraUsageDescription: Scan the code another Oyna device shows to add it.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

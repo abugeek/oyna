@@ -92,6 +92,7 @@ struct DevicesPage: View {
     @Bindable var onboarding: OnboardingStore
     @State private var notSharingCard: DeviceCardModel?
     @State private var showsAddress = false
+    @State private var showsScanner = false
     @State private var openingID: String?
     @State private var bloomID: String?
     @State private var myDeviceKeys: Set<Data> = []
@@ -183,8 +184,17 @@ struct DevicesPage: View {
                     Button("Open by address", systemImage: "network") { showsAddress = true }
                 }
             }
+            if ScanSheet.isAvailable {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Scan to add", systemImage: "qrcode.viewfinder") { showsScanner = true }
+                        .accessibilityIdentifier("scanToAdd")
+                }
+            }
         }
         .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
+        .fullScreenCover(isPresented: $showsScanner) {
+            ScanSheet { url in session.handleOpenUrl(url) }
+        }
         .alert(wakeMessage ?? "", isPresented: Binding(
             get: { wakeMessage != nil },
             set: { if !$0 { wakeMessage = nil } }

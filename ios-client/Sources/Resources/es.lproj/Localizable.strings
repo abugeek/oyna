@@ -85,3 +85,9 @@
 "Last used %@" = "Usado el %@";
 "Couldn't wake %@." = "No se pudo despertar %@.";
 "%@ didn't wake. Check it's plugged in and on the same network." = "%@ no despertó. Comprueba que esté enchufado y en la misma red.";
+
+/* Scan to add */
+"Scan to add" = "Escanear para añadir";
+"Point at the code on the other device's screen." = "Apunta al código en la pantalla del otro dispositivo.";
+"That's not an Oyna code. Scan the code on the other device's screen." = "No es un código de Oyna. Escanea el código en la pantalla del otro dispositivo.";
+"Cancel" = "Cancelar";

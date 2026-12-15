@@ -200,3 +200,8 @@
 "Last used %@" = "Был %@";
 "Couldn't wake %@." = "Не удалось разбудить %@.";
 "%@ didn't wake. Check it's plugged in and on the same network." = "%@ не проснулся. Проверьте, что он подключён к питанию и к той же сети.";
+
+/* Scan to add */
+"Scan to add" = "Сканировать";
+"Point at the code on the other device's screen." = "Наведите камеру на код на экране другого устройства.";
+"That's not an Oyna code. Scan the code on the other device's screen." = "Это не код Oyna. Отсканируйте код на экране другого устройства.";
