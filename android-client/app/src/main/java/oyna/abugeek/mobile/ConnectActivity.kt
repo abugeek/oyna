@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.Permissions
+import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.TrustedDevice
 import kotlin.math.roundToInt
 
@@ -85,6 +86,10 @@ class ConnectActivity : ComponentActivity() {
     /** Opened off the main thread by [loadTrusted]; null until then. */
     @Volatile private var core: Core? = null
     private var openingId: String? = null
+    /** The card whose wake packet went out, and when to give up on it. */
+    private var wakingId: String? = null
+    private var wakingKey: ByteArray? = null
+    private var wakeDeadline = 0L
     private var devicesPage: View? = null
     private var whatsNewChecked = false
 
@@ -108,7 +113,18 @@ class ConnectActivity : ComponentActivity() {
         val nearby: NearbyHost?,
         val remembered: RememberedDevices.Entry?,
         val known: Boolean,
+        /** The trust-store record behind the card, when it is a paired device. */
+        val device: TrustedDevice? = null,
     ) {
+        /** From the paired device's own record; a name guess only for the rest. */
+        val isHandheld: Boolean
+            get() = when (device?.platform) {
+                Platform.IOS, Platform.ANDROID -> true
+                Platform.WINDOWS, Platform.MAC_OS, Platform.LINUX -> false
+                else -> listOf("iphone", "ipad", "phone", "tablet", "android", "galaxy", "pixel", "redmi", "honor", "xiaomi", "oneplus")
+                    .any { name.lowercase().contains(it) }
+            }
+
         val host get() = nearby?.host ?: remembered?.host
         val port get() = nearby?.port ?: remembered?.port ?: RememberedDevices.DEFAULT_PORT
     }
@@ -121,6 +137,7 @@ class ConnectActivity : ComponentActivity() {
         discovery = NearbyDiscovery(this) { hosts, failed ->
             nearby = hosts
             discoveryFailed = failed
+            if (wakingKey != null) checkWake(cards())
             renderDevices()
         }
 
@@ -335,13 +352,18 @@ class ConnectActivity : ComponentActivity() {
                 it.name == host.advertisedName || it.nickname == host.advertisedName
             }
             val name = resolvedName ?: match?.name?.takeIf { it != match.host } ?: host.label
-            result += Card(host.serviceName, name, host, match, known = device != null || match != null || trustedByName)
+            val record = device ?: trustedNamed(name)
+            result += Card(host.serviceName, name, host, match, known = device != null || match != null || trustedByName, device = record)
         }
         for (entry in saved) if (entry !in usedSaved) {
-            result += Card("saved:${entry.host}:${entry.port}", entry.name, null, entry, known = true)
+            result += Card("saved:${entry.host}:${entry.port}", entry.name, null, entry, known = true, device = trustedNamed(entry.name))
         }
-        return result
+        // The device you used last comes first; never-used ones keep their order.
+        return result.sortedByDescending { it.remembered?.lastUsed ?: 0 }
     }
+
+    private fun trustedNamed(name: String): TrustedDevice? =
+        trusted.firstOrNull { it.name.equals(name, ignoreCase = true) || it.nickname?.equals(name, ignoreCase = true) == true }
 
     private fun renderDevices() {
         val page = devicesPage as? LinearLayout ?: return
@@ -438,20 +460,40 @@ class ConnectActivity : ComponentActivity() {
         parent.addView(grid)
     }
 
-    private fun statusLine(card: Card): String = when {
-        openingId == card.id -> getString(R.string.card_opening)
-        card.nearby?.isLoginWindow == true -> getString(R.string.card_login_window)
-        !card.known -> getString(R.string.card_tap_to_add)
-        card.nearby != null -> getString(R.string.card_ready)
-        else -> getString(R.string.card_not_seen)
+    private fun statusLine(card: Card): String {
+        val state = when {
+            openingId == card.id -> return getString(R.string.card_opening)
+            wakingId == card.id -> return getString(R.string.card_waking)
+            card.nearby?.isLoginWindow == true -> getString(R.string.card_login_window)
+            !card.known -> return getString(R.string.card_tap_to_add)
+            card.nearby != null -> getString(R.string.card_ready)
+            card.device?.canWake == true -> getString(R.string.card_tap_to_wake)
+            else -> getString(R.string.card_not_seen)
+        }
+        val lastUsed = lastUsedText(card.remembered?.lastUsed ?: 0)
+        return if (lastUsed == null) state else "$state · $lastUsed"
+    }
+
+    /** "Last used today", "yesterday", "3 days ago" or a date; null when never. */
+    private fun lastUsedText(seconds: Long): String? {
+        if (seconds <= 0) return null
+        val then = java.time.Instant.ofEpochSecond(seconds).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val days = java.time.temporal.ChronoUnit.DAYS.between(then, java.time.LocalDate.now())
+        return when {
+            days <= 0 -> getString(R.string.card_last_used_today)
+            days == 1L -> getString(R.string.card_last_used_yesterday)
+            days < 7 -> resources.getQuantityString(R.plurals.card_last_used_days, days.toInt(), days.toInt())
+            else -> getString(
+                R.string.card_last_used_date,
+                then.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)),
+            )
+        }
     }
 
     /** Elevated card for one of your devices, outlined for a nearby one (§6). */
     private fun cardView(card: Card): View {
         val accent = ConsoleStyle.accent(this)
-        val lowerName = card.name.lowercase()
-        val isHandheld = listOf("iphone", "ipad", "phone", "tablet", "android", "galaxy", "pixel", "redmi", "honor", "xiaomi", "oneplus")
-            .any { lowerName.contains(it) }
+        val isHandheld = card.isHandheld
         val picture = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -462,7 +504,7 @@ class ConnectActivity : ComponentActivity() {
                 imageTintList = ColorStateList.valueOf(if (card.known) 0xE6FFFFFF.toInt() else ConsoleStyle.muted(context))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(40.dp, 40.dp, Gravity.CENTER))
-            if (openingId == card.id) {
+            if (openingId == card.id || wakingId == card.id) {
                 addView(CircularProgressIndicator(context).apply {
                     isIndeterminate = true
                     setIndicatorColor(ConsoleStyle.text(context))
@@ -573,10 +615,12 @@ class ConnectActivity : ComponentActivity() {
     private fun showCardMenu(anchor: View, card: Card) {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, if (card.known) R.string.card_open else R.string.card_add)
-            if (card.remembered != null) menu.add(0, 2, 1, R.string.card_remove)
+            if (card.known && card.nearby == null && card.device?.canWake == true) menu.add(0, 3, 1, R.string.card_wake)
+            if (card.remembered != null) menu.add(0, 2, 2, R.string.card_remove)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> open(card)
+                    3 -> wake(card)
                     2 -> card.remembered?.let { remembered.forget(it); renderDevices() }
                 }
                 true
@@ -586,6 +630,11 @@ class ConnectActivity : ComponentActivity() {
 
     /** One primary action per card: open a known device, add a nearby one (F2, F3). */
     private fun open(card: Card) {
+        if (wakingId == card.id) return
+        if (card.known && card.nearby == null && card.device?.canWake == true) {
+            wake(card)
+            return
+        }
         if (card.known && card.nearby == null) {
             MaterialAlertDialogBuilder(this)
                 .setTitle(card.name)
@@ -596,6 +645,53 @@ class ConnectActivity : ComponentActivity() {
             return
         }
         launchSession(card)
+    }
+
+    /**
+     * Sends a sleeping device its magic packet, then opens it as soon as
+     * discovery sees it, giving it 30 seconds.
+     */
+    private fun wake(card: Card) {
+        val device = card.device ?: return
+        val core = core ?: return
+        wakingId = card.id
+        wakingKey = device.publicKey
+        wakeDeadline = System.currentTimeMillis() + WAKE_TIMEOUT_MS
+        renderDevices()
+        lifecycleScope.launch {
+            val sent = withContext(Dispatchers.IO) {
+                runCatching { core.wakeDevice(device.publicKey) }
+                    .onFailure { Log.w(TAG, "wake failed", it) }
+                    .isSuccess
+            }
+            if (!sent) {
+                clearWake()
+                renderDevices()
+                Toast.makeText(this@ConnectActivity, getString(R.string.card_wake_failed, card.name), Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            devicesPage?.postDelayed({ finishWake(card.id, card.name) }, WAKE_TIMEOUT_MS)
+        }
+    }
+
+    /** On each discovery change: once the woken device shows up, open it. */
+    private fun checkWake(cards: List<Card>) {
+        val key = wakingKey ?: return
+        val woken = cards.firstOrNull { it.nearby != null && it.device?.publicKey?.contentEquals(key) == true } ?: return
+        clearWake()
+        launchSession(woken)
+    }
+
+    private fun finishWake(id: String, name: String) {
+        if (wakingId != id || System.currentTimeMillis() < wakeDeadline) return
+        clearWake()
+        renderDevices()
+        Toast.makeText(this, getString(R.string.card_wake_timeout, name), Toast.LENGTH_LONG).show()
+    }
+
+    private fun clearWake() {
+        wakingId = null
+        wakingKey = null
     }
 
     private fun launchSession(card: Card) {
@@ -730,5 +826,6 @@ class ConnectActivity : ComponentActivity() {
     private companion object {
         const val TAG = "OynaDevices"
         const val KEY_PLACE = "place"
+        const val WAKE_TIMEOUT_MS = 30_000L
     }
 }

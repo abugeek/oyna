@@ -34,6 +34,18 @@
  <string name="card_open">Open</string>
  <string name="card_add">Add</string>
  <string name="card_remove">Remove from this list</string>
+ <string name="card_waking">Waking…</string>
+ <string name="card_tap_to_wake">Asleep · tap to wake</string>
+ <string name="card_wake">Wake</string>
+ <string name="card_wake_failed">Couldn’t wake %1$s</string>
+ <string name="card_wake_timeout">%1$s didn’t wake. Check it’s plugged in and on the same network.</string>
+ <string name="card_last_used_today">Last used today</string>
+ <string name="card_last_used_yesterday">Last used yesterday</string>
+ <string name="card_last_used_date">Last used %1$s</string>
+ <plurals name="card_last_used_days">
+ <item quantity="one">Last used %d day ago</item>
+ <item quantity="other">Last used %d days ago</item>
+ </plurals>
  <string name="card_nearby_description">%1$s, nearby. Tap to add.</string>
  <string name="empty_title">Open Oyna on your other device</string>
  <string name="empty_body">Both devices need to be on the same Wi-Fi. It will appear here by itself.</string>

@@ -232,7 +232,14 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
  * it was last seen; trust itself lives in the core.
  */
 class RememberedDevices(context: Context) {
-    data class Entry(val name: String, val host: String, val port: Int, val serviceName: String?)
+    data class Entry(
+        val name: String,
+        val host: String,
+        val port: Int,
+        val serviceName: String?,
+        /** When a session to it last opened, Unix seconds; 0 when never. */
+        val lastUsed: Long = 0,
+    )
 
     private val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -247,15 +254,16 @@ class RememberedDevices(context: Context) {
                     item.getString("host"),
                     item.getInt("port"),
                     item.optString("service").takeIf { it.isNotEmpty() },
+                    item.optLong("lastUsed", 0),
                 )
             }
         }.onFailure { Log.w("OynaRemembered", "unreadable list, starting empty", it) }.getOrDefault(emptyList())
     }
 
-    /** Adds or moves the entry to the front; matched by service name, then address. */
+    /** Adds or moves the entry to the front, stamped as used now; matched by service name, then address. */
     fun remember(entry: Entry) {
         val rest = all().filterNot { it.matches(entry) }
-        save(listOf(entry) + rest)
+        save(listOf(entry.copy(lastUsed = System.currentTimeMillis() / 1000)) + rest)
     }
 
     fun forget(entry: Entry) = save(all().filterNot { it.matches(entry) })
@@ -272,7 +280,8 @@ class RememberedDevices(context: Context) {
                     .put("name", entry.name)
                     .put("host", entry.host)
                     .put("port", entry.port)
-                    .put("service", entry.serviceName.orEmpty()),
+                    .put("service", entry.serviceName.orEmpty())
+                    .put("lastUsed", entry.lastUsed),
             )
         }
         preferences.edit().putString(KEY_DEVICES, array.toString()).apply()

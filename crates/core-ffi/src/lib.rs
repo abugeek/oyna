@@ -303,6 +303,16 @@ pub struct DeviceInfo {
     pub platform: Platform,
 }
 
+/// One network interface a trusted host can be woken on, from the `wake`
+/// object in its capabilities.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WakeInterface {
+    /// Hardware address, `"3c:22:fb:12:34:56"`.
+    pub mac: String,
+    /// IPv4 subnet broadcast address, `"192.168.1.255"`.
+    pub broadcast: String,
+}
+
 /// A device this one trusts.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct TrustedDevice {
@@ -851,6 +861,32 @@ impl Core {
             .map_err(|_| CoreError::InvalidArgument("an advertising key is 32 bytes".into()))?;
         lock(&self.trust)?
             .set_advertising_key(&key32(&public_key)?, key)
+            .map_err(trust_error)
+    }
+
+    /// Stores a trusted host's wake details from the `wake` object in its
+    /// capabilities (plan 17), so it can be woken later while it sleeps.
+    ///
+    /// Returns `false` when the host is not in this device's trust store, so a
+    /// one-off or unauthenticated host leaves nothing behind. At most 16
+    /// interfaces are kept.
+    pub fn store_wake(
+        &self,
+        public_key: Vec<u8>,
+        interfaces: Vec<WakeInterface>,
+    ) -> Result<bool, CoreError> {
+        let details = oc::WakeDetails {
+            interfaces: interfaces
+                .into_iter()
+                .take(16)
+                .map(|interface| oc::WakeInterface {
+                    mac: interface.mac,
+                    broadcast: interface.broadcast,
+                })
+                .collect(),
+        };
+        lock(&self.trust)?
+            .set_wake(&key32(&public_key)?, details)
             .map_err(trust_error)
     }
 

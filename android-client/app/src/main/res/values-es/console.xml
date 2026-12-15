@@ -33,6 +33,18 @@
  <string name="card_open">Abrir</string>
  <string name="card_add">Añadir</string>
  <string name="card_remove">Quitar de esta lista</string>
+ <string name="card_waking">Despertando…</string>
+ <string name="card_tap_to_wake">En reposo · toca para despertar</string>
+ <string name="card_wake">Despertar</string>
+ <string name="card_wake_failed">No se pudo despertar %1$s</string>
+ <string name="card_wake_timeout">%1$s no despertó. Comprueba que esté enchufado y en la misma red.</string>
+ <string name="card_last_used_today">Usado hoy</string>
+ <string name="card_last_used_yesterday">Usado ayer</string>
+ <string name="card_last_used_date">Usado el %1$s</string>
+ <plurals name="card_last_used_days">
+ <item quantity="one">Usado hace %d día</item>
+ <item quantity="other">Usado hace %d días</item>
+ </plurals>
  <string name="card_nearby_description">%1$s, cerca. Toca para añadir.</string>
  <string name="empty_title">Abre Oyna en tu otro dispositivo</string>
  <string name="empty_body">Ambos dispositivos deben estar en la misma Wi-Fi. Aparecerá aquí solo.</string>

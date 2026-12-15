@@ -33,6 +33,18 @@
  <string name="card_open">Ochish</string>
  <string name="card_add">Qo‘shish</string>
  <string name="card_remove">Ro‘yxatdan olib tashlash</string>
+ <string name="card_waking">Uyg‘otilmoqda…</string>
+ <string name="card_tap_to_wake">Uxlayapti · uyg‘otish uchun bosing</string>
+ <string name="card_wake">Uyg‘otish</string>
+ <string name="card_wake_failed">%1$s uyg‘otilmadi</string>
+ <string name="card_wake_timeout">%1$s uyg‘onmadi. Tok va bir xil tarmoqqa ulanganini tekshiring.</string>
+ <string name="card_last_used_today">Bugun ishlatilgan</string>
+ <string name="card_last_used_yesterday">Kecha ishlatilgan</string>
+ <string name="card_last_used_date">%1$s ishlatilgan</string>
+ <plurals name="card_last_used_days">
+ <item quantity="one">%d kun oldin ishlatilgan</item>
+ <item quantity="other">%d kun oldin ishlatilgan</item>
+ </plurals>
  <string name="card_nearby_description">%1$s, yaqinda. Qo‘shish uchun bosing.</string>
  <string name="empty_title">Boshqa qurilmangizda Oyna ilovasini oching</string>
  <string name="empty_body">Ikkala qurilma bitta Wi-Fi tarmog‘ida bo‘lishi kerak. U bu yerda o‘zi paydo bo‘ladi.</string>

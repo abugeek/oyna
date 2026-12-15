@@ -33,6 +33,20 @@
  <string name="card_open">Открыть</string>
  <string name="card_add">Добавить</string>
  <string name="card_remove">Убрать из списка</string>
+ <string name="card_waking">Будим…</string>
+ <string name="card_tap_to_wake">Спит · нажмите, чтобы разбудить</string>
+ <string name="card_wake">Разбудить</string>
+ <string name="card_wake_failed">Не удалось разбудить %1$s</string>
+ <string name="card_wake_timeout">%1$s не проснулся. Проверьте, что он подключён к сети и питанию.</string>
+ <string name="card_last_used_today">Сегодня</string>
+ <string name="card_last_used_yesterday">Вчера</string>
+ <string name="card_last_used_date">Был %1$s</string>
+ <plurals name="card_last_used_days">
+ <item quantity="one">%d день назад</item>
+ <item quantity="few">%d дня назад</item>
+ <item quantity="many">%d дней назад</item>
+ <item quantity="other">%d дня назад</item>
+ </plurals>
  <string name="card_nearby_description">%1$s, рядом. Нажмите, чтобы добавить.</string>
  <string name="empty_title">Откройте Oyna на другом устройстве</string>
  <string name="empty_body">Оба устройства должны быть в одной сети Wi-Fi. Оно появится здесь само.</string>

@@ -690,6 +690,36 @@ class StreamClient(
         }
     }
 
+    /**
+     * Plan 17: a trusted host's wake details belong with its device record, so
+     * the app can wake it later while it sleeps. A one-off or long-code session
+     * has no trusted host key and stores nothing.
+     */
+    private fun storeWakeDetails(wake: JSONObject?) {
+        val core = deviceCore ?: return
+        val peer = hostIdentityKey ?: return
+        if (wake == null || wake.optInt("version", 0) != 1) {
+            return
+        }
+        val array = wake.optJSONArray("interfaces") ?: return
+        val interfaces = buildList {
+            for (index in 0 until minOf(16, array.length())) {
+                val item = array.optJSONObject(index) ?: continue
+                val mac = item.optString("mac", "")
+                val broadcast = item.optString("broadcast", "")
+                if (mac.isNotEmpty() && broadcast.isNotEmpty()) {
+                    add(uniffi.oyna_core_ffi.WakeInterface(mac = mac, broadcast = broadcast))
+                }
+            }
+        }
+        if (interfaces.isEmpty()) {
+            return
+        }
+        runCatching { core.storeWake(peer, interfaces) }
+            .onSuccess { stored -> if (stored) Log.i(TAG, "stored wake details for a trusted host") }
+            .onFailure { Log.w(TAG, "could not store wake details", it) }
+    }
+
     /** Sends this device's signed introductions and revocations to the host. */
     private fun sendTrustRecords() {
         val core = deviceCore ?: return
@@ -1398,6 +1428,7 @@ class StreamClient(
                 "audioCodecs=${updated.audioCodecs} opusDecoder=${opusDecoder != null}",
         )
         _features.value = updated
+        storeWakeDetails(json.optJSONObject("wake"))
         if (updated.audio) {
             // Send speaker-mute preference before enabling audio so "Both" mode
             // never momentarily mutes the host speakers on connect or reconnect.
