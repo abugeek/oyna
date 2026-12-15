@@ -228,3 +228,8 @@
 "Sending %@" = "Отправка %@";
 "Sent 1 file." = "Отправлен 1 файл.";
 "Sent %lld files." = "Отправлено файлов: %lld.";
+"Holds for the next key only" = "Удерживается только для следующей клавиши";
+"Control" = "Control";
+"Option" = "Option";
+"Command" = "Command";
+"Shift" = "Shift";

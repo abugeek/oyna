@@ -228,3 +228,8 @@
 "Sending %@" = "%@ yuborilmoqda";
 "Sent 1 file." = "1 ta fayl yuborildi.";
 "Sent %lld files." = "%lld ta fayl yuborildi.";
+"Holds for the next key only" = "Faqat keyingi tugma uchun ushlab turiladi";
+"Control" = "Control";
+"Option" = "Option";
+"Command" = "Command";
+"Shift" = "Shift";

@@ -226,3 +226,8 @@
 "Sending %@" = "Enviando %@";
 "Sent 1 file." = "Se envió 1 archivo.";
 "Sent %lld files." = "Se enviaron %lld archivos.";
+"Holds for the next key only" = "Se mantiene solo para la siguiente tecla";
+"Control" = "Control";
+"Option" = "Opción";
+"Command" = "Comando";
+"Shift" = "Mayúsculas";

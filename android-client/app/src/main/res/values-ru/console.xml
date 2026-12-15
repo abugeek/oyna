@@ -142,4 +142,20 @@
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Захватить мышь для прицеливания</string>
  <string name="pointer_capture_on_description">Мышь захвачена. Удерживайте Escape секунду, чтобы отпустить.</string>
+ <string name="pointer_direct">Прямое касание</string>
+ <string name="pointer_trackpad">Трекпад</string>
+ <string name="pointer_look">Обзор мышью для игр</string>
+ <string name="pointer_mode_description">Указатель: %1$s</string>
+ <string name="pointer_trackpad_hint">Ведите пальцем, чтобы двигать указатель. Касание — щелчок, двумя пальцами — правый щелчок, двойное касание с перетаскиванием — выделение.</string>
+ <string name="key_row_label">Специальные клавиши</string>
+ <string name="key_row_ctrl">Ctrl</string>
+ <string name="key_row_alt">Alt</string>
+ <string name="key_row_shift">Shift</string>
+ <string name="key_row_esc">Esc</string>
+ <string name="key_row_tab">Tab</string>
+ <string name="key_row_left">Стрелка влево</string>
+ <string name="key_row_right">Стрелка вправо</string>
+ <string name="key_row_up">Стрелка вверх</string>
+ <string name="key_row_down">Стрелка вниз</string>
+ <string name="key_row_held">%1$s удерживается для следующей клавиши</string>
 </resources>

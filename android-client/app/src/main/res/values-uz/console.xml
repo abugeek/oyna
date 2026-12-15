@@ -140,4 +140,20 @@
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Nishonga olish uchun sichqonchani ushlash</string>
  <string name="pointer_capture_on_description">Sichqoncha ushlandi. Qo‘yib yuborish uchun Escape’ni bir soniya ushlab turing.</string>
+ <string name="pointer_direct">To‘g‘ridan-to‘g‘ri teginish</string>
+ <string name="pointer_trackpad">Trekpad</string>
+ <string name="pointer_look">O‘yinlar uchun sichqoncha bilan qarash</string>
+ <string name="pointer_mode_description">Ko‘rsatkich: %1$s</string>
+ <string name="pointer_trackpad_hint">Ko‘rsatkichni surish uchun barmoqni torting. Bosish uchun teging, o‘ng tugma uchun ikki barmoq bilan teging, belgilash uchun ikki marta teging va torting.</string>
+ <string name="key_row_label">Maxsus tugmalar</string>
+ <string name="key_row_ctrl">Ctrl</string>
+ <string name="key_row_alt">Alt</string>
+ <string name="key_row_shift">Shift</string>
+ <string name="key_row_esc">Esc</string>
+ <string name="key_row_tab">Tab</string>
+ <string name="key_row_left">Chap strelka</string>
+ <string name="key_row_right">O‘ng strelka</string>
+ <string name="key_row_up">Yuqori strelka</string>
+ <string name="key_row_down">Pastki strelka</string>
+ <string name="key_row_held">%1$s keyingi tugma uchun bosilgan</string>
 </resources>

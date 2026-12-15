@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var pointerButton: Button
     private val pointerCapture = PointerCapture()
     private lateinit var keyboardInput: RemoteEditText
+    private lateinit var keyRow: KeyRowView
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
 
@@ -220,6 +221,13 @@ class MainActivity : ComponentActivity() {
     private enum class TwoFingerMode { NONE, UNDECIDED, SCROLL, ZOOM_PAN }
 
     private var relativeMode = false
+    /** One finger moves the pointer, tap clicks, two-finger tap right-clicks. */
+    private var trackpadMode = false
+    private val trackpad by lazy { TrackpadGestures(slopPx = 8.dp.toFloat()) }
+    private var trackpadButtons = 0
+    private var trackpadRemainderX = 0f
+    private var trackpadRemainderY = 0f
+    private var twoFingerDownAtMs = 0L
     private var relativeDown = false
     private var relativeLastX = 0f
     private var relativeLastY = 0f
@@ -470,6 +478,32 @@ class MainActivity : ComponentActivity() {
             keyboardInput,
             FrameLayout.LayoutParams(2.dp, 2.dp, Gravity.BOTTOM or Gravity.START),
         )
+        keyRow = KeyRowView(this, StickyModifiers()) { down, keysym ->
+            client?.sendKey(down, keysym)
+        }.apply { visibility = View.GONE }
+        root.addView(
+            keyRow,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
+        // The row rides on top of the phone keyboard: lift it by the
+        // keyboard's height, or by the navigation bar when that is taller.
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(keyRow) { view, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            (view.layoutParams as FrameLayout.LayoutParams).bottomMargin = maxOf(ime.bottom, bars.bottom)
+            view.requestLayout()
+            insets
+        }
+        keyboardInput.setOnFocusChangeListener { _, focused ->
+            keyRow.visibility = if (focused) View.VISIBLE else View.GONE
+            if (!focused) {
+                keyRow.reset()
+            }
+        }
 
         // Floating iOS-parity top glass capsule: compact single row, auto-hides
         // into a tiny translucent top grabber handle once live so 100% of the
@@ -513,9 +547,9 @@ class MainActivity : ComponentActivity() {
         }
         relativeButton = capsuleButton(
             R.drawable.ic_sym_touch_app,
-            getString(R.string.relative_mode_description),
+            getString(R.string.pointer_mode_description, getString(R.string.pointer_direct)),
         ) {
-            toggleRelativeMode()
+            showPointerModeMenu()
             bumpControlsAutoHide()
         }
         keyboardButton = capsuleButton(
@@ -2823,6 +2857,11 @@ class MainActivity : ComponentActivity() {
             threeFingerMoved = false
             swallowUntilUp = false
             relativeDown = false
+            if (trackpadMode) {
+                view.requestFocus()
+                applyTrackpad(active, view, trackpad.down(event.getX(0), event.getY(0), SystemClock.uptimeMillis()))
+                return true
+            }
             if (relativeMode) {
                 relativeLastX = event.getX(0)
                 relativeLastY = event.getY(0)
@@ -2883,6 +2922,8 @@ class MainActivity : ComponentActivity() {
             return true
         }
         if (action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
+            twoFingerDownAtMs = SystemClock.uptimeMillis()
+            if (trackpadMode) applyTrackpad(active, view, trackpad.cancel())
             scrolling = true
             scrollAccum = 0f
             val cx = averageX(event)
@@ -2904,7 +2945,7 @@ class MainActivity : ComponentActivity() {
                     active.sendRelative(0, 0, 0)
                     relativeDown = false
                 }
-            } else {
+            } else if (!trackpadMode) {
                 val point = mapTouch(view, event.getX(0), event.getY(0))
                 active.sendPointer(point.first, point.second, 0, 2)
             }
@@ -2941,7 +2982,11 @@ class MainActivity : ComponentActivity() {
                     applyViewportTransform()
                 } else if (twoFingerMode == TwoFingerMode.SCROLL) {
                     scrollAccum += cy - scrollLastY
-                    val point = mapTouch(view, event.getX(0), event.getY(0))
+                    val point = if (trackpadMode) {
+                        Pair(lastPointerX, lastPointerY)
+                    } else {
+                        mapTouch(view, event.getX(0), event.getY(0))
+                    }
                     while (scrollAccum <= -60f) {
                         if (relativeMode) {
                             active.sendRelative(0, 0, 0, scrollY = 120)
@@ -2964,6 +3009,10 @@ class MainActivity : ComponentActivity() {
                 twoFingerLastX = cx
                 twoFingerLastY = cy
             } else if (action == MotionEvent.ACTION_POINTER_UP) {
+                if (trackpadMode && twoFingerMode == TwoFingerMode.UNDECIDED) {
+                    val held = SystemClock.uptimeMillis() - twoFingerDownAtMs
+                    applyTrackpad(active, view, trackpad.twoFingerTap(held, moved = false))
+                }
                 if (twoFingerMode == TwoFingerMode.ZOOM_PAN && zoomScale <= SessionViewport.ZOOM_EPSILON) {
                     resetZoom()
                 }
@@ -2979,6 +3028,18 @@ class MainActivity : ComponentActivity() {
                 twoFingerMode = TwoFingerMode.NONE
                 swallowUntilUp = false
                 relativeDown = false
+            }
+            return true
+        }
+        if (trackpadMode) {
+            when (action) {
+                MotionEvent.ACTION_MOVE ->
+                    applyTrackpad(active, view, trackpad.move(event.getX(0), event.getY(0)))
+                MotionEvent.ACTION_UP -> {
+                    applyTrackpad(active, view, trackpad.up(SystemClock.uptimeMillis()))
+                    view.performClick()
+                }
+                MotionEvent.ACTION_CANCEL -> applyTrackpad(active, view, trackpad.cancel())
             }
             return true
         }
@@ -3321,16 +3382,117 @@ class MainActivity : ComponentActivity() {
         return sum / count
     }
 
+    /**
+     * Direct touch, trackpad, or mouse look for games. The first two are what a
+     * person at a desktop wants; the third is the drag-to-look the button used
+     * to toggle on its own.
+     */
+    private fun showPointerModeMenu() {
+        val popup = android.widget.PopupMenu(this, relativeButton)
+        popup.menu.add(0, 1, 0, getString(R.string.pointer_direct)).isCheckable = true
+        popup.menu.add(0, 2, 1, getString(R.string.pointer_trackpad)).isCheckable = true
+        popup.menu.add(0, 3, 2, getString(R.string.pointer_look)).isCheckable = true
+        popup.menu.findItem(
+            when {
+                trackpadMode -> 2
+                relativeMode -> 3
+                else -> 1
+            },
+        ).isChecked = true
+        popup.setOnMenuItemClickListener { item ->
+            setPointerMode(trackpad = item.itemId == 2, look = item.itemId == 3)
+            true
+        }
+        popup.show()
+    }
+
+    private fun setPointerMode(trackpad: Boolean, look: Boolean) {
+        if (trackpadButtons != 0) {
+            client?.sendPointer(lastPointerX, lastPointerY, 0, 2)
+            trackpadButtons = 0
+        }
+        this.trackpad.cancel()
+        trackpadMode = trackpad
+        if (relativeMode != look) toggleRelativeMode() else updatePointerButton()
+        if (trackpad) {
+            Toast.makeText(this, R.string.pointer_trackpad_hint, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updatePointerButton() {
+        setCapsuleIcon(
+            relativeButton,
+            when {
+                trackpadMode -> R.drawable.ic_sym_mouse
+                relativeMode -> R.drawable.ic_sym_stadia_controller
+                else -> R.drawable.ic_sym_touch_app
+            },
+        )
+        relativeButton.contentDescription = getString(
+            R.string.pointer_mode_description,
+            getString(
+                when {
+                    trackpadMode -> R.string.pointer_trackpad
+                    relativeMode -> R.string.pointer_look
+                    else -> R.string.pointer_direct
+                },
+            ),
+        )
+        relativeButton.tooltipText = relativeButton.contentDescription
+        relativeButton.backgroundTintList = ColorStateList.valueOf(
+            if (trackpadMode || relativeMode) ConsoleStyle.accent(this) else 0x1FFFFFFF,
+        )
+    }
+
+    /** Sends what a trackpad gesture means, moving the cursor the host draws. */
+    private fun applyTrackpad(active: StreamClient, view: View, actions: List<TrackpadGestures.Action>) {
+        if (actions.isEmpty()) return
+        if (!pointerKnown) {
+            lastPointerX = inputWidth / 2
+            lastPointerY = inputHeight / 2
+            pointerKnown = true
+        }
+        for (step in actions) {
+            when (step) {
+                is TrackpadGestures.Action.Move -> {
+                    // Screen pixels to host points: the larger ratio, so a swipe
+                    // across the phone covers the host screen on either axis.
+                    val width = max(1, view.width).toFloat()
+                    val height = max(1, view.height).toFloat()
+                    val scale = max(inputWidth / width, inputHeight / height) / max(1f, zoomScale)
+                    val fx = step.dx * scale + trackpadRemainderX
+                    val fy = step.dy * scale + trackpadRemainderY
+                    val dx = fx.toInt()
+                    val dy = fy.toInt()
+                    trackpadRemainderX = fx - dx
+                    trackpadRemainderY = fy - dy
+                    lastPointerX = (lastPointerX + dx).coerceIn(0, max(0, inputWidth - 1))
+                    lastPointerY = (lastPointerY + dy).coerceIn(0, max(0, inputHeight - 1))
+                    active.sendPointer(lastPointerX, lastPointerY, trackpadButtons, 0)
+                }
+                is TrackpadGestures.Action.Click -> {
+                    active.sendPointer(lastPointerX, lastPointerY, step.buttons, 1)
+                    active.sendPointer(lastPointerX, lastPointerY, 0, 2)
+                }
+                is TrackpadGestures.Action.Press -> {
+                    trackpadButtons = step.buttons
+                    active.sendPointer(lastPointerX, lastPointerY, step.buttons, 1)
+                }
+                is TrackpadGestures.Action.Release -> {
+                    trackpadButtons = 0
+                    active.sendPointer(lastPointerX, lastPointerY, 0, 2)
+                }
+            }
+        }
+    }
+
     private fun toggleRelativeMode() {
         relativeMode = !relativeMode
         relativeDown = false
         scrolling = false
         twoFingerMode = TwoFingerMode.NONE
         swallowUntilUp = false
-        setCapsuleIcon(relativeButton, if (relativeMode) R.drawable.ic_sym_mouse else R.drawable.ic_sym_touch_app)
-        relativeButton.backgroundTintList = ColorStateList.valueOf(
-            if (relativeMode) ConsoleStyle.accent(this) else 0x1FFFFFFF,
-        )
+        updatePointerButton()
         hideKeyboard()
         client?.sendRelative(0, 0, 0)
     }
@@ -3585,6 +3747,13 @@ class MainActivity : ComponentActivity() {
                         (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
                     ) {
                         val keysym = keysymFor(event)
+                        if (keysym != 0 && keyRow.anyHeld()) {
+                            // A held Ctrl/Alt/Shift from the row wraps this key once.
+                            if (event.action == KeyEvent.ACTION_DOWN) {
+                                keyRow.type(keysym)
+                            }
+                            return true
+                        }
                         if (keysym != 0) {
                             target.sendKey(event.action == KeyEvent.ACTION_DOWN, keysym)
                             return true
@@ -3608,8 +3777,12 @@ class MainActivity : ComponentActivity() {
             while (index < text.length) {
                 val codePoint = Character.codePointAt(text, index)
                 val keysym = if (codePoint == '\n'.code) 0xFF0D else codePoint
-                target.sendKey(true, keysym)
-                target.sendKey(false, keysym)
+                if (keyRow.anyHeld()) {
+                    keyRow.type(keysym)
+                } else {
+                    target.sendKey(true, keysym)
+                    target.sendKey(false, keysym)
+                }
                 index += Character.charCount(codePoint)
             }
         }

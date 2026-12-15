@@ -140,4 +140,20 @@
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Capture the mouse for aiming</string>
  <string name="pointer_capture_on_description">Mouse captured. Hold Escape for a second to let go.</string>
+ <string name="pointer_direct">Direct touch</string>
+ <string name="pointer_trackpad">Trackpad</string>
+ <string name="pointer_look">Mouse look for games</string>
+ <string name="pointer_mode_description">Pointer: %1$s</string>
+ <string name="pointer_trackpad_hint">Drag to move the pointer. Tap to click, two fingers to right-click, double-tap and drag to select.</string>
+ <string name="key_row_label">Special keys</string>
+ <string name="key_row_ctrl">Ctrl</string>
+ <string name="key_row_alt">Alt</string>
+ <string name="key_row_shift">Shift</string>
+ <string name="key_row_esc">Esc</string>
+ <string name="key_row_tab">Tab</string>
+ <string name="key_row_left">Left arrow</string>
+ <string name="key_row_right">Right arrow</string>
+ <string name="key_row_up">Up arrow</string>
+ <string name="key_row_down">Down arrow</string>
+ <string name="key_row_held">%1$s is held for the next key</string>
 </resources>

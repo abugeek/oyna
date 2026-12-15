@@ -140,4 +140,20 @@
  <string name="pointer_capture_symbol">🖱</string>
  <string name="pointer_capture_description">Capturar el ratón para apuntar</string>
  <string name="pointer_capture_on_description">Ratón capturado. Mantén Escape un segundo para soltarlo.</string>
+ <string name="pointer_direct">Toque directo</string>
+ <string name="pointer_trackpad">Trackpad</string>
+ <string name="pointer_look">Vista con ratón para juegos</string>
+ <string name="pointer_mode_description">Puntero: %1$s</string>
+ <string name="pointer_trackpad_hint">Arrastra para mover el puntero. Toca para hacer clic, con dos dedos para clic derecho, toca dos veces y arrastra para seleccionar.</string>
+ <string name="key_row_label">Teclas especiales</string>
+ <string name="key_row_ctrl">Ctrl</string>
+ <string name="key_row_alt">Alt</string>
+ <string name="key_row_shift">Mayús</string>
+ <string name="key_row_esc">Esc</string>
+ <string name="key_row_tab">Tab</string>
+ <string name="key_row_left">Flecha izquierda</string>
+ <string name="key_row_right">Flecha derecha</string>
+ <string name="key_row_up">Flecha arriba</string>
+ <string name="key_row_down">Flecha abajo</string>
+ <string name="key_row_held">%1$s queda pulsada para la siguiente tecla</string>
 </resources>
