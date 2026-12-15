@@ -30,6 +30,8 @@ struct DeviceCard: Identifiable, Hashable {
     /// Seen in the last scan.
     var isNearby: Bool
     var phase: Phase = .idle
+    /// When a session to it last opened on this Mac; nil when never.
+    var lastUsed: Date?
 
     var isKnown: Bool { tier != nil }
     var isMine: Bool { tier == .mine }
@@ -50,11 +52,36 @@ struct DeviceCard: Identifiable, Hashable {
         case .failed(let message): return message
         case .unreachable, .idle: break
         }
+        let state: String
         if !isNearby {
-            return L("card.unreachable", "Turned off or on another network")
+            state = stored?.canWake == true
+                ? L("card.asleep", "Asleep · Click to wake")
+                : L("card.unreachable", "Turned off or on another network")
+        } else if isLoginWindow {
+            state = L("card.login_window", "At the login window")
+        } else if isKnown {
+            state = L("card.ready", "Ready")
+        } else {
+            return L("card.nearby", "New device nearby · Click to add")
         }
-        if isLoginWindow { return L("card.login_window", "At the login window") }
-        return isKnown ? L("card.ready", "Ready") : L("card.nearby", "New device nearby · Click to add")
+        guard let lastUsedLine else { return state }
+        return "\(state) · \(lastUsedLine)"
+    }
+
+    /// "Last used today", "yesterday", "3 days ago" or a date; nil when never.
+    var lastUsedLine: String? {
+        guard let lastUsed else { return nil }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: lastUsed),
+                                           to: calendar.startOfDay(for: .now)).day ?? 0
+        switch days {
+        case ...0: return L("card.last_used_today", "Last used today")
+        case 1: return L("card.last_used_yesterday", "Last used yesterday")
+        case 2..<7: return LF("card.last_used_days", "Last used %d days ago", days)
+        default:
+            return LF("card.last_used_date", "Last used %@",
+                      lastUsed.formatted(.dateTime.month(.abbreviated).day()))
+        }
     }
 }
 
@@ -63,6 +90,8 @@ private struct RememberedDevice: Codable, Hashable {
     let name: String
     var host: String
     var port: UInt16
+    /// When a session to it last opened.
+    var lastUsed: Date? = nil
 }
 
 /// State for the pairing sheet: the code and emblem both screens compare.
@@ -344,7 +373,8 @@ final class ViewerModel: ObservableObject {
                 role: host.role,
                 tier: tier,
                 stored: stored,
-                isNearby: true
+                isNearby: true,
+                lastUsed: remembered.first(where: { $0.name == host.name })?.lastUsed
             )
             if let old = previous[card.id] { card.phase = old.phase == .unreachable ? .idle : old.phase }
             if tier != nil { updateRemembered(name: host.name, host: host.host, port: host.port) }
@@ -362,18 +392,22 @@ final class ViewerModel: ObservableObject {
                 role: "host",
                 tier: stored?.tier ?? .saved,
                 stored: stored,
-                isNearby: false
+                isNearby: false,
+                lastUsed: device.lastUsed
             )
             if let old = previous[card.id], old.phase == .open || old.phase == .connecting || old.phase == .waking {
                 card.phase = old.phase
             }
             next.append(card)
         }
-        // My Devices first, then Saved, then nearby ones; stable by name inside each group.
+        // My Devices first, then Saved, then nearby ones; the last used first
+        // inside each group, then by name.
         next.sort { lhs, rhs in
             let lhsRank = lhs.isMine ? 0 : (lhs.isSaved ? 1 : 2)
             let rhsRank = rhs.isMine ? 0 : (rhs.isSaved ? 1 : 2)
             if lhsRank != rhsRank { return lhsRank < rhsRank }
+            let lhsUsed = lhs.lastUsed ?? .distantPast, rhsUsed = rhs.lastUsed ?? .distantPast
+            if lhsUsed != rhsUsed { return lhsUsed > rhsUsed }
             return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
         }
         if next != cards { cards = next }
@@ -382,6 +416,14 @@ final class ViewerModel: ObservableObject {
     private func setPhase(_ phase: DeviceCard.Phase, for id: String) {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
         cards[index].phase = phase
+    }
+
+    /// Stamps a remembered device as just opened, so it sorts first and says "today".
+    private func markUsed(_ name: String) {
+        guard let index = remembered.firstIndex(where: { $0.name == name }) else { return }
+        remembered[index].lastUsed = .now
+        saveRemembered()
+        if let card = cards.firstIndex(where: { $0.id == name }) { cards[card].lastUsed = .now }
     }
 
     private func remember(_ card: DeviceCard, as authenticatedName: String? = nil, tier: DeviceTier) {
@@ -638,6 +680,7 @@ final class ViewerModel: ObservableObject {
                     guard let self else { return }
                     self.session = session
                     self.setPhase(.open, for: id)
+                    self.markUsed(id)
                     controller.bind(session: session)
                 }
             } catch {
