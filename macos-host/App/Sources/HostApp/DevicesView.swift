@@ -256,7 +256,8 @@ struct DevicesGrid: View {
                     .foregroundStyle(.secondary)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                     ForEach(cards) { card in
-                        DeviceCardView(card: card, justAdded: model.justAdded == card.id) {
+                        DeviceCardView(card: card, preview: model.previewImages[card.id],
+                                       justAdded: model.justAdded == card.id) {
                             model.activate(card)
                         }
                         .contextMenu { menu(for: card) }
@@ -402,6 +403,8 @@ struct DeviceManageSheet: View {
 /// One device: picture area, name and one status line. Click opens it.
 struct DeviceCardView: View {
     let card: DeviceCard
+    /// The last still picture of this device's screen, for the person's own devices.
+    var preview: NSImage? = nil
     let justAdded: Bool
     let onOpen: () -> Void
     @State private var hovering = false
@@ -462,10 +465,19 @@ struct DeviceCardView: View {
             LinearGradient(colors: [Color.oynaAccent.opacity(card.isKnown ? 0.55 : 0.18),
                                     Color.oynaAccent.opacity(card.isKnown ? 0.22 : 0.06)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: deviceSymbol(name: card.displayName, isLoginWindow: card.isLoginWindow))
-                .font(.system(size: 42, weight: .light))
-                .foregroundStyle(.white.opacity(0.85))
-                .offset(y: -14)
+            if let preview {
+                Image(nsImage: preview)
+                    .resizable()
+                    .interpolation(.medium)
+                    .aspectRatio(contentMode: .fill)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: deviceSymbol(name: card.displayName, isLoginWindow: card.isLoginWindow))
+                    .font(.system(size: 42, weight: .light))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .offset(y: -14)
+            }
             if card.phase == .connecting || card.phase == .pairing || card.phase == .waking {
                 ProgressView()
                     .controlSize(.regular)

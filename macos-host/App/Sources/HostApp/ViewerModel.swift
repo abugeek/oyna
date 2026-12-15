@@ -146,6 +146,9 @@ final class ViewerModel: ObservableObject {
     private var lastFound: [DiscoveredHost] = []
     /// Offered to the person's other Apple devices while a session is open.
     private var handoff: NSUserActivity?
+    /// Live pictures for the person's own devices (wire command 30).
+    private let previews = CardPreviews()
+    @Published private(set) var previewImages: [String: NSImage] = [:]
 
     private static let rememberedKey = "rememberedDevices"
 
@@ -337,6 +340,17 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    private func refreshPreviews() {
+        if previews.onChange == nil {
+            previews.onChange = { [weak self] in
+                guard let self else { return }
+                self.previewImages = self.previews.images
+            }
+        }
+        previews.refresh(cards: cards, openCardID: openCardID, deviceDir: deviceDirectory,
+                         instanceName: TrustedDeviceStore.deviceName(at: deviceDirectoryURL))
+    }
+
     func stopWatching() {
         watchers = max(0, watchers - 1)
         guard watchers == 0 else { return }
@@ -355,6 +369,7 @@ final class ViewerModel: ObservableObject {
                 self.hasScannedOnce = true
                 self.lastFound = found
                 self.merge(found)
+                self.refreshPreviews()
             }
         }
     }
@@ -498,6 +513,7 @@ final class ViewerModel: ObservableObject {
 
     /// Removes the card and its stored pairing.
     func forget(_ card: DeviceCard) {
+        previews.forget(card.id)
         if let stored = card.stored {
             removeStoredDevice(stored)
         }
