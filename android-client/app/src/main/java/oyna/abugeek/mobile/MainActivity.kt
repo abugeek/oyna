@@ -3,7 +3,8 @@ package oyna.abugeek.mobile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.SurfaceTexture
@@ -37,7 +38,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import com.google.android.material.button.MaterialButton as Button
-import android.widget.CheckBox
+import com.google.android.material.checkbox.MaterialCheckBox as CheckBox
 import androidx.appcompat.widget.AppCompatEditText as EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -493,23 +494,21 @@ class MainActivity : ComponentActivity() {
             }
         }
         relativeButton = capsuleButton(
-            "1:1",
+            R.drawable.ic_sym_touch_app,
             getString(R.string.relative_mode_description),
         ) {
             toggleRelativeMode()
             bumpControlsAutoHide()
         }
         keyboardButton = capsuleButton(
-            "⌨",
+            R.drawable.ic_sym_keyboard,
             getString(R.string.keyboard_description),
         ) {
             toggleKeyboard()
             bumpControlsAutoHide()
-        }.apply {
-            textSize = 17f
         }
         modeButton = capsuleButton(
-            getString(R.string.mode_desk_symbol),
+            R.drawable.ic_sym_desktop_windows,
             getString(R.string.mode_description),
         ) {
             showModeMenu()
@@ -518,7 +517,7 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
         }
         pointerButton = capsuleButton(
-            getString(R.string.pointer_capture_symbol),
+            R.drawable.ic_sym_mouse_lock_off,
             getString(R.string.pointer_capture_description),
         ) {
             togglePointerCapture()
@@ -527,7 +526,7 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
         }
         editPadButton = capsuleButton(
-            getString(R.string.touch_edit_symbol),
+            R.drawable.ic_sym_check,
             getString(R.string.touch_edit),
         ) {
             togglePadEditor()
@@ -536,7 +535,7 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
         }
         hidePadButton = capsuleButton(
-            getString(R.string.touch_pad_hide_symbol),
+            R.drawable.ic_sym_left_panel_close,
             getString(R.string.touch_pad_hide),
         ) {
             toggleTouchPadSetting()
@@ -545,7 +544,7 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
         }
         resetPadButton = capsuleButton(
-            getString(R.string.touch_edit_reset_symbol),
+            R.drawable.ic_sym_restart_alt,
             getString(R.string.touch_edit_reset),
         ) {
             touchPad.resetLayout()
@@ -554,36 +553,24 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
         }
         moreButton = capsuleButton(
-            "⋯",
+            R.drawable.ic_sym_more_horiz,
             getString(R.string.controls_more_description),
         ) {
             showMoreMenu()
-        }.apply {
-            textSize = 18f
         }
         minimizeButton = capsuleButton(
-            "⌃",
+            R.drawable.ic_sym_keyboard_arrow_up,
             getString(R.string.controls_hide_description),
         ) {
             setControlsVisible(false)
-        }.apply {
-            textSize = 16f
         }
-        // "✕" renders in every font; U+23FB (power) is missing on some
-        // Honor ROMs and left an empty pill (2026-11-01).
+        // Vector symbols render the same on every ROM; text glyphs did not
+        // (U+23FB left an empty pill on Honor, 2026-11-01).
         disconnectButton = capsuleButton(
-            "✕",
+            R.drawable.ic_sym_close,
             getString(R.string.console_disconnect),
             fillColor = 0xE6D93838.toInt(),
-        ) { finish() }.apply {
-            minWidth = 34.dp
-            minimumWidth = 34.dp
-            setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(34.dp, 34.dp).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                marginStart = 4.dp
-            }
-        }
+        ) { finish() }
 
         controlsCapsule = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -806,37 +793,47 @@ class MainActivity : ComponentActivity() {
             setColor(fillColor)
         }
 
+    /**
+     * One capsule control: a Material Symbols icon on a 48 dp touch target
+     * (40 dp pill). The name is the content description and the long-press
+     * tooltip. The button never takes key focus, so keystrokes keep going to
+     * the remote screen; TalkBack still reaches it by its description.
+     */
     private fun capsuleButton(
-        label: String,
+        @androidx.annotation.DrawableRes iconRes: Int,
         description: String,
         fillColor: Int = 0x1FFFFFFF,
         onClick: () -> Unit,
     ): Button = Button(this).apply {
-        text = label
-        textSize = 12.5f
-        isAllCaps = false
-        maxLines = 1
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setTextColor(Color.WHITE)
+        text = null
+        icon = androidx.core.content.ContextCompat.getDrawable(context, iconRes)
+        iconTint = ColorStateList.valueOf(Color.WHITE)
+        iconSize = 20.dp
+        iconPadding = 0
+        iconGravity = Button.ICON_GRAVITY_TEXT_START
         backgroundTintList = ColorStateList.valueOf(fillColor)
-        cornerRadius = 18.dp
-        insetTop = 0
-        insetBottom = 0
+        cornerRadius = 20.dp
+        insetTop = 4.dp
+        insetBottom = 4.dp
         contentDescription = description
-        minWidth = 36.dp
-        minHeight = 36.dp
-        minimumWidth = 36.dp
-        minimumHeight = 36.dp
-        setPadding(10.dp, 0, 10.dp, 0)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            tooltipText = description
+        }
+        minWidth = 48.dp
+        minHeight = 48.dp
+        minimumWidth = 48.dp
+        minimumHeight = 48.dp
+        setPadding(12.dp, 0, 12.dp, 0)
         isFocusable = false
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            36.dp,
-        ).apply {
+        layoutParams = LinearLayout.LayoutParams(48.dp, 48.dp).apply {
             gravity = Gravity.CENTER_VERTICAL
-            marginStart = 4.dp
+            marginStart = 2.dp
         }
         setOnClickListener { onClick() }
+    }
+
+    private fun setCapsuleIcon(button: Button, @androidx.annotation.DrawableRes iconRes: Int) {
+        button.icon = androidx.core.content.ContextCompat.getDrawable(this, iconRes)
     }
 
     private fun setControlsVisible(visible: Boolean) {
@@ -969,7 +966,7 @@ class MainActivity : ComponentActivity() {
         val checked = routes.indexOf(audioRoute).coerceAtLeast(0)
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.audio_output_title)
             .setSingleChoiceItems(labels, checked) { dialog, which ->
                 setAudioRoute(routes[which])
@@ -1083,7 +1080,7 @@ class MainActivity : ComponentActivity() {
 
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.controls_sheet_title)
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second.invoke()
@@ -1861,8 +1858,9 @@ class MainActivity : ComponentActivity() {
 
     private fun updateModeButton() {
         if (!::modeButton.isInitialized) return
-        modeButton.text = getString(
-            if (mode == SessionModeFfi.GAME) R.string.mode_game_symbol else R.string.mode_desk_symbol,
+        setCapsuleIcon(
+            modeButton,
+            if (mode == SessionModeFfi.GAME) R.drawable.ic_sym_stadia_controller else R.drawable.ic_sym_desktop_windows,
         )
         modeButton.contentDescription = getString(
             if (mode == SessionModeFfi.GAME) R.string.mode_game_description else R.string.mode_desk_description,
@@ -1959,6 +1957,10 @@ class MainActivity : ComponentActivity() {
         pointerButton.backgroundTintList = ColorStateList.valueOf(
             if (pointerCapture.isCaptured) ConsoleStyle.accent(this) else 0x1FFFFFFF,
         )
+        setCapsuleIcon(
+            pointerButton,
+            if (pointerCapture.isCaptured) R.drawable.ic_sym_mouse_lock else R.drawable.ic_sym_mouse_lock_off,
+        )
         pointerButton.contentDescription = getString(
             if (pointerCapture.isCaptured) {
                 R.string.pointer_capture_on_description
@@ -2054,7 +2056,7 @@ class MainActivity : ComponentActivity() {
         if (!::editPadButton.isInitialized) return
         hidePadButton.visibility = View.GONE
         editPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
-        editPadButton.text = getString(R.string.touch_edit_done_symbol)
+        setCapsuleIcon(editPadButton, R.drawable.ic_sym_check)
         editPadButton.contentDescription = getString(R.string.touch_edit_done)
         resetPadButton.visibility = if (editingPad) View.VISIBLE else View.GONE
     }
@@ -2447,7 +2449,7 @@ class MainActivity : ComponentActivity() {
 
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.quality_title)
             .setView(ScrollView(this).apply {
                 isFillViewport = true
@@ -2461,7 +2463,7 @@ class MainActivity : ComponentActivity() {
             }
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 val automaticMode = automatic.isChecked
                 val selectedIntent = intentValues[profileSpinner.selectedItemPosition]
                 val bitrate = bitrateValues[bitrateSpinner.selectedItemPosition]
@@ -2572,7 +2574,7 @@ class MainActivity : ComponentActivity() {
             addView(input)
             addView(pairButton)
         }
-        val created = AlertDialog.Builder(this)
+        val created = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pairing_title)
             .setMessage(R.string.pairing_help)
             .setView(layout)
@@ -2582,7 +2584,7 @@ class MainActivity : ComponentActivity() {
             .create()
         dialog = created
         created.setOnShowListener {
-            created.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            created.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 val code = input.text.toString().trim()
                 if (PairingKey.parse(code) == null) {
                     Toast.makeText(
@@ -2599,9 +2601,9 @@ class MainActivity : ComponentActivity() {
                 restartSession()
             }
             if (pairingCode == null) {
-                created.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = View.GONE
+                created.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).visibility = View.GONE
             } else {
-                created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                created.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
                     pairingCode = null
                     updatePairingButton()
                     created.dismiss()
@@ -2722,7 +2724,7 @@ class MainActivity : ComponentActivity() {
                         getString(R.string.add_cancelled, deviceName)
                     }
                     statusView.text = message
-                    AlertDialog.Builder(this@MainActivity)
+                    MaterialAlertDialogBuilder(this@MainActivity)
                         .setTitle(getString(R.string.add_title, deviceName))
                         .setMessage(message)
                         .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
@@ -3274,7 +3276,7 @@ class MainActivity : ComponentActivity() {
         scrolling = false
         twoFingerMode = TwoFingerMode.NONE
         swallowUntilUp = false
-        relativeButton.text = if (relativeMode) "Pad" else "1:1"
+        setCapsuleIcon(relativeButton, if (relativeMode) R.drawable.ic_sym_mouse else R.drawable.ic_sym_touch_app)
         relativeButton.backgroundTintList = ColorStateList.valueOf(
             if (relativeMode) ConsoleStyle.accent(this) else 0x1FFFFFFF,
         )
@@ -3299,7 +3301,7 @@ class MainActivity : ComponentActivity() {
         if (!stream.features.value.clipboard) {
             return
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.clipboard_title)
             .setMessage(R.string.clipboard_help)
             .setPositiveButton(R.string.clipboard_send) { _, _ ->
@@ -3336,7 +3338,7 @@ class MainActivity : ComponentActivity() {
         if (displays.size <= 1) {
             return
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.display_title)
             .setItems(displays.map { it.name }.toTypedArray()) { _, which ->
                 val display = displays[which]
