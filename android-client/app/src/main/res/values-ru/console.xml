@@ -38,6 +38,7 @@
  <string name="card_wake">Разбудить</string>
  <string name="card_wake_failed">Не удалось разбудить %1$s</string>
  <string name="card_wake_timeout">%1$s не проснулся. Проверьте, что он подключён к сети и питанию.</string>
+ <string name="shortcut_open_device">Открыть %1$s</string>
  <string name="card_last_used_today">Сегодня</string>
  <string name="card_last_used_yesterday">Вчера</string>
  <string name="card_last_used_date">Был %1$s</string>

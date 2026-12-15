@@ -38,6 +38,7 @@
  <string name="card_wake">Uyg‘otish</string>
  <string name="card_wake_failed">%1$s uyg‘otilmadi</string>
  <string name="card_wake_timeout">%1$s uyg‘onmadi. Tok va bir xil tarmoqqa ulanganini tekshiring.</string>
+ <string name="shortcut_open_device">%1$s ni ochish</string>
  <string name="card_last_used_today">Bugun ishlatilgan</string>
  <string name="card_last_used_yesterday">Kecha ishlatilgan</string>
  <string name="card_last_used_date">%1$s ishlatilgan</string>

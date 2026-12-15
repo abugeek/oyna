@@ -34,6 +34,9 @@ internal static unsafe class TrayIcon
     private const int IDIOpen = 1;
     private const int IDIQuit = 2;
     private const int IDIPause = 3;
+    /// Recent devices take the ids from here up, one per name.
+    private const int IDIRecentFirst = 100;
+    private const int MaxRecent = 5;
 
     private static TrayIconState? _state;
 
@@ -41,9 +44,11 @@ internal static unsafe class TrayIcon
         Action open,
         Action quit,
         Action? togglePause = null,
-        Func<bool>? isPaused = null)
+        Func<bool>? isPaused = null,
+        Func<IReadOnlyList<string>>? recentDevices = null,
+        Action<string>? openDevice = null)
     {
-        _state = new TrayIconState(open, quit, togglePause, isPaused);
+        _state = new TrayIconState(open, quit, togglePause, isPaused, recentDevices, openDevice);
     }
 
     internal static void Uninstall()
@@ -63,6 +68,10 @@ internal static unsafe class TrayIcon
         private readonly Action _quit;
         private readonly Action? _togglePause;
         private readonly Func<bool>? _isPaused;
+        private readonly Func<IReadOnlyList<string>>? _recentDevices;
+        private readonly Action<string>? _openDevice;
+        /// The names the open menu listed, so a click maps back to one.
+        private IReadOnlyList<string> _shownRecent = [];
         private readonly IntPtr _instance;
         private readonly string _className = $"OynaTray_{Environment.ProcessId}";
         private IntPtr _window;
@@ -77,12 +86,16 @@ internal static unsafe class TrayIcon
             Action open,
             Action quit,
             Action? togglePause,
-            Func<bool>? isPaused)
+            Func<bool>? isPaused,
+            Func<IReadOnlyList<string>>? recentDevices,
+            Action<string>? openDevice)
         {
             _open = open;
             _quit = quit;
             _togglePause = togglePause;
             _isPaused = isPaused;
+            _recentDevices = recentDevices;
+            _openDevice = openDevice;
             _instance = GetModuleHandleW(null);
             Register();
             CreateMessageWindow();
@@ -234,7 +247,14 @@ internal static unsafe class TrayIcon
 
             if (message == WMCommand)
             {
-                switch ((int)(wParam.ToInt64() & 0xFFFF))
+                var command = (int)(wParam.ToInt64() & 0xFFFF);
+                var recent = command - IDIRecentFirst;
+                if (recent >= 0 && recent < _shownRecent.Count)
+                {
+                    _openDevice?.Invoke(_shownRecent[recent]);
+                    return;
+                }
+                switch (command)
                 {
                     case IDIOpen:
                         _open();
@@ -260,6 +280,18 @@ internal static unsafe class TrayIcon
             }
             try
             {
+                // The devices opened last, one click each (most recent first).
+                _shownRecent = _openDevice is null
+                    ? []
+                    : (_recentDevices?.Invoke() ?? []).Take(MaxRecent).ToList();
+                for (var i = 0; i < _shownRecent.Count; i++)
+                {
+                    _ = AppendMenuW(menu, MFString, IDIRecentFirst + i, _shownRecent[i].Replace("&", "&&"));
+                }
+                if (_shownRecent.Count > 0)
+                {
+                    _ = AppendMenuW(menu, MFSeparator, 0, null);
+                }
                 _ = AppendMenuW(menu, MFString, IDIOpen, "Open Oyna");
                 if (_togglePause is not null)
                 {

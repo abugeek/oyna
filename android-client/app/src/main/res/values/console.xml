@@ -39,6 +39,7 @@
  <string name="card_wake">Wake</string>
  <string name="card_wake_failed">Couldn’t wake %1$s</string>
  <string name="card_wake_timeout">%1$s didn’t wake. Check it’s plugged in and on the same network.</string>
+ <string name="shortcut_open_device">Open %1$s</string>
  <string name="card_last_used_today">Last used today</string>
  <string name="card_last_used_yesterday">Last used yesterday</string>
  <string name="card_last_used_date">Last used %1$s</string>

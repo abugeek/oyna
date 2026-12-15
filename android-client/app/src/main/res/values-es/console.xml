@@ -38,6 +38,7 @@
  <string name="card_wake">Despertar</string>
  <string name="card_wake_failed">No se pudo despertar %1$s</string>
  <string name="card_wake_timeout">%1$s no despertó. Comprueba que esté enchufado y en la misma red.</string>
+ <string name="shortcut_open_device">Abrir %1$s</string>
  <string name="card_last_used_today">Usado hoy</string>
  <string name="card_last_used_yesterday">Usado ayer</string>
  <string name="card_last_used_date">Usado el %1$s</string>

@@ -128,7 +128,9 @@ public sealed partial class MainWindow : Window
             ShowFromTray,
             Quit,
             ToggleHostPause,
-            IsHostPaused);
+            IsHostPaused,
+            RecentDeviceNames,
+            OpenFromTray);
         BindBannerVisibility(StaleMyDevicesBanner, PermissionBanner, ShareFirewallBanner, HintOrWhatsNewBanner, DevicesInfo);
         try
         {
@@ -527,6 +529,24 @@ public sealed partial class MainWindow : Window
         AppWindow.Show();
         Activate();
         StartWatching();
+    }
+
+    /// <summary>Devices opened before, the last used first, for the tray menu.</summary>
+    private IReadOnlyList<string> RecentDeviceNames() =>
+        _memory.Devices
+            .Where(device => device.LastUsedUnix > 0)
+            .OrderByDescending(device => device.LastUsedUnix)
+            .Select(device => device.Name)
+            .ToList();
+
+    /// <summary>A device picked in the tray menu: show the window and open it.</summary>
+    private void OpenFromTray(string name)
+    {
+        ShowFromTray();
+        if (FindCard(name) is { } card)
+        {
+            OpenOrAdd(card);
+        }
     }
 
     /// <summary>

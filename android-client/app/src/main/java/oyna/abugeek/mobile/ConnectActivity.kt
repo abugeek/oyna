@@ -89,6 +89,9 @@ class ConnectActivity : ComponentActivity() {
     /** The card whose wake packet went out, and when to give up on it. */
     private var wakingId: String? = null
     private var wakingKey: ByteArray? = null
+    /** A device a launcher shortcut asked for, until it can be opened. */
+    private var pendingOpen: String? = null
+    private var pendingOpenDeadline = 0L
     private var wakeDeadline = 0L
     private var devicesPage: View? = null
     private var whatsNewChecked = false
@@ -133,12 +136,13 @@ class ConnectActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         DeviceCore.attach(this)
         remembered = RememberedDevices(this)
-        thisDevice = ThisDevicePage(this) { trusted = it; renderDevices() }
+        thisDevice = ThisDevicePage(this) { trusted = it; renderDevices(); tryPendingOpen() }
         discovery = NearbyDiscovery(this) { hosts, failed ->
             nearby = hosts
             discoveryFailed = failed
             if (wakingKey != null) checkWake(cards())
             renderDevices()
+            tryPendingOpen()
         }
 
         content = FrameLayout(this)
@@ -170,7 +174,9 @@ class ConnectActivity : ComponentActivity() {
         navigation.selectedItemId = start
         render(start)
         if (savedInstanceState == null) {
-            if (intent?.data != null) {
+            if (intent?.action == ACTION_OPEN_DEVICE) {
+                takeShortcut(intent)
+            } else if (intent?.data != null) {
                 openFromLink(intent?.data)
             } else if (!OnboardingPrefs.isDone(this)) {
                 startActivity(Intent(this, OnboardingActivity::class.java))
@@ -181,8 +187,59 @@ class ConnectActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openFromLink(intent.data)
+        if (intent.action == ACTION_OPEN_DEVICE) takeShortcut(intent) else openFromLink(intent.data)
     }
+
+    /** A device picked from the launcher's long-press menu. */
+    private fun takeShortcut(intent: Intent) {
+        val name = intent.getStringExtra(EXTRA_DEVICE)?.takeIf { it.isNotBlank() } ?: return
+        pendingOpen = name
+        pendingOpenDeadline = System.currentTimeMillis() + SHORTCUT_WAIT_MS
+        getSystemService(android.content.pm.ShortcutManager::class.java)?.reportShortcutUsed(shortcutId(name))
+        content.postDelayed({ tryPendingOpen() }, SHORTCUT_WAIT_MS)
+        tryPendingOpen()
+    }
+
+    /**
+     * Opens the shortcut's device once discovery sees it, or after a short
+     * wait opens it anyway, so a sleeping one is woken and an absent one says so.
+     */
+    private fun tryPendingOpen() {
+        val name = pendingOpen ?: return
+        val card = cards().firstOrNull { it.known && it.name.equals(name, ignoreCase = true) }
+        val waited = System.currentTimeMillis() >= pendingOpenDeadline
+        if (card == null) {
+            if (waited) pendingOpen = null
+            return
+        }
+        if (card.nearby == null && !waited) return
+        pendingOpen = null
+        open(card)
+    }
+
+    /** The launcher's long-press menu lists the devices opened last. */
+    private fun publishShortcuts() {
+        val manager = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+        val recent = remembered.all().filter { it.lastUsed > 0 }.sortedByDescending { it.lastUsed }
+            .take(minOf(MAX_SHORTCUTS, manager.maxShortcutCountPerActivity))
+        val shortcuts = recent.mapIndexed { rank, entry ->
+            android.content.pm.ShortcutInfo.Builder(this, shortcutId(entry.name))
+                .setShortLabel(entry.name.take(24))
+                .setLongLabel(getString(R.string.shortcut_open_device, entry.name))
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_sym_desktop_windows))
+                .setRank(rank)
+                .setIntent(
+                    Intent(this, ConnectActivity::class.java)
+                        .setAction(ACTION_OPEN_DEVICE)
+                        .putExtra(EXTRA_DEVICE, entry.name),
+                )
+                .build()
+        }
+        runCatching { manager.dynamicShortcuts = shortcuts }
+            .onFailure { Log.w(TAG, "could not publish launcher shortcuts", it) }
+    }
+
+    private fun shortcutId(name: String) = "device:" + name.lowercase()
 
     /**
      * An `oyna://` link (a scanned QR code or an invite) opens the session
@@ -620,7 +677,7 @@ class ConnectActivity : ComponentActivity() {
                 when (item.itemId) {
                     1 -> open(card)
                     3 -> wake(card)
-                    2 -> card.remembered?.let { remembered.forget(it); renderDevices() }
+                    2 -> card.remembered?.let { remembered.forget(it); publishShortcuts(); renderDevices() }
                 }
                 true
             }
@@ -700,6 +757,7 @@ class ConnectActivity : ComponentActivity() {
         renderDevices()
         if (card.known) {
             remembered.remember(RememberedDevices.Entry(card.name, host, card.port, serviceName))
+            publishShortcuts()
         }
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -826,5 +884,9 @@ class ConnectActivity : ComponentActivity() {
         const val TAG = "OynaDevices"
         const val KEY_PLACE = "place"
         const val WAKE_TIMEOUT_MS = 30_000L
+        const val ACTION_OPEN_DEVICE = "oyna.abugeek.mobile.OPEN_DEVICE"
+        const val EXTRA_DEVICE = "device"
+        const val SHORTCUT_WAIT_MS = 3_000L
+        const val MAX_SHORTCUTS = 4
     }
 }
