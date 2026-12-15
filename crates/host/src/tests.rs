@@ -3891,6 +3891,18 @@ async fn session_preconnect_warms_encoder_and_activates_on_command() {
 /// one keyframe, asks for a thumbnail, and returns the first packet the
 /// viewer reads within 300 ms, if any.
 async fn preconnect_thumbnail_reply(access: ViewerAccess) -> Option<(u8, Vec<u8>)> {
+    preconnect_thumbnail_replies(access, 1)
+        .await
+        .pop()
+        .flatten()
+}
+
+/// Like [`preconnect_thumbnail_reply`], asking `requests` times in a row with
+/// the same warm keyframe cached; one reply (or none) per request.
+async fn preconnect_thumbnail_replies(
+    access: ViewerAccess,
+    requests: usize,
+) -> Vec<Option<(u8, Vec<u8>)>> {
     let state = Arc::new(FakeState::default());
     let config = test_config();
     let backends = test_backends(&state, FakePrompter::control());
@@ -3946,17 +3958,22 @@ async fn preconnect_thumbnail_reply(access: ViewerAccess) -> Option<(u8, Vec<u8>
             send_host_us: 10_000,
         });
 
-    client
-        .write_all(&control(oyna_protocol::CONTROL_THUMBNAIL, 0))
-        .await
-        .expect("thumbnail");
-    let reply = tokio::time::timeout(Duration::from_millis(300), read_packet(&mut client))
-        .await
-        .ok()
-        .and_then(Result::ok);
+    let mut replies = Vec::with_capacity(requests);
+    for _ in 0..requests {
+        client
+            .write_all(&control(oyna_protocol::CONTROL_THUMBNAIL, 0))
+            .await
+            .expect("thumbnail");
+        replies.push(
+            tokio::time::timeout(Duration::from_millis(300), read_packet(&mut client))
+                .await
+                .ok()
+                .and_then(Result::ok),
+        );
+    }
 
     // Still paused: a thumbnail is one picture, not the start of a stream.
-    if reply.is_some() {
+    if replies.iter().any(Option::is_some) {
         state
             .sink
             .0
@@ -3977,7 +3994,17 @@ async fn preconnect_thumbnail_reply(access: ViewerAccess) -> Option<(u8, Vec<u8>
 
     drop(client);
     let _ = server.await;
-    reply
+    replies
+}
+
+#[tokio::test]
+async fn a_second_thumbnail_within_two_seconds_is_not_sent() {
+    let replies = preconnect_thumbnail_replies(ViewerAccess::new(false, Instant::now()), 2).await;
+    assert!(replies[0].is_some(), "the first request is answered");
+    assert!(
+        replies[1].is_none(),
+        "a burst of requests cannot turn thumbnails into a stream"
+    );
 }
 
 #[tokio::test]
@@ -3994,6 +4021,32 @@ async fn a_watch_only_viewer_gets_no_thumbnail() {
     assert!(
         reply.is_none(),
         "watch-only viewers are not sent pictures this way"
+    );
+}
+
+#[tokio::test]
+async fn a_one_off_visitor_gets_no_thumbnail_even_with_control() {
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.mark_one_off();
+    assert!(
+        access.control_allowed(Instant::now()),
+        "no delay set: this visitor already has control"
+    );
+    let reply = preconnect_thumbnail_reply(access).await;
+    assert!(
+        reply.is_none(),
+        "a picture of the screen is only for the person's own devices"
+    );
+}
+
+#[tokio::test]
+async fn a_controller_only_guest_gets_no_thumbnail() {
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.mark_controller_only();
+    let reply = preconnect_thumbnail_reply(access).await;
+    assert!(
+        reply.is_none(),
+        "a pad guest is never sent the screen this way"
     );
 }
 
