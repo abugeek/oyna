@@ -18,6 +18,7 @@ mod trust;
 mod upgrade;
 
 pub mod testing;
+pub mod wake;
 
 pub use advertising::{
     ADVERTISING_FILE, ADVERTISING_KEY_LEN, AdvertisingKey, LABEL_LEN, RID_LEN, Rid, label_for_rid,

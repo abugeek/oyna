@@ -68,7 +68,7 @@ pub use identity::{
     oyna_identity_my_devices_soft_cap, oyna_identity_open, oyna_identity_promote_to_mine,
     oyna_identity_revoke, oyna_identity_set_ask_each_time, oyna_identity_set_device_name,
     oyna_identity_set_nickname, oyna_identity_set_permissions, oyna_identity_trusted_count,
-    oyna_identity_trusted_get, oyna_identity_trusted_meta,
+    oyna_identity_trusted_get, oyna_identity_trusted_meta, oyna_identity_wake,
 };
 pub use logging::oyna_win_ffi_init;
 pub use pairing::{
@@ -148,7 +148,8 @@ pub use session::{
 /// / `OYNA_PROMPT_MINE` / `oyna_pairing_was_downgraded`, and removed
 /// `oyna_host_cast_to`.
 /// Version 15 added the display list (`oyna_session_display_count`,
-/// `oyna_session_display_at`) for the session's display picker.
+/// `oyna_session_display_at`) for the session's display picker, and
+/// `oyna_identity_wake` to wake a sleeping trusted device.
 pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 15;
 
 /// No error.

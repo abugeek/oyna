@@ -25,7 +25,7 @@
 //! packet bytes and the retry schedule are pinned without a sleeping Mac.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,10 +34,10 @@ use crate::error::ViewerError;
 use crate::session::SessionHandle;
 use crate::sink::{HostWake, SessionSink};
 
-/// Six `FF` bytes plus sixteen copies of the six-byte MAC.
-pub const MAGIC_PACKET_LEN: usize = 6 + (16 * 6);
-/// UDP ports a wake-capable host listens on.
-pub const WAKE_PORTS: [u16; 2] = [9, 7];
+pub use oyna_core::wake::{
+    MAGIC_PACKET_LEN, WAKE_PORTS, WakeDatagram, WakeTarget, datagrams, magic_packet,
+};
+
 /// How many times the magic packet is sent.
 pub const WAKE_ROUNDS: u8 = 3;
 /// Gap between the rounds.
@@ -48,85 +48,6 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const FIRST_RETRY_DELAY: Duration = oyna_policy::RECONNECT_FIRST_DELAY;
 /// Ceiling for the exponential backoff.
 pub const MAX_RETRY_DELAY: Duration = oyna_policy::RECONNECT_MAX_DELAY;
-/// The global broadcast, sent alongside the subnet broadcast.
-const GLOBAL_BROADCAST: Ipv4Addr = Ipv4Addr::BROADCAST;
-
-/// The magic packet for one hardware address.
-#[must_use]
-pub fn magic_packet(mac: [u8; 6]) -> [u8; MAGIC_PACKET_LEN] {
-    let mut packet = [0xff; MAGIC_PACKET_LEN];
-    let (copies, _) = packet[6..].as_chunks_mut::<6>();
-    for copy in copies {
-        *copy = mac;
-    }
-    packet
-}
-
-/// One interface a host can be woken on, parsed from its stored details.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WakeTarget {
-    /// Hardware address of the host's interface.
-    pub mac: [u8; 6],
-    /// The interface's IPv4 subnet broadcast address.
-    pub broadcast: Ipv4Addr,
-}
-
-impl WakeTarget {
-    /// Parses the stored details, skipping entries with an unreadable MAC or
-    /// broadcast and duplicates.
-    #[must_use]
-    pub fn from_details(details: &oyna_core::WakeDetails) -> Vec<Self> {
-        let mut targets = Vec::new();
-        for interface in &details.interfaces {
-            let (Some(mac), Some(broadcast)) = (interface.mac_bytes(), interface.broadcast_v4())
-            else {
-                tracing::warn!("ignoring a stored wake interface with an unreadable address");
-                continue;
-            };
-            let target = Self { mac, broadcast };
-            if !targets.contains(&target) {
-                targets.push(target);
-            }
-        }
-        targets
-    }
-}
-
-/// One datagram the magic-packet fan-out sends.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WakeDatagram {
-    /// The fixed 102-byte magic packet.
-    pub bytes: [u8; MAGIC_PACKET_LEN],
-    /// Where it goes: a subnet broadcast or `255.255.255.255`, port 9 or 7.
-    pub target: SocketAddr,
-}
-
-/// The fan-out for these interfaces: one packet per broadcast address and
-/// port. A broadcast of `255.255.255.255` is not sent twice.
-#[must_use]
-pub fn datagrams(targets: &[WakeTarget]) -> Vec<WakeDatagram> {
-    let mut output = Vec::with_capacity(targets.len() * 4);
-    for target in targets {
-        let bytes = magic_packet(target.mac);
-        let mut addresses = vec![target.broadcast];
-        if target.broadcast != GLOBAL_BROADCAST {
-            addresses.push(GLOBAL_BROADCAST);
-        }
-        for address in addresses {
-            for port in WAKE_PORTS {
-                let datagram = WakeDatagram {
-                    bytes,
-                    target: SocketAddr::new(address.into(), port),
-                };
-                if !output.contains(&datagram) {
-                    output.push(datagram);
-                }
-            }
-        }
-    }
-    output
-}
-
 /// Where magic packets leave the viewer.
 ///
 /// A trait rather than a `UdpSocket` so the fan-out and the three rounds can be
@@ -456,6 +377,7 @@ pub fn stored_details(wake: &HostWake) -> oyna_core::WakeDetails {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use std::net::Ipv4Addr;
     use std::sync::Mutex;
 
     use super::*;
@@ -563,7 +485,7 @@ mod tests {
         // A stored global broadcast is not sent twice.
         let global = WakeTarget {
             mac: MAC,
-            broadcast: GLOBAL_BROADCAST,
+            broadcast: Ipv4Addr::BROADCAST,
         };
         assert_eq!(datagrams(&[global]).len(), 2);
     }

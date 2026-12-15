@@ -136,6 +136,9 @@ int32_t oyna_identity_set_permissions(const void *identity, const uint8_t *publi
 int32_t oyna_identity_set_nickname(const void *identity, const uint8_t *public_key,
                                    const char *nickname);
 int32_t oyna_identity_promote_to_mine(const void *identity, const uint8_t *public_key);
+/* Sends a sleeping trusted device its magic packet; blocks about 200 ms.
+ * OYNA_ERROR_NOT_AVAILABLE when the device has not said how to wake it. */
+int32_t oyna_identity_wake(const void *identity, const uint8_t *public_key, uint32_t *out_sent);
 uint32_t oyna_identity_my_devices_soft_cap(void);
 
 /* ---- Pairing ------------------------------------------------------------ */

@@ -68,6 +68,7 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "oyna_identity_set_permissions",
         "oyna_identity_set_nickname",
         "oyna_identity_promote_to_mine",
+        "oyna_identity_wake",
         "oyna_identity_my_devices_soft_cap",
         "oyna_pairing_was_downgraded",
         "oyna_session_display_count",
@@ -481,6 +482,14 @@ fn new_phase_2_abi_functions_exist_and_validate_null() {
         );
         assert_eq!(
             oyna_win_ffi::oyna_identity_promote_to_mine(std::ptr::null(), std::ptr::null()),
+            OYNA_ERROR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            oyna_win_ffi::oyna_identity_wake(
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut()
+            ),
             OYNA_ERROR_INVALID_ARGUMENT
         );
         assert_eq!(oyna_win_ffi::oyna_identity_my_devices_soft_cap(), 8);

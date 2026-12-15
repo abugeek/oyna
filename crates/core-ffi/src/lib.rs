@@ -322,6 +322,9 @@ pub struct TrustedDevice {
     pub last_seen: u64,
     /// Optional local-only nickname overriding `name` in the UI.
     pub nickname: Option<String>,
+    /// `true` when the device reported how to wake it, so `wake_device` can
+    /// send it a magic packet while it sleeps.
+    pub can_wake: bool,
 }
 
 impl From<&oc::TrustedDevice> for TrustedDevice {
@@ -338,6 +341,10 @@ impl From<&oc::TrustedDevice> for TrustedDevice {
             ask_each_time: d.ask_each_time,
             last_seen: d.last_seen,
             nickname: d.nickname.clone(),
+            can_wake: d
+                .wake
+                .as_ref()
+                .is_some_and(|wake| !oc::wake::WakeTarget::from_details(wake).is_empty()),
         }
     }
 }
@@ -1148,6 +1155,20 @@ impl Core {
             .promote_to_mine_without_prompt(&key)
             .map_err(trust_error)?;
         Ok(self.announce(event))
+    }
+
+    /// Sends a sleeping trusted device its magic packet and returns how many
+    /// datagrams went out. Blocks about 200 ms: call it off the main thread,
+    /// then connect as usual and allow the device up to 30 s to answer.
+    pub fn wake_device(&self, public_key: Vec<u8>) -> Result<u32, CoreError> {
+        let key = key32(&public_key)?;
+        let details = lock(&self.trust)?.wake_for(&key).cloned().ok_or_else(|| {
+            CoreError::InvalidArgument("this device has not said how to wake it".to_owned())
+        })?;
+        let sent = oc::wake::send_now(&details).map_err(|error| {
+            CoreError::Internal(format!("could not send the wake packet: {error}"))
+        })?;
+        Ok(u32::try_from(sent).unwrap_or(u32::MAX))
     }
 
     pub fn remove_saved_device(&self, public_key: Vec<u8>) -> Result<(), CoreError> {

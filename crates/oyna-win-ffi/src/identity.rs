@@ -21,7 +21,7 @@ use oyna_core::{DeviceKind, Permissions};
 use oyna_device::DeviceRuntime;
 
 use crate::strings::{fail_message, read_string};
-use crate::{OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_OK};
+use crate::{OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK};
 
 /// The longest directory or device name the app may pass.
 const MAX_PATH_BYTES: usize = 32_768;
@@ -514,6 +514,56 @@ pub unsafe extern "C" fn oyna_identity_set_ask_each_time(
         Err(error) => fail_message(
             OYNA_ERROR_INTERNAL,
             &format!("could not update ask_each_time: {error}"),
+        ),
+    }
+}
+
+/// Sends a sleeping trusted device its magic packet (plan 17).
+///
+/// `out_sent` receives how many datagrams went out. Blocks about 200 ms, so
+/// call it off the UI thread, then connect as usual and allow the device up
+/// to 30 s to answer. Returns [`OYNA_ERROR_NOT_AVAILABLE`] when the device
+/// has not said how to wake it.
+///
+/// # Safety
+///
+/// `identity` must be a live handle; `public_key` must point to 32 readable
+/// bytes; `out_sent` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_identity_wake(
+    identity: *const c_void,
+    public_key: *const u8,
+    out_sent: *mut u32,
+) -> i32 {
+    if out_sent.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "out_sent is required");
+    }
+    let Some(key) = read_key32(public_key) else {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "public_key is required");
+    };
+    // SAFETY: non-null or null per contract.
+    let Some(identity) = (unsafe { identity.cast::<OynaIdentity>().as_ref() }) else {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "identity is required");
+    };
+    let details = match identity.runtime.trust().lock() {
+        Ok(trust) => trust.wake_for(&key).cloned(),
+        Err(_) => return fail_message(OYNA_ERROR_INTERNAL, "trust store lock poisoned"),
+    };
+    let Some(details) = details else {
+        return fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            "this device has not said how to wake it",
+        );
+    };
+    match oyna_core::wake::send_now(&details) {
+        Ok(sent) => {
+            // SAFETY: `out_sent` was checked non-null and is writable per contract.
+            unsafe { *out_sent = u32::try_from(sent).unwrap_or(u32::MAX) };
+            OYNA_OK
+        }
+        Err(error) => fail_message(
+            OYNA_ERROR_NOT_AVAILABLE,
+            &format!("could not send the wake packet: {error}"),
         ),
     }
 }

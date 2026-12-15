@@ -39,13 +39,7 @@ fn onboarding_steps_spec_is_valid() {
 
     assert_eq!(spec.version, 1);
 
-    let expected_ids = [
-        "welcome",
-        "name",
-        "role",
-        "permissions",
-        "pair_first",
-    ];
+    let expected_ids = ["welcome", "name", "role", "permissions", "pair_first"];
     let actual_ids: Vec<&str> = spec.steps.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(actual_ids, expected_ids);
 
