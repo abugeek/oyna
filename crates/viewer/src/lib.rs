@@ -74,6 +74,7 @@ mod gamepad;
 mod input;
 mod input_udp;
 pub mod latency;
+pub mod link_health;
 mod metrics;
 pub mod power;
 mod quality;
@@ -106,6 +107,7 @@ pub use input::{
 };
 pub use metrics::{MediaPathStats, StreamMetricsSnapshot};
 pub use power::{is_mains_powered, is_on_battery, set_test_battery_override};
+pub use link_health::{LinkGrade, LinkHealth, LinkSample};
 pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;
