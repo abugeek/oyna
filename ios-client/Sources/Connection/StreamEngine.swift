@@ -309,6 +309,11 @@ actor StreamEngine {
             let features = try JSONDecoder().decode(HostFeatures.self, from: packet.payload)
             guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
             await callbacks.onFeatures(features)
+            let wakeInterfaces = HostWake.interfaces(fromCapabilities: packet.payload)
+            if !wakeInterfaces.isEmpty, let peerKey = await transport.peerKey() {
+                // Only a paired host is kept, so a one-off visit leaves nothing behind.
+                Task.detached { CoreDevice.shared.storeWake(peerKey: peerKey, interfaces: wakeInterfaces) }
+            }
             supportsFrameRateControl = features.frameRateControl == true
             await applyFrameRateConstraint()
             hostAudioCodecs = features.audioCodecs

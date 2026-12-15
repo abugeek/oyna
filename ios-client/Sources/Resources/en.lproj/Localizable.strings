@@ -189,3 +189,14 @@
 "Just this visit" = "Just this visit";
 "Lets it in this time only. Nothing is saved." = "Lets it in this time only. Nothing is saved.";
 "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices.";
+
+/* Wake and last used */
+"Asleep · Tap to wake" = "Asleep · Tap to wake";
+"Wake" = "Wake";
+"Waking…" = "Waking…";
+"Last used today" = "Last used today";
+"Last used yesterday" = "Last used yesterday";
+"Last used %lld days ago" = "Last used %lld days ago";
+"Last used %@" = "Last used %@";
+"Couldn't wake %@." = "Couldn't wake %@.";
+"%@ didn't wake. Check it's plugged in and on the same network." = "%@ didn't wake. Check it's plugged in and on the same network.";

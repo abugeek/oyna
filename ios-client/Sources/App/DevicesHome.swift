@@ -41,6 +41,13 @@ struct DeviceCardModel: Identifiable {
     let kind: Kind
     let isNearby: Bool
     let isLoginWindow: Bool
+    /// The paired device's own record, when there is one.
+    var device: TrustedDevice? = nil
+    /// When a session to it last opened.
+    var lastUsed: Date? = nil
+
+    /// A paired machine that is out of sight but told us how to wake it.
+    var canWake: Bool { isKnown && !isNearby && device?.canWake == true }
 
     var isKnown: Bool {
         if case .nearby = kind { return false }
@@ -59,7 +66,23 @@ struct DeviceCardModel: Identifiable {
         if isLoginWindow { return "At the login window" }
         switch kind {
         case .nearby: return "Nearby · Tap to add"
-        case .saved, .trustedNearby: return isNearby ? "Ready" : "Not seen nearby"
+        case .saved, .trustedNearby:
+            if isNearby { return "Ready" }
+            return canWake ? "Asleep · Tap to wake" : "Not seen nearby"
+        }
+    }
+
+    /// "Last used today", "yesterday", "3 days ago" or a date; nil when never.
+    var lastUsedLine: String? {
+        guard let lastUsed else { return nil }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: lastUsed),
+                                           to: calendar.startOfDay(for: .now)).day ?? 0
+        switch days {
+        case ...0: return String(localized: "Last used today")
+        case 1: return String(localized: "Last used yesterday")
+        case 2..<7: return String(localized: "Last used \(days) days ago")
+        default: return String(localized: "Last used \(lastUsed.formatted(.dateTime.month(.abbreviated).day()))")
         }
     }
 }
@@ -72,6 +95,9 @@ struct DevicesPage: View {
     @State private var openingID: String?
     @State private var bloomID: String?
     @State private var myDeviceKeys: Set<Data> = []
+    @State private var trustedByKey: [Data: TrustedDevice] = [:]
+    @State private var wakingID: String?
+    @State private var wakeMessage: String?
     @State private var staleDevices: [TrustedDevice] = []
     @State private var notificationsDenied = false
     @State private var actionError: String?
@@ -96,12 +122,20 @@ struct DevicesPage: View {
             result.append(DeviceCardModel(id: host.id.uuidString, name: displayName,
                                           kind: .saved(host, isMine: resolvedIsMine),
                                           isNearby: match != nil,
-                                          isLoginWindow: match?.advertisement.isLoginWindow ?? false))
+                                          isLoginWindow: match?.advertisement.isLoginWindow ?? false,
+                                          device: host.publicKey.flatMap { trustedByKey[$0] },
+                                          lastUsed: host.lastUsed))
         }
+        // The device you opened last comes first; the rest keep their order.
+        result = result.enumerated().sorted { a, b in
+            let left = a.element.lastUsed ?? .distantPast, right = b.element.lastUsed ?? .distantPast
+            return left != right ? left > right : a.offset < b.offset
+        }.map(\.element)
         for host in nearby where !usedDiscovery.contains(host.id) {
             result.append(DeviceCardModel(id: host.id, name: host.displayName,
                                           kind: host.paired ? .trustedNearby(host) : .nearby(host),
-                                          isNearby: true, isLoginWindow: host.advertisement.isLoginWindow))
+                                          isNearby: true, isLoginWindow: host.advertisement.isLoginWindow,
+                                          device: host.resolvedKey.flatMap { trustedByKey[$0] }))
         }
         return result
     }
@@ -151,6 +185,12 @@ struct DevicesPage: View {
             }
         }
         .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
+        .alert(wakeMessage ?? "", isPresented: Binding(
+            get: { wakeMessage != nil },
+            set: { if !$0 { wakeMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        }
         .alert("Couldn't update devices", isPresented: Binding(
             get: { actionError != nil },
             set: { if !$0 { actionError = nil } }
@@ -245,19 +285,24 @@ struct DevicesPage: View {
                 Text(title).font(.headline).foregroundStyle(.secondary)
                 LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(cards) { card in
-                        DeviceCardView(card: card, opening: openingID == card.id && session.isConnecting,
+                        DeviceCardView(card: card,
+                                       opening: openingID == card.id && session.isConnecting,
+                                       waking: wakingID == card.id,
                                        bloom: bloomID == card.id ? session.pairedCount : 0) {
                             open(card)
                         }
                         .contextMenu {
                             Button(card.isKnown ? "Open" : "Add", systemImage: "play.rectangle") { open(card) }
+                            if card.canWake {
+                                Button("Wake", systemImage: "power") { wake(card) }
+                            }
                             if case .saved(let host, _) = card.kind {
                                 Button("Remove", systemImage: "trash", role: .destructive) {
                                     session.forgetHost(host)
                                 }
                             }
                         } preview: {
-                            DeviceCardView(card: card, opening: false, bloom: 0) {}
+                            DeviceCardView(card: card, opening: false, waking: false, bloom: 0) {}
                                 .frame(width: 300)
                         }
                     }
@@ -268,7 +313,11 @@ struct DevicesPage: View {
 
     /// One primary action per card: open a known device, add a nearby one.
     private func open(_ card: DeviceCardModel) {
-        guard !session.isConnecting else { return }
+        guard !session.isConnecting, wakingID == nil else { return }
+        if card.canWake {
+            wake(card)
+            return
+        }
         if card.isKnown && !card.isNearby {
             notSharingCard = card
             return
@@ -292,7 +341,35 @@ struct DevicesPage: View {
         }
     }
 
+    /// Sends a sleeping machine its magic packet, then opens it as soon as it
+    /// shows up nearby, giving it 30 seconds.
+    private func wake(_ card: DeviceCardModel) {
+        guard let key = card.device?.publicKey, wakingID == nil else { return }
+        wakingID = card.id
+        Task {
+            let sent = await Task.detached { (try? CoreDevice.shared.wake(publicKey: key)) != nil }.value
+            guard sent else {
+                wakingID = nil
+                wakeMessage = String(localized: "Couldn't wake \(card.name).")
+                return
+            }
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .seconds(1))
+                guard wakingID == card.id else { return }
+                if let woken = cards.first(where: { $0.id == card.id && $0.isNearby }) {
+                    wakingID = nil
+                    startOpening(woken)
+                    return
+                }
+            }
+            wakingID = nil
+            wakeMessage = String(localized: "\(card.name) didn't wake. Check it's plugged in and on the same network.")
+        }
+    }
+
     private func reloadCoreState() {
+        let all = (try? CoreDevice.shared.core.trustedDevices()) ?? []
+        trustedByKey = Dictionary(all.map { ($0.publicKey, $0) }, uniquingKeysWith: { first, _ in first })
         let my = (try? CoreDevice.shared.myDevices()) ?? []
         myDeviceKeys = Set(my.map(\.publicKey))
         staleDevices = (try? CoreDevice.shared.staleMyDevices()) ?? []
@@ -397,6 +474,7 @@ private struct StaleDevicesBanner: View {
 struct DeviceCardView: View {
     let card: DeviceCardModel
     let opening: Bool
+    var waking: Bool = false
     /// Changes when this card's device was just added; 0 means no Bloom.
     let bloom: Int
     let action: () -> Void
@@ -413,10 +491,11 @@ struct DeviceCardView: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                     .overlay(alignment: .center) {
                         ZStack {
-                            Image(systemName: deviceSymbol(name: card.name, isLoginWindow: card.isLoginWindow))
+                            Image(systemName: deviceSymbol(name: card.name, platform: card.device?.platform,
+                                                           isLoginWindow: card.isLoginWindow))
                                 .font(.system(size: 40, weight: .light))
                                 .foregroundStyle(.white.opacity(0.85))
-                            if opening {
+                            if opening || waking {
                                 ProgressView()
                                     .padding(14)
                                     .glassEffect(.regular, in: .circle)
@@ -440,7 +519,7 @@ struct DeviceCardView: View {
                             .fill(statusDotColor)
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
-                        Text(opening ? "Opening…" : card.statusLine)
+                        statusText
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -471,10 +550,17 @@ struct DeviceCardView: View {
         .buttonStyle(CardPressStyle(reduceMotion: reduceMotion))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.isKnown ? Text(card.name) : Text("\(card.name), Nearby"))
-        .accessibilityValue(Text(card.statusLine))
+        .accessibilityValue(statusText)
         .accessibilityHint(card.isKnown ? Text("Opens this device") : Text("Adds this device after you compare a code"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(card.isKnown ? "connectButton" : "nearbyDevice")
+    }
+
+    private var statusText: Text {
+        if opening { return Text("Opening…") }
+        if waking { return Text("Waking…") }
+        guard let lastUsed = card.lastUsedLine else { return Text(card.statusLine) }
+        return Text("\(Text(card.statusLine)) · \(lastUsed)")
     }
 
     private var statusDotColor: Color {
@@ -483,9 +569,18 @@ struct DeviceCardView: View {
         return card.isNearby ? .green : .secondary
     }
 
-    private func deviceSymbol(name: String, isLoginWindow: Bool) -> String {
+    private func deviceSymbol(name: String, platform: Platform?, isLoginWindow: Bool) -> String {
         if isLoginWindow { return "lock.display" }
         let lower = name.lowercased()
+        // A paired device says what it is; only the rest are guessed from the name.
+        switch platform {
+        case .ios: return lower.contains("ipad") ? "ipad" : "iphone"
+        case .android: return lower.contains("tab") ? "ipad" : "iphone"
+        case .macOs, .windows, .linux:
+            let laptop = ["macbook", "laptop", "notebook", "thinkpad", "xps", "zenbook"].contains { lower.contains($0) }
+            return laptop ? "laptopcomputer" : "desktopcomputer"
+        default: break
+        }
         if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
             return "ipad"
         }

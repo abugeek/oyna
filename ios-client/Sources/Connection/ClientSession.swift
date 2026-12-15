@@ -303,6 +303,7 @@ final class ClientSession {
         StreamCallbacks(onStream: { [weak self] stream in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.stream = stream
+            self.library.markUsed(self.settings.id)
             self.isConnected = true
             self.isConnecting = false
             self.hasShownPicture = true

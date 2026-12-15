@@ -189,3 +189,14 @@
 "Just this visit" = "Только в этот раз";
 "Lets it in this time only. Nothing is saved." = "Разрешает доступ только сейчас. Ничего не сохраняется.";
 "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Совет: сохранённые устройства остаются один к одному. Ответьте «Да, моё» при сопряжении, чтобы добавить в Мои устройства.";
+
+/* Wake and last used */
+"Asleep · Tap to wake" = "Спит · нажмите, чтобы разбудить";
+"Wake" = "Разбудить";
+"Waking…" = "Будим…";
+"Last used today" = "Сегодня";
+"Last used yesterday" = "Вчера";
+"Last used %lld days ago" = "%lld дн. назад";
+"Last used %@" = "Был %@";
+"Couldn't wake %@." = "Не удалось разбудить %@.";
+"%@ didn't wake. Check it's plugged in and on the same network." = "%@ не проснулся. Проверьте, что он подключён к питанию и к той же сети.";

@@ -189,3 +189,14 @@
 "Just this visit" = "Faqat shu safar";
 "Lets it in this time only. Nothing is saved." = "Faqat shu safar ruxsat beradi. Hech narsa saqlanmaydi.";
 "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Maslahat: Saqlangan qurilmalar yakkama-yakka qoladi. Mening qurilmalarimga qo‘shish uchun juftlashda \"Ha, meniki\" deb javob bering.";
+
+/* Wake and last used */
+"Asleep · Tap to wake" = "Uxlayapti · uyg‘otish uchun bosing";
+"Wake" = "Uyg‘otish";
+"Waking…" = "Uyg‘otilmoqda…";
+"Last used today" = "Bugun ishlatilgan";
+"Last used yesterday" = "Kecha ishlatilgan";
+"Last used %lld days ago" = "%lld kun oldin ishlatilgan";
+"Last used %@" = "%@ ishlatilgan";
+"Couldn't wake %@." = "%@ uyg‘otilmadi.";
+"%@ didn't wake. Check it's plugged in and on the same network." = "%@ uyg‘onmadi. Tok va bir xil tarmoqqa ulanganini tekshiring.";

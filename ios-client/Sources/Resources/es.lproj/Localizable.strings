@@ -74,3 +74,14 @@
 "No, save it" = "No, guardarlo";
 "Just this visit" = "Solo esta vez";
 "Lets it in this time only. Nothing is saved." = "Le da acceso solo esta vez. No se guarda nada.";
+
+/* Wake and last used */
+"Asleep · Tap to wake" = "En reposo · Toca para despertar";
+"Wake" = "Despertar";
+"Waking…" = "Despertando…";
+"Last used today" = "Usado hoy";
+"Last used yesterday" = "Usado ayer";
+"Last used %lld days ago" = "Usado hace %lld días";
+"Last used %@" = "Usado el %@";
+"Couldn't wake %@." = "No se pudo despertar %@.";
+"%@ didn't wake. Check it's plugged in and on the same network." = "%@ no despertó. Comprueba que esté enchufado y en la misma red.";
