@@ -296,8 +296,7 @@ class ConnectActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(28.dp, 28.dp))
         addView(TextView(context).apply {
             text = title
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleLarge)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            TextViewCompat.setTextAppearance(this, R.style.TextAppearance_Oyna_TitleLarge)
             maxLines = 1
             TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
                 this,

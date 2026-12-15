@@ -1,6 +1,7 @@
 import AppKit
 import OynaHostFfi
 import OynaHostKit
+import OynaStreamCore
 import SwiftUI
 
 /// The two places the Devices window shows. The session is its own window and
@@ -551,7 +552,7 @@ struct EmptyDevicesView: View {
         VStack(spacing: 16) {
             OynaMark(size: 64)
             Text(L("devices.empty_title", "Open Oyna on your other device"))
-                .font(.title2.weight(.semibold))
+                .font(OynaFont.title2)
             Text(L("devices.empty_body",
                    "Both devices need to be on the same Wi-Fi. It will appear here by itself."))
                 .foregroundStyle(.secondary)
@@ -676,14 +677,13 @@ struct PairingSheet: View {
             OynaMark(size: 36)
             VStack(spacing: 6) {
                 Text(LF("pair_sheet.title", "Add %@?", prompt.peerName))
-                    .font(.title2.weight(.semibold))
+                    .font(OynaFont.title2)
                 Text(L("pair_sheet.instructions", "Check that both screens show the same code."))
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 14) {
                 Text(grouped(prompt.digits))
-                    .font(.system(size: 52, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .font(OynaFont.digits(size: 52))
                     .tracking(4)
                     .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", prompt.digits))
                 EmblemRepresentable(shapes: prompt.shapes, colors: prompt.colors)

@@ -110,7 +110,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 14) {
             OynaMarkView(size: isPadLayout ? 56 : 44)
             Text(stepTitle(for: currentStep.id))
-                .font(.largeTitle.weight(.bold))
+                .font(OynaFont.largeTitle)
             Text(stepSubtitle(for: currentStep.id))
                 .font(.body)
                 .foregroundStyle(.secondary)

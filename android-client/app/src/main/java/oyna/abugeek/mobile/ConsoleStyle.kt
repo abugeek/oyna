@@ -30,7 +30,7 @@ object ConsoleStyle {
         button.setTextColor(button.context.getColor(if (primary) R.color.console_on_accent else R.color.console_text))
     }
     fun type(view: TextView, heading: Boolean = false) {
-        TextViewCompat.setTextAppearance(view, if (heading) com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall else com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+        TextViewCompat.setTextAppearance(view, if (heading) R.style.TextAppearance_Oyna_HeadlineSmall else com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
     }
     fun insets(activity: Activity, view: View) {
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)

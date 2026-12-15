@@ -1,5 +1,6 @@
 import AppKit
 import OynaHostKit
+import OynaStreamCore
 import SwiftUI
 
 /// Matches `docs/onboarding/steps.json` (`version: 1`).
@@ -59,7 +60,7 @@ struct OnboardingView: View {
             OynaMark(size: 72)
                 .padding(.top, 20)
             Text(L("onboarding.step.welcome", "Welcome to Oyna"))
-                .font(.largeTitle.weight(.semibold))
+                .font(OynaFont.largeTitle)
             Text(L("onboarding.welcome_body",
                    "Oyna connects your screens, mouse, clipboard and files across all your devices."))
                 .font(.title3)
@@ -92,7 +93,7 @@ struct OnboardingView: View {
     private var nameView: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(L("onboarding.step.name", "Name this device"))
-                .font(.title2.weight(.semibold))
+                .font(OynaFont.title2)
             Text(L("onboarding.name_body", "Other devices see this name when you connect or pair."))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -152,7 +153,7 @@ struct OnboardingView: View {
     private var roleView: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(L("onboarding.step.role", "What will you do here?"))
-                .font(.title2.weight(.semibold))
+                .font(OynaFont.title2)
             Text(L("onboarding.role_body", "You can change this anytime in Settings."))
                 .foregroundStyle(.secondary)
 
@@ -224,7 +225,7 @@ struct OnboardingView: View {
     private var permissionsView: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(L("onboarding.step.permissions", "Let your devices open this Mac"))
-                .font(.title2.weight(.semibold))
+                .font(OynaFont.title2)
             Text(probe.role.needsHostPermissions
                  ? L("onboarding.permissions_body",
                      "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open.")
@@ -315,7 +316,7 @@ struct OnboardingView: View {
     private var pairFirstView: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(L("onboarding.step.pair_first", "Pair your first device"))
-                .font(.title2.weight(.semibold))
+                .font(OynaFont.title2)
             Text(L("onboarding.pair_first_body",
                    "Open Oyna on another device on the same Wi-Fi, then choose it from Nearby or show this Mac's pairing code."))
                 .foregroundStyle(.secondary)
@@ -446,7 +447,7 @@ struct GetToKnowView: View {
                 HStack(spacing: 12) {
                     OynaMark(size: 36)
                     Text(L("help.get_to_know_title", "Get to know Oyna"))
-                        .font(.title2.weight(.semibold))
+                        .font(OynaFont.title2)
                 }
 
                 section(

@@ -17,6 +17,8 @@
 *.pdf binary
 *.zip binary
 *.gz binary
+*.ttf binary
+*.otf binary
 *.a binary
 *.dylib binary
 *.so binary

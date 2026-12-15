@@ -61,7 +61,7 @@ class SettingsSheet(
         }
         if (page == null) column.addView(TextView(activity).apply {
             text = activity.getString(R.string.settings_title)
-            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_HeadlineSmall)
+            TextViewCompat.setTextAppearance(this, R.style.TextAppearance_Oyna_HeadlineSmall)
             setTextColor(ConsoleStyle.text(context))
             setPadding(0, 8.dp, 0, 8.dp)
             isAccessibilityHeading = true

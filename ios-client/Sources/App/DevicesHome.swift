@@ -663,7 +663,7 @@ struct ThisDevicePage: View {
             Section {
                 VStack(spacing: 12) {
                     OynaMarkView(size: 56)
-                    Text(session.myDeviceName).font(.title2.weight(.semibold))
+                    Text(session.myDeviceName).font(OynaFont.title2)
                     Text("Your other devices can't open this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Apple doesn't allow other devices to control it.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -1202,14 +1202,13 @@ struct PairingSheet: View {
             VStack(spacing: 20) {
                 OynaMarkView(size: 40)
                 VStack(spacing: 6) {
-                    Text("Add \(prompt.peerName)?").font(.title2.weight(.semibold))
+                    Text("Add \(prompt.peerName)?").font(OynaFont.title2)
                     Text("Do the codes match?").foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
                 VStack(spacing: 16) {
                     Text(prompt.digits)
-                        .font(.system(size: 52, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
+                        .font(OynaFont.digits(size: 52))
                         .tracking(4)
                         .accessibilityLabel(Text("Code \(prompt.digits)"))
                     EmblemShapesView(shapes: prompt.shapes, colors: prompt.colors)

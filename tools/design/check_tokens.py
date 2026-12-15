@@ -51,9 +51,9 @@ expectations = [
      rf'name="m3_primary">{value("accent.dark")}<'),
     ("android-client/app/src/main/res/values/colors.xml", "canvas.light",
      rf'name="brand_ivory">{value("canvas.light")}<'),
-    ("ios-client/Sources/App/DevicesHome.swift", "type.pairing-digits", rf"size: {digits}, weight: \.semibold"),
-    ("macos-host/App/Sources/HostApp/DevicesView.swift", "type.pairing-digits", rf"size: {digits}, weight: \.semibold"),
-    ("macos-host/App/Sources/HostApp/PromptPanel.swift", "type.pairing-digits", rf"size: {digits}, weight: \.semibold"),
+    ("ios-client/Sources/App/DevicesHome.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
+    ("macos-host/App/Sources/HostApp/DevicesView.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
+    ("macos-host/App/Sources/HostApp/PromptPanel.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
     ("windows-app/Oyna.WinUI/PairingSheet.xaml", "type.pairing-digits", rf'FontSize="{digits}"'),
     ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"textSize = {digits}f"),
     ("ios-client/Sources/App/DevicesHome.swift", "radius.card", rf"cornerRadius: {card}\b"),
@@ -81,6 +81,19 @@ for path, token, pattern in expectations:
     text = (root / path).read_text(encoding="utf-8")
     if not re.search(pattern, text, re.IGNORECASE):
         failures.append(f"{path}: {token} should be {value(token)}")
+
+# The apps carry copies of the brand font; each must be the same file.
+fonts = root / "assets/brand/oyna/fonts"
+for copy, original in (
+    ("ios-client/Sources/Resources/Fonts/Onest-SemiBold.ttf", "Onest-SemiBold.ttf"),
+    ("macos-host/App/Resources/Fonts/Onest-SemiBold.ttf", "Onest-SemiBold.ttf"),
+    ("android-client/app/src/main/res/font/onest_semibold.ttf", "Onest-SemiBold.ttf"),
+    ("windows-app/Oyna.WinUI/Assets/Fonts/Onest-Variable.ttf", "Onest[wght].ttf"),
+):
+    expectations.append((copy, "font", None))
+    path = root / copy
+    if not path.is_file() or path.read_bytes() != (fonts / original).read_bytes():
+        failures.append(f"{copy}: not the same file as assets/brand/oyna/fonts/{original}")
 
 if failures:
     print("Design tokens drifted:")

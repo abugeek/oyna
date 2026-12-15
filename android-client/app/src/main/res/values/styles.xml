@@ -44,4 +44,17 @@
   <item name="android:windowLightStatusBar">true</item>
   <item name="android:windowLightNavigationBar">true</item>
  </style>
+ <!-- Onest for titles (assets/brand/oyna/fonts); body text stays Roboto. -->
+ <style name="TextAppearance.Oyna.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+  <item name="android:fontFamily">@font/onest_semibold</item>
+  <item name="fontFamily">@font/onest_semibold</item>
+ </style>
+ <style name="TextAppearance.Oyna.HeadlineMedium" parent="TextAppearance.Material3.HeadlineMedium">
+  <item name="android:fontFamily">@font/onest_semibold</item>
+  <item name="fontFamily">@font/onest_semibold</item>
+ </style>
+ <style name="TextAppearance.Oyna.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
+  <item name="android:fontFamily">@font/onest_semibold</item>
+  <item name="fontFamily">@font/onest_semibold</item>
+ </style>
 </resources>

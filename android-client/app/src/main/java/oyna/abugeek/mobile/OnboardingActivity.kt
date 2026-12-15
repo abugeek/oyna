@@ -437,7 +437,7 @@ class OnboardingActivity : ComponentActivity() {
 
     private fun headline(resId: Int) = TextView(this).apply {
         text = getString(resId)
-        TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_HeadlineMedium)
+        TextViewCompat.setTextAppearance(this, R.style.TextAppearance_Oyna_HeadlineMedium)
         setTextColor(ConsoleStyle.text(context))
         isAccessibilityHeading = true
     }

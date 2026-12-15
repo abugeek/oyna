@@ -76,7 +76,7 @@ class ConsentActivity : ComponentActivity() {
                 setImageResource(R.drawable.ic_console_mark)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(56.dp, 56.dp))
-            addView(text(getString(R.string.consent_title, name), MaterialR.style.TextAppearance_Material3_HeadlineMedium, ConsoleStyle.text(context)).apply {
+            addView(text(getString(R.string.consent_title, name), R.style.TextAppearance_Oyna_HeadlineMedium, ConsoleStyle.text(context)).apply {
                 setPadding(0, 24.dp, 0, 16.dp)
                 isAccessibilityHeading = true
             }, wide())

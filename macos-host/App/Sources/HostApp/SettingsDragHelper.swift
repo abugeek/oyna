@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import OynaStreamCore
 import SwiftUI
 
 /// A small strip that sits directly under the System Settings window while a
@@ -123,7 +124,7 @@ private struct DragStrip: View {
             }
             Spacer()
             Image(systemName: "arrow.up")
-                .font(.title2.weight(.semibold))
+                .font(OynaFont.title2)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }

@@ -1,4 +1,5 @@
 import AppKit
+import OynaStreamCore
 import SwiftUI
 
 /// Something the prompter can run modally and tear down on a timeout.
@@ -61,7 +62,7 @@ struct ConsentPrompt: View {
             HStack(spacing: 12) {
                 OynaMark(size: 32)
                 Text(LF("consent.view_request_title", "%@ wants to see your screen", peer))
-                    .font(.title2.weight(.semibold))
+                    .font(OynaFont.title2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Label {
@@ -125,7 +126,7 @@ struct RememberVisitorPrompt: View {
             HStack(spacing: 12) {
                 OynaMark(size: 32)
                 Text(LF("visitor.save_title", "Save %@?", peer))
-                    .font(.title2.weight(.semibold))
+                    .font(OynaFont.title2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(L("visitor.save_body",
@@ -168,14 +169,13 @@ struct HostPairingPrompt: View {
             OynaMark(size: 36)
             VStack(spacing: 6) {
                 Text(LF("pairing.title", "Add %@?", peer))
-                    .font(.title2.weight(.semibold))
+                    .font(OynaFont.title2)
                 Text(L("pair_sheet.instructions", "Check that both screens show the same code."))
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 14) {
                 Text(digits)
-                    .font(.system(size: 52, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .font(OynaFont.digits(size: 52))
                     .tracking(4)
                     .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", digits))
                 EmblemRepresentable(shapes: shapes, colors: colors)

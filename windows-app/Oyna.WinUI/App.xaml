@@ -37,6 +37,16 @@
                     <SolidColorBrush x:Key="OynaSessionBarBrush" Color="#F20C141D" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <!-- Onest for titles and the pairing digits (assets/brand/oyna/fonts).
+                 The variable font's SemiBold instance; Segoe UI Variable stands
+                 in if the file is missing. -->
+            <FontFamily x:Key="OynaDisplayFontFamily">ms-appx:///Assets/Fonts/Onest-Variable.ttf#Onest, Segoe UI Variable Display</FontFamily>
+            <Style x:Key="OynaTitleTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource OynaDisplayFontFamily}" />
+            </Style>
+            <Style x:Key="OynaTitleLargeTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleLargeTextBlockStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource OynaDisplayFontFamily}" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

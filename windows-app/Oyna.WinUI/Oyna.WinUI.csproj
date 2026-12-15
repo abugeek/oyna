@@ -31,6 +31,8 @@
     <!-- Beside the exe so every window can set its title-bar icon. -->
     <Content Include="..\packaging\Oyna.ico" Link="Oyna.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\docs\onboarding\steps.json" Link="onboarding\steps.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Onest for titles and the pairing digits (assets/brand/oyna/fonts). -->
+    <Content Include="Assets\Fonts\Onest-Variable.ttf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

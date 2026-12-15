@@ -61,7 +61,7 @@
                         AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="WelcomeTitleText"
-                        Style="{StaticResource TitleLargeTextBlockStyle}"
+                        Style="{StaticResource OynaTitleLargeTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="WelcomeBodyText"
@@ -74,7 +74,7 @@
                 <StackPanel x:Name="NamePanel" Spacing="14" Visibility="Collapsed">
                     <TextBlock
                         x:Name="NameTitleText"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="NameBodyText"
@@ -121,7 +121,7 @@
                 <StackPanel x:Name="RolePanel" Spacing="14" Visibility="Collapsed">
                     <TextBlock
                         x:Name="RoleTitleText"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="RoleBodyText"
@@ -156,7 +156,7 @@
                 <StackPanel x:Name="ConnectionsPanel" Spacing="12" Visibility="Collapsed">
                     <TextBlock
                         x:Name="ConnectionsTitleText"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="ConnectionsBodyText"
@@ -186,7 +186,7 @@
                 <StackPanel x:Name="PermissionsPanel" Spacing="14" Visibility="Collapsed">
                     <TextBlock
                         x:Name="PermissionsTitleText"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="PermissionsBodyText"
@@ -232,7 +232,7 @@
                         AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="PairFirstTitleText"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
                         x:Name="PairFirstBodyText"

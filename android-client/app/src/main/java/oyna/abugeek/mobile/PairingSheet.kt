@@ -309,7 +309,7 @@ class PairingSheet(
             setImageResource(R.drawable.ic_console_mark)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(40.dp, 40.dp))
-        block.addView(text(title, MaterialR.style.TextAppearance_Material3_HeadlineSmall, ConsoleStyle.text(activity)).apply {
+        block.addView(text(title, R.style.TextAppearance_Oyna_HeadlineSmall, ConsoleStyle.text(activity)).apply {
             setPadding(0, 12.dp, 0, 4.dp)
             isAccessibilityHeading = true
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -339,7 +339,9 @@ class PairingSheet(
                 maxLines = 1
                 // 52 sp semibold on every platform (native-experience.md type table).
                 textSize = 52f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                // Onest SemiBold (assets/brand/oyna/fonts), Roboto Medium if it fails to load.
+                typeface = runCatching { androidx.core.content.res.ResourcesCompat.getFont(activity, R.font.onest_semibold) }.getOrNull()
+                    ?: android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                 letterSpacing = 0.08f
                 fontFeatureSettings = "tnum"
                 setTextColor(ConsoleStyle.accent(activity))

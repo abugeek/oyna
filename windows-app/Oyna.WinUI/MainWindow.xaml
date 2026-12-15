@@ -233,7 +233,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock
                             Text="Devices"
-                            Style="{StaticResource TitleTextBlockStyle}"
+                            Style="{StaticResource OynaTitleTextBlockStyle}"
                             VerticalAlignment="Center"
                             AutomationProperties.HeadingLevel="Level1" />
                         <TextBox
@@ -492,7 +492,7 @@
                 <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                     <TextBlock
                         Text="This PC"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
 
                     <!-- Whether this PC is shared, and one switch. -->
@@ -860,7 +860,7 @@
                 <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                     <TextBlock
                         Text="Settings"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
 
                     <Border Style="{StaticResource PlaceCardStyle}">
@@ -1099,7 +1099,7 @@
                     <TextBlock
                         x:Name="GetToKnowTitleText"
                         Text="Get to know Oyna"
-                        Style="{StaticResource TitleTextBlockStyle}"
+                        Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">

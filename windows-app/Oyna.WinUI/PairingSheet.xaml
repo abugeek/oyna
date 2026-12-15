@@ -40,6 +40,7 @@
                     x:Name="DigitsText"
                     Text="––– –––"
                     FontSize="52"
+                    FontFamily="{StaticResource OynaDisplayFontFamily}"
                     FontWeight="SemiBold"
                     CharacterSpacing="60"
                     Typography.NumeralAlignment="Tabular"
