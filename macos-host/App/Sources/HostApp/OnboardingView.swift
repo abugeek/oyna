@@ -7,12 +7,11 @@ enum OnboardingStep: String, CaseIterable {
     case welcome = "welcome"
     case name = "name"
     case role = "role"
-    case connections = "connections"
     case permissions = "permissions"
     case pairFirst = "pair_first"
 }
 
-/// Six-step onboarding flow matching `docs/onboarding/steps.json` (task 28).
+/// Five-step onboarding flow matching `docs/onboarding/steps.json` (task 28).
 struct OnboardingView: View {
     @ObservedObject var probe: PermissionProbe
     @ObservedObject var loginItem: LoginItem
@@ -32,7 +31,6 @@ struct OnboardingView: View {
             case .welcome: welcomeView.transition(.opacity)
             case .name: nameView.transition(.opacity)
             case .role: roleView.transition(.opacity)
-            case .connections: connectionsView.transition(.opacity)
             case .permissions: permissionsView.transition(.opacity)
             case .pairFirst: pairFirstView.transition(.opacity)
             }
@@ -183,7 +181,7 @@ struct OnboardingView: View {
                 Button(L("onboarding.back", "Back")) { go(to: .name) }
                     .oynaGlassButton()
                 Spacer()
-                Button(L("onboarding.continue", "Continue")) { go(to: .connections) }
+                Button(L("onboarding.continue", "Continue")) { go(to: .permissions) }
                     .oynaProminentButton()
                     .keyboardShortcut(.defaultAction)
             }
@@ -221,66 +219,7 @@ struct OnboardingView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Step 4: connections
-
-    private var connectionsView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(L("onboarding.step.connections", "Three ways to connect"))
-                .font(.title2.weight(.semibold))
-            Text(L("onboarding.connections_body", "Choose how much each device shares when you pair."))
-                .foregroundStyle(.secondary)
-
-            VStack(spacing: 10) {
-                connectionCard(
-                    symbol: "clock",
-                    title: L("onboarding.conn_once_title", "Just This Once"),
-                    description: L("onboarding.conn_once_desc", "A quick visit. Nothing is saved.")
-                )
-                connectionCard(
-                    symbol: "bookmark",
-                    title: L("onboarding.conn_saved_title", "Saved"),
-                    description: L("onboarding.conn_saved_desc", "A device you use often, like a work PC or a friend's laptop.")
-                )
-                connectionCard(
-                    symbol: "person.2.crop.square.stack",
-                    title: L("onboarding.conn_mine_title", "My Devices"),
-                    description: L("onboarding.conn_mine_desc", "Only your own devices. They share clipboard, files and more.")
-                )
-            }
-
-            HStack {
-                Button(L("onboarding.back", "Back")) { go(to: .role) }
-                    .oynaGlassButton()
-                Spacer()
-                Button(L("onboarding.continue", "Continue")) { go(to: .permissions) }
-                    .oynaProminentButton()
-                    .keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.large)
-        }
-        .padding(28)
-    }
-
-    private func connectionCard(symbol: String, title: String, description: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .frame(width: 28)
-                .foregroundStyle(Color.oynaAccent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-        }
-        .padding(12)
-        .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    // MARK: - Step 5: permissions
+    // MARK: - Step 4: permissions
 
     private var permissionsView: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -359,7 +298,7 @@ struct OnboardingView: View {
             }
 
             HStack {
-                Button(L("onboarding.back", "Back")) { go(to: .connections) }
+                Button(L("onboarding.back", "Back")) { go(to: .role) }
                     .oynaGlassButton()
                 Spacer()
                 Button(L("onboarding.continue", "Continue")) { go(to: .pairFirst) }
@@ -371,7 +310,7 @@ struct OnboardingView: View {
         .padding(28)
     }
 
-    // MARK: - Step 6: pair_first (skippable)
+    // MARK: - Step 5: pair_first (skippable)
 
     private var pairFirstView: some View {
         VStack(alignment: .leading, spacing: 18) {

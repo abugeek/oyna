@@ -29,7 +29,6 @@ struct OnboardingSpec: Codable, Equatable, Sendable {
             OnboardingStepSpec(id: "welcome", platforms: ["*"], required: nil, per_platform: nil, skippable: nil),
             OnboardingStepSpec(id: "name", platforms: ["*"], required: true, per_platform: nil, skippable: nil),
             OnboardingStepSpec(id: "role", platforms: ["windows", "macos", "linux", "android"], required: nil, per_platform: nil, skippable: nil),
-            OnboardingStepSpec(id: "connections", platforms: ["*"], required: nil, per_platform: nil, skippable: nil),
             OnboardingStepSpec(id: "permissions", platforms: ["*"], required: nil, per_platform: true, skippable: nil),
             OnboardingStepSpec(id: "pair_first", platforms: ["*"], required: nil, per_platform: nil, skippable: true),
         ],

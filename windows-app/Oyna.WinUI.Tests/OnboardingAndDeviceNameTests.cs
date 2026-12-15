@@ -30,7 +30,7 @@ public sealed class OnboardingAndDeviceNameTests
         var script = OnboardingScript.Load(stepsPath);
         var windowsSteps = script.StepsForWindows();
         Assert.Equal(
-            ["welcome", "name", "role", "connections", "permissions", "pair_first"],
+            ["welcome", "name", "role", "permissions", "pair_first"],
             windowsSteps.Select(step => step.Id).ToArray());
 
         foreach (var lang in Strings.SupportedLanguages)

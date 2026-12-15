@@ -15,7 +15,6 @@ internal sealed class OnboardingScript
         "welcome",
         "name",
         "role",
-        "connections",
         "permissions",
         "pair_first",
     ];

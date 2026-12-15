@@ -7,9 +7,9 @@ using Windows.Networking.Connectivity;
 namespace Oyna.WinUI;
 
 /// <summary>
-/// Six-step native onboarding flow matching <c>docs/onboarding/steps.json</c>
-/// (<c>welcome</c>, <c>name</c>, <c>role</c>, <c>connections</c>,
-/// <c>permissions</c>, <c>pair_first</c>).
+/// Native onboarding flow driven by <c>docs/onboarding/steps.json</c>
+/// (<c>welcome</c>, <c>name</c>, <c>role</c>, <c>permissions</c>,
+/// <c>pair_first</c>). The connections panel shows only if the script lists it.
 /// </summary>
 public sealed partial class OnboardingWindow : Window
 {

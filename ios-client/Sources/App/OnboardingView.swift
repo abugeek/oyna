@@ -4,7 +4,7 @@ import UIKit
 import UserNotifications
 
 /// Native SwiftUI onboarding flow driven by `steps.json` for iOS/iPadOS
-/// (`welcome`, `name`, `connections`, `permissions`, `pair_first` — skipping `role`).
+/// (`welcome`, `name`, `permissions`, `pair_first` — skipping `role`).
 struct OnboardingView: View {
     @Bindable var session: ClientSession
     @Bindable var store: OnboardingStore

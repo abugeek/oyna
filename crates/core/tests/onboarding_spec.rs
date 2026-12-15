@@ -43,7 +43,6 @@ fn onboarding_steps_spec_is_valid() {
         "welcome",
         "name",
         "role",
-        "connections",
         "permissions",
         "pair_first",
     ];

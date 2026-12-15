@@ -36,8 +36,8 @@ import uniffi.oyna_core_ffi.Core
 import kotlin.math.roundToInt
 
 /**
- * Six-step native onboarding flow matching `docs/onboarding/steps.json`:
- * `welcome`, `name`, `role`, `connections`, `permissions`, `pair_first`.
+ * Five-step native onboarding flow matching `docs/onboarding/steps.json`:
+ * `welcome`, `name`, `role`, `permissions`, `pair_first`.
  */
 class OnboardingActivity : ComponentActivity() {
     private val Int.dp: Int
@@ -47,7 +47,6 @@ class OnboardingActivity : ComponentActivity() {
         WELCOME("welcome"),
         NAME("name"),
         ROLE("role"),
-        CONNECTIONS("connections"),
         PERMISSIONS("permissions"),
         PAIR_FIRST("pair_first"),
     }
@@ -150,7 +149,6 @@ class OnboardingActivity : ComponentActivity() {
             Step.WELCOME -> renderWelcome()
             Step.NAME -> renderName()
             Step.ROLE -> renderRole()
-            Step.CONNECTIONS -> renderConnections()
             Step.PERMISSIONS -> renderPermissions()
             Step.PAIR_FIRST -> renderPairFirst()
         }
@@ -310,27 +308,6 @@ class OnboardingActivity : ComponentActivity() {
         stepContent.addView(spacer())
         stepContent.addView(primaryButton(R.string.onboarding_continue) {
             OnboardingPrefs.setRole(this, selectedRole)
-            stepIndex++
-            renderStep()
-        }, wide(24.dp))
-        stepContent.addView(backButton(), wide(8.dp))
-    }
-
-    private fun renderConnections() {
-        stepContent.addView(headline(R.string.onboarding_connections_title))
-        stepContent.addView(bodyText(R.string.onboarding_connections_body).apply {
-            setPadding(0, 8.dp, 0, 16.dp)
-        })
-        val cards = listOf(
-            R.string.onboarding_conn_once_title to R.string.onboarding_conn_once_body,
-            R.string.onboarding_conn_saved_title to R.string.onboarding_conn_saved_body,
-            R.string.onboarding_conn_mine_title to R.string.onboarding_conn_mine_body,
-        )
-        for ((titleRes, bodyRes) in cards) {
-            stepContent.addView(infoCard(getString(titleRes), getString(bodyRes)), wide(10.dp))
-        }
-        stepContent.addView(spacer())
-        stepContent.addView(primaryButton(R.string.onboarding_continue) {
             stepIndex++
             renderStep()
         }, wide(24.dp))
@@ -582,6 +559,6 @@ class OnboardingActivity : ComponentActivity() {
         private const val KEY_ROLE = "role"
         const val EXTRA_REPLAY = "replay"
         const val EXTRA_START_STEP = "startStep"
-        const val STEP_PERMISSIONS = 4
+        const val STEP_PERMISSIONS = 3
     }
 }
