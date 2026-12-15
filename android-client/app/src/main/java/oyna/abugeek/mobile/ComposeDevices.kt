@@ -38,7 +38,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -134,9 +136,29 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeviceCard(card: DeviceCardUi, onOpen: () -> Unit, onMenu: () -> Unit) {
+    val openLabel = androidx.compose.ui.res.stringResource(R.string.card_action_open)
+    val moreLabel = androidx.compose.ui.res.stringResource(R.string.card_action_more)
+    val busyLabel = androidx.compose.ui.res.stringResource(R.string.card_state_busy)
+    // One TalkBack stop per card: its name and status are read together, a
+    // double tap opens it, and the long-press menu is a named action rather
+    // than a gesture someone using TalkBack has to guess.
     val clicks = Modifier
         .fillMaxWidth()
-        .combinedClickable(onClick = onOpen, onLongClick = onMenu, onClickLabel = card.name)
+        .combinedClickable(
+            onClick = onOpen,
+            onLongClick = onMenu,
+            onClickLabel = openLabel,
+            onLongClickLabel = moreLabel,
+        )
+        .semantics(mergeDescendants = true) {
+            customActions = listOf(
+                androidx.compose.ui.semantics.CustomAccessibilityAction(moreLabel) {
+                    onMenu()
+                    true
+                },
+            )
+            if (card.busy) stateDescription = busyLabel
+        }
     val body: @Composable () -> Unit = { CardBody(card) }
     if (card.known) {
         ElevatedCard(modifier = clicks) { body() }

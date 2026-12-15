@@ -162,4 +162,7 @@
  <string name="link_fair">Связь средняя</string>
  <string name="link_poor">Связь медленная</string>
  <string name="link_slow_hint">Связь медленная. Поможет Wi‑Fi поближе или качество пониже в настройках.</string>
+ <string name="card_action_open">Открыть</string>
+ <string name="card_action_more">Другие действия</string>
+ <string name="card_state_busy">Открывается</string>
 </resources>

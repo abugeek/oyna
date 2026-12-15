@@ -160,4 +160,7 @@
  <string name="link_fair">Connection is fair</string>
  <string name="link_poor">Connection is slow</string>
  <string name="link_slow_hint">The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.</string>
+ <string name="card_action_open">Open</string>
+ <string name="card_action_more">More options</string>
+ <string name="card_state_busy">Opening</string>
 </resources>

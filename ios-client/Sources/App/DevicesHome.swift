@@ -494,6 +494,8 @@ private struct StaleDevicesBanner: View {
 
 /// A device: picture area with a glass label plate. Tap opens it.
 struct DeviceCardView: View {
+    /// The device symbol grows with the person's text size, within reason.
+    @ScaledMetric(relativeTo: .largeTitle) private var symbolSize: CGFloat = 40
     let card: DeviceCardModel
     let opening: Bool
     var waking: Bool = false
@@ -527,7 +529,7 @@ struct DeviceCardView: View {
                             if preview == nil {
                                 Image(systemName: deviceSymbol(name: card.name, platform: card.device?.platform,
                                                                isLoginWindow: card.isLoginWindow))
-                                    .font(.system(size: 40, weight: .light))
+                                    .font(.system(size: min(symbolSize, 64), weight: .light))
                                     .foregroundStyle(.white.opacity(0.85))
                             }
                             if opening || waking {
