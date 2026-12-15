@@ -255,4 +255,25 @@
     <string name="pair_no_save">Yo‘q, saqlash</string>
     <string name="pair_once_visit">Faqat shu safar</string>
     <string name="pair_codes_differ">Kodlar mos emas</string>
+    <string name="files_send">Fayllarni yuborish</string>
+    <string name="files_waiting">Boshqa qurilma %1$s ni qabul qilishini kutyapmiz…</string>
+    <string name="files_sending">%1$s yuborilmoqda · %2$d%%</string>
+    <string name="files_row_cancel_description">%1$s. Bekor qilish uchun ikki marta bosing.</string>
+    <string name="files_count">%1$d ta fayl</string>
+    <string name="files_not_allowed">Bu qurilma u yerga fayl yubora olmaydi.</string>
+    <string name="files_cannot_send">Bu fayllarni yuborib bo\'lmaydi. Hajmi va nomlarini tekshiring.</string>
+    <string name="files_connection_ended">Fayllar yuborilishidan oldin aloqa uzildi.</string>
+    <string name="files_host_stopped">Boshqa qurilma uzatishni to\'xtatdi.</string>
+    <string name="files_partial">Fayllarning faqat %1$d tasi saqlandi.</string>
+    <string name="files_stopped">Uzatish to\'xtadi.</string>
+    <string name="files_read_failed">Faylni o\'qib bo\'lmadi.</string>
+    <string name="files_declined">Boshqa qurilma rad etdi.</string>
+    <string name="files_too_large">Bu fayllar boshqa qurilma uchun juda katta.</string>
+    <string name="files_no_space">Boshqa qurilmada joy qolmagan.</string>
+    <string name="files_bad_name">Fayl nomini u yerda ishlatib bo\'lmaydi.</string>
+    <string name="files_busy">Boshqa uzatish allaqachon ketmoqda.</string>
+    <plurals name="files_sent">
+        <item quantity="one">%d ta fayl yuborildi.</item>
+        <item quantity="other">%d ta fayl yuborildi.</item>
+    </plurals>
 </resources>

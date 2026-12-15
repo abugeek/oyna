@@ -39,6 +39,10 @@ final class ClientSession {
     var errorMessage: String?
     var notice = ""
     var trackpadMode = false
+    /// The file transfer this session runs, if any.
+    let files = PhoneFileTransfer()
+    /// The host's file limits; `nil` when it takes no files from this device.
+    var filesLimits: PhoneFilesLimits?
     var dragLock = false
     private(set) var cursor = CGPoint(x: 640, y: 360)
     let clock: PlaybackClock
@@ -396,8 +400,22 @@ final class ClientSession {
                 guard let self, self.generation == id, self.attemptID == attempt else { return }
                 self.recordDecodeWarmUp(codec: codec, width: width, height: height, fps: fps)
             }
+        }, onFilesLimits: { [weak self] limits in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.filesLimits = limits
+        }, onFilePacket: { [weak self] kind, payload in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.files.receive(kind: kind, payload: payload)
         })
     }
+
+    /// Sends the picked files to the connected host.
+    func sendFiles(_ urls: [URL]) {
+        files.send(urls, limits: filesLimits, transport: inputTransport)
+    }
+
+    /// Whether this host takes files from this device.
+    var canSendFiles: Bool { isConnected && filesLimits != nil }
 
     /// A monotonic clock in milliseconds, which is what the shared pad
     /// scheduler takes: it must not jump when the wall clock is adjusted.
@@ -659,6 +677,8 @@ final class ClientSession {
     }
 
     private func endAttempt() {
+        files.connectionEnded()
+        filesLimits = nil
         releaseInput()
         stopControllers()
         stopModeClock()

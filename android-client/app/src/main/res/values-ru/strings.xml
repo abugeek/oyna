@@ -258,4 +258,27 @@
     <string name="pair_no_save">Нет, сохранить</string>
     <string name="pair_once_visit">Только в этот раз</string>
     <string name="pair_codes_differ">Коды не совпадают</string>
+    <string name="files_send">Отправить файлы</string>
+    <string name="files_waiting">Ждём, пока другое устройство примет %1$s…</string>
+    <string name="files_sending">Отправка %1$s · %2$d%%</string>
+    <string name="files_row_cancel_description">%1$s. Коснитесь дважды, чтобы отменить.</string>
+    <string name="files_count">Файлов: %1$d</string>
+    <string name="files_not_allowed">Этому устройству нельзя отправлять туда файлы.</string>
+    <string name="files_cannot_send">Эти файлы нельзя отправить. Проверьте размер и имена.</string>
+    <string name="files_connection_ended">Соединение прервалось до отправки файлов.</string>
+    <string name="files_host_stopped">Другое устройство остановило передачу.</string>
+    <string name="files_partial">Сохранено файлов: %1$d, не все.</string>
+    <string name="files_stopped">Передача остановлена.</string>
+    <string name="files_read_failed">Не удалось прочитать файл.</string>
+    <string name="files_declined">Другое устройство отказалось.</string>
+    <string name="files_too_large">Файлы слишком большие для другого устройства.</string>
+    <string name="files_no_space">На другом устройстве нет места.</string>
+    <string name="files_bad_name">Имя файла там использовать нельзя.</string>
+    <string name="files_busy">Уже идёт другая передача.</string>
+    <plurals name="files_sent">
+        <item quantity="one">Отправлен %d файл.</item>
+        <item quantity="few">Отправлено файлов: %d.</item>
+        <item quantity="many">Отправлено файлов: %d.</item>
+        <item quantity="other">Отправлено файлов: %d.</item>
+    </plurals>
 </resources>

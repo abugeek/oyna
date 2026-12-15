@@ -258,4 +258,25 @@
     <string name="pair_no_save">No, save it</string>
     <string name="pair_once_visit">Just this visit</string>
     <string name="pair_codes_differ">The codes don\'t match</string>
+    <string name="files_send">Send files</string>
+    <string name="files_waiting">Waiting for the other device to accept %1$s…</string>
+    <string name="files_sending">Sending %1$s · %2$d%%</string>
+    <string name="files_row_cancel_description">%1$s. Double-tap to cancel.</string>
+    <string name="files_count">%1$d files</string>
+    <string name="files_not_allowed">This device isn\'t allowed to send files there.</string>
+    <string name="files_cannot_send">These files can\'t be sent. Check their size and names.</string>
+    <string name="files_connection_ended">The connection ended before the files were sent.</string>
+    <string name="files_host_stopped">The other device stopped the transfer.</string>
+    <string name="files_partial">Only %1$d of the files were saved.</string>
+    <string name="files_stopped">The transfer stopped.</string>
+    <string name="files_read_failed">A file could not be read.</string>
+    <string name="files_declined">The other device said no.</string>
+    <string name="files_too_large">These files are too large for the other device.</string>
+    <string name="files_no_space">The other device is out of space.</string>
+    <string name="files_bad_name">A file name can\'t be used there.</string>
+    <string name="files_busy">Another transfer is already running.</string>
+    <plurals name="files_sent">
+        <item quantity="one">Sent %d file.</item>
+        <item quantity="other">Sent %d files.</item>
+    </plurals>
 </resources>

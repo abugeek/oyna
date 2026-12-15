@@ -19,4 +19,9 @@ struct StreamCallbacks: Sendable {
     /// Not main-actor: it fires from the decode loop, and the receiver hops to
     /// the main actor itself.
     let onWarmUp: @Sendable (VideoCodec, Int, Int, Int) -> Void
+    /// The host's file limits from its capabilities; `nil` when it takes none
+    /// from this device.
+    let onFilesLimits: @MainActor @Sendable (PhoneFilesLimits?) -> Void
+    /// A file-transfer answer from the host (types 21, 23, 24, 25).
+    let onFilePacket: @MainActor @Sendable (UInt8, Data) -> Void
 }

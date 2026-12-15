@@ -259,4 +259,25 @@
     <string name="onboarding_pair_first_hint">También puedes emparejar cuando quieras desde la pestaña Dispositivos.</string>
     <string name="onboarding_pair_find_nearby">Buscar dispositivos cercanos</string>
     <string name="onboarding_pair_open_offer">Esperar a que un dispositivo añada este teléfono</string>
+    <string name="files_send">Enviar archivos</string>
+    <string name="files_waiting">Esperando a que el otro dispositivo acepte %1$s…</string>
+    <string name="files_sending">Enviando %1$s · %2$d%%</string>
+    <string name="files_row_cancel_description">%1$s. Toca dos veces para cancelar.</string>
+    <string name="files_count">%1$d archivos</string>
+    <string name="files_not_allowed">Este dispositivo no puede enviar archivos allí.</string>
+    <string name="files_cannot_send">Estos archivos no se pueden enviar. Revisa su tamaño y nombre.</string>
+    <string name="files_connection_ended">La conexión terminó antes de enviar los archivos.</string>
+    <string name="files_host_stopped">El otro dispositivo detuvo la transferencia.</string>
+    <string name="files_partial">Solo se guardaron %1$d de los archivos.</string>
+    <string name="files_stopped">La transferencia se detuvo.</string>
+    <string name="files_read_failed">No se pudo leer un archivo.</string>
+    <string name="files_declined">El otro dispositivo dijo que no.</string>
+    <string name="files_too_large">Estos archivos son demasiado grandes para el otro dispositivo.</string>
+    <string name="files_no_space">El otro dispositivo no tiene espacio.</string>
+    <string name="files_bad_name">Un nombre de archivo no se puede usar allí.</string>
+    <string name="files_busy">Ya hay otra transferencia en curso.</string>
+    <plurals name="files_sent">
+        <item quantity="one">Se envió %d archivo.</item>
+        <item quantity="other">Se enviaron %d archivos.</item>
+    </plurals>
 </resources>

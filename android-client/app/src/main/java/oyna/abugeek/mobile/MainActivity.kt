@@ -104,6 +104,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var capsuleTitle: TextView
     private lateinit var resetZoomChip: TextView
     private lateinit var statusView: TextView
+    private lateinit var fileRowView: TextView
+    private lateinit var files: PhoneFileTransfer
+    private val pickFiles = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) files.send(uris, client?.filesLimits?.value, client)
+    }
     private lateinit var statsView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
@@ -403,6 +410,17 @@ class MainActivity : ComponentActivity() {
             text = getString(R.string.session_opening, deviceName)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        fileRowView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(16.dp, 8.dp, 16.dp, 8.dp)
+            background = pillDrawable(0xCC14171E.toInt(), 18.dp, 0x26FFFFFF)
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setOnClickListener { if (files.isBusy) files.cancel() else files.dismiss() }
+        }
+        files = PhoneFileTransfer(contentResolver, lifecycleScope) { id, args -> getString(id, *args) }
+        lifecycleScope.launch { files.phase.collect { phase -> showFilePhase(phase) } }
         // The latency probe's barcode starts in the top-left corner. Keep the
         // status text from covering it in diagnostic runs.
         if (latencyProbe != null) {
@@ -634,6 +652,13 @@ class MainActivity : ComponentActivity() {
             )
             addView(
                 statusView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(16.dp, 6.dp, 16.dp, 0) },
+            )
+            addView(
+                fileRowView,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -981,6 +1006,27 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Unified iOS-parity session controls menu (Audio output, Fit/Fill, Zoom, Quality, etc.). */
+    /** The row under the session bar while files go to the other device. Tap: cancel or dismiss. */
+    private fun showFilePhase(phase: PhoneFileTransfer.Phase) {
+        val text = when (phase) {
+            PhoneFileTransfer.Phase.Idle -> null
+            is PhoneFileTransfer.Phase.Waiting -> getString(R.string.files_waiting, phase.title)
+            is PhoneFileTransfer.Phase.Sending ->
+                getString(R.string.files_sending, phase.title, (phase.fraction * 100).toInt())
+            is PhoneFileTransfer.Phase.Done ->
+                resources.getQuantityString(R.plurals.files_sent, phase.saved, phase.saved)
+            is PhoneFileTransfer.Phase.Failed -> phase.message
+        }
+        fileRowView.visibility = if (text == null) View.GONE else View.VISIBLE
+        fileRowView.text = text
+        fileRowView.contentDescription = when (phase) {
+            is PhoneFileTransfer.Phase.Waiting, is PhoneFileTransfer.Phase.Sending ->
+                getString(R.string.files_row_cancel_description, text)
+            else -> text
+        }
+        if (text != null && !controlsVisible) setControlsVisible(true)
+    }
+
     private fun showMoreMenu() {
         val stream = client
         val features = stream?.features?.value
@@ -1030,6 +1076,10 @@ class MainActivity : ComponentActivity() {
 
         if (features?.clipboard == true) {
             actions.add(getString(R.string.clipboard_title) to { showClipboard() })
+        }
+
+        if (stream?.filesLimits?.value != null && !files.isBusy) {
+            actions.add(getString(R.string.files_send) to { pickFiles.launch(arrayOf("*/*")) })
         }
 
         val landscape = resources.configuration.orientation ==
@@ -1716,6 +1766,7 @@ class MainActivity : ComponentActivity() {
         stopModeClock()
         mode = SessionModeFfi.DESK
         modePinned = false
+        files.connectionEnded()
         client?.stop()
         client = null
         policy?.close()

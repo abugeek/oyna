@@ -40,6 +40,8 @@ import javax.net.ssl.TrustManager
 import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import uniffi.oyna_viewer_ffi.PhoneFilesLimits
+import uniffi.oyna_viewer_ffi.phoneFilesLimits
 import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.CoreException
 import uniffi.oyna_core_ffi.Permissions
@@ -290,6 +292,14 @@ class StreamClient(
     private val _features = MutableStateFlow(HostFeatures())
     val features: StateFlow<HostFeatures> = _features.asStateFlow()
     private val _clipboardText = MutableStateFlow<String?>(null)
+
+    /** The host's file limits; `null` when it takes no files from this device. */
+    private val _filesLimits = MutableStateFlow<PhoneFilesLimits?>(null)
+    val filesLimits: StateFlow<PhoneFilesLimits?> = _filesLimits.asStateFlow()
+
+    /** Answers to a file transfer this phone started (types 21, 23, 24, 25). */
+    @Volatile
+    var onFilePacket: ((Int, ByteArray) -> Unit)? = null
     val clipboardText: StateFlow<String?> = _clipboardText.asStateFlow()
     private val _notice = MutableStateFlow("")
     val notice: StateFlow<String> = _notice.asStateFlow()
@@ -545,6 +555,28 @@ class StreamClient(
                 mousePayload(x, y, buttons, ACTION_RELATIVE, scrollX, scrollY),
             ),
         )
+    }
+
+    /**
+     * Writes one framed file packet now, on the caller's thread (never the
+     * main thread). File data does not go through [outgoing], which drops
+     * its oldest entries when full; the socket's own backpressure paces it,
+     * and input still interleaves between chunks.
+     */
+    fun writeFileFrame(frame: ByteArray): Boolean {
+        if (!connected || !handshakeComplete) return false
+        val stream = synchronized(lock) { output } ?: return false
+        return try {
+            synchronized(lock) {
+                stream.write(frame)
+                stream.flush()
+            }
+            true
+        } catch (error: IOException) {
+            Log.w(TAG, "file write failed", error)
+            closeSocket()
+            false
+        }
     }
 
     private fun enqueue(packet: Packet) {
@@ -1208,6 +1240,11 @@ class StreamClient(
                     }
                 }
                 TYPE_CAPABILITIES -> applyCapabilities(packet.payload)
+                TYPE_FILE_REPLY, TYPE_FILE_CREDIT, TYPE_FILE_CANCEL, TYPE_FILE_DONE -> {
+                    // Bounded like any small control payload; the shared
+                    // sender checks the rest.
+                    if (packet.payload.size <= 64) onFilePacket?.invoke(packet.kind, packet.payload)
+                }
                 TYPE_AUDIO -> applyAudio(packet.payload)
                 TYPE_CLIPBOARD -> {
                     if (packet.payload.size <= CLIPBOARD_LIMIT) {
@@ -1388,6 +1425,7 @@ class StreamClient(
         if (payload.isEmpty() || payload.size > 32_768) {
             return
         }
+        _filesLimits.value = runCatching { phoneFilesLimits(payload) }.getOrNull()
         val json = runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull() ?: return
         if (json.optInt("version", 0) != 1) {
             return
@@ -1985,6 +2023,7 @@ class StreamClient(
 
     private fun closeSocket() {
         connected = false
+        _filesLimits.value = null
         handshakeComplete = false
         outgoing.clear()
         synchronized(lock) {
@@ -2054,6 +2093,10 @@ class StreamClient(
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13
         private const val TYPE_CLIPBOARD = 14
+        private const val TYPE_FILE_REPLY = 21
+        private const val TYPE_FILE_CREDIT = 23
+        private const val TYPE_FILE_CANCEL = 24
+        private const val TYPE_FILE_DONE = 25
         private const val TYPE_NOTICE = 15
         private const val TYPE_TRUST = 17
         private const val TYPE_APPROVAL_REQUEST = 18

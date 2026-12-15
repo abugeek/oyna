@@ -309,6 +309,7 @@ actor StreamEngine {
             let features = try JSONDecoder().decode(HostFeatures.self, from: packet.payload)
             guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
             await callbacks.onFeatures(features)
+            await callbacks.onFilesLimits(phoneFilesLimits(capabilities: packet.payload))
             let wakeInterfaces = HostWake.interfaces(fromCapabilities: packet.payload)
             if !wakeInterfaces.isEmpty, let peerKey = await transport.peerKey() {
                 // Only a paired host is kept, so a one-off visit leaves nothing behind.
@@ -354,6 +355,11 @@ actor StreamEngine {
             // A control command. `SET_MODE` is the only one the viewer acts on
             // here; the rest are the host's answers to things it asked for.
             if let command = packet.setMode { await callbacks.onMode(command) }
+        case 21, 23, 24, 25:
+            // Answers to a file transfer this phone started; bounded like any
+            // control payload, and the shared sender checks the rest.
+            guard packet.payload.count <= 64 else { throw WireError.malformed("file answer length") }
+            await callbacks.onFilePacket(packet.kind, packet.payload)
         case 40:
             // Which player slot a pad got. A refused pad keeps no number, so a
             // person can see that the fifth controller did not get in.

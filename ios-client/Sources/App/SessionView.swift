@@ -1,6 +1,7 @@
 import OynaStreamCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The session (F7): the other device's screen edge to edge, with one small
 /// glass capsule at the top that hides itself after two seconds. A
@@ -10,6 +11,7 @@ struct SessionView: View {
     @Bindable var onboarding: OnboardingStore
     @State private var showsKeyboard = false
     @State private var showsClipboard = false
+    @State private var picksFiles = false
     @State private var controlsVisible = true
     @State private var showsStats = DeveloperMode.isOn
     @State private var touchModeChosen = false
@@ -91,6 +93,9 @@ struct SessionView: View {
                         if let chip = session.modeChip {
                             modeChip(chip)
                         }
+                        if session.files.phase != .idle {
+                            FileTransferRow(transfer: session.files)
+                        }
                     }
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -117,6 +122,10 @@ struct SessionView: View {
         .onAppear { scheduleHide() }
         .onChange(of: session.isConnecting) { session.isConnecting ? showControls() : scheduleHide() }
         .sheet(isPresented: $showsClipboard) { ClipboardView(session: session) }
+        .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result, !urls.isEmpty { session.sendFiles(urls) }
+        }
         .onChange(of: showsClipboard) { if !showsClipboard { showControls() } }
         .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: controlsVisible)
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.isConnecting)
@@ -186,6 +195,11 @@ struct SessionView: View {
                     }
                     if session.features.clipboard {
                         Button("Clipboard", systemImage: "doc.on.clipboard") { showsClipboard = true }
+                    }
+                    if session.canSendFiles {
+                        Button("Send files", systemImage: "square.and.arrow.up.on.square") { picksFiles = true }
+                            .disabled(session.files.isBusy)
+                            .accessibilityIdentifier("sendFilesButton")
                     }
                     if session.features.displays.count > 1 {
                         Menu("Display", systemImage: "display.2") {
