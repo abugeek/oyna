@@ -40,6 +40,9 @@ use oyna_viewer::{
 
 uniffi::setup_scaffolding!();
 
+pub mod link;
+pub mod phone_files;
+
 /// Takes a lock, ignoring poisoning.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
