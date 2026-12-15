@@ -1,0 +1,37 @@
+{
+  "$description": "The few interface values every Oyna app shares. Colours that each platform already gets right from its own system (backgrounds, text on iOS and macOS, Material roles on Android) are left to the platform. tools/design/check_tokens.py fails when an app drifts from these.",
+  "oyna": {
+    "accent": {
+      "light": { "$type": "color", "$value": "#0E7872", "$description": "Firuza: buttons, the mark, focus, selection in light mode" },
+      "dark": { "$type": "color", "$value": "#55C6BE", "$description": "Firuza light: the same roles in dark mode" }
+    },
+    "canvas": {
+      "light": { "$type": "color", "$value": "#F4EFE6", "$description": "Ivory page background where the platform has no system one (Windows)" },
+      "dark": { "$type": "color", "$value": "#0C141D", "$description": "Night page background in dark mode" }
+    },
+    "surface": {
+      "light": { "$type": "color", "$value": "#E9E3D8", "$description": "Cards and panels on the light canvas" },
+      "dark": { "$type": "color", "$value": "#16212D", "$description": "Cards and panels on the dark canvas" }
+    },
+    "text": {
+      "light": { "$type": "color", "$value": "#0C141D" },
+      "dark": { "$type": "color", "$value": "#EEF1F2" }
+    },
+    "text-muted": {
+      "light": { "$type": "color", "$value": "#4E5963" },
+      "dark": { "$type": "color", "$value": "#A3AEB8" }
+    },
+    "radius": {
+      "card": { "$type": "dimension", "$value": "20px", "$description": "Device cards" },
+      "panel": { "$type": "dimension", "$value": "12px", "$description": "The glass name panel inside a card, sheets' inner groups" }
+    },
+    "type": {
+      "pairing-digits": { "$type": "dimension", "$value": "52px", "$description": "The six pairing digits, semibold, rounded or tabular" }
+    },
+    "motion": {
+      "press": { "$type": "duration", "$value": "120ms", "$description": "Card press-in; skipped with Reduce Motion" },
+      "bloom": { "$type": "duration", "$value": "900ms", "$description": "The ring that fades when a device becomes one of yours" },
+      "wake-timeout": { "$type": "duration", "$value": "30000ms", "$description": "How long a woken device gets to show up before the app says it didn't wake" }
+    }
+  }
+}
