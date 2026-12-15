@@ -12,9 +12,9 @@
     mc:Ignorable="d"
     Style="{StaticResource DefaultContentDialogStyle}"
     Title="Add this device?"
-    PrimaryButtonText="Save Device"
-    SecondaryButtonText="Just This Once"
-    CloseButtonText="No"
+    PrimaryButtonText="Yes, it's mine"
+    SecondaryButtonText="No, save it"
+    CloseButtonText="The codes don't match"
     DefaultButton="Primary"
     IsPrimaryButtonEnabled="False"
     IsSecondaryButtonEnabled="False"
@@ -103,17 +103,20 @@
             Spacing="4"
             Visibility="Collapsed"
             MaxWidth="380">
-            <CheckBox
-                x:Name="OwnDeviceCheckBox"
-                Content="This is my own device"
-                Checked="OwnDeviceCheckBox_Changed"
-                Unchecked="OwnDeviceCheckBox_Changed"
-                AutomationProperties.AutomationId="OwnDeviceCheckBox" />
+            <TextBlock
+                x:Name="OwnDeviceQuestionText"
+                Text="Is it your own device?"
+                TextWrapping="Wrap"
+                HorizontalAlignment="Center"
+                TextAlignment="Center"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                AutomationProperties.HeadingLevel="Level2" />
             <TextBlock
                 x:Name="OwnDeviceDescriptionText"
-                Text="Adds it to My Devices: your devices share clipboard, files and more, and learn about each other."
+                Text="Your own devices share clipboard, files and more."
                 TextWrapping="Wrap"
-                Margin="28,0,0,0"
+                HorizontalAlignment="Center"
+                TextAlignment="Center"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <InfoBar
@@ -126,16 +129,14 @@
                 AutomationProperties.AutomationId="SoftCapWarningBar" />
         </StackPanel>
 
-        <TextBlock
+        <HyperlinkButton
             x:Name="OnceHintText"
-            Text="Just This Once lets it in for this visit only. Nothing is saved."
-            TextWrapping="Wrap"
+            Content="Just this visit"
             HorizontalAlignment="Center"
-            TextAlignment="Center"
-            MaxWidth="380"
             Visibility="Collapsed"
-            Style="{StaticResource CaptionTextBlockStyle}"
-            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            Click="OnceLink_Click"
+            AutomationProperties.HelpText="Lets it in for this visit only. Nothing is saved."
+            AutomationProperties.AutomationId="PairOnceLink" />
 
         <TextBox
             x:Name="CodeBox"

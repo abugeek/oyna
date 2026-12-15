@@ -91,6 +91,12 @@ internal static class Strings
             ["pairing.added_saved"] = "Saved. {0} is now in Saved devices.",
             ["pairing.added_once"] = "Connecting to {0} just this once. It is not saved.",
             ["pairing.save_this_device"] = "Save this device",
+            ["pairing.is_yours"] = "Is {0} your own device?",
+            ["pairing.is_yours_hint"] = "Your own devices share clipboard, files and more.",
+            ["pairing.yes_mine"] = "Yes, it's mine",
+            ["pairing.no_save"] = "No, save it",
+            ["pairing.once_visit"] = "Just this visit",
+            ["pairing.codes_differ"] = "The codes don't match",
 
             // Devices & tiers (Task 27 §6)
             ["devices.my_devices"] = "My Devices",
@@ -212,6 +218,12 @@ internal static class Strings
             ["pairing.added_saved"] = "Saqlandi. {0} endi Saqlangan qurilmalarda.",
             ["pairing.added_once"] = "{0} bilan faqat shu safar ulanilmoqda. U saqlanmaydi.",
             ["pairing.save_this_device"] = "Ushbu qurilmani saqlash",
+            ["pairing.is_yours"] = "{0} sizning shaxsiy qurilmangizmi?",
+            ["pairing.is_yours_hint"] = "Shaxsiy qurilmalaringiz bufer, fayllar va boshqalarni ulashadi.",
+            ["pairing.yes_mine"] = "Ha, meniki",
+            ["pairing.no_save"] = "Yo'q, saqlash",
+            ["pairing.once_visit"] = "Faqat shu safar",
+            ["pairing.codes_differ"] = "Kodlar mos emas",
 
             ["devices.my_devices"] = "Mening qurilmalarim",
             ["devices.saved"] = "Saqlangan",
@@ -328,6 +340,12 @@ internal static class Strings
             ["pairing.added_saved"] = "Сохранено. {0} теперь в Сохранённых устройствах.",
             ["pairing.added_once"] = "Подключение к {0} только в этот раз. Устройство не сохранено.",
             ["pairing.save_this_device"] = "Сохранить это устройство",
+            ["pairing.is_yours"] = "{0} — ваше собственное устройство?",
+            ["pairing.is_yours_hint"] = "Ваши устройства делятся буфером обмена, файлами и не только.",
+            ["pairing.yes_mine"] = "Да, моё",
+            ["pairing.no_save"] = "Нет, сохранить",
+            ["pairing.once_visit"] = "Только в этот раз",
+            ["pairing.codes_differ"] = "Коды не совпадают",
 
             ["devices.my_devices"] = "Мои устройства",
             ["devices.saved"] = "Сохранённые",

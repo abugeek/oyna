@@ -26,11 +26,14 @@ public sealed partial class PairingSheet : ContentDialog
         PeerText.Text = name;
         InstructionText.Text = Strings.Get("pairing.instruction");
         QuestionText.Text = Strings.Get("pairing.question");
-        PrimaryButtonText = Strings.Get("pairing.save_device");
-        SecondaryButtonText = Strings.Get("pairing.just_once");
-        OwnDeviceCheckBox.Content = Strings.Get("pairing.own_device");
-        OwnDeviceDescriptionText.Text = Strings.Get("pairing.own_device_desc");
-        OnceHintText.Text = Strings.Get("pairing.once_hint");
+        // One question decides the trust level: mine, saved, or this visit only.
+        PrimaryButtonText = Strings.Get("pairing.yes_mine");
+        SecondaryButtonText = Strings.Get("pairing.no_save");
+        CloseButtonText = Strings.Get("pairing.codes_differ");
+        OwnDeviceQuestionText.Text = Strings.Format("pairing.is_yours", name);
+        OwnDeviceDescriptionText.Text = Strings.Get("pairing.is_yours_hint");
+        OnceHintText.Content = Strings.Get("pairing.once_visit");
+        AutomationProperties.SetHelpText(OnceHintText, Strings.Get("pairing.once_hint"));
     }
 
     /// <summary>
@@ -145,28 +148,13 @@ public sealed partial class PairingSheet : ContentDialog
         Hide();
     }
 
-    private void OwnDeviceCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_typing || _answered || _finished)
-        {
-            return;
-        }
-        UpdateOwnDeviceUi();
-    }
-
     private void UpdateOwnDeviceUi()
     {
         if (_typing || _finished)
         {
             return;
         }
-        var isOwn = OwnDeviceCheckBox.IsChecked == true;
-        PrimaryButtonText = isOwn
-            ? Strings.Get("pairing.add_my_devices")
-            : Strings.Get("pairing.save_device");
-
-        var capReached = _myDevicesCount >= _softCap;
-        if (isOwn && capReached)
+        if (_myDevicesCount >= _softCap)
         {
             SoftCapWarningBar.Message = Strings.Format("pairing.soft_cap_warning", _softCap);
             SoftCapWarningBar.IsOpen = true;
@@ -182,9 +170,7 @@ public sealed partial class PairingSheet : ContentDialog
     private void Sheet_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         string? code = null;
-        var choice = OwnDeviceCheckBox.IsChecked == true
-            ? Native.PairAcceptMine
-            : Native.PairAccept;
+        var choice = Native.PairAcceptMine;
         if (_typing)
         {
             code = new string(CodeBox.Text.Where(char.IsAsciiDigit).ToArray());
@@ -193,18 +179,35 @@ public sealed partial class PairingSheet : ContentDialog
         Answer(args, choice, code);
     }
 
-    /// "Just This Once": the codes match, but nothing is saved and Windows
-    /// Hello is not asked.
+    /// "No, save it": the codes match and it goes to Saved, not My Devices.
     private void Sheet_SecondaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
-        Answer(args, Native.PairAcceptOnce, null);
+        Answer(args, Native.PairAccept, null);
     }
 
-    private void Answer(ContentDialogButtonClickEventArgs args, int choice, string? code)
+    /// "Just this visit": the codes match, but nothing is saved and Windows
+    /// Hello is not asked.
+    private void OnceLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (_answered || _typing)
+        {
+            return;
+        }
+        Answer(null, Native.PairAcceptOnce, null);
+        if (!StaysOpenAfterAnswer)
+        {
+            Hide();
+        }
+    }
+
+    private void Answer(ContentDialogButtonClickEventArgs? args, int choice, string? code)
     {
         if (_answered)
         {
-            args.Cancel = StaysOpenAfterAnswer;
+            if (args is not null)
+            {
+                args.Cancel = StaysOpenAfterAnswer;
+            }
             return;
         }
         _answered = true;
@@ -212,7 +215,10 @@ public sealed partial class PairingSheet : ContentDialog
         IsSecondaryButtonEnabled = false;
         if (StaysOpenAfterAnswer)
         {
-            args.Cancel = true;
+            if (args is not null)
+            {
+                args.Cancel = true;
+            }
             CloseButtonText = "Close";
             QuestionText.Visibility = Visibility.Collapsed;
             OwnDevicePanel.Visibility = Visibility.Collapsed;
@@ -249,6 +255,7 @@ public sealed partial class PairingSheet : ContentDialog
         CodeBox.Visibility = Visibility.Visible;
         IsSecondaryButtonEnabled = false;
         SecondaryButtonText = string.Empty;
+        CloseButtonText = "Cancel";
         PrimaryButtonText = "Use This Code";
         IsPrimaryButtonEnabled = false;
         CodeBox.Focus(FocusState.Programmatic);
