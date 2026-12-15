@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated: Material 3 tonal-spot scheme (spec 2021) from the Firuza seed #0E7872,
+     tools/design/gen_android_m3.py. Primary is pinned to the brand Firuza. Do not edit by hand. -->
+<resources>
+ <color name="m3_primary">#55C6BE</color>
+ <color name="m3_on_primary">#003734</color>
+ <color name="m3_primary_container">#00504C</color>
+ <color name="m3_on_primary_container">#9DF2EA</color>
+ <color name="m3_secondary">#B0CCC8</color>
+ <color name="m3_on_secondary">#1C3532</color>
+ <color name="m3_secondary_container">#324B49</color>
+ <color name="m3_on_secondary_container">#CCE8E4</color>
+ <color name="m3_tertiary">#B0C9E7</color>
+ <color name="m3_on_tertiary">#18324A</color>
+ <color name="m3_tertiary_container">#304962</color>
+ <color name="m3_on_tertiary_container">#CFE5FF</color>
+ <color name="m3_error">#FFB4AB</color>
+ <color name="m3_on_error">#690005</color>
+ <color name="m3_error_container">#93000A</color>
+ <color name="m3_on_error_container">#FFDAD6</color>
+ <color name="m3_background">#0E1514</color>
+ <color name="m3_on_background">#DDE4E2</color>
+ <color name="m3_surface">#0E1514</color>
+ <color name="m3_on_surface">#DDE4E2</color>
+ <color name="m3_surface_variant">#3F4947</color>
+ <color name="m3_on_surface_variant">#BEC9C7</color>
+ <color name="m3_outline">#899391</color>
+ <color name="m3_outline_variant">#3F4947</color>
+ <color name="m3_inverse_surface">#DDE4E2</color>
+ <color name="m3_inverse_on_surface">#2B3231</color>
+ <color name="m3_inverse_primary">#006A65</color>
+ <color name="m3_surface_dim">#0E1514</color>
+ <color name="m3_surface_bright">#343A3A</color>
+ <color name="m3_surface_container_lowest">#090F0F</color>
+ <color name="m3_surface_container_low">#161D1C</color>
+ <color name="m3_surface_container">#1A2120</color>
+ <color name="m3_surface_container_high">#252B2A</color>
+ <color name="m3_surface_container_highest">#2F3635</color>
+</resources>

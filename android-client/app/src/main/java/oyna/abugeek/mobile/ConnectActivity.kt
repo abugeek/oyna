@@ -623,6 +623,8 @@ class ConnectActivity : ComponentActivity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         setPadding(32.dp, 0, 32.dp, 48.dp)
+        // Ivory belongs to first-run and empty screens (native-experience.md).
+        background = GradientDrawable().apply { cornerRadius = 28f.dp(); setColor(ConsoleStyle.ivory(context)) }
         addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_console_mark)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

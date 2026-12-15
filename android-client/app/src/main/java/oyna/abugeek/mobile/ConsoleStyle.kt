@@ -18,6 +18,9 @@ object ConsoleStyle {
     fun text(context: Context) = context.getColor(R.color.console_text)
     fun muted(context: Context) = context.getColor(R.color.console_muted)
     fun accent(context: Context) = context.getColor(R.color.console_accent)
+    fun error(context: Context) = context.getColor(R.color.m3_error)
+    /** Ganch ivory: onboarding and empty screens only. */
+    fun ivory(context: Context) = context.getColor(R.color.brand_ivory)
     fun button(button: Button, primary: Boolean = false) {
         button.isAllCaps = false
         button.minHeight = (48 * button.resources.displayMetrics.density).toInt()

@@ -1,12 +1,14 @@
 <resources>
- <!-- Brand palette (assets/brand/oyna/GUIDELINES.md, decision N1 2026-11-04):
-      ganch ivory canvas, Night text, Firuza turquoise actions. -->
- <color name="console_canvas">#F4EFE6</color>
- <color name="console_surface">#E9E3D8</color>
- <color name="console_text">#0C141D</color>
- <color name="console_muted">#4E5963</color>
- <color name="console_accent">#0E7872</color>
- <color name="console_on_accent">#FFFFFF</color>
+ <!-- Brand palette (assets/brand/oyna/GUIDELINES.md, decision N1 2026-11-04).
+      Everyday screens use the Material 3 roles in colors_m3.xml; these names
+      stay for code that asks for a role by its older name. -->
+ <color name="brand_ivory">#F4EFE6</color>
+ <color name="console_canvas">@color/m3_surface</color>
+ <color name="console_surface">@color/m3_surface_container_high</color>
+ <color name="console_text">@color/m3_on_surface</color>
+ <color name="console_muted">@color/m3_on_surface_variant</color>
+ <color name="console_accent">@color/m3_primary</color>
+ <color name="console_on_accent">@color/m3_on_primary</color>
  <!-- Session overlay buttons over video: Firuza when on, dark glass when off. -->
  <color name="overlay_on">#CC0E7872</color>
  <color name="overlay_off">#99000000</color>

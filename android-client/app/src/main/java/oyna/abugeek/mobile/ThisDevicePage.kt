@@ -388,7 +388,7 @@ class ThisDevicePage(
                 addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
                     text = string(R.string.trusted_remove)
                     isAllCaps = false
-                    setTextColor(activity.getColor(android.R.color.holo_red_dark))
+                    setTextColor(ConsoleStyle.error(activity))
                     setOnClickListener {
                         if (stale.size == 1) {
                             confirmRemoveMyDevice(stale.first(), displayName(stale.first()))
@@ -471,7 +471,7 @@ class ThisDevicePage(
                 text = string(R.string.trusted_remove)
                 isAllCaps = false
                 minHeight = 40.dp
-                setTextColor(activity.getColor(android.R.color.holo_red_dark))
+                setTextColor(ConsoleStyle.error(activity))
                 contentDescription = string(R.string.trusted_remove_description, shown)
                 setOnClickListener { confirmRemoveMyDevice(device, shown) }
             })
@@ -574,7 +574,7 @@ class ThisDevicePage(
                 text = string(R.string.trusted_remove)
                 isAllCaps = false
                 minHeight = 40.dp
-                setTextColor(activity.getColor(android.R.color.holo_red_dark))
+                setTextColor(ConsoleStyle.error(activity))
                 contentDescription = string(R.string.trusted_remove_description, shown)
                 setOnClickListener { confirmRemoveSavedDevice(device, shown) }
             })

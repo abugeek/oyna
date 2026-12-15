@@ -1,11 +1,4 @@
 <resources>
- <!-- Brand palette, dark: lapis-tinted night canvas, Firuza light actions. -->
- <color name="console_canvas">#0C141D</color>
- <color name="console_surface">#16212D</color>
- <color name="console_text">#EEF1F2</color>
- <color name="console_muted">#A3AEB8</color>
- <color name="console_accent">#55C6BE</color>
- <color name="console_on_accent">#0C141D</color>
- <color name="overlay_on">#CC0E7872</color>
- <color name="overlay_off">#99000000</color>
+ <!-- Dark: night ivory is the brand night. Roles come from colors_m3.xml. -->
+ <color name="brand_ivory">#0C141D</color>
 </resources>

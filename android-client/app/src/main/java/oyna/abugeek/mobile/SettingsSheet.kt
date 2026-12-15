@@ -180,7 +180,7 @@ class SettingsSheet(
             }
         })
         column.addView(row(activity.getString(R.string.forget_everything), null) { confirmForgetEverything() }.apply {
-            (getChildAt(0) as? TextView)?.setTextColor(activity.getColor(android.R.color.holo_red_dark))
+            (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.error(activity))
         })
 
         dialog.setContentView(ScrollView(activity).apply {
