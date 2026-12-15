@@ -250,4 +250,12 @@
     <string name="stats_toggle_show">Показать тех. статистику</string>
     <string name="stats_toggle_hide">Скрыть тех. статистику</string>
     <string name="hint_three_finger_controls">Подсказка: нажмите на верхнюю полоску или коснитесь тремя пальцами для меню, сведите/разведите два пальца для масштаба.</string>
+    <!-- Pairing: one question -->
+    <string name="pair_is_yours">%1$s — ваше собственное устройство?</string>
+    <string name="pair_is_yours_unknown">Это ваше собственное устройство?</string>
+    <string name="pair_is_yours_hint">Ваши устройства делятся буфером обмена, файлами и не только.</string>
+    <string name="pair_yes_mine">Да, моё</string>
+    <string name="pair_no_save">Нет, сохранить</string>
+    <string name="pair_once_visit">Только в этот раз</string>
+    <string name="pair_codes_differ">Коды не совпадают</string>
 </resources>

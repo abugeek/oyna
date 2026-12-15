@@ -161,4 +161,12 @@
     <string name="stats_toggle_show">Mostrar estadísticas técnicas</string>
     <string name="stats_toggle_hide">Ocultar estadísticas técnicas</string>
     <string name="hint_three_finger_controls">Consejo: toca la barra superior o toca con tres dedos para los controles; pellizca para hacer zoom.</string>
+    <!-- Pairing: one question -->
+    <string name="pair_is_yours">¿%1$s es tu propio dispositivo?</string>
+    <string name="pair_is_yours_unknown">¿Es tu propio dispositivo?</string>
+    <string name="pair_is_yours_hint">Tus dispositivos comparten portapapeles, archivos y más.</string>
+    <string name="pair_yes_mine">Sí, es mío</string>
+    <string name="pair_no_save">No, guardarlo</string>
+    <string name="pair_once_visit">Solo esta vez</string>
+    <string name="pair_codes_differ">Los códigos no coinciden</string>
 </resources>

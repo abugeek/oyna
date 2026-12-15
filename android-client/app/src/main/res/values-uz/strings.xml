@@ -247,4 +247,12 @@
     <string name="stats_toggle_show">Texnik statistikani ko‘rsatish</string>
     <string name="stats_toggle_hide">Texnik statistikani yashirish</string>
     <string name="hint_three_finger_controls">Maslahat: boshqaruv uchun yuqori chiziqqa bosing yoki uch barmoq bilan teging; kattalashtirish uchun ikki barmoq bilan cho‘zing.</string>
+    <!-- Pairing: one question -->
+    <string name="pair_is_yours">%1$s sizning shaxsiy qurilmangizmi?</string>
+    <string name="pair_is_yours_unknown">Bu sizning shaxsiy qurilmangizmi?</string>
+    <string name="pair_is_yours_hint">Shaxsiy qurilmalaringiz bufer, fayllar va boshqalarni ulashadi.</string>
+    <string name="pair_yes_mine">Ha, meniki</string>
+    <string name="pair_no_save">Yo‘q, saqlash</string>
+    <string name="pair_once_visit">Faqat shu safar</string>
+    <string name="pair_codes_differ">Kodlar mos emas</string>
 </resources>

@@ -250,4 +250,12 @@
     <string name="stats_toggle_show">Show technical stats</string>
     <string name="stats_toggle_hide">Hide technical stats</string>
     <string name="hint_three_finger_controls">Tip: tap the top bar or three-finger tap for controls, pinch to zoom.</string>
+    <!-- Pairing: one question -->
+    <string name="pair_is_yours">Is %1$s your own device?</string>
+    <string name="pair_is_yours_unknown">Is it your own device?</string>
+    <string name="pair_is_yours_hint">Your own devices share clipboard, files and more.</string>
+    <string name="pair_yes_mine">Yes, it\'s mine</string>
+    <string name="pair_no_save">No, save it</string>
+    <string name="pair_once_visit">Just this visit</string>
+    <string name="pair_codes_differ">The codes don\'t match</string>
 </resources>

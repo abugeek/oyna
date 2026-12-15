@@ -21,7 +21,6 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import uniffi.oyna_core_ffi.PairingChoice as FfiPairingChoice
@@ -157,72 +156,66 @@ class PairingSheet(
         column.addView(text(activity.getString(R.string.add_same), MaterialR.style.TextAppearance_Material3_TitleMedium, ConsoleStyle.text(activity)).apply {
             setPadding(0, 20.dp, 0, 12.dp)
         })
-        lateinit var primaryButton: MaterialButton
-        val ownDeviceCheck = MaterialCheckBox(activity).apply {
-            text = activity.getString(R.string.pair_my_own_device)
-            setTextColor(ConsoleStyle.text(activity))
-            setOnCheckedChangeListener { _, checked ->
-                primaryButton.text = activity.getString(
-                    if (checked) R.string.pair_add_to_mine else R.string.pair_save_device,
-                )
-            }
+        // One question decides the trust level: mine, saved, or this visit only.
+        column.addView(text(named(R.string.pair_is_yours, R.string.pair_is_yours_unknown), MaterialR.style.TextAppearance_Material3_TitleSmall, ConsoleStyle.text(activity)).apply {
+            gravity = Gravity.CENTER
+        })
+        column.addView(text(activity.getString(R.string.pair_is_yours_hint), MaterialR.style.TextAppearance_Material3_BodySmall, ConsoleStyle.muted(activity)).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 4.dp, 0, 8.dp)
+        })
+        if (comparison.myDevicesCount >= comparison.myDevicesSoftCap) {
+            column.addView(text(activity.getString(R.string.pair_my_devices_soft_cap, comparison.myDevicesCount), MaterialR.style.TextAppearance_Material3_BodySmall, 0xFFE08A00.toInt()).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 8.dp)
+            })
         }
-        // Stacked, with primary action on top: side by side, each button got half
+        fun accept(tier: FfiPairingChoice) {
+            answer(PairingChoice.Accept(tier))
+            waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
+        }
+        // Stacked, with the first answer on top: side by side, each button got half
         // the width and long translations wrapped mid-word.
         column.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            primaryButton = MaterialButton(activity).apply {
-                text = activity.getString(R.string.pair_save_device)
+            addView(MaterialButton(activity).apply {
+                text = activity.getString(R.string.pair_yes_mine)
                 ConsoleStyle.button(this, true)
                 minHeight = 56.dp
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    val tier = if (ownDeviceCheck.isChecked) FfiPairingChoice.MINE else FfiPairingChoice.SAVE
-                    answer(PairingChoice.Accept(tier))
-                    waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
+                    accept(FfiPairingChoice.MINE)
                 }
-            }
-            addView(primaryButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = activity.getString(R.string.add_once)
+                text = activity.getString(R.string.pair_no_save)
                 isAllCaps = false
                 minHeight = 56.dp
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    answer(PairingChoice.Accept(FfiPairingChoice.ONCE))
-                    waiting(named(R.string.add_waiting, R.string.pair_waiting_unknown))
+                    accept(FfiPairingChoice.SAVE)
                 }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
-            addView(ownDeviceCheck, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8.dp })
-            addView(TextView(activity).apply {
-                text = activity.getString(R.string.pair_my_own_device_hint)
-                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
-                setTextColor(ConsoleStyle.muted(activity))
-                setPadding(32.dp, 0, 8.dp, 4.dp)
-            })
-            if (comparison.myDevicesCount >= comparison.myDevicesSoftCap) {
-                addView(TextView(activity).apply {
-                    text = activity.getString(R.string.pair_my_devices_soft_cap, comparison.myDevicesCount)
-                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
-                    setTextColor(0xFFE08A00.toInt())
-                    setPadding(32.dp, 4.dp, 8.dp, 4.dp)
-                })
-            }
-            addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = activity.getString(R.string.add_no)
+            addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = activity.getString(R.string.pair_once_visit)
                 isAllCaps = false
-                minHeight = 56.dp
+                contentDescription = activity.getString(R.string.add_once_hint)
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    accept(FfiPairingChoice.ONCE)
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 4.dp })
+            addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = activity.getString(R.string.pair_codes_differ)
+                isAllCaps = false
+                setTextColor(ConsoleStyle.error(activity))
                 setOnClickListener {
                     answer(PairingChoice.Reject)
                     finished = true
                     dismiss()
                 }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10.dp })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        column.addView(text(activity.getString(R.string.add_once_hint), MaterialR.style.TextAppearance_Material3_BodyMedium, ConsoleStyle.muted(activity)).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, 12.dp, 0, 0)
-        })
         column.addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = activity.getString(R.string.pair_cant_see)
             isAllCaps = false
