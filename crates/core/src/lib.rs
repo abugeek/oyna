@@ -7,6 +7,7 @@
 
 pub mod advertising;
 pub mod features;
+pub mod history;
 pub mod name;
 
 mod error;

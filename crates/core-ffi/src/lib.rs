@@ -22,6 +22,8 @@ use oyna_core as oc;
 
 uniffi::setup_scaffolding!();
 
+pub mod history;
+
 // ---- errors ----
 
 /// Why a call failed. The message is meant for logs; the variant for the UI.
