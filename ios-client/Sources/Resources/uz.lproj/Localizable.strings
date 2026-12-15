@@ -174,3 +174,9 @@
 "Oyna never routes your screens, files, or keys through Oyna servers and collects no analytics." = "Oyna ekranlaringiz, fayllaringiz yoki kalitlaringizni hech qachon serverlar orqali o‘tkazmaydi va tahlil ma’lumotlarini yig‘maydi.";
 "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices." = "Maslahat: Saqlangan qurilmalar yakkama-yakka qoladi. Mening qurilmalarimga qo‘shish uchun \"Bu mening shaxsiy qurilmam\"ni belgilang.";
 "Tip: Tap with three fingers or use the top handle anytime to show controls." = "Maslahat: Boshqaruvni ko‘rsatish uchun uch barmoq bilan bosing yoki yuqori tutqichdan foydalaning.";
+
+/* The three places */
+"Devices" = "Qurilmalar";
+"Settings" = "Sozlamalar";
+"This iPhone" = "Bu iPhone";
+"This iPad" = "Bu iPad";

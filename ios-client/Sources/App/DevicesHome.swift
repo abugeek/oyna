@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// The home of the app (§4): Devices and This device. The tab bar on iPhone
-/// becomes a glass sidebar on iPad; Settings is a sheet, not a place.
+/// The home of the app (§4): Devices, This device and Settings, the same
+/// three places on every platform. The tab bar on iPhone becomes a glass
+/// sidebar on iPad.
 struct DevicesHome: View {
     @Bindable var session: ClientSession
     @Bindable var onboarding: OnboardingStore
@@ -14,9 +15,12 @@ struct DevicesHome: View {
             Tab("Devices", systemImage: "rectangle.on.rectangle") {
                 NavigationStack { DevicesPage(session: session, onboarding: onboarding) }
             }
-            Tab(UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone",
+            Tab(UIDevice.current.userInterfaceIdiom == .pad ? LocalizedStringKey("This iPad") : LocalizedStringKey("This iPhone"),
                 systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") {
                 NavigationStack { ThisDevicePage(session: session, onboarding: onboarding) }
+            }
+            Tab("Settings", systemImage: "gearshape") {
+                SettingsSheet(session: session, onboarding: onboarding, isTab: true)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -63,7 +67,6 @@ struct DeviceCardModel: Identifiable {
 struct DevicesPage: View {
     @Bindable var session: ClientSession
     @Bindable var onboarding: OnboardingStore
-    @State private var showsSettings = false
     @State private var notSharingCard: DeviceCardModel?
     @State private var showsAddress = false
     @State private var openingID: String?
@@ -146,11 +149,7 @@ struct DevicesPage: View {
                     Button("Open by address", systemImage: "network") { showsAddress = true }
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Settings", systemImage: "gearshape") { showsSettings = true }
-            }
         }
-        .sheet(isPresented: $showsSettings) { SettingsSheet(session: session, onboarding: onboarding) }
         .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
         .alert("Couldn't update devices", isPresented: Binding(
             get: { actionError != nil },
@@ -893,11 +892,13 @@ private struct SavedDeviceRow: View {
 
 // MARK: - Settings
 
-/// Settings is a sheet (§4): rare choices only. Quality, codec and touch mode
+/// Settings (§4): rare choices only. It is the third tab; `isTab` false keeps
+/// the sheet form with a Done button. Quality, codec and touch mode
 /// are chosen automatically; their knobs live behind the developer toggle.
 struct SettingsSheet: View {
     @Bindable var session: ClientSession
     @Bindable var onboarding: OnboardingStore
+    var isTab = false
     @Environment(\.dismiss) private var dismiss
     @State private var developer = DeveloperMode.isOn
     @State private var versionTaps = 0
@@ -1015,9 +1016,11 @@ struct SettingsSheet: View {
                 session.applyTouchScale()
             }
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(isTab ? .large : .inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if !isTab {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
             }
         }
     }

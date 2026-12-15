@@ -31,10 +31,13 @@ struct DevicesView: View {
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
             .safeAreaInset(edge: .bottom) {
+                // The Mac way to Settings: its own window, and ⌘, from here.
                 Button(action: onSettings) {
                     Label(L("devices.settings", "Settings"), systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .keyboardShortcut(",", modifiers: .command)
+                .help(L("devices.settings", "Settings") + " (⌘,)")
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .padding(12)

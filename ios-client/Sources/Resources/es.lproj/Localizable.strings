@@ -60,3 +60,9 @@
 "Edit layout" = "Editar distribución";
 "Done editing" = "Terminar";
 "Reset layout" = "Restablecer distribución";
+
+/* The three places */
+"Devices" = "Dispositivos";
+"Settings" = "Ajustes";
+"This iPhone" = "Este iPhone";
+"This iPad" = "Este iPad";

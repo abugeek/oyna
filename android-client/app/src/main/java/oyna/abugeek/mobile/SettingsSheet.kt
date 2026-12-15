@@ -23,7 +23,8 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
 
 /**
- * Settings is a sheet, not a place (§4): name, trusted devices, help, about.
+ * Settings (§4): name, trusted devices, help, about. It is the third place in
+ * the navigation bar ([view]); [show] keeps the bottom-sheet form.
  * Quality, codec and addresses are chosen automatically; their knobs appear
  * only with technical details on (tap the version five times, N6).
  */
@@ -35,7 +36,15 @@ class SettingsSheet(
         get() = (this * activity.resources.displayMetrics.density).roundToInt()
 
     private val dialog = BottomSheetDialog(activity)
+    private var page: android.widget.FrameLayout? = null
     private var versionTaps = 0
+
+    /** Settings as a place: the same rows as the sheet, under the page header. */
+    fun view(): View {
+        val frame = page ?: android.widget.FrameLayout(activity).also { page = it }
+        render()
+        return frame
+    }
 
     fun show() {
         render()
@@ -50,7 +59,7 @@ class SettingsSheet(
             orientation = LinearLayout.VERTICAL
             setPadding(24.dp, 8.dp, 24.dp, 32.dp)
         }
-        column.addView(TextView(activity).apply {
+        if (page == null) column.addView(TextView(activity).apply {
             text = activity.getString(R.string.settings_title)
             TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_HeadlineSmall)
             setTextColor(ConsoleStyle.text(context))
@@ -183,10 +192,24 @@ class SettingsSheet(
             (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.error(activity))
         })
 
-        dialog.setContentView(ScrollView(activity).apply {
+        val scroll = ScrollView(activity).apply {
             setBackgroundColor(ConsoleStyle.canvas(context))
             addView(column)
-        })
+        }
+        val frame = page
+        if (frame == null) {
+            dialog.setContentView(scroll)
+        } else {
+            frame.removeAllViews()
+            frame.addView(
+                LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(activity.header(activity.getString(R.string.settings_title)))
+                    addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                },
+                android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+        }
     }
 
     private fun section(parent: LinearLayout, title: Int) {

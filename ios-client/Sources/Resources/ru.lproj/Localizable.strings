@@ -174,3 +174,9 @@
 "Oyna never routes your screens, files, or keys through Oyna servers and collects no analytics." = "Oyna никогда не пропускает экраны, файлы или ключи через серверы Oyna и не собирает аналитику.";
 "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices." = "Совет: сохранённые устройства остаются один к одному. Отметьте «Это мое собственное устройство», чтобы добавить в Мои устройства.";
 "Tip: Tap with three fingers or use the top handle anytime to show controls." = "Совет: коснитесь тремя пальцами или потяните верхний маркер, чтобы показать элементы управления.";
+
+/* The three places */
+"Devices" = "Устройства";
+"Settings" = "Настройки";
+"This iPhone" = "Этот iPhone";
+"This iPad" = "Этот iPad";

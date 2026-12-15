@@ -174,3 +174,9 @@
 "Oyna never routes your screens, files, or keys through Oyna servers and collects no analytics." = "Oyna never routes your screens, files, or keys through Oyna servers and collects no analytics.";
 "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices." = "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices.";
 "Tip: Tap with three fingers or use the top handle anytime to show controls." = "Tip: Tap with three fingers or use the top handle anytime to show controls.";
+
+/* The three places */
+"Devices" = "Devices";
+"Settings" = "Settings";
+"This iPhone" = "This iPhone";
+"This iPad" = "This iPad";

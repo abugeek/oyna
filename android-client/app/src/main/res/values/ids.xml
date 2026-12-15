@@ -3,4 +3,5 @@
     <!-- The two places in the navigation bar (native-experience.md §4). -->
     <item name="place_devices" type="id" />
     <item name="place_this_device" type="id" />
+    <item name="place_settings" type="id" />
 </resources>

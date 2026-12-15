@@ -131,6 +131,7 @@ class ConnectActivity : ComponentActivity() {
             itemActiveIndicatorColor = ColorStateList.valueOf(ConsoleStyle.accent(context) and 0x33FFFFFF)
             menu.add(Menu.NONE, R.id.place_devices, 0, R.string.place_devices).setIcon(R.drawable.ic_place_devices)
             menu.add(Menu.NONE, R.id.place_this_device, 1, thisDeviceTitle()).setIcon(R.drawable.ic_place_this_device)
+            menu.add(Menu.NONE, R.id.place_settings, 2, R.string.settings_title).setIcon(R.drawable.ic_settings)
             setOnItemSelectedListener { item -> render(item.itemId); true }
         }
         val shell = LinearLayout(this).apply {
@@ -244,7 +245,7 @@ class ConnectActivity : ComponentActivity() {
         if (resources.configuration.smallestScreenWidthDp >= 600) R.string.place_this_tablet else R.string.place_this_phone,
     )
 
-    /** Switches between the two places. Settings is a sheet over either. */
+    /** Switches between the three places: Devices, This device and Settings. */
     fun show(place: Int) {
         if (navigation.selectedItemId != place) navigation.selectedItemId = place else render(place)
     }
@@ -254,6 +255,7 @@ class ConnectActivity : ComponentActivity() {
         devicesPage = null
         when (place) {
             R.id.place_this_device -> content.addView(thisDevice.view(), matchParent())
+            R.id.place_settings -> content.addView(settings.view(), matchParent())
             else -> {
                 val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 devicesPage = page
@@ -263,9 +265,11 @@ class ConnectActivity : ComponentActivity() {
         }
     }
 
-    fun openSettings() = SettingsSheet(this) { show(R.id.place_this_device) }.show()
+    private val settings by lazy { SettingsSheet(this) { show(R.id.place_this_device) } }
 
-    /** A page header: the mark, a title and the Settings button. */
+    fun openSettings() = show(R.id.place_settings)
+
+    /** A page header: the mark, a title and the scan button. */
     fun header(title: String): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(20.dp, 16.dp, 8.dp, 8.dp)
@@ -296,12 +300,6 @@ class ConnectActivity : ComponentActivity() {
             iconTint = ColorStateList.valueOf(ConsoleStyle.text(context))
             contentDescription = getString(R.string.scan_qr_code)
             setOnClickListener { startQrScan() }
-        }, LinearLayout.LayoutParams(48.dp, 48.dp))
-        addView(MaterialButton(context, null, MaterialR.attr.materialIconButtonStyle).apply {
-            setIconResource(R.drawable.ic_settings)
-            iconTint = ColorStateList.valueOf(ConsoleStyle.text(context))
-            contentDescription = getString(R.string.settings_title)
-            setOnClickListener { openSettings() }
         }, LinearLayout.LayoutParams(48.dp, 48.dp))
     }
 
