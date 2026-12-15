@@ -38,6 +38,12 @@ pub const CONTROL_SET_MODE: u8 = 28;
 /// value packs `maxHz u16`, `vrrMinHz u8` and a `vrr` bit; see
 /// [`crate::display::DisplayCapability`].
 pub const CONTROL_SET_DISPLAY: u8 = 29;
+/// Control command: send one still picture of the screen without starting the
+/// stream. Only valid on a pre-connected session (`HELLO_FLAG_PRECONNECT`) that
+/// has not been activated; the host answers with one ordinary keyframe on the
+/// video path and stays paused. The value is unused (send `0`). Viewers use it
+/// for the live picture on a device card.
+pub const CONTROL_THUMBNAIL: u8 = 30;
 
 /// Named control commands.
 #[repr(u8)]
@@ -56,6 +62,7 @@ pub enum ControlCommand {
     Activate = 27,
     SetMode = 28,
     SetDisplay = 29,
+    Thumbnail = 30,
 }
 
 impl ControlCommand {
@@ -82,6 +89,7 @@ impl ControlCommand {
             27 => Some(Self::Activate),
             28 => Some(Self::SetMode),
             29 => Some(Self::SetDisplay),
+            30 => Some(Self::Thumbnail),
             _ => None,
         }
     }
@@ -410,7 +418,7 @@ mod tests {
 
     #[test]
     fn control_commands_and_statuses_are_stable() {
-        for id in [1, 2, 3, 20, 21, 22, 23] {
+        for id in [1, 2, 3, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] {
             let command = ControlCommand::try_from(id).expect("known");
             assert_eq!(command.wire_id(), id);
             assert_eq!(u8::from(command), id);

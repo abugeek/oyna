@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use oyna_device::{ApprovalHub, DeviceRuntime};
 use oyna_protocol::{self as protocol, HEADER_SIZE};
@@ -92,6 +93,11 @@ pub(crate) struct MediaSink {
     fallback_tcp: Arc<AtomicBool>,
     /// Cached initial keyframe produced while encoder was warming during pre-connect (Phase 2 D8).
     warm_keyframe: Mutex<Option<(Vec<u8>, u32, u64)>>,
+    /// A thumbnail was asked for before any warm keyframe existed: send the
+    /// next one as soon as it is encoded, while staying paused.
+    thumbnail_pending: AtomicBool,
+    /// Which thumbnail requests this session answers.
+    thumbnail_gate: Mutex<crate::thumbnail::ThumbnailGate>,
     /// The highest input sequence applied, stamped on every frame so the viewer
     /// can measure input-to-photon (Phase 3 plan 14 M7).
     input_tag: Arc<crate::input_tag::InputTag>,
@@ -129,6 +135,8 @@ impl MediaSink {
             paused,
             fallback_tcp,
             warm_keyframe: Mutex::new(None),
+            thumbnail_pending: AtomicBool::new(false),
+            thumbnail_gate: Mutex::new(crate::thumbnail::ThumbnailGate::new()),
             input_tag,
         }
     }
@@ -143,6 +151,51 @@ impl MediaSink {
     pub(crate) fn enable_tcp_fallback(&self) {
         self.fallback_tcp.store(true, Ordering::Relaxed);
         self.force_keyframe.store(true, Ordering::Relaxed);
+    }
+
+    /// Answers `CONTROL_THUMBNAIL`: sends one keyframe without unpausing.
+    /// Returns whether the request was answered (now or with the next
+    /// keyframe); false when the gate refused it.
+    pub(crate) fn send_thumbnail(&self, preconnected: bool, allowed: bool) -> bool {
+        let admitted = self
+            .thumbnail_gate
+            .lock()
+            .is_ok_and(|mut gate| gate.admit(Instant::now(), preconnected, allowed));
+        if !admitted {
+            return false;
+        }
+        if !self.send_warm_keyframe_copy() {
+            self.thumbnail_pending.store(true, Ordering::Release);
+            self.force_keyframe.store(true, Ordering::Relaxed);
+        }
+        true
+    }
+
+    /// Sends the cached warm keyframe and keeps it, so a later activation
+    /// still starts from it.
+    fn send_warm_keyframe_copy(&self) -> bool {
+        let warm = self.warm_keyframe.lock().ok().and_then(|g| g.clone());
+        let Some((data, pts_u32, pts_us)) = warm else {
+            return false;
+        };
+        self.send_keyframe(&data, pts_u32, pts_us);
+        true
+    }
+
+    fn send_keyframe(&self, data: &[u8], pts_u32: u32, pts_us: u64) {
+        let use_udp = self.sender.is_some() && !self.fallback_tcp.load(Ordering::Relaxed);
+        if use_udp {
+            if let Some(sender) = &self.sender
+                && let Err(error) = sender.send_frame(data, pts_u32, true)
+            {
+                tracing::debug!(?error, "failed to send a thumbnail keyframe over UDP");
+            }
+        } else if let Err(error) = self
+            .write_tx
+            .try_send(protocol::video_packet(pts_us, true, data))
+        {
+            tracing::debug!(?error, "failed to send a thumbnail keyframe over TCP");
+        }
     }
 
     /// Flushes the warm keyframe encoded during pre-connect (Phase 2 D8).
@@ -197,6 +250,9 @@ impl FrameSink for MediaSink {
                 );
                 let data = augmented.as_deref().unwrap_or(frame.data);
                 let pts_u32 = (frame.pts_us & u64::from(u32::MAX)) as u32;
+                if self.thumbnail_pending.swap(false, Ordering::AcqRel) {
+                    self.send_keyframe(data, pts_u32, frame.pts_us);
+                }
                 if let Ok(mut guard) = self.warm_keyframe.lock() {
                     *guard = Some((data.to_vec(), pts_u32, frame.pts_us));
                 }

@@ -270,6 +270,17 @@ Modifier keys are sent as their own key events (Shift `0xFFE1`, Control
 | 22 | display id | switch display and send a fresh `helloAck` |
 | 23 | absent | read the host clipboard into a type 14 packet |
 | 28 | `mode \| source << 8` | set the session mode (Phase 3 plan 02) |
+| 30 | `0` | send one still picture of the screen (pre-connected session only) |
+
+Command 30 `THUMBNAIL` asks a pre-connected session (hello flag `PRECONNECT`,
+not yet activated with command 27) for one still picture. The host sends one
+ordinary keyframe on the video path, in the codec and size the hello
+negotiated, and stays paused; nothing else streams. A host answers at most one
+request per two seconds, only for a paired device that may view the screen
+(never a one-off visitor), and ignores the command after activation. A host
+that does not know it ignores it, so a viewer gives up after a few seconds.
+Viewers ask for a small size in the hello (for example 480x270) and close the
+connection once the picture is decoded.
 
 Command 28 `SET_MODE` packs two bytes into the value: the low byte is the mode
 (`0` desk, `1` game) and the next byte is the source (`0` manual, `1` controller

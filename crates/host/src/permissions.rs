@@ -107,11 +107,14 @@ pub enum HostAction {
     OpenDisplayStream,
     /// `TYPE_STREAM_CLOSE`: stop an extra display pipeline.
     CloseDisplayStream,
+    /// `CONTROL_THUMBNAIL`: one still picture for a device card, sent while a
+    /// pre-connected session stays paused.
+    Thumbnail,
 }
 
 impl HostAction {
     /// Number of actions; the table and the tests are sized by it.
-    pub const COUNT: usize = 18;
+    pub const COUNT: usize = 19;
 
     /// Every action, in table order.
     pub const ALL: [Self; Self::COUNT] = [
@@ -133,6 +136,7 @@ impl HostAction {
         Self::ReadCapabilities,
         Self::OpenDisplayStream,
         Self::CloseDisplayStream,
+        Self::Thumbnail,
     ];
 }
 
@@ -193,6 +197,20 @@ const ANY_ADMITTED: PermissionRow = PermissionRow {
     controller_only: true,
 };
 
+/// A paired device with control, and nobody else. A still picture of the
+/// screen fetched without opening a session is offered only to the person's
+/// own trusted devices: never to a one-off visitor, a watch-only viewer or a
+/// controller-only guest, whatever they could see once a session is open.
+const TRUSTED_DEVICE_ONLY: PermissionRow = PermissionRow {
+    view_only: false,
+    one_off_waiting: false,
+    one_off_controlled: false,
+    device_no_control: false,
+    device_control: true,
+    device_files: true,
+    controller_only: false,
+};
+
 /// Control, and also a controller-only guest: pads and the batches they travel
 /// in are the one thing a guest may do, and a normal viewer keeps them too.
 const WITH_CONTROL_OR_CONTROLLER: PermissionRow = PermissionRow {
@@ -237,6 +255,7 @@ pub static PERMISSIONS: PermissionTable = PermissionTable([
     ANY_ADMITTED,               // ReadCapabilities
     WITH_CONTROL,               // OpenDisplayStream
     WITH_CONTROL,               // CloseDisplayStream
+    TRUSTED_DEVICE_ONLY,        // Thumbnail
 ]);
 
 impl ViewerAccess {
@@ -389,6 +408,10 @@ mod tests {
             HostAction::CloseDisplayStream,
             [false, false, true, false, true, true, false],
         ),
+        (
+            HostAction::Thumbnail,
+            [false, false, false, false, true, true, false],
+        ),
     ];
 
     /// The seven access profiles, evaluated at `start` except the controlled
@@ -434,6 +457,7 @@ mod tests {
             HostAction::ReadCapabilities => 15,
             HostAction::OpenDisplayStream => 16,
             HostAction::CloseDisplayStream => 17,
+            HostAction::Thumbnail => 18,
         }
     }
 

@@ -3887,6 +3887,116 @@ async fn session_preconnect_warms_encoder_and_activates_on_command() {
     let _ = server.await;
 }
 
+/// Opens a pre-connected session with `access`, warms the fake encoder with
+/// one keyframe, asks for a thumbnail, and returns the first packet the
+/// viewer reads within 300 ms, if any.
+async fn preconnect_thumbnail_reply(access: ViewerAccess) -> Option<(u8, Vec<u8>)> {
+    let state = Arc::new(FakeState::default());
+    let config = test_config();
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: oyna_protocol::HELLO_FLAG_PRECONNECT,
+        width: 480,
+        height: 270,
+        fps: 60,
+        bitrate_kbps: 2_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello");
+    let (ack_type, _) = read_packet(&mut client).await.expect("ack");
+    assert_eq!(ack_type, oyna_protocol::TYPE_ACK);
+    let (caps_type, _) = read_packet(&mut client).await.expect("capabilities");
+    assert_eq!(caps_type, oyna_protocol::TYPE_CAPABILITIES);
+
+    state
+        .sink
+        .0
+        .lock()
+        .expect("sink")
+        .as_ref()
+        .expect("sink exists")
+        .on_encoded(EncodedFrame {
+            data: &[0, 0, 0, 1, 0x65, 1, 2, 3],
+            keyframe: true,
+            pts_us: 10_000,
+            capture_host_us: 10_000,
+            send_host_us: 10_000,
+        });
+
+    client
+        .write_all(&control(oyna_protocol::CONTROL_THUMBNAIL, 0))
+        .await
+        .expect("thumbnail");
+    let reply = tokio::time::timeout(Duration::from_millis(300), read_packet(&mut client))
+        .await
+        .ok()
+        .and_then(Result::ok);
+
+    // Still paused: a thumbnail is one picture, not the start of a stream.
+    if reply.is_some() {
+        state
+            .sink
+            .0
+            .lock()
+            .expect("sink")
+            .as_ref()
+            .expect("sink exists")
+            .on_encoded(EncodedFrame {
+                data: &[0, 0, 0, 1, 0x41, 9, 9],
+                keyframe: false,
+                pts_us: 20_000,
+                capture_host_us: 20_000,
+                send_host_us: 20_000,
+            });
+        let next = tokio::time::timeout(Duration::from_millis(100), read_packet(&mut client)).await;
+        assert!(next.is_err(), "nothing streams after the thumbnail");
+    }
+
+    drop(client);
+    let _ = server.await;
+    reply
+}
+
+#[tokio::test]
+async fn a_paired_device_gets_one_thumbnail_without_activating() {
+    let reply = preconnect_thumbnail_reply(ViewerAccess::new(false, Instant::now())).await;
+    let (kind, payload) = reply.expect("a thumbnail keyframe");
+    assert_eq!(kind, oyna_protocol::TYPE_VIDEO);
+    assert!(!payload.is_empty());
+}
+
+#[tokio::test]
+async fn a_watch_only_viewer_gets_no_thumbnail() {
+    let reply = preconnect_thumbnail_reply(ViewerAccess::new(true, Instant::now())).await;
+    assert!(
+        reply.is_none(),
+        "watch-only viewers are not sent pictures this way"
+    );
+}
+
 #[tokio::test]
 async fn session_preconnect_times_out_if_not_activated() {
     tokio::time::pause();

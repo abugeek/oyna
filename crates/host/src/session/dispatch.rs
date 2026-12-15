@@ -402,6 +402,16 @@ pub(super) async fn handle_packet(
                         sink.enable_tcp_fallback();
                         force_keyframe.store(true, Ordering::Relaxed);
                     }
+                    oyna_protocol::CONTROL_THUMBNAIL => {
+                        let answered = sink.send_thumbnail(
+                            preconnect_deadline.is_some() && paused.load(Ordering::Acquire),
+                            access.allows(HostAction::Thumbnail, now),
+                        );
+                        tracing::info!(%peer, answered, "viewer asked for a device-card thumbnail");
+                        if answered && let Some(c) = capture.as_deref_mut() {
+                            c.request_keyframe();
+                        }
+                    }
                     oyna_protocol::CONTROL_ACTIVATE => {
                         tracing::info!(%peer, "pre-connected viewer activated session (Phase 2 D8)");
                         *preconnect_deadline = None;

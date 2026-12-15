@@ -52,6 +52,7 @@ mod session;
 pub mod still;
 mod streams;
 pub mod takeover;
+pub mod thumbnail;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]

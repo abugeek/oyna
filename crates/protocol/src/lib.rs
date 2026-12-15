@@ -81,8 +81,8 @@ pub use control::{
     AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
     CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
     CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY, CONTROL_SET_FPS, CONTROL_SET_MODE,
-    CONTROL_SPEAKER_MUTE, ControlCommand, ControlEvent, FeedbackEvent, NackEvent, control_packet,
-    feedback_packet, nack_packet, nack_payload,
+    CONTROL_SPEAKER_MUTE, CONTROL_THUMBNAIL, ControlCommand, ControlEvent, FeedbackEvent,
+    NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
 };
 pub use display::{DisplayCapability, SetDisplay};
 pub use files::{
