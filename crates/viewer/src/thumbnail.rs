@@ -107,7 +107,7 @@ impl ViewerRuntime {
                 source,
             })?;
 
-        let info = opened.info.clone();
+        let info = opened.info;
         let read = async {
             for _ in 0..MAX_PACKETS {
                 let (header, payload) =

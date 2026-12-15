@@ -89,10 +89,20 @@ fn every_step_has_localized_strings_in_all_four_apps() {
     let raw = std::fs::read_to_string(root.join("docs/onboarding/steps.json")).unwrap();
     let spec: OnboardingSpec = serde_json::from_str(&raw).unwrap();
 
-    let win_strings = std::fs::read_to_string(root.join("windows-app/Oyna.WinUI/Strings.cs"))
-        .expect("read Windows Strings.cs");
-
     let langs = ["en", "uz", "ru", "es"];
+    let windows_tables: Vec<(&str, String)> = langs
+        .iter()
+        .map(|lang| {
+            let path = root.join(format!(
+                "windows-app/Oyna.WinUI/Strings/{lang}/Resources.resw"
+            ));
+            (
+                *lang,
+                std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+            )
+        })
+        .collect();
     let macos_tables: Vec<(&str, String)> = langs
         .iter()
         .map(|lang| {
@@ -137,12 +147,13 @@ fn every_step_has_localized_strings_in_all_four_apps() {
     .collect();
 
     for step in &spec.steps {
-        let win_key = format!("[\"onboarding.step.{}.title\"]", step.id);
-        assert_eq!(
-            win_strings.matches(&win_key).count(),
-            4,
-            "Windows Strings.cs must define {win_key} in en, uz, ru, and es"
-        );
+        let win_key = format!("name=\"onboarding.step.{}.title\"", step.id);
+        for (lang, content) in &windows_tables {
+            assert!(
+                content.contains(&win_key),
+                "Windows {lang} Resources.resw missing {win_key}"
+            );
+        }
 
         let mac_key = format!("\"onboarding.step.{}\"", step.id);
         for (lang, content) in &macos_tables {
