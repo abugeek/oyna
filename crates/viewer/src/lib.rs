@@ -81,6 +81,7 @@ pub mod resume;
 mod session;
 mod sink;
 mod tcp_reader;
+pub mod thumbnail;
 pub mod touch_pad;
 mod udp_reader;
 pub mod wake;
@@ -113,6 +114,7 @@ pub use sink::{
     HostGamepad, HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport,
     ResumeProgress, SessionSink, StreamInfo,
 };
+pub use thumbnail::{Thumbnail, thumbnail_request};
 
 // Re-exported so a shell can talk about protocol values without a second
 // dependency for two enums.

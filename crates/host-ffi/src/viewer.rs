@@ -925,6 +925,45 @@ pub fn pre_connect_host(config: ViewerConfig) -> Result<bool, ViewerFailure> {
         })
 }
 
+/// One still picture of a paired device's screen, for its device card.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ViewerThumbnail {
+    /// `1` H.264, `2` HEVC, `3` AV1: decode with the same decoder as a stream.
+    pub codec: u8,
+    pub width: u16,
+    pub height: u16,
+    /// One keyframe (Annex-B with parameter sets, or an AV1 temporal unit).
+    pub keyframe: Vec<u8>,
+}
+
+/// Fetches one still picture of a paired device's screen (`CONTROL_THUMBNAIL`).
+/// Only [`ViewerAuth::Device`] is accepted. Blocks for up to a few seconds:
+/// call it off the main thread, and at most every few seconds per device.
+#[uniffi::export]
+pub fn fetch_thumbnail(config: ViewerConfig) -> Result<ViewerThumbnail, ViewerFailure> {
+    if !matches!(config.auth, ViewerAuth::Device) {
+        return Err(ViewerFailure::Setup {
+            message: "thumbnails are only fetched from paired devices".to_owned(),
+        });
+    }
+    let request = request_from(&config)?;
+    let runtime = runtime()?;
+    let (device, _) = shared_runtime(Path::new(&config.device_dir), &config.instance_name)
+        .map_err(|message| ViewerFailure::Setup { message })?;
+    let viewer = ViewerRuntime::with_device(device);
+    let thumbnail = runtime
+        .block_on(viewer.fetch_thumbnail(&request))
+        .map_err(|error| ViewerFailure::Connect {
+            message: error.to_string(),
+        })?;
+    Ok(ViewerThumbnail {
+        codec: thumbnail.codec.wire_id(),
+        width: thumbnail.width,
+        height: thumbnail.height,
+        keyframe: thumbnail.keyframe,
+    })
+}
+
 /// Cancels any active pre-connected standby session (Phase 2 D8).
 #[uniffi::export]
 pub fn cancel_pre_connect() {
