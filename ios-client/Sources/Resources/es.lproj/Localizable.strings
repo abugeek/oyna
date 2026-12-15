@@ -66,3 +66,11 @@
 "Settings" = "Ajustes";
 "This iPhone" = "Este iPhone";
 "This iPad" = "Este iPad";
+
+/* Pairing: one question */
+"Is %@ your own device?" = "¿%@ es tu propio dispositivo?";
+"Your own devices share clipboard, files and more." = "Tus dispositivos comparten portapapeles, archivos y más.";
+"Yes, it's mine" = "Sí, es mío";
+"No, save it" = "No, guardarlo";
+"Just this visit" = "Solo esta vez";
+"Lets it in this time only. Nothing is saved." = "Le da acceso solo esta vez. No se guarda nada.";

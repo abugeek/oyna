@@ -180,3 +180,12 @@
 "Settings" = "Настройки";
 "This iPhone" = "Этот iPhone";
 "This iPad" = "Этот iPad";
+
+/* Pairing: one question */
+"Is %@ your own device?" = "%@ — ваше собственное устройство?";
+"Your own devices share clipboard, files and more." = "Ваши устройства делятся буфером обмена, файлами и не только.";
+"Yes, it's mine" = "Да, моё";
+"No, save it" = "Нет, сохранить";
+"Just this visit" = "Только в этот раз";
+"Lets it in this time only. Nothing is saved." = "Разрешает доступ только сейчас. Ничего не сохраняется.";
+"Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Совет: сохранённые устройства остаются один к одному. Ответьте «Да, моё» при сопряжении, чтобы добавить в Мои устройства.";

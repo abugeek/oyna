@@ -231,7 +231,7 @@ struct DevicesPage: View {
             NoticeBanner(
                 icon: "lightbulb.fill",
                 tint: Color.oynaAccent,
-                message: String(localized: "Tip: Devices you save stay one-to-one. Tick \"This is my own device\" to add to My Devices."),
+                message: String(localized: "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices."),
                 primaryTitle: "Got it",
                 primaryAction: { onboarding.markHintSeen("first_devices_tiers") }
             )
@@ -1097,7 +1097,6 @@ struct PairingSheet: View {
     let prompt: PairingPrompt
     let answer: (CorePairingChoice) -> Void
     @State private var answered = false
-    @State private var isMyOwnDevice = false
 
     private var softCapReached: Bool {
         prompt.myDevicesCount >= prompt.myDevicesSoftCap
@@ -1124,55 +1123,47 @@ struct PairingSheet: View {
                 .padding(.horizontal, 28)
                 .glassEffect(.regular, in: .rect(cornerRadius: 28))
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: $isMyOwnDevice) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("This is my own device")
-                                .font(.subheadline.weight(.semibold))
-                            Text("Adds it to My Devices: your devices share clipboard, files and more, and learn about each other.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("myOwnDeviceToggle")
-
+                // One question decides the trust level: mine, saved, or this visit only.
+                VStack(spacing: 10) {
+                    Text("Is \(prompt.peerName) your own device?")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    Text("Your own devices share clipboard, files and more.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                     if softCapReached {
                         Text(prompt.myDevicesSoftCap == 8
                              ? "You already have 8 devices in My Devices. Are all of them yours?"
                              : "You already have \(prompt.myDevicesSoftCap) devices in My Devices. Are all of them yours?")
                             .font(.caption)
                             .foregroundStyle(.orange)
-                            .padding(.top, 2)
+                            .multilineTextAlignment(.center)
                     }
-                }
-                .padding(12)
-                .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+                    HStack(spacing: 10) {
+                        Button {
+                            finish(.acceptMine)
+                        } label: {
+                            Text("Yes, it's mine").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .accessibilityIdentifier("pairMineButton")
 
-                VStack(spacing: 10) {
-                    Button {
-                        finish(isMyOwnDevice ? .acceptMine : .acceptSaved)
-                    } label: {
-                        Text(isMyOwnDevice ? "Add to My Devices" : "Save Device")
-                            .frame(maxWidth: .infinity)
+                        Button {
+                            finish(.acceptSaved)
+                        } label: {
+                            Text("No, save it").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("pairSavedButton")
                     }
-                    .buttonStyle(.glassProminent)
                     .controlSize(.large)
-                    .accessibilityIdentifier("primaryPairButton")
 
-                    Button {
-                        finish(.acceptOnce)
-                    } label: {
-                        Text("Just This Once")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
+                    Button("Just this visit") { finish(.acceptOnce) }
+                        .font(.callout)
+                        .accessibilityHint("Lets it in this time only. Nothing is saved.")
+                        .accessibilityIdentifier("pairOnceButton")
                 }
-
-                Text("Just This Once lets it in for this visit only. Nothing is saved.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
 
                 HStack(spacing: 16) {
                     Button("Can't see the other screen?") { finish(.showOnly) }

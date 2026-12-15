@@ -180,3 +180,12 @@
 "Settings" = "Sozlamalar";
 "This iPhone" = "Bu iPhone";
 "This iPad" = "Bu iPad";
+
+/* Pairing: one question */
+"Is %@ your own device?" = "%@ sizning shaxsiy qurilmangizmi?";
+"Your own devices share clipboard, files and more." = "Shaxsiy qurilmalaringiz bufer, fayllar va boshqalarni ulashadi.";
+"Yes, it's mine" = "Ha, meniki";
+"No, save it" = "Yo‘q, saqlash";
+"Just this visit" = "Faqat shu safar";
+"Lets it in this time only. Nothing is saved." = "Faqat shu safar ruxsat beradi. Hech narsa saqlanmaydi.";
+"Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Maslahat: Saqlangan qurilmalar yakkama-yakka qoladi. Mening qurilmalarimga qo‘shish uchun juftlashda \"Ha, meniki\" deb javob bering.";

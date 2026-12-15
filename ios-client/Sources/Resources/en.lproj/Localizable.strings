@@ -180,3 +180,12 @@
 "Settings" = "Settings";
 "This iPhone" = "This iPhone";
 "This iPad" = "This iPad";
+
+/* Pairing: one question */
+"Is %@ your own device?" = "Is %@ your own device?";
+"Your own devices share clipboard, files and more." = "Your own devices share clipboard, files and more.";
+"Yes, it's mine" = "Yes, it's mine";
+"No, save it" = "No, save it";
+"Just this visit" = "Just this visit";
+"Lets it in this time only. Nothing is saved." = "Lets it in this time only. Nothing is saved.";
+"Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices." = "Tip: Devices you save stay one-to-one. Answer \"Yes, it's mine\" when pairing to add to My Devices.";
