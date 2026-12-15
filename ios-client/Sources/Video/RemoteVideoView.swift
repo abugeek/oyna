@@ -27,13 +27,14 @@ struct RemoteVideoView: View {
                 .onKeyPress(phases: [.down, .up, .repeat], action: keyPressed)
                 .accessibilityElement()
                 .accessibilityLabel("Remote display")
-                .accessibilityHint("Touch to click, drag to move the remote pointer. Use Keyboard to type text.")
+                .accessibilityHint("Tap to click, tap with two fingers to right-click, drag to move the remote pointer. Use Keyboard to type text.")
                 .accessibilityIdentifier("remoteDisplay")
                 .accessibilityAction(named: Text("Left click")) { session.click() }
                 .accessibilityAction(named: Text("Right click")) { session.click(button: 2) }
                 .accessibilityAction(named: Text("Scroll up")) { session.scroll(CGSize(width: 0, height: 120)) }
                 .accessibilityAction(named: Text("Scroll down")) { session.scroll(CGSize(width: 0, height: -120)) }
                 .accessibilityAction(named: Text("Reset zoom"), interaction.resetZoom)
+                .overlay { pressRing }
                 .overlay(alignment: .topLeading) {
                     if interaction.viewport.scale > 1.02 {
                         Button("Reset zoom", systemImage: "arrow.counterclockwise", action: interaction.resetZoom)
@@ -45,6 +46,21 @@ struct RemoteVideoView: View {
         .background(.black)
         .onAppear { interaction.onThreeFingerTap = onThreeFingerTap }
         .onDisappear { interaction.cancel(session: session) }
+    }
+
+    /// A ring that grows and fades where a tap clicked; a right-click is tinted.
+    @ViewBuilder private var pressRing: some View {
+        if let ring = interaction.ring {
+            PressRingView(secondary: ring.secondary)
+                .position(ring.location)
+                .id(ring.id)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .task(id: ring.id) {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    if interaction.ring?.id == ring.id { interaction.ring = nil }
+                }
+        }
     }
 
     private func keyPressed(_ press: KeyPress) -> KeyPress.Result {
@@ -69,5 +85,24 @@ struct RemoteVideoView: View {
         session.hardwareKey(key, identity: String(press.key.character).lowercased(),
                             down: press.phase != .up, modifiers: modifiers)
         return .handled
+    }
+}
+
+private struct PressRingView: View {
+    let secondary: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+
+    var body: some View {
+        Circle()
+            .strokeBorder(secondary ? Color.accentColor : .white, lineWidth: 2)
+            .background(Circle().fill((secondary ? Color.accentColor : .white).opacity(0.18)))
+            .frame(width: 36, height: 36)
+            .scaleEffect(grown || reduceMotion ? 1.25 : 0.6)
+            .opacity(grown ? 0 : 0.9)
+            .shadow(color: .black.opacity(0.35), radius: 3)
+            .onAppear {
+                withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.4)) { grown = true }
+            }
     }
 }

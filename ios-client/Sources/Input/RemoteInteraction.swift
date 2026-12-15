@@ -2,9 +2,18 @@ import OynaStreamCore
 import Observation
 import SwiftUI
 
+/// A brief ring where a tap clicked, so a click on a remote screen is felt.
+struct PressRing: Equatable {
+    let id = UUID()
+    let location: CGPoint
+    let secondary: Bool
+}
+
 @MainActor @Observable
 final class RemoteInteraction {
     var viewport = VideoViewport()
+    /// The ring for the last click; the view clears it once shown.
+    var ring: PressRing?
     /// A quick three-finger tap shows the session control (F7).
     @ObservationIgnored var onThreeFingerTap: (() -> Void)?
     private var mostTouches = 0
@@ -16,6 +25,9 @@ final class RemoteInteraction {
     private var multiple = false
     private var centroid: CGPoint?
     private var distance: Double?
+    /// Where two fingers first landed and how far they have moved or pinched since.
+    private var twoFingerStart: CGPoint?
+    private var twoFingerTravel: Double = 0
 
     func handle(_ events: SpatialEventCollection, session: ClientSession, bounds: CGSize) {
         var ending: SpatialEventCollection.Event?
@@ -37,12 +49,29 @@ final class RemoteInteraction {
             clearTouches()
             return
         }
+        if points.isEmpty, mostTouches == 2, multiple, ending?.phase != .cancelled,
+           let ending, ending.timestamp - started < 0.3, twoFingerTravel < 12,
+           let start = twoFingerStart {
+            // A quick two-finger tap is a right-click, as on a trackpad.
+            if session.trackpadMode { session.click(button: 2) }
+            else if let point = session.remotePoint(viewport.unproject(start, bounds: bounds), in: bounds) {
+                session.click(button: 2, point: CGPoint(x: Int(point.0), y: Int(point.1)))
+            }
+            ring = PressRing(location: start, secondary: true)
+            if !session.dragLock { session.pointerEnded() }
+            clearTouches()
+            return
+        }
         if points.count >= 2 {
             session.pointerEnded()
             multiple = true
             let a = points[0], b = points[1]
             let center = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
             let length = hypot(a.x - b.x, a.y - b.y)
+            if twoFingerStart == nil { twoFingerStart = center }
+            if let centroid, let distance {
+                twoFingerTravel += hypot(center.x - centroid.x, center.y - centroid.y) + abs(length - distance)
+            }
             if let centroid, let distance, distance > 1 {
                 let ratio = length / distance
                 if abs(ratio - 1) > 0.005 { viewport.scale *= ratio }
@@ -69,6 +98,7 @@ final class RemoteInteraction {
             previous = point
         } else if points.isEmpty {
             if let ending, ending.phase != .cancelled, !multiple, !dragging, let origin {
+                ring = PressRing(location: origin, secondary: ending.timestamp - started >= 0.5)
                 if session.trackpadMode { session.click(button: ending.timestamp - started >= 0.5 ? 2 : 1) }
                 else if let point = session.remotePoint(viewport.unproject(origin, bounds: bounds),
                                                          in: bounds) {
@@ -87,5 +117,6 @@ final class RemoteInteraction {
     private func clearTouches() {
         touches.removeAll(); origin = nil; previous = nil; centroid = nil; distance = nil
         dragging = false; multiple = false; mostTouches = 0
+        twoFingerStart = nil; twoFingerTravel = 0
     }
 }
