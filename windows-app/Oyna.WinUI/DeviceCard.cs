@@ -42,6 +42,9 @@ public sealed class DeviceCard
     /// <summary>Trust tier: 0 = My Devices, 1 = Saved, null = not paired.</summary>
     public byte? Kind { get; init; }
 
+    /// <summary>When a session to it last opened, Unix seconds; 0 when never.</summary>
+    public long LastUsedUnix { get; init; }
+
     public bool NeedsUpdate => Security == "legacy";
 
     public bool IsLoginScreen => Role == "loginwindow";
@@ -59,12 +62,30 @@ public sealed class DeviceCard
             {
                 return "New device nearby · Click to add";
             }
-            if (!IsNearby)
-            {
-                return "Not seen nearby";
-            }
-            return IsLoginScreen ? "At the login screen" : "Ready";
+            var state = !IsNearby
+                ? "Not seen nearby"
+                : IsLoginScreen ? "At the login screen" : "Ready";
+            var lastUsed = LastUsedText(LastUsedUnix, DateTimeOffset.UtcNow);
+            return lastUsed.Length == 0 ? state : $"{state} · {lastUsed}";
         }
+    }
+
+    /// <summary>"Last used today", "Last used 3 days ago", …; empty when never used.</summary>
+    internal static string LastUsedText(long lastUsedUnix, DateTimeOffset now)
+    {
+        if (lastUsedUnix <= 0)
+        {
+            return string.Empty;
+        }
+        var then = DateTimeOffset.FromUnixTimeSeconds(lastUsedUnix).ToLocalTime();
+        var days = (now.ToLocalTime().Date - then.Date).Days;
+        return days switch
+        {
+            <= 0 => "Last used today",
+            1 => "Last used yesterday",
+            < 7 => $"Last used {days} days ago",
+            _ => $"Last used {then:MMM d}",
+        };
     }
 
     /// <summary>Address for developers only (N6).</summary>
@@ -128,5 +149,6 @@ public sealed class DeviceCard
         Host == other.Host && Port == other.Port &&
         Role == other.Role && Security == other.Security &&
         IsKnown == other.IsKnown && Paired == other.Paired &&
-        IsNearby == other.IsNearby && ShowDetails == other.ShowDetails;
+        IsNearby == other.IsNearby && ShowDetails == other.ShowDetails &&
+        LastUsedUnix == other.LastUsedUnix;
 }

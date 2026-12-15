@@ -82,12 +82,30 @@ internal sealed class DeviceMemory
             {
                 return;
             }
-            _stored.Devices[existing] = new RememberedDevice { Name = name, Host = host, Port = port };
+            _stored.Devices[existing] = new RememberedDevice
+            {
+                Name = name,
+                Host = host,
+                Port = port,
+                LastUsedUnix = device.LastUsedUnix,
+            };
         }
         else
         {
             _stored.Devices.Add(new RememberedDevice { Name = name, Host = host, Port = port });
         }
+        Save();
+    }
+
+    /// <summary>Notes that a session to this device just opened; recents sort first.</summary>
+    internal void MarkUsed(string name)
+    {
+        var device = _stored.Devices.Find(candidate => candidate.Name == name);
+        if (device is null)
+        {
+            return;
+        }
+        device.LastUsedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         Save();
     }
 
@@ -176,4 +194,7 @@ internal sealed class RememberedDevice
     public string Host { get; set; } = string.Empty;
 
     public ushort Port { get; set; } = Native.DefaultPort;
+
+    /// <summary>When a session to it last opened, Unix seconds; 0 when never.</summary>
+    public long LastUsedUnix { get; set; }
 }

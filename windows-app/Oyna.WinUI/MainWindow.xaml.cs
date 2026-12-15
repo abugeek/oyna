@@ -901,6 +901,7 @@ public sealed partial class MainWindow : Window
                     Paired = found.Paired,
                     IsNearby = true,
                     ShowDetails = details,
+                    LastUsedUnix = device.LastUsedUnix,
                 });
             }
             else
@@ -927,6 +928,7 @@ public sealed partial class MainWindow : Window
                         Paired = endpointMatch.Value.Paired,
                         IsNearby = true,
                         ShowDetails = details,
+                        LastUsedUnix = device.LastUsedUnix,
                     });
                 }
                 else
@@ -943,6 +945,7 @@ public sealed partial class MainWindow : Window
                         Paired = !string.IsNullOrEmpty(keyHex),
                         IsNearby = false,
                         ShowDetails = details,
+                        LastUsedUnix = device.LastUsedUnix,
                     });
                 }
             }
@@ -1054,8 +1057,14 @@ public sealed partial class MainWindow : Window
             saved = saved.Where(c => c.MatchesFilter(_quickFilterQuery)).ToList();
             nearby = nearby.Where(c => c.MatchesFilter(_quickFilterQuery)).ToList();
         }
-        yours.Sort((left, right) => byName.Compare(left.Name, right.Name));
-        saved.Sort((left, right) => byName.Compare(left.Name, right.Name));
+        // The device you used last comes first; never-used ones follow by name.
+        Comparison<DeviceCard> recentFirst = (left, right) =>
+        {
+            var byUse = right.LastUsedUnix.CompareTo(left.LastUsedUnix);
+            return byUse != 0 ? byUse : byName.Compare(left.Name, right.Name);
+        };
+        yours.Sort(recentFirst);
+        saved.Sort(recentFirst);
         nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
         Sync(_yours, yours);
         Sync(_saved, saved);
@@ -1385,6 +1394,7 @@ public sealed partial class MainWindow : Window
                 string.Equals(card.Name, name, StringComparison.OrdinalIgnoreCase)),
         };
         var sessionKey = $"{host}:{port}";
+        _memory.MarkUsed(name);
         if (_openSessions.TryGetValue(sessionKey, out var existing))
         {
             existing.Activate();
