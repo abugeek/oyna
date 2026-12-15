@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
@@ -69,6 +70,8 @@ data class DeviceCardUi(
     val known: Boolean,
     val handheld: Boolean,
     val busy: Boolean,
+    /** The last still picture of the device's screen, for the person's own devices. */
+    val preview: android.graphics.Bitmap? = null,
 )
 
 @Composable
@@ -160,9 +163,17 @@ private fun CardBody(card: DeviceCardUi) {
                     ),
                 ),
         ) {
+            card.preview?.let { bitmap ->
+                androidx.compose.foundation.Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             if (card.busy) {
                 CircularProgressIndicator()
-            } else {
+            } else if (card.preview == null) {
                 Icon(
                     painter = painterResource(if (card.handheld) R.drawable.ic_place_this_device else R.drawable.ic_place_devices),
                     contentDescription = null,

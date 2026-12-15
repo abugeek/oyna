@@ -88,6 +88,11 @@ class ConnectActivity : ComponentActivity() {
     private var openingId: String? = null
     /** The card whose wake packet went out, and when to give up on it. */
     private var wakingId: String? = null
+    /** Live pictures of the person's own nearby devices (wire command 30), by card id. */
+    private val previews = mutableMapOf<String, android.graphics.Bitmap>()
+    private val previewAskedAt = mutableMapOf<String, Long>()
+    private val previewsInFlight = mutableSetOf<String>()
+    private var visible = false
     private var wakingKey: ByteArray? = null
     /** A device a launcher shortcut asked for, until it can be opened. */
     private var pendingOpen: String? = null
@@ -288,6 +293,7 @@ class ConnectActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        visible = true
         discovery.start()
     }
 
@@ -311,6 +317,7 @@ class ConnectActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        visible = false
         discovery.stop()
         super.onStop()
     }
@@ -437,6 +444,7 @@ class ConnectActivity : ComponentActivity() {
             page.addView(permissionsBanner())
         }
         val all = cards()
+        refreshPreviews(all)
         if (all.isEmpty()) {
             page.addView(emptyState(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             return
@@ -502,6 +510,42 @@ class ConnectActivity : ComponentActivity() {
         })
     }
 
+    /**
+     * Asks the person's own nearby devices for a picture, each at most every
+     * 30 s, one at a time per card, and only while this page is on screen.
+     * Same limits as the Mac and iPhone: My Devices only, paired, not at the
+     * login window. A failure leaves the icon in place and is tried again later.
+     */
+    private fun refreshPreviews(all: List<Card>) {
+        if (!visible) return
+        val core = runCatching { DeviceCore.get(this) }.getOrNull() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        for (card in all) {
+            val host = card.host ?: continue
+            if (!card.known || card.nearby == null || card.nearby.isLoginWindow) continue
+            if (card.device?.kind != uniffi.oyna_core_ffi.DeviceKind.PERSONAL) continue
+            if (card.id in previewsInFlight) continue
+            val last = previewAskedAt[card.id]
+            if (last != null && now - last < ThumbnailWire.REFRESH_INTERVAL_MS) continue
+            previewAskedAt[card.id] = now
+            previewsInFlight += card.id
+            val id = card.id
+            val port = card.port
+            lifecycleScope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching { ThumbnailFetcher.decode(ThumbnailFetcher.fetch(core, host, port)) }
+                        .onFailure { Log.i(TAG, "thumbnail for $id failed: ${it.message}") }
+                        .getOrNull()
+                }
+                previewsInFlight -= id
+                if (bitmap != null) {
+                    previews[id] = bitmap
+                    renderDevices()
+                }
+            }
+        }
+    }
+
     /** The same cards and actions as the View grid, drawn by Compose (flagged). */
     private fun composeDevices(all: List<Card>): View {
         fun ui(card: Card) = DeviceCardUi(
@@ -511,6 +555,7 @@ class ConnectActivity : ComponentActivity() {
             known = card.known,
             handheld = card.isHandheld,
             busy = openingId == card.id || wakingId == card.id,
+            preview = previews[card.id],
         )
         val byId = all.associateBy { it.id }
         val view = androidx.compose.ui.platform.ComposeView(this)
@@ -591,11 +636,20 @@ class ConnectActivity : ComponentActivity() {
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(withAlpha(accent, if (card.known) 0.55f else 0.16f), withAlpha(accent, if (card.known) 0.2f else 0.05f)),
             )
-            addView(ImageView(context).apply {
-                setImageResource(if (isHandheld) R.drawable.ic_place_this_device else R.drawable.ic_place_devices)
-                imageTintList = ColorStateList.valueOf(if (card.known) 0xE6FFFFFF.toInt() else ConsoleStyle.muted(context))
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(40.dp, 40.dp, Gravity.CENTER))
+            val preview = previews[card.id]
+            if (preview != null) {
+                addView(ImageView(context).apply {
+                    setImageBitmap(preview)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            } else {
+                addView(ImageView(context).apply {
+                    setImageResource(if (isHandheld) R.drawable.ic_place_this_device else R.drawable.ic_place_devices)
+                    imageTintList = ColorStateList.valueOf(if (card.known) 0xE6FFFFFF.toInt() else ConsoleStyle.muted(context))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, FrameLayout.LayoutParams(40.dp, 40.dp, Gravity.CENTER))
+            }
             if (openingId == card.id || wakingId == card.id) {
                 addView(CircularProgressIndicator(context).apply {
                     isIndeterminate = true
@@ -713,7 +767,12 @@ class ConnectActivity : ComponentActivity() {
                 when (item.itemId) {
                     1 -> open(card)
                     3 -> wake(card)
-                    2 -> card.remembered?.let { remembered.forget(it); publishShortcuts(); renderDevices() }
+                    2 -> card.remembered?.let {
+                        remembered.forget(it)
+                        previews.remove(card.id)
+                        publishShortcuts()
+                        renderDevices()
+                    }
                 }
                 true
             }
