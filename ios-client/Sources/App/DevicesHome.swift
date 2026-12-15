@@ -1111,7 +1111,7 @@ struct PairingSheet: View {
                 .multilineTextAlignment(.center)
                 VStack(spacing: 16) {
                     Text(prompt.digits)
-                        .font(.system(size: 54, weight: .semibold, design: .rounded))
+                        .font(.system(size: 52, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .tracking(4)
                         .accessibilityLabel(Text("Code \(prompt.digits)"))

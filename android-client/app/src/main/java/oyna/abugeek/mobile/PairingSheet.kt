@@ -258,7 +258,7 @@ class PairingSheet(
         val field = TextInputEditText(activity).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(6))
-            textSize = 32f
+            textSize = 40f
             gravity = Gravity.CENTER
             letterSpacing = 0.2f
             contentDescription = activity.getString(R.string.add_type_title)
@@ -344,6 +344,9 @@ class PairingSheet(
             addView(TextView(activity).apply {
                 text = digits
                 maxLines = 1
+                // 52 sp semibold on every platform (native-experience.md type table).
+                textSize = 52f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                 letterSpacing = 0.08f
                 fontFeatureSettings = "tnum"
                 setTextColor(ConsoleStyle.accent(activity))
