@@ -53,8 +53,8 @@ use crate::input_udp::{INPUT_QUEUE, InputChannel, InputCounters};
 use crate::latency::{InputToPhoton, InputToPhotonSample};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
 use crate::sink::{
-    CloseReason, HostFeatures, HostFiles, HostGame, HostGamepad, MediaTransport, SessionSink,
-    StreamInfo,
+    CloseReason, HostDisplay, HostFeatures, HostFiles, HostGame, HostGamepad, MediaTransport,
+    SessionSink, StreamInfo,
 };
 
 /// How many outgoing packets may wait for the socket before input is dropped.
@@ -999,6 +999,16 @@ impl SessionHandle {
     #[must_use]
     pub fn cursor_captured(&self) -> bool {
         self.shared.link().cursor_captured()
+    }
+
+    /// The displays the host can switch between; empty until it has sent its
+    /// capabilities, and one entry or none on a single-screen host.
+    #[must_use]
+    pub fn displays(&self) -> Vec<HostDisplay> {
+        self.shared
+            .features()
+            .map(|features| features.displays)
+            .unwrap_or_default()
     }
 
     /// Whether the host offers game mode at all.

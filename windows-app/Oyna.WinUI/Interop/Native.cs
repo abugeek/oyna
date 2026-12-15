@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 14;
+    internal const uint AbiVersionExpected = 15;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -324,6 +324,14 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_select_display(IntPtr session, uint displayId);
+
+    // ABI 15: the displays the host offers, for the session's picker.
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint oyna_session_display_count(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern unsafe int oyna_session_display_at(
+        IntPtr session, uint index, out uint id, out ushort width, out ushort height, byte* nameBuf, nuint nameCap);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_session_send_touch(

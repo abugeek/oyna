@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 14u
+#define OYNA_WIN_FFI_ABI_VERSION 15u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -327,6 +327,12 @@ int32_t oyna_session_request_keyframe(void *session);
 int32_t oyna_session_set_audio(void *session, int32_t enabled, int32_t opus);
 int32_t oyna_session_set_bitrate(void *session, uint32_t bitrate_kbps);
 int32_t oyna_session_select_display(void *session, uint32_t display_id);
+/* ABI 15: the displays the host offers, for a picker. */
+uint32_t oyna_session_display_count(const void *session);
+int32_t oyna_session_display_at(const void *session, uint32_t index,
+                                uint32_t *out_id, uint16_t *out_width,
+                                uint16_t *out_height, char *name_buf,
+                                size_t name_cap);
 
 /* Multi-touch and stylus contact injection (Phase 2 D5). */
 int32_t oyna_session_send_touch(void *session, uint32_t touch_id, uint16_t x,

@@ -79,6 +79,8 @@ public sealed partial class SessionWindow : Window
     private readonly bool _developerExtras;
     // The text both sides last agreed on, so a sync never echoes back.
     private string? _lastClipboardText;
+    // The display this window asked for; null until the person picks one.
+    private uint? _selectedDisplayId;
     private readonly DispatcherTimer _topBarHideTimer;
     private readonly DispatcherTimer _reconnectGraceTimer;
     private readonly DispatcherTimer _reconnectLongWaitTimer;
@@ -460,6 +462,24 @@ public sealed partial class SessionWindow : Window
             AddModeItem(menu, "Auto", AutoModeButton);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
+        var displays = ReadDisplays();
+        if (displays.Count > 1)
+        {
+            var displayMenu = new MenuFlyoutSubItem { Text = "Display" };
+            foreach (var (id, name) in displays)
+            {
+                var item = new RadioMenuFlyoutItem
+                {
+                    Text = name,
+                    GroupName = "SessionDisplay",
+                    IsChecked = _selectedDisplayId == id,
+                };
+                item.Click += (_, _) => SelectDisplay(id);
+                displayMenu.Items.Add(item);
+            }
+            menu.Items.Add(displayMenu);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? "Lock mouse" };
         lockItem.Click += (_, _) => MouseLock_Click(MouseLockButton, new RoutedEventArgs());
         menu.Items.Add(lockItem);
@@ -488,6 +508,48 @@ public sealed partial class SessionWindow : Window
             menu.Items.Add(tcpItem);
         }
         menu.ShowAt((FrameworkElement)sender);
+    }
+
+    /// The host's displays as (id, label); a label falls back to "Display N".
+    private unsafe List<(uint Id, string Name)> ReadDisplays()
+    {
+        var result = new List<(uint, string)>();
+        if (_session == IntPtr.Zero)
+        {
+            return result;
+        }
+        var count = Native.oyna_session_display_count(_session);
+        var name = stackalloc byte[128];
+        for (uint index = 0; index < count && index < 32; index++)
+        {
+            if (Native.oyna_session_display_at(_session, index, out var id, out var width, out var height, name, 128) != Native.Ok)
+            {
+                continue;
+            }
+            var label = Marshal.PtrToStringUTF8((IntPtr)name);
+            if (string.IsNullOrWhiteSpace(label))
+            {
+                label = $"Display {index + 1}";
+            }
+            if (width > 0 && height > 0)
+            {
+                label = $"{label} ({width}×{height})";
+            }
+            result.Add((id, label));
+        }
+        return result;
+    }
+
+    private void SelectDisplay(uint id)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        if (Native.oyna_session_select_display(_session, id) == Native.Ok)
+        {
+            _selectedDisplayId = id;
+        }
     }
 
     private static void AddModeItem(MenuFlyout menu, string text, RadioButton source)

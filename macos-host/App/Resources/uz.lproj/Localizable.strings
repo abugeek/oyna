@@ -129,3 +129,5 @@
 "hint.first_drop" = "Maslahat: Fayllarni to'g'ridan-to'g'ri yuborish uchun ularni ochiq qurilma oynasiga tashlang.";
 "whats_new.drop_title" = "Oynada yangilik: Drop";
 "whats_new.drop_body" = "Ulangan qurilma oynasiga fayllarni tashlab yuboring.";
+"session.display" = "Ekran";
+"session.display_number" = "Ekran %@";

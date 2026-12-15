@@ -19,6 +19,9 @@ final class SessionChrome: ObservableObject {
     @Published var veilOffersClose = false
     /// One technical line, only behind the developer toggle or Option (N6).
     @Published var details = ""
+    /// The host's displays; the More menu offers a choice when there are two or more.
+    @Published var displays: [ViewerDisplay] = []
+    @Published var selectedDisplay: UInt32?
 
     init(deviceName: String) {
         self.deviceName = deviceName
@@ -53,6 +56,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private var transientWork: DispatchWorkItem?
     private var reconnectWork: [DispatchWorkItem] = []
     private var monitors: [Any] = []
+    private var boundSession: RemoteSession?
 
     init(deviceName: String, onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -73,7 +77,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             chrome: chrome,
             onFiles: { [weak self] in self?.onSendFiles?() },
             onFullScreen: { [weak self] in self?.window.toggleFullScreen(nil) },
-            onEnd: { [weak self] in self?.window.performClose(nil) }
+            onEnd: { [weak self] in self?.window.performClose(nil) },
+            onDisplay: { [weak self] id in self?.selectDisplay(id) }
         )
         veilHost.rootView = SessionVeil(chrome: chrome, onClose: { [weak self] in self?.window.close() })
         veilHost.takesPointer = { [weak chrome] in chrome?.veilOffersClose ?? false }
@@ -139,6 +144,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     private func showControls(autoHide: Bool = true) {
+        refreshDisplays()
         capsuleHost.isHidden = false
         if !chrome.controlsVisible {
             withAnimation(OynaMotion.snap) { chrome.controlsVisible = true }
@@ -176,6 +182,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     func bind(session: RemoteSession) {
+        boundSession = session
         video.onPointer = { x, y, buttons, action, scrollX, scrollY in
             session.sendPointer(x: x, y: y, buttons: buttons, action: action,
                                 scrollX: scrollX, scrollY: scrollY)
@@ -198,6 +205,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         let transport = info.udp ? "UDP" : "TCP"
         let security = info.encrypted ? "TLS" : "plain"
         chrome.details = "\(info.width)×\(info.height) @ \(info.fps) · codec \(info.codec) · \(transport) · \(security)"
+        refreshDisplays()
         pictureReturned()
     }
 
@@ -226,6 +234,20 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             log("viewer: could not send files: \(error)")
             showTransient(L("session.send_failed", "The files couldn't be sent"), seconds: 4, error: true)
         }
+    }
+
+    private func refreshDisplays() {
+        guard let boundSession else { return }
+        let displays = boundSession.displays()
+        if displays.map(\.id) != chrome.displays.map(\.id) {
+            chrome.displays = displays
+        }
+    }
+
+    private func selectDisplay(_ id: UInt32) {
+        guard let boundSession else { return }
+        boundSession.selectDisplay(displayId: id)
+        chrome.selectedDisplay = id
     }
 
     private func startFilePolling(_ session: RemoteSession) {
@@ -374,6 +396,7 @@ struct SessionCapsule: View {
     let onFiles: () -> Void
     let onFullScreen: () -> Void
     let onEnd: () -> Void
+    var onDisplay: (UInt32) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -401,6 +424,18 @@ struct SessionCapsule: View {
             Menu {
                 Button(L("session.send_files", "Send files…"), action: onFiles)
                 Button(L("session.full_screen", "Full screen"), action: onFullScreen)
+                if chrome.displays.count > 1 {
+                    Divider()
+                    Picker(L("session.display", "Display"), selection: Binding(
+                        get: { chrome.selectedDisplay ?? chrome.displays.first?.id ?? 0 },
+                        set: { onDisplay($0) }
+                    )) {
+                        ForEach(chrome.displays, id: \.id) { display in
+                            Text(Self.displayLabel(display)).tag(display.id)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
                 if DeveloperMode.showsDetails, !chrome.details.isEmpty {
                     Divider()
                     Text(chrome.details)
@@ -480,5 +515,15 @@ struct SessionVeil: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension SessionCapsule {
+    static func displayLabel(_ display: ViewerDisplay) -> String {
+        let name = display.name.isEmpty
+            ? LF("session.display_number", "Display %@", String(display.id + 1))
+            : display.name
+        guard display.width > 0, display.height > 0 else { return name }
+        return "\(name) (\(display.width)×\(display.height))"
     }
 }

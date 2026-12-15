@@ -98,17 +98,17 @@ pub use session::{
     oyna_session_activate, oyna_session_attach_pad, oyna_session_cancel_files,
     oyna_session_cancel_pre_connect, oyna_session_clear_mode_pin, oyna_session_connect,
     oyna_session_cursor_captured, oyna_session_detach_pad, oyna_session_disconnect,
-    oyna_session_file_detail, oyna_session_file_progress, oyna_session_free,
-    oyna_session_game_capability, oyna_session_is_paused, oyna_session_is_preconnected,
-    oyna_session_media_path_stats, oyna_session_metrics, oyna_session_mode,
-    oyna_session_pad_capability, oyna_session_pointer_sensitivity, oyna_session_pre_connect,
-    oyna_session_request_clipboard, oyna_session_request_keyframe, oyna_session_select_display,
-    oyna_session_send_clipboard, oyna_session_send_files, oyna_session_send_key,
-    oyna_session_send_pen, oyna_session_send_pointer, oyna_session_send_relative,
-    oyna_session_send_touch, oyna_session_set_audio, oyna_session_set_bitrate,
-    oyna_session_set_mode, oyna_session_set_paused, oyna_session_set_pointer_sensitivity,
-    oyna_session_state, oyna_session_trigger_tcp_fallback, oyna_session_update_pad,
-    oyna_session_update_pad_raw,
+    oyna_session_display_at, oyna_session_display_count, oyna_session_file_detail,
+    oyna_session_file_progress, oyna_session_free, oyna_session_game_capability,
+    oyna_session_is_paused, oyna_session_is_preconnected, oyna_session_media_path_stats,
+    oyna_session_metrics, oyna_session_mode, oyna_session_pad_capability,
+    oyna_session_pointer_sensitivity, oyna_session_pre_connect, oyna_session_request_clipboard,
+    oyna_session_request_keyframe, oyna_session_select_display, oyna_session_send_clipboard,
+    oyna_session_send_files, oyna_session_send_key, oyna_session_send_pen,
+    oyna_session_send_pointer, oyna_session_send_relative, oyna_session_send_touch,
+    oyna_session_set_audio, oyna_session_set_bitrate, oyna_session_set_mode,
+    oyna_session_set_paused, oyna_session_set_pointer_sensitivity, oyna_session_state,
+    oyna_session_trigger_tcp_fallback, oyna_session_update_pad, oyna_session_update_pad_raw,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
@@ -147,7 +147,9 @@ pub use session::{
 /// `my_devices_soft_cap`), `OYNA_PAIRING_PAIRED_MINE` / `OYNA_PAIR_ACCEPT_MINE`
 /// / `OYNA_PROMPT_MINE` / `oyna_pairing_was_downgraded`, and removed
 /// `oyna_host_cast_to`.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 14;
+/// Version 15 added the display list (`oyna_session_display_count`,
+/// `oyna_session_display_at`) for the session's display picker.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 15;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

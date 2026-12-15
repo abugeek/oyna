@@ -2155,6 +2155,91 @@ pub unsafe extern "C" fn oyna_session_set_bitrate(
     OYNA_OK
 }
 
+/// How many displays the host offers to switch between (ABI 15).
+///
+/// `0` until the host has sent its capabilities. A shell shows a picker only
+/// when this is 2 or more.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_display_count(session: *const OynaSession) -> u32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return 0;
+    };
+    let handle = session.inner.lock_handle();
+    handle.as_ref().map_or(0, |handle| {
+        u32::try_from(handle.displays().len()).unwrap_or(u32::MAX)
+    })
+}
+
+/// One of the host's displays (ABI 15): its id for
+/// [`oyna_session_select_display`], its size, and its name as NUL-terminated
+/// UTF-8 truncated to `name_cap` bytes.
+///
+/// Returns `OYNA_ERROR_INVALID_ARGUMENT` for a null pointer or an index past
+/// [`oyna_session_display_count`].
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_id`, `out_width` and `out_height` must be writable; `name_buf` must
+/// hold `name_cap` writable bytes, with `name_cap` at least 1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_display_at(
+    session: *const OynaSession,
+    index: u32,
+    out_id: *mut u32,
+    out_width: *mut u16,
+    out_height: *mut u16,
+    name_buf: *mut c_char,
+    name_cap: usize,
+) -> i32 {
+    if out_id.is_null()
+        || out_width.is_null()
+        || out_height.is_null()
+        || name_buf.is_null()
+        || name_cap == 0
+    {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_display_at: output pointers are required",
+        );
+    }
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_display_at: session is required",
+        );
+    };
+    let displays = session
+        .inner
+        .lock_handle()
+        .as_ref()
+        .map(oyna_viewer::SessionHandle::displays)
+        .unwrap_or_default();
+    let Some(display) = usize::try_from(index)
+        .ok()
+        .and_then(|index| displays.get(index))
+    else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_display_at: no display at that index",
+        );
+    };
+    // SAFETY: checked non-null above; the caller owns the storage.
+    unsafe {
+        out_id.write(display.id);
+        out_width.write(display.width);
+        out_height.write(display.height);
+    }
+    crate::identity::write_utf8_cstr(&display.name, name_buf, name_cap);
+    OYNA_OK
+}
+
 /// Ask the host to switch to another display.
 ///
 /// # Safety

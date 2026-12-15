@@ -624,7 +624,7 @@ pub extern "C" fn oyna_identity_my_devices_soft_cap() -> u32 {
     u32::try_from(oyna_core::MY_DEVICES_SOFT_CAP).unwrap_or(8)
 }
 
-fn write_utf8_cstr(text: &str, buf: *mut c_char, cap: usize) {
+pub(crate) fn write_utf8_cstr(text: &str, buf: *mut c_char, cap: usize) {
     let max_bytes = cap.saturating_sub(1);
     let mut end = text.len().min(max_bytes);
     while end > 0 && !text.is_char_boundary(end) {

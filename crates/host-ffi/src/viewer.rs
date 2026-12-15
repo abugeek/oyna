@@ -126,6 +126,19 @@ pub enum ViewerAuth {
 }
 
 /// Everything the app chooses before a session opens.
+/// One of the host's displays, for the session's display picker.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ViewerDisplay {
+    /// Id that [`RemoteSession::select_display`] takes.
+    pub id: u32,
+    /// Name for the picker; may be empty.
+    pub name: String,
+    /// Native width in pixels.
+    pub width: u16,
+    /// Native height in pixels.
+    pub height: u16,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ViewerConfig {
     /// Host name or address.
@@ -541,6 +554,26 @@ impl RemoteSession {
     /// Ask the host to send its clipboard.
     pub fn request_clipboard(&self) {
         self.handle.request_clipboard();
+    }
+
+    /// The displays the host can switch between; empty until it has sent its
+    /// capabilities.
+    pub fn displays(&self) -> Vec<ViewerDisplay> {
+        self.handle
+            .displays()
+            .into_iter()
+            .map(|display| ViewerDisplay {
+                id: display.id,
+                name: display.name,
+                width: display.width,
+                height: display.height,
+            })
+            .collect()
+    }
+
+    /// Ask the host to show another of its displays.
+    pub fn select_display(&self, display_id: u32) {
+        self.handle.select_display(display_id);
     }
 
     /// The current link numbers.
