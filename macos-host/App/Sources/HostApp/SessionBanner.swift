@@ -45,7 +45,7 @@ struct SessionBannerContent: View {
     private var title: String {
         if isPaused { return L("banner.paused_title", "Sharing paused") }
         if viewers.count == 1 {
-            return LF("banner.viewer_one", "%@ is watching", viewers[0].peer)
+            return LF("banner.viewer_one", "%@ is watching", viewers[0].displayName)
         }
         return LF("banner.viewers_many", "%d viewers are watching", viewers.count)
     }

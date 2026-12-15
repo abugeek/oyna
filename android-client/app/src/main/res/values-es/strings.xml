@@ -280,4 +280,22 @@
         <item quantity="one">Se envió %d archivo.</item>
         <item quantity="other">Se enviaron %d archivos.</item>
     </plurals>
+    <string name="host_notification_viewing_title">%1$s está viendo esta pantalla</string>
+    <string name="host_notification_viewing_control">Puede usar toques y teclas. Toca Detener para terminar ahora.</string>
+    <string name="host_notification_viewing_watch">Puede mirar pero no tocar. Toca Detener para terminar ahora.</string>
+    <string name="host_history_guest">Invitado</string>
+    <string name="host_history_title">Sesiones recientes</string>
+    <string name="host_history_open">Ver sesiones recientes</string>
+    <string name="host_history_empty">Nadie se ha conectado a este teléfono todavía.</string>
+    <string name="host_history_control">Usó toques y teclas</string>
+    <string name="host_history_watch">Solo miró</string>
+    <string name="host_history_no_end">Fin no registrado</string>
+    <string name="host_history_clear">Borrar</string>
+    <string name="host_history_clear_title">¿Borrar la lista de sesiones pasadas?</string>
+    <string name="host_history_clear_message">Los dispositivos guardados se quedan. Solo se vacía esta lista.</string>
+    <string name="host_history_clear_confirm">Borrar</string>
+    <plurals name="host_history_minutes">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+    </plurals>
 </resources>

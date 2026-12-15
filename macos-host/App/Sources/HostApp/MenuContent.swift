@@ -143,6 +143,9 @@ struct MenuContent: View {
             if devices.session != nil {
                 menuRow(L("menu.send_files", "Send Files…"), "doc.badge.arrow.up") { delegate.sendFilesToViewer() }
             }
+            menuRow(L("menu.recent_sessions", "Recent Sessions…"), "clock.arrow.circlepath") {
+                SessionHistoryWindowController.shared.show()
+            }
             menuRow(L("menu.settings", "Settings…"), "gearshape") { delegate.showSettings() }
             if showsDetails {
                 Divider()

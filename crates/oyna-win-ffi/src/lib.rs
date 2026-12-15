@@ -43,6 +43,8 @@
 
 mod discovery;
 mod host;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod host_history;
 mod identity;
 mod logging;
 mod pairing;
@@ -59,9 +61,10 @@ pub use discovery::{
 pub use host::{
     OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
     OynaHostConfig, OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
-    oyna_host_close_pairing, oyna_host_controller_driver_detail, oyna_host_error, oyna_host_free,
-    oyna_host_is_paused, oyna_host_scan_offer_qr, oyna_host_set_paused, oyna_host_start,
-    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_virtual_display_available,
+    oyna_host_clear_history, oyna_host_close_pairing, oyna_host_controller_driver_detail,
+    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
+    oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
+    oyna_host_viewer_name, oyna_virtual_display_available,
 };
 pub use identity::{
     OynaIdentity, oyna_identity_device_name, oyna_identity_free, oyna_identity_has_chosen_name,
@@ -150,7 +153,10 @@ pub use session::{
 /// Version 15 added the display list (`oyna_session_display_count`,
 /// `oyna_session_display_at`) for the session's display picker, and
 /// `oyna_identity_wake` to wake a sleeping trusted device.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 15;
+/// Version 16 added `oyna_host_viewer_name` (who is watching, by name, for
+/// the banner) and `oyna_host_clear_history`; the host keeps a list of past
+/// sessions in `sessions.json` beside the identity.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 16;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

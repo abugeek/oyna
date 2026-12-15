@@ -291,3 +291,18 @@
 "card.wake_timeout" = "%@ no despertó. Despertar funciona mejor con cable Ethernet, o con un Apple TV o HomePod cerca.";
 "handoff.not_paired" = "Ese dispositivo aún no está emparejado con este Mac. Añádelo aquí primero.";
 "handoff.not_paired_named" = "%@ aún no está emparejado con este Mac. Añádelo aquí primero.";
+
+/* MARK: - Recent sessions */
+"menu.recent_sessions" = "Sesiones recientes…";
+"history.title" = "Sesiones recientes";
+"history.empty" = "Nadie se ha conectado a este Mac todavía.";
+"history.clear" = "Borrar historial…";
+"history.clear_title" = "¿Borrar la lista de sesiones pasadas?";
+"history.clear_confirm" = "Borrar";
+"history.clear_message" = "Los dispositivos guardados se quedan. Solo se vacía esta lista.";
+"history.control" = "Usó ratón y teclado";
+"history.watch" = "Solo miró";
+"history.minutes" = "%d min";
+"history.no_end" = "Fin no registrado";
+"history.files" = "%d archivos recibidos";
+"viewer.guest" = "Un invitado";

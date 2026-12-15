@@ -347,6 +347,66 @@ pub unsafe extern "C" fn oyna_host_ack_files(host: *const OynaHost) -> i32 {
     OYNA_OK
 }
 
+/// The name of the viewer on this PC now (the newest when several are), for
+/// the sharing banner. Empty when no one is watching. A visitor with no trust
+/// record is "Guest"; an address is never shown as a name.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `buffer` must be null or point to
+/// `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_viewer_name(
+    host: *const OynaHost,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> i32 {
+    if host.is_null() || buffer.is_null() || capacity == 0 {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, buffer and capacity are required",
+        );
+    }
+    // SAFETY: the handle is live by contract.
+    let name = unsafe { (*host).inner.viewer_name() };
+    // SAFETY: the caller promises `capacity` writable bytes.
+    unsafe { write_c_string(&name, buffer, capacity) };
+    OYNA_OK
+}
+
+/// Empties the list of past sessions in `sessions.json`. Saved devices stay.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_clear_history(host: *const OynaHost) -> i32 {
+    if host.is_null() {
+        return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "host is required");
+    }
+    // SAFETY: the caller promises a live handle.
+    unsafe { (*host).inner.clear_history() };
+    OYNA_OK
+}
+
+/// Copies `text` as a NUL-terminated string, cut at a character boundary so a
+/// long name never ends in half a UTF-8 sequence.
+///
+/// # Safety
+///
+/// `buffer` must point to `capacity` writable bytes, `capacity > 0`.
+unsafe fn write_c_string(text: &str, buffer: *mut c_char, capacity: usize) {
+    let mut length = text.len().min(capacity.saturating_sub(1));
+    while length > 0 && !text.is_char_boundary(length) {
+        length -= 1;
+    }
+    // SAFETY: `length + 1 <= capacity`, so the write stays inside the buffer.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr().cast::<c_char>(), buffer, length);
+        *buffer.add(length) = 0;
+    }
+}
+
 /// The last engine error, for the "Share this PC" status line.
 ///
 /// # Safety
@@ -514,6 +574,8 @@ mod engine {
         files_pending: AtomicU32,
         /// Pads a viewer attached that this host refused (plan 04 M4).
         pads_refused: AtomicU32,
+        /// Who was on this PC, kept in `sessions.json` beside the identity.
+        history: Mutex<crate::host_history::HostHistory>,
     }
 
     impl Shared {
@@ -548,7 +610,32 @@ mod engine {
             tracing::info!(%peer, can_control, viewers, "winui host: viewer connected");
         }
 
+        fn session_identified(
+            &self,
+            peer: std::net::SocketAddr,
+            viewer: &oyna_host_engine::ViewerLabel,
+        ) {
+            let control = self
+                .0
+                .sessions
+                .lock()
+                .ok()
+                .and_then(|sessions| {
+                    sessions
+                        .iter()
+                        .find(|(address, _)| *address == peer)
+                        .map(|(_, control)| *control)
+                })
+                .unwrap_or(false);
+            if let Ok(mut history) = self.0.history.lock() {
+                history.started(peer, viewer.name.as_deref(), viewer.kind, control);
+            }
+        }
+
         fn files_received(&self, peer: std::net::SocketAddr, saved: u16, names: &[String]) {
+            if let Ok(mut history) = self.0.history.lock() {
+                history.files(peer, saved);
+            }
             let total = self
                 .0
                 .files_received
@@ -579,6 +666,9 @@ mod engine {
                 && let Some(index) = sessions.iter().position(|(address, _)| *address == peer)
             {
                 sessions.swap_remove(index);
+            }
+            if let Ok(mut history) = self.0.history.lock() {
+                history.ended(peer);
             }
             tracing::info!(%peer, "winui host: viewer left");
         }
@@ -643,6 +733,9 @@ mod engine {
             files_received: AtomicU32::new(0),
             files_pending: AtomicU32::new(0),
             pads_refused: AtomicU32::new(0),
+            history: Mutex::new(crate::host_history::HostHistory::load(Some(
+                device_dir.clone(),
+            ))),
         });
 
         if config.allow_pairing != 0 {
@@ -794,6 +887,21 @@ mod engine {
         }
 
         #[allow(clippy::unused_self)]
+        pub(super) fn viewer_name(&self) -> String {
+            self.shared
+                .history
+                .lock()
+                .ok()
+                .and_then(|history| history.current_name().map(str::to_owned))
+                .unwrap_or_default()
+        }
+
+        pub(super) fn clear_history(&self) {
+            if let Ok(mut history) = self.shared.history.lock() {
+                history.clear();
+            }
+        }
+
         pub(super) fn ack_files(&self) {
             self.shared.files_pending.store(0, Ordering::SeqCst);
         }
@@ -1043,6 +1151,14 @@ mod engine {
 
         #[allow(clippy::unused_self)]
         pub(super) fn ack_files(&self) {}
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn viewer_name(&self) -> String {
+            String::new()
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn clear_history(&self) {}
 
         #[allow(clippy::unused_self)]
         pub(super) fn allow_pairing(&self) -> i32 {

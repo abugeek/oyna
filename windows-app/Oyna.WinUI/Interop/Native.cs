@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 15;
+    internal const uint AbiVersionExpected = 16;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -158,6 +158,14 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_error(IntPtr host, byte* buffer, UIntPtr capacity);
+
+    /// <summary>ABI 16: the viewer on this PC now, by name; empty when no one is.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_viewer_name(IntPtr host, byte* buffer, UIntPtr capacity);
+
+    /// <summary>ABI 16: empties the list of past sessions (sessions.json).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_clear_history(IntPtr host);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_set_paused(IntPtr host, int paused);

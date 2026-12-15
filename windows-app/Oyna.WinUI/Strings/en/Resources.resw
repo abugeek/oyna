@@ -378,4 +378,76 @@
   <data name="devices.last_used_date" xml:space="preserve">
     <value>Last used {0}</value>
   </data>
+  <data name="banner.viewer_named" xml:space="preserve">
+    <value>{0} is watching this PC</value>
+  </data>
+  <data name="banner.viewer_one" xml:space="preserve">
+    <value>1 device is watching</value>
+  </data>
+  <data name="banner.viewers_many" xml:space="preserve">
+    <value>{0} devices are watching</value>
+  </data>
+  <data name="banner.control" xml:space="preserve">
+    <value>They can use mouse and keyboard</value>
+  </data>
+  <data name="banner.watch_only" xml:space="preserve">
+    <value>They can watch but not control</value>
+  </data>
+  <data name="banner.pause" xml:space="preserve">
+    <value>Pause</value>
+  </data>
+  <data name="banner.resume" xml:space="preserve">
+    <value>Resume</value>
+  </data>
+  <data name="banner.stop" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="banner.paused" xml:space="preserve">
+    <value>Sharing paused</value>
+  </data>
+  <data name="banner.paused_detail" xml:space="preserve">
+    <value>Your devices keep the last picture until you resume</value>
+  </data>
+  <data name="history.open" xml:space="preserve">
+    <value>Recent sessions</value>
+  </data>
+  <data name="history.title" xml:space="preserve">
+    <value>Recent sessions</value>
+  </data>
+  <data name="history.empty" xml:space="preserve">
+    <value>No one has connected to this PC yet.</value>
+  </data>
+  <data name="history.guest" xml:space="preserve">
+    <value>Guest</value>
+  </data>
+  <data name="history.control" xml:space="preserve">
+    <value>Used mouse and keyboard</value>
+  </data>
+  <data name="history.watch" xml:space="preserve">
+    <value>Watched only</value>
+  </data>
+  <data name="history.minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="history.no_end" xml:space="preserve">
+    <value>End not recorded</value>
+  </data>
+  <data name="history.files" xml:space="preserve">
+    <value>{0} files received</value>
+  </data>
+  <data name="history.clear" xml:space="preserve">
+    <value>Clear history</value>
+  </data>
+  <data name="history.clear_title" xml:space="preserve">
+    <value>Clear the list of past sessions?</value>
+  </data>
+  <data name="history.clear_message" xml:space="preserve">
+    <value>Saved devices stay. Only this list is emptied.</value>
+  </data>
+  <data name="history.clear_confirm" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="history.close" xml:space="preserve">
+    <value>Close</value>
+  </data>
 </root>

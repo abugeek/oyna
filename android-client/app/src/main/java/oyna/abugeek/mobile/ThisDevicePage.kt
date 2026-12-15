@@ -85,6 +85,11 @@ class ThisDevicePage(
         body.addView(sectionTitle(string(R.string.saved_devices_title)))
         body.addView(savedDevicesList())
         body.addView(caption(string(R.string.saved_devices_footer)))
+        body.addView(sectionTitle(string(R.string.host_history_title)))
+        body.addView(MaterialButton(activity, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+            text = string(R.string.host_history_open)
+            setOnClickListener { showHistory() }
+        })
         column.addView(body)
         val scroll = ScrollView(activity).apply { addView(column) }
         root = scroll
@@ -651,6 +656,46 @@ class ThisDevicePage(
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    /** Who was on this screen, newest first: name, when, how long, and whether they controlled it. */
+    private fun showHistory() {
+        val entries = HostSessionHistory.entries(activity)
+        val builder = MaterialAlertDialogBuilder(activity).setTitle(R.string.host_history_title)
+        if (entries.isEmpty()) {
+            builder.setMessage(R.string.host_history_empty)
+        } else {
+            val lines = entries.map { entry ->
+                val started = android.text.format.DateUtils.formatDateTime(
+                    activity,
+                    entry.startedAt.toLong() * 1000,
+                    android.text.format.DateUtils.FORMAT_SHOW_DATE or
+                        android.text.format.DateUtils.FORMAT_SHOW_TIME or
+                        android.text.format.DateUtils.FORMAT_ABBREV_MONTH,
+                )
+                val how = string(if (entry.control) R.string.host_history_control else R.string.host_history_watch)
+                val ended = entry.endedAt
+                val length = if (ended != null) {
+                    val minutes = maxOf(1L, (ended.toLong() - entry.startedAt.toLong()).coerceAtLeast(0) / 60)
+                    activity.resources.getQuantityString(R.plurals.host_history_minutes, minutes.toInt(), minutes.toInt())
+                } else {
+                    string(R.string.host_history_no_end)
+                }
+                "${entry.peer}\n$started · $how · $length"
+            }
+            builder.setItems(lines.toTypedArray(), null)
+            builder.setNeutralButton(R.string.host_history_clear) { _, _ ->
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.host_history_clear_title)
+                    .setMessage(R.string.host_history_clear_message)
+                    .setPositiveButton(R.string.host_history_clear_confirm) { _, _ ->
+                        HostSessionHistory.clear(activity)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+        builder.setPositiveButton(android.R.string.ok, null).show()
     }
 
     private fun sectionTitle(text: String) = TextView(activity).apply {

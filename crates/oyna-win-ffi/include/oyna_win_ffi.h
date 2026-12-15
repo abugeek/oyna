@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 15u
+#define OYNA_WIN_FFI_ABI_VERSION 16u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -569,6 +569,12 @@ int32_t oyna_host_scan_offer_qr(void *host, uint8_t *buffer, uintptr_t capacity,
 int32_t oyna_host_trusted(const void *host, uint32_t *out_count);
 /* Clear the pending file-received count after the shell shows it. */
 int32_t oyna_host_ack_files(const void *host);
+/* ABI 16: the name of the viewer on this PC now (the newest when several are),
+ * NUL-terminated, at most capacity-1 bytes; empty when no one is watching.
+ * A visitor with no trust record is "Guest". */
+int32_t oyna_host_viewer_name(const void *host, char *buffer, uintptr_t capacity);
+/* ABI 16: empty the list of past sessions in <device_dir>/sessions.json. */
+int32_t oyna_host_clear_history(const void *host);
 /* NUL-terminated engine error for the latest failure; writes at most
  * capacity-1 bytes plus the terminator. */
 int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);

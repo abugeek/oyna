@@ -3,9 +3,22 @@ import OynaHostKit
 
 /// A viewer that is currently receiving this Mac's screen.
 public struct ViewerSession: Equatable, Identifiable {
+    /// The connection's address: the id, never shown as a name.
     public let peer: String
     public let canControl: Bool
     public let startedAt: Date
+    /// The trust record's name, once the engine has said who this is.
+    public var name: String?
+    /// How the viewer was let in: "mine", "saved", "once" or "guest".
+    public var kind: String = "guest"
+    /// Set once `name` and `kind` are known.
+    public var identified = false
+
+    /// What the banner and the list call this viewer.
+    public var displayName: String {
+        if let name, !name.isEmpty { return name }
+        return L("viewer.guest", "A guest")
+    }
 
     public var id: String { peer }
 

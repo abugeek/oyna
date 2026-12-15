@@ -119,6 +119,9 @@ where
     backends
         .observer
         .session_started(peer, access.control_allowed(Instant::now()));
+    backends
+        .observer
+        .session_identified(peer, &helpers::viewer_label(trust, access));
     let (mut read_half, mut write_half) = tokio::io::split(stream);
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
     // Audio has its own queue and the writer polls it first. A video or

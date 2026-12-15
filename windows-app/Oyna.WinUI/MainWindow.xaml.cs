@@ -79,6 +79,7 @@ public sealed partial class MainWindow : Window
     {
         _memory = DeviceMemory.Load(App.DataDirectory);
         InitializeComponent();
+        SessionHistoryButton.Content = Strings.Get("history.open");
         Title = string.IsNullOrWhiteSpace(App.InstanceId) ? "Oyna" : $"Oyna ({App.DeviceName})";
         WindowIcon.Apply(AppWindow);
         ExtendsContentIntoTitleBar = true;
@@ -1590,8 +1591,57 @@ public sealed partial class MainWindow : Window
             : "Off for the next session. This PC's own screen is used as it is.";
     }
 
+    private SharingBanner? _watchingBanner;
+
+    /// <summary>
+    /// The always-on-top banner while someone is on this PC: who it is, what
+    /// they can do, and Stop in one press. It stays out of the way otherwise.
+    /// </summary>
+    private void UpdateWatchingBanner(HostStatus status)
+    {
+        if (status.Viewers == 0)
+        {
+            HideWatchingBanner();
+            return;
+        }
+        if (_watchingBanner is null)
+        {
+            _watchingBanner = new SharingBanner();
+            _watchingBanner.PauseClicked += ToggleHostPause;
+            _watchingBanner.StopClicked += () =>
+            {
+                Log.Write("host", "sharing stopped from the banner");
+                ShareToggle.IsOn = false;
+            };
+        }
+        _watchingBanner.Update(status.Viewers, status.Controlling, status.Paused != 0, ReadViewerName());
+        _watchingBanner.ShowAtTop();
+    }
+
+    private void HideWatchingBanner() => _watchingBanner?.HideBanner();
+
+    private unsafe string ReadViewerName()
+    {
+        if (_host == IntPtr.Zero)
+        {
+            return "";
+        }
+        var buffer = new byte[256];
+        fixed (byte* pointer = buffer)
+        {
+            if (Native.oyna_host_viewer_name(_host, pointer, (UIntPtr)buffer.Length) != 0)
+            {
+                return "";
+            }
+        }
+        var length = Array.IndexOf(buffer, (byte)0);
+        var name = System.Text.Encoding.UTF8.GetString(buffer, 0, length < 0 ? buffer.Length : length);
+        return name == "Guest" ? Strings.Get("history.guest") : name;
+    }
+
     private void ShowSharingOff()
     {
+        HideWatchingBanner();
         if (_matchScreen.Session is not null)
         {
             _matchScreen.Session = null;
@@ -1826,6 +1876,7 @@ public sealed partial class MainWindow : Window
                         ? $"Share this PC is on ({status.Viewers} watching)"
                         : "Share this PC is on";
                 UpdateSharingBeacon(beaconLabel, beaconColor);
+                UpdateWatchingBanner(status);
                 _hostPairingOpen = status.PairingOpen != 0;
                 if ((int)status.Trusted != _lastTrustedCount)
                 {
@@ -1856,6 +1907,7 @@ public sealed partial class MainWindow : Window
                 {
                     Autostart.Disable();
                 }
+                HideWatchingBanner();
                 ShareStatusText.Text = "Sharing stopped. Turn it on again, or send a report from Settings.";
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
@@ -1867,6 +1919,7 @@ public sealed partial class MainWindow : Window
                 }
                 break;
             case Native.HostStopping:
+                HideWatchingBanner();
                 ShareStatusText.Text = "Turning off…";
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
@@ -2865,6 +2918,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _watchingBanner?.CloseBanner();
         try
         {
             Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged -= OnNetworkStatusChanged;

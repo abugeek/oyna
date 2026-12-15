@@ -349,3 +349,46 @@ pub(crate) fn feed_input_batch(
     }
     ack
 }
+
+/// Who the viewer is, for the banner and the host's list of past sessions.
+///
+/// The trust record gives the name; a device not in the store but trusted for
+/// now is a "Just this once" pairing; a session with no device record at all
+/// is a visitor let in from a prompt.
+pub(super) fn viewer_label(
+    trust: Option<&super::TrustSync>,
+    access: ViewerAccess,
+) -> crate::observer::ViewerLabel {
+    use crate::observer::{SessionKind, ViewerLabel};
+    let guest = ViewerLabel {
+        name: None,
+        kind: SessionKind::Guest,
+    };
+    if access.one_off() {
+        return guest;
+    }
+    let Some(trust) = trust else {
+        return guest;
+    };
+    let Ok(store) = trust.runtime.trust().lock() else {
+        return guest;
+    };
+    if let Some(device) = store.device(&trust.peer_key) {
+        return ViewerLabel {
+            name: Some(device.display_name().to_owned()),
+            kind: if device.is_mine() {
+                SessionKind::Mine
+            } else {
+                SessionKind::Saved
+            },
+        };
+    }
+    let once = store
+        .once_devices()
+        .into_iter()
+        .find(|device| device.public_key == trust.peer_key);
+    ViewerLabel {
+        name: once.as_ref().map(|device| device.display_name().to_owned()),
+        kind: SessionKind::Once,
+    }
+}

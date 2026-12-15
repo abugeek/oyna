@@ -160,6 +160,15 @@ class ScreenHostService : Service() {
         startForeground(NOTIFICATION_ID, sharingNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     }
 
+    /** Who is on this screen now, for the notification; null when no one is. */
+    @Volatile private var viewerName: String? = null
+    @Volatile private var viewerControls = false
+
+    private fun refreshNotification() {
+        if (!running.get()) return
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, sharingNotification())
+    }
+
     /** The sharing banner (F10): always shows Pause or Resume, and Stop with no confirmation. */
     private fun sharingNotification(): Notification {
         fun action(label: Int, action: String, code: Int) = Notification.Action.Builder(
@@ -172,9 +181,21 @@ class ScreenHostService : Service() {
             Intent(this, ConnectActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val watching = viewerName
+        val title = when {
+            isPaused -> getString(R.string.host_notification_paused_title)
+            watching != null -> getString(R.string.host_notification_viewing_title, watching)
+            else -> getString(R.string.host_notification_title)
+        }
+        val text = when {
+            isPaused -> getString(R.string.host_notification_paused_text)
+            watching != null && viewerControls -> getString(R.string.host_notification_viewing_control)
+            watching != null -> getString(R.string.host_notification_viewing_watch)
+            else -> getString(R.string.host_notification_text)
+        }
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle(getString(if (isPaused) R.string.host_notification_paused_title else R.string.host_notification_title))
-            .setContentText(getString(if (isPaused) R.string.host_notification_paused_text else R.string.host_notification_text))
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_oyna)
             .setColor(getColor(R.color.console_accent))
             .setOngoing(true)
@@ -216,8 +237,10 @@ class ScreenHostService : Service() {
             client?.let { live ->
                 live.viewOnly = option || approvals[live.address] == "watch"
                 Log.i(TAG, "watch only ${if (live.viewOnly) "on" else "off"} for the connected viewer")
+                if (viewerName != null) viewerControls = !live.viewOnly
             }
         }
+        refreshNotification()
     }
 
     private fun start(resultCode: Int, data: Intent) {
@@ -545,6 +568,10 @@ class ScreenHostService : Service() {
         // One of the person's own devices (My Devices), the only kind that may
         // fetch a device-card picture without opening a session.
         var ownDevice = false
+        // The name and kind the history and the notification show.
+        var historyName: String? = null
+        var historyKind = uniffi.oyna_core_ffi.SessionKindFfi.GUEST
+        var historyId: ULong? = null
         val core = deviceCore
         if (core != null) {
             val secure = try {
@@ -638,6 +665,7 @@ class ScreenHostService : Service() {
                 }
                 val displayName = trusted.nickname?.takeIf { it.isNotBlank() } ?: trusted.name
                 trustedName = displayName
+                historyName = displayName
                 if (!trusted.permissions.control) {
                     trustedViewOnly = true
                     trustedName = "$displayName (view only)"
@@ -653,6 +681,11 @@ class ScreenHostService : Service() {
                     if (answer == ANSWER_WATCH) trustedViewOnly = true
                 }
                 ownDevice = onceKey == null && trusted.kind == DeviceKind.PERSONAL
+                historyKind = when {
+                    onceKey != null -> uniffi.oyna_core_ffi.SessionKindFfi.ONCE
+                    ownDevice -> uniffi.oyna_core_ffi.SessionKindFfi.MINE
+                    else -> uniffi.oyna_core_ffi.SessionKindFfi.SAVED
+                }
                 Log.i(
                     TAG,
                     "trusted device ${trusted.name} kind=${trusted.kind} view=${trusted.permissions.view} " +
@@ -817,6 +850,13 @@ class ScreenHostService : Service() {
             if (!session.preconnectPaused) {
                 requestKeyframe()
             }
+            val shownName = historyName ?: getString(R.string.host_history_guest)
+            historyId = runCatching {
+                HostSessionHistory.start(this, shownName, historyKind, !session.viewOnly)
+            }.onFailure { Log.w(TAG, "could not record the session", it) }.getOrNull()
+            viewerName = shownName
+            viewerControls = !session.viewOnly
+            refreshNotification()
             val inputPollerStop = AtomicBoolean(false)
             val inputPoller = session.sender?.let { udpSender ->
                 thread(name = "oyna-udp-input", isDaemon = true) {
@@ -873,6 +913,14 @@ class ScreenHostService : Service() {
             Log.i(TAG, "client $peer ended: ${error.message}")
         } finally {
             onceTimer?.cancel()
+            historyId?.let { id ->
+                runCatching { HostSessionHistory.end(this, id) }
+                if (synchronized(clientLock) { client === session || client == null }) {
+                    viewerName = null
+                    viewerControls = false
+                    refreshNotification()
+                }
+            }
             if (onceHeld) {
                 onceKey?.let { key -> runCatching { deviceCore?.endOnce(key) } }
             }

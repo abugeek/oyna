@@ -608,7 +608,7 @@ struct ThisMacView: View {
             if !host.viewers.isEmpty {
                 Section(L("this_mac.watching", "Watching now")) {
                     ForEach(host.viewers, id: \.peer) { viewer in
-                        LabeledContent(viewer.peer) {
+                        LabeledContent(viewer.displayName) {
                             Text(viewer.canControl
                                  ? L("this_mac.can_control", "Can control")
                                  : L("this_mac.view_only", "View only"))

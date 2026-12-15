@@ -5,6 +5,19 @@
 
 use std::net::SocketAddr;
 
+pub use oyna_core::history::SessionKind;
+
+/// Who a viewer is, as far as this host knows, for the banner and the list
+/// of past sessions. An address alone never names a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewerLabel {
+    /// The name the trust record shows (a nickname when one is set); `None`
+    /// for a visitor this host has no record of.
+    pub name: Option<String>,
+    /// How the viewer was let in.
+    pub kind: SessionKind,
+}
+
 /// Receives host events. Implementations must not block.
 pub trait HostObserver: Send + Sync {
     /// A viewer was admitted to an OYN1 session.
@@ -13,6 +26,10 @@ pub trait HostObserver: Send + Sync {
     /// visitor starts watch-only and gains control after the delay; that later
     /// transition is not reported again.
     fn session_started(&self, _peer: SocketAddr, _can_control: bool) {}
+
+    /// Who the viewer that [`HostObserver::session_started`] just reported
+    /// is. Always sent right after it, for the same `peer`.
+    fn session_identified(&self, _peer: SocketAddr, _viewer: &ViewerLabel) {}
 
     /// A viewer's session ended, for any reason.
     fn session_ended(&self, _peer: SocketAddr) {}

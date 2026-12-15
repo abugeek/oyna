@@ -133,3 +133,18 @@
 "session.display_number" = "Экран %@";
 "handoff.not_paired" = "Это устройство ещё не связано с этим Mac. Сначала добавьте его здесь.";
 "handoff.not_paired_named" = "%@ ещё не связано с этим Mac. Сначала добавьте его здесь.";
+
+/* MARK: - Recent sessions */
+"menu.recent_sessions" = "Недавние сеансы…";
+"history.title" = "Недавние сеансы";
+"history.empty" = "К этому Mac ещё никто не подключался.";
+"history.clear" = "Очистить историю…";
+"history.clear_title" = "Очистить список прошлых сеансов?";
+"history.clear_confirm" = "Очистить";
+"history.clear_message" = "Сохранённые устройства останутся. Очищается только этот список.";
+"history.control" = "Управлял мышью и клавиатурой";
+"history.watch" = "Только смотрел";
+"history.minutes" = "%d мин";
+"history.no_end" = "Конец не записан";
+"history.files" = "Получено файлов: %d";
+"viewer.guest" = "Гость";

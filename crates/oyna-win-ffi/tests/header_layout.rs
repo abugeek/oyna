@@ -31,7 +31,7 @@ use oyna_win_ffi::{
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 15);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 16);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -73,6 +73,8 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "oyna_pairing_was_downgraded",
         "oyna_session_display_count",
         "oyna_session_display_at",
+        "oyna_host_viewer_name",
+        "oyna_host_clear_history",
     ] {
         assert!(
             header.contains(declaration),

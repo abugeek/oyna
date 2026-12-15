@@ -324,3 +324,18 @@
 "session.display_number" = "Display %@";
 "handoff.not_paired" = "That device isn't paired with this Mac yet. Add it here first.";
 "handoff.not_paired_named" = "%@ isn't paired with this Mac yet. Add it here first.";
+
+/* MARK: - Recent sessions */
+"menu.recent_sessions" = "Recent Sessions…";
+"history.title" = "Recent Sessions";
+"history.empty" = "No one has connected to this Mac yet.";
+"history.clear" = "Clear History…";
+"history.clear_title" = "Clear the list of past sessions?";
+"history.clear_confirm" = "Clear";
+"history.clear_message" = "Saved devices stay. Only this list is emptied.";
+"history.control" = "Used mouse and keyboard";
+"history.watch" = "Watched only";
+"history.minutes" = "%d min";
+"history.no_end" = "End not recorded";
+"history.files" = "%d files received";
+"viewer.guest" = "A guest";

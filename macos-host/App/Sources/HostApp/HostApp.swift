@@ -312,19 +312,25 @@ final class HostModel: ObservableObject {
         }
         engine.onViewers = { [weak self] viewers in
             guard let self else { return }
-            let arrived = viewers.count > self.viewers.count
+            // Announced once the engine has said who it is, so the voice
+            // says a name rather than "a guest" a moment too early.
+            let known = Set(self.viewers.filter(\.identified).map(\.peer))
+            let newlyKnown = viewers.filter { $0.identified && !known.contains($0.peer) }
+            let arrived = !newlyKnown.isEmpty
             let left = viewers.count < self.viewers.count
             self.viewers = viewers
+            SessionHistoryStore.shared.update(viewers: viewers)
             self.onViewersChanged?()
             // Plan 15 AX2: someone watching is the one change a person at this
             // Mac must hear about without looking at the menu bar.
-            if arrived, let newest = viewers.last {
-                Announce.say("\(newest.peer) is now watching this Mac", urgent: true)
+            if arrived, let newest = newlyKnown.last {
+                Announce.say("\(newest.displayName) is now watching this Mac", urgent: true)
             } else if left, viewers.isEmpty {
                 Announce.say("No one is watching this Mac")
             }
         }
         engine.onFilesReceived = { [weak self] peer, saved, names in
+            SessionHistoryStore.shared.filesReceived(peer: peer, saved: Int(saved))
             self?.showFilesReceived(peer: peer, saved: saved, names: names)
         }
     }
@@ -377,7 +383,7 @@ final class HostModel: ObservableObject {
 
     var viewerSummary: String {
         guard !viewers.isEmpty else { return L("this_mac.nobody", "No one is watching") }
-        if viewers.count == 1 { return LF("banner.viewer_one", "%@ is watching", viewers[0].peer) }
+        if viewers.count == 1 { return LF("banner.viewer_one", "%@ is watching", viewers[0].displayName) }
         return LF("banner.viewers_many", "%d devices are watching", viewers.count)
     }
 
@@ -414,6 +420,7 @@ final class HostModel: ObservableObject {
         storeLock.release()
         isPaused = false
         viewers = []
+        SessionHistoryStore.shared.update(viewers: [])
         status = .stopped
         onViewersChanged?()
     }

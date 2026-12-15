@@ -378,4 +378,76 @@
   <data name="devices.last_used_date" xml:space="preserve">
     <value>Открывали {0}</value>
   </data>
+  <data name="banner.viewer_named" xml:space="preserve">
+    <value>{0} смотрит этот ПК</value>
+  </data>
+  <data name="banner.viewer_one" xml:space="preserve">
+    <value>Смотрит 1 устройство</value>
+  </data>
+  <data name="banner.viewers_many" xml:space="preserve">
+    <value>Смотрят устройств: {0}</value>
+  </data>
+  <data name="banner.control" xml:space="preserve">
+    <value>Может управлять мышью и клавиатурой</value>
+  </data>
+  <data name="banner.watch_only" xml:space="preserve">
+    <value>Может смотреть, но не управлять</value>
+  </data>
+  <data name="banner.pause" xml:space="preserve">
+    <value>Пауза</value>
+  </data>
+  <data name="banner.resume" xml:space="preserve">
+    <value>Продолжить</value>
+  </data>
+  <data name="banner.stop" xml:space="preserve">
+    <value>Стоп</value>
+  </data>
+  <data name="banner.paused" xml:space="preserve">
+    <value>Показ на паузе</value>
+  </data>
+  <data name="banner.paused_detail" xml:space="preserve">
+    <value>Ваши устройства видят последний кадр, пока вы не продолжите</value>
+  </data>
+  <data name="history.open" xml:space="preserve">
+    <value>Недавние сеансы</value>
+  </data>
+  <data name="history.title" xml:space="preserve">
+    <value>Недавние сеансы</value>
+  </data>
+  <data name="history.empty" xml:space="preserve">
+    <value>К этому ПК ещё никто не подключался.</value>
+  </data>
+  <data name="history.guest" xml:space="preserve">
+    <value>Гость</value>
+  </data>
+  <data name="history.control" xml:space="preserve">
+    <value>Управлял мышью и клавиатурой</value>
+  </data>
+  <data name="history.watch" xml:space="preserve">
+    <value>Только смотрел</value>
+  </data>
+  <data name="history.minutes" xml:space="preserve">
+    <value>{0} мин</value>
+  </data>
+  <data name="history.no_end" xml:space="preserve">
+    <value>Конец не записан</value>
+  </data>
+  <data name="history.files" xml:space="preserve">
+    <value>Получено файлов: {0}</value>
+  </data>
+  <data name="history.clear" xml:space="preserve">
+    <value>Очистить историю</value>
+  </data>
+  <data name="history.clear_title" xml:space="preserve">
+    <value>Очистить список прошлых сеансов?</value>
+  </data>
+  <data name="history.clear_message" xml:space="preserve">
+    <value>Сохранённые устройства останутся. Очищается только этот список.</value>
+  </data>
+  <data name="history.clear_confirm" xml:space="preserve">
+    <value>Очистить</value>
+  </data>
+  <data name="history.close" xml:space="preserve">
+    <value>Закрыть</value>
+  </data>
 </root>

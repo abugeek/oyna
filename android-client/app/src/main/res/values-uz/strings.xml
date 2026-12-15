@@ -276,4 +276,22 @@
         <item quantity="one">%d ta fayl yuborildi.</item>
         <item quantity="other">%d ta fayl yuborildi.</item>
     </plurals>
+    <string name="host_notification_viewing_title">%1$s bu ekranni ko‘ryapti</string>
+    <string name="host_notification_viewing_control">U teginish va tugmalardan foydalana oladi. Hozir tugatish uchun To‘xtatishni bosing.</string>
+    <string name="host_notification_viewing_watch">U ko‘ra oladi, lekin boshqara olmaydi. Hozir tugatish uchun To‘xtatishni bosing.</string>
+    <string name="host_history_guest">Mehmon</string>
+    <string name="host_history_title">So‘nggi seanslar</string>
+    <string name="host_history_open">So‘nggi seanslarni ko‘rish</string>
+    <string name="host_history_empty">Bu telefonga hali hech kim ulanmagan.</string>
+    <string name="host_history_control">Teginish va tugmalardan foydalandi</string>
+    <string name="host_history_watch">Faqat kuzatdi</string>
+    <string name="host_history_no_end">Tugash vaqti yozilmagan</string>
+    <string name="host_history_clear">Tozalash</string>
+    <string name="host_history_clear_title">O‘tgan seanslar ro‘yxati tozalansinmi?</string>
+    <string name="host_history_clear_message">Saqlangan qurilmalar qoladi. Faqat shu ro‘yxat tozalanadi.</string>
+    <string name="host_history_clear_confirm">Tozalash</string>
+    <plurals name="host_history_minutes">
+        <item quantity="one">%d daq</item>
+        <item quantity="other">%d daq</item>
+    </plurals>
 </resources>

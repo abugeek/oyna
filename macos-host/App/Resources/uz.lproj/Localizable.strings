@@ -133,3 +133,18 @@
 "session.display_number" = "Ekran %@";
 "handoff.not_paired" = "Bu qurilma hali bu Mac bilan juftlanmagan. Avval uni shu yerda qo‘shing.";
 "handoff.not_paired_named" = "%@ hali bu Mac bilan juftlanmagan. Avval uni shu yerda qo‘shing.";
+
+/* MARK: - Recent sessions */
+"menu.recent_sessions" = "So‘nggi seanslar…";
+"history.title" = "So‘nggi seanslar";
+"history.empty" = "Bu Mac’ga hali hech kim ulanmagan.";
+"history.clear" = "Tarixni tozalash…";
+"history.clear_title" = "O‘tgan seanslar ro‘yxati tozalansinmi?";
+"history.clear_confirm" = "Tozalash";
+"history.clear_message" = "Saqlangan qurilmalar qoladi. Faqat shu ro‘yxat tozalanadi.";
+"history.control" = "Sichqoncha va klaviaturadan foydalandi";
+"history.watch" = "Faqat kuzatdi";
+"history.minutes" = "%d daq";
+"history.no_end" = "Tugash vaqti yozilmagan";
+"history.files" = "%d ta fayl qabul qilindi";
+"viewer.guest" = "Mehmon";

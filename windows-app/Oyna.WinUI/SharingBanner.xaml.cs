@@ -79,24 +79,29 @@ public sealed partial class SharingBanner : Window
 
     /// <param name="viewers">Devices watching now.</param>
     /// <param name="controlling">How many of them may also control.</param>
-    internal void Update(uint viewers, uint controlling, bool paused)
+    /// <param name="name">The newest viewer's name, or empty when unknown.</param>
+    internal void Update(uint viewers, uint controlling, bool paused, string name = "")
     {
+        StopButton.Content = Strings.Get("banner.stop");
         _paused = paused;
         if (paused)
         {
             StateIcon.Glyph = "";
-            TitleText.Text = "Sharing paused";
-            SubtitleText.Text = "Your devices keep the last picture until you resume";
-            PauseButton.Content = "Resume";
+            TitleText.Text = Strings.Get("banner.paused");
+            SubtitleText.Text = Strings.Get("banner.paused_detail");
+            PauseButton.Content = Strings.Get("banner.resume");
         }
         else
         {
             StateIcon.Glyph = "";
-            TitleText.Text = viewers == 1 ? "1 device is watching" : $"{viewers} devices are watching";
-            SubtitleText.Text = controlling > 0
-                ? "This PC's screen and input are shared"
-                : "Screen only; input is not shared";
-            PauseButton.Content = "Pause";
+            TitleText.Text = viewers switch
+            {
+                1 when name.Length > 0 => Strings.Format("banner.viewer_named", name),
+                1 => Strings.Get("banner.viewer_one"),
+                _ => Strings.Format("banner.viewers_many", viewers),
+            };
+            SubtitleText.Text = Strings.Get(controlling > 0 ? "banner.control" : "banner.watch_only");
+            PauseButton.Content = Strings.Get("banner.pause");
         }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
             BannerRoot, $"{TitleText.Text}. {SubtitleText.Text}");

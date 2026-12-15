@@ -811,6 +811,12 @@
                                 IsEnabled="False"
                                 AutomationProperties.Name="Add a device"
                                 AutomationProperties.AutomationId="AllowPairingButton" />
+                            <HyperlinkButton
+                                x:Name="SessionHistoryButton"
+                                Content="Recent sessions"
+                                Click="SessionHistory_Click"
+                                AutomationProperties.Name="Recent sessions: who was on this PC"
+                                AutomationProperties.AutomationId="SessionHistoryButton" />
                             <!-- Active scan offer QR code (01-M4) -->
                             <StackPanel
                                 x:Name="HostQrContainer"

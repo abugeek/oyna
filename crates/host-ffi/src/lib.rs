@@ -152,10 +152,37 @@ pub trait HostPrompts: Send + Sync {
     ) -> PairAnswer;
 }
 
+/// How a viewer was let in, for the banner and the list of past sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ViewerKind {
+    /// One of the owner's own devices.
+    Mine,
+    /// Someone else's saved device.
+    Saved,
+    /// A "Just this once" pairing.
+    Once,
+    /// A visitor let in from a prompt.
+    Guest,
+}
+
+impl From<oyna_host_engine::SessionKind> for ViewerKind {
+    fn from(kind: oyna_host_engine::SessionKind) -> Self {
+        match kind {
+            oyna_host_engine::SessionKind::Mine => Self::Mine,
+            oyna_host_engine::SessionKind::Saved => Self::Saved,
+            oyna_host_engine::SessionKind::Once => Self::Once,
+            oyna_host_engine::SessionKind::Guest => Self::Guest,
+        }
+    }
+}
+
 /// Session lifecycle for the menu bar and the banner.
 #[uniffi::export(with_foreign)]
 pub trait HostEvents: Send + Sync {
     fn session_started(&self, peer: String, can_control: bool);
+    /// Who the viewer just reported by `session_started` is: its trust
+    /// record's name (`None` for a visitor) and how it was let in.
+    fn session_identified(&self, peer: String, name: Option<String>, kind: ViewerKind);
     fn session_ended(&self, peer: String);
     fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
     fn permission_problem(&self, message: String);
@@ -342,6 +369,11 @@ impl HostObserver for EventBridge {
     fn session_started(&self, peer: SocketAddr, can_control: bool) {
         self.viewers.fetch_add(1, Ordering::Relaxed);
         self.foreign.session_started(peer.to_string(), can_control);
+    }
+
+    fn session_identified(&self, peer: SocketAddr, viewer: &oyna_host_engine::ViewerLabel) {
+        self.foreign
+            .session_identified(peer.to_string(), viewer.name.clone(), viewer.kind.into());
     }
 
     fn session_ended(&self, peer: SocketAddr) {

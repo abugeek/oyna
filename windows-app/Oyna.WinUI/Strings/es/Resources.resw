@@ -378,4 +378,76 @@
   <data name="devices.last_used_date" xml:space="preserve">
     <value>Usado el {0}</value>
   </data>
+  <data name="banner.viewer_named" xml:space="preserve">
+    <value>{0} está viendo este PC</value>
+  </data>
+  <data name="banner.viewer_one" xml:space="preserve">
+    <value>1 dispositivo está mirando</value>
+  </data>
+  <data name="banner.viewers_many" xml:space="preserve">
+    <value>{0} dispositivos están mirando</value>
+  </data>
+  <data name="banner.control" xml:space="preserve">
+    <value>Puede usar ratón y teclado</value>
+  </data>
+  <data name="banner.watch_only" xml:space="preserve">
+    <value>Puede mirar pero no controlar</value>
+  </data>
+  <data name="banner.pause" xml:space="preserve">
+    <value>Pausar</value>
+  </data>
+  <data name="banner.resume" xml:space="preserve">
+    <value>Reanudar</value>
+  </data>
+  <data name="banner.stop" xml:space="preserve">
+    <value>Detener</value>
+  </data>
+  <data name="banner.paused" xml:space="preserve">
+    <value>Uso compartido en pausa</value>
+  </data>
+  <data name="banner.paused_detail" xml:space="preserve">
+    <value>Tus dispositivos conservan la última imagen hasta que reanudes</value>
+  </data>
+  <data name="history.open" xml:space="preserve">
+    <value>Sesiones recientes</value>
+  </data>
+  <data name="history.title" xml:space="preserve">
+    <value>Sesiones recientes</value>
+  </data>
+  <data name="history.empty" xml:space="preserve">
+    <value>Nadie se ha conectado a este PC todavía.</value>
+  </data>
+  <data name="history.guest" xml:space="preserve">
+    <value>Invitado</value>
+  </data>
+  <data name="history.control" xml:space="preserve">
+    <value>Usó ratón y teclado</value>
+  </data>
+  <data name="history.watch" xml:space="preserve">
+    <value>Solo miró</value>
+  </data>
+  <data name="history.minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="history.no_end" xml:space="preserve">
+    <value>Fin no registrado</value>
+  </data>
+  <data name="history.files" xml:space="preserve">
+    <value>{0} archivos recibidos</value>
+  </data>
+  <data name="history.clear" xml:space="preserve">
+    <value>Borrar historial</value>
+  </data>
+  <data name="history.clear_title" xml:space="preserve">
+    <value>¿Borrar la lista de sesiones pasadas?</value>
+  </data>
+  <data name="history.clear_message" xml:space="preserve">
+    <value>Los dispositivos guardados se quedan. Solo se vacía esta lista.</value>
+  </data>
+  <data name="history.clear_confirm" xml:space="preserve">
+    <value>Borrar</value>
+  </data>
+  <data name="history.close" xml:space="preserve">
+    <value>Cerrar</value>
+  </data>
 </root>
