@@ -542,6 +542,9 @@ class ScreenHostService : Service() {
         var input: InputStream = socket.getInputStream()
         var output: OutputStream = socket.getOutputStream()
         var trustedViewOnly = false
+        // One of the person's own devices (My Devices), the only kind that may
+        // fetch a device-card picture without opening a session.
+        var ownDevice = false
         val core = deviceCore
         if (core != null) {
             val secure = try {
@@ -649,6 +652,7 @@ class ScreenHostService : Service() {
                     approvals[approvalKey] = answer
                     if (answer == ANSWER_WATCH) trustedViewOnly = true
                 }
+                ownDevice = onceKey == null && trusted.kind == DeviceKind.PERSONAL
                 Log.i(
                     TAG,
                     "trusted device ${trusted.name} kind=${trusted.kind} view=${trusted.permissions.view} " +
@@ -669,6 +673,7 @@ class ScreenHostService : Service() {
             this.mediaNonce = mediaNonce
             val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
             viewOnly = globalViewOnly || trustedViewOnly || (oneOff && !oneOffControl)
+            mayFetchThumbnail = ownDevice && !oneOff
             if (oneOffControl) {
                 controlAt = 0L
             }
@@ -1034,6 +1039,22 @@ class ScreenHostService : Service() {
                 }
                 Log.i(TAG, "viewer audio: ${if (wantOpus) "Opus over UDP" else "off"}")
             }
+            CONTROL_THUMBNAIL -> {
+                // One still for a device card: send a keyframe and stay paused.
+                val now = SystemClock.elapsedRealtime()
+                if (!session.preconnectPaused || !session.mayFetchThumbnail || !session.canControl() ||
+                    (session.lastThumbnailAtMs != 0L && now - session.lastThumbnailAtMs < THUMBNAIL_INTERVAL_MS)
+                ) {
+                    return
+                }
+                session.lastThumbnailAtMs = now
+                val sent = synchronized(clientLock) {
+                    gop.firstOrNull()?.takeIf { it.keyframe }?.let { sendVideo(session, it); true } ?: false
+                }
+                if (!sent) session.thumbnailPending = true
+                requestKeyframe()
+                Log.i(TAG, "device-card picture ${if (sent) "sent" else "follows the next keyframe"}")
+            }
             CONTROL_ACTIVATE -> {
                 if (session.preconnectPaused) {
                     session.preconnectPaused = false
@@ -1335,6 +1356,11 @@ class ScreenHostService : Service() {
             val entry = Frame(withConfig, ptsUs, keyframe)
             if (gop.size < MAX_GOP_FRAMES) gop.add(entry)
             val session = client ?: return
+            if (session.ready && session.preconnectPaused && keyframe && session.thumbnailPending) {
+                session.thumbnailPending = false
+                sendVideo(session, entry)
+                return
+            }
             if (!session.ready || session.preconnectPaused) return
             sendVideo(session, entry)
             if (session.sender != null &&
@@ -1457,6 +1483,11 @@ class ScreenHostService : Service() {
         var resolutionPercent = 100
         var delayGradient = false
         @Volatile var preconnectPaused = false
+        /** One of the person's own devices: may ask for a device-card picture. */
+        @Volatile var mayFetchThumbnail = false
+        /** A picture was asked for before any keyframe existed. */
+        @Volatile var thumbnailPending = false
+        var lastThumbnailAtMs = 0L
         var lastResolutionChangeAtNs = 0L
         var lastTimingUs = 0L
         var audioRedundancy = 1
@@ -1626,7 +1657,10 @@ class ScreenHostService : Service() {
         private const val SESSION_NONCE_LEN = 16
         private const val CONTROL_CAPABILITIES = 20
         private const val CONTROL_AUDIO = 21
-        private const val CONTROL_ACTIVATE = 29
+        // OYN1 control 27 (`docs/design/oyn1-wire.md`); 29 is SET_DISPLAY.
+        private const val CONTROL_ACTIVATE = 27
+        private const val CONTROL_THUMBNAIL = 30
+        private const val THUMBNAIL_INTERVAL_MS = 2_000L
         private const val STATUS_OK = 0
         private const val STATUS_BUSY = 1
         private const val STATUS_BAD_REQUEST = 3
