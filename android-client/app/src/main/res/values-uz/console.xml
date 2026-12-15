@@ -156,4 +156,8 @@
  <string name="key_row_up">Yuqori strelka</string>
  <string name="key_row_down">Pastki strelka</string>
  <string name="key_row_held">%1$s keyingi tugma uchun bosilgan</string>
+ <string name="link_good">Aloqa yaxshi</string>
+ <string name="link_fair">Aloqa o‘rtacha</string>
+ <string name="link_poor">Aloqa sekin</string>
+ <string name="link_slow_hint">Aloqa sekin. Yaqinroq Wi‑Fi yoki Sozlamalarda pastroq sifat yordam berishi mumkin.</string>
 </resources>

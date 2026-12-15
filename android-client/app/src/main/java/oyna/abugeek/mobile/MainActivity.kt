@@ -62,6 +62,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
+import uniffi.oyna_viewer_ffi.LinkGradeFfi
+import uniffi.oyna_viewer_ffi.LinkHealthHandle
+import uniffi.oyna_viewer_ffi.LinkSampleFfi
 import uniffi.oyna_viewer_ffi.ModePolicyHandle
 import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
@@ -175,6 +178,9 @@ class MainActivity : ComponentActivity() {
     private var pairingCode: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
+    /** How the link feels, graded in Rust so every app agrees. One per session. */
+    private var linkHealth = LinkHealthHandle()
+    @Volatile private var linkGrade = LinkGradeFfi.GOOD
     private var playbackClock: PlaybackClock? = null
     private var lastVideoSize: StreamClient.VideoSize? = null
     private var currentHostFps = 0
@@ -1249,6 +1255,8 @@ class MainActivity : ComponentActivity() {
         acquireWifiLock()
         val stats = StreamTelemetry()
         telemetry = stats
+        linkHealth = LinkHealthHandle()
+        linkGrade = LinkGradeFfi.GOOD
         applyPolicyInitialMode()
         val stream = StreamClient(
             host = host,
@@ -1471,6 +1479,7 @@ class MainActivity : ComponentActivity() {
                     delay(1_000)
                     val report = stats.flush()
                     updatePolicy(report)
+                    gradeLink(report)
                     logAudioSync()
                     if (report.sourceFps > 0) {
                         playbackClock?.setSourceFrameRate(report.sourceFps)
@@ -2700,13 +2709,58 @@ class MainActivity : ComponentActivity() {
         created.show()
     }
 
+    private fun gradeColor(grade: LinkGradeFfi): Int = when (grade) {
+        LinkGradeFfi.GOOD -> 0xFF34C759.toInt()
+        LinkGradeFfi.FAIR -> 0xFFFFD60A.toInt()
+        LinkGradeFfi.POOR -> 0xFFFF453A.toInt()
+    }
+
+    /** One second of numbers into the shared grader; the dot and a once-a-session hint follow it. */
+    private fun gradeLink(report: StreamTelemetry.Report) {
+        val stream = client ?: return
+        if (stream.phase.value != StreamClient.Phase.LIVE) return
+        val rtt = stream.policyRttMs()
+        val grade = linkHealth.sample(
+            LinkSampleFfi(
+                rttMs = if (rtt > 0) rtt.toDouble() else -1.0,
+                targetFps = currentHostFps.toDouble(),
+                presentedFps = report.presentedFps.toDouble(),
+                longestGapMs = report.maxGapMs.coerceAtLeast(0).toDouble(),
+            ),
+        )
+        val hint = linkHealth.takeSlowHint()
+        runOnUiThread {
+            if (client !== stream) return@runOnUiThread
+            val changed = grade != linkGrade
+            linkGrade = grade
+            if (changed && stream.phase.value == StreamClient.Phase.LIVE) {
+                statusDot.background = circleDrawable(gradeColor(grade))
+                statusDot.contentDescription = getString(
+                    when (grade) {
+                        LinkGradeFfi.GOOD -> R.string.link_good
+                        LinkGradeFfi.FAIR -> R.string.link_fair
+                        LinkGradeFfi.POOR -> R.string.link_poor
+                    },
+                )
+            }
+            if (hint) {
+                Toast.makeText(this, R.string.link_slow_hint, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /** Plain words for where the session is (§3, F8). Technical text only with details on. */
     private fun showPhase(stream: StreamClient, phase: StreamClient.Phase) {
         if (client !== stream) return
         root.removeCallbacks(hideStatus)
         if (phase != StreamClient.Phase.RECONNECTING) root.removeCallbacks(showUnreachable)
+        if (phase == StreamClient.Phase.RECONNECTING) {
+            // A fresh grade after the link comes back; the slow hint stays once a session.
+            linkHealth.resetAfterReconnect()
+            linkGrade = LinkGradeFfi.GOOD
+        }
         val dotColor = when (phase) {
-            StreamClient.Phase.LIVE -> 0xFF34C759.toInt()
+            StreamClient.Phase.LIVE -> gradeColor(linkGrade)
             StreamClient.Phase.CONNECTING,
             StreamClient.Phase.RECONNECTING,
             StreamClient.Phase.NEEDS_ADD -> 0xFFFF9F0A.toInt()

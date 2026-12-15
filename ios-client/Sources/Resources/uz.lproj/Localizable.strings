@@ -233,3 +233,9 @@
 "Option" = "Option";
 "Command" = "Command";
 "Shift" = "Shift";
+"Fair connection" = "Aloqa o‘rtacha";
+"Slow connection" = "Aloqa sekin";
+"The connection is slow. A closer Wi-Fi or a lower quality in Settings can help." = "Aloqa sekin. Yaqinroq Wi‑Fi yoki Sozlamalarda pastroq sifat yordam berishi mumkin.";
+"Sharp" = "Aniq";
+"Reconnecting…" = "Qayta ulanmoqda…";
+"Connecting…" = "Ulanmoqda…";

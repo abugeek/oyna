@@ -233,3 +233,9 @@
 "Option" = "Option";
 "Command" = "Command";
 "Shift" = "Shift";
+"Fair connection" = "Связь средняя";
+"Slow connection" = "Медленная связь";
+"The connection is slow. A closer Wi-Fi or a lower quality in Settings can help." = "Связь медленная. Поможет Wi‑Fi поближе или качество пониже в настройках.";
+"Sharp" = "Чётко";
+"Reconnecting…" = "Переподключение…";
+"Connecting…" = "Подключение…";

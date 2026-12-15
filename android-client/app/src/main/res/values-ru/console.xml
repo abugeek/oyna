@@ -158,4 +158,8 @@
  <string name="key_row_up">Стрелка вверх</string>
  <string name="key_row_down">Стрелка вниз</string>
  <string name="key_row_held">%1$s удерживается для следующей клавиши</string>
+ <string name="link_good">Связь хорошая</string>
+ <string name="link_fair">Связь средняя</string>
+ <string name="link_poor">Связь медленная</string>
+ <string name="link_slow_hint">Связь медленная. Поможет Wi‑Fi поближе или качество пониже в настройках.</string>
 </resources>

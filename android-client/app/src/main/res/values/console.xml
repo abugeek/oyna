@@ -156,4 +156,8 @@
  <string name="key_row_up">Up arrow</string>
  <string name="key_row_down">Down arrow</string>
  <string name="key_row_held">%1$s is held for the next key</string>
+ <string name="link_good">Connection is good</string>
+ <string name="link_fair">Connection is fair</string>
+ <string name="link_poor">Connection is slow</string>
+ <string name="link_slow_hint">The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.</string>
 </resources>

@@ -35,6 +35,10 @@ final class ClientSession {
     private(set) var reconnectCount = 0
     private(set) var features = HostFeatures()
     private(set) var metrics = StreamMetrics()
+    /// How the link feels, graded in Rust so every app agrees (Good, Fair, Poor).
+    private(set) var linkGrade: LinkGradeFfi = .good
+    @ObservationIgnored private var linkHealth = LinkHealthHandle()
+    @ObservationIgnored private var gradedReconnects = 0
     private(set) var clipboardText: String?
     var errorMessage: String?
     var notice = ""
@@ -135,6 +139,9 @@ final class ClientSession {
         DebugLog.write("connect start host=\(settings.host) port=\(settings.port) paired=\(settings.paired) tls=\(settings.paired)")
         wantsConnection = true
         reconnectCount = 0
+        linkHealth = LinkHealthHandle()
+        linkGrade = .good
+        gradedReconnects = 0
         isConnecting = true
         notice = ""
         errorMessage = nil
@@ -371,6 +378,7 @@ final class ClientSession {
             self.metrics.audioSilenceInserts = self.audio.silenceInsertions
             self.metrics.audioTimelineRestarts = self.audio.timelineRestarts
             self.metrics.reconnectCount = self.reconnectCount
+            self.gradeLink(metrics)
             self.logAudioSync()
             if ProcessInfo.processInfo.arguments.contains("--diagnostics") {
                 do {
@@ -1198,10 +1206,40 @@ extension ClientSession {
     var qualityWord: LocalizedStringKey {
         if isConnecting && hasShownPicture { return "Reconnecting…" }
         if isConnecting { return "Connecting…" }
-        return "Sharp"
+        switch linkGrade {
+        case .good: return "Sharp"
+        case .fair: return "Fair connection"
+        case .poor: return "Slow connection"
+        }
     }
 
     var qualityColor: Color {
-        isConnecting ? .orange : .green
+        if isConnecting { return .orange }
+        switch linkGrade {
+        case .good: return .green
+        case .fair: return .yellow
+        case .poor: return .red
+        }
+    }
+
+    /// Feeds one second of numbers to the shared grader. A reconnect starts the
+    /// grade fresh but keeps the "slow" hint to once a session.
+    func gradeLink(_ metrics: StreamMetrics) {
+        if metrics.reconnectCount != gradedReconnects {
+            gradedReconnects = metrics.reconnectCount
+            linkHealth.resetAfterReconnect()
+        }
+        let target = Double(stream.map { Int($0.fps) } ?? settings.fps)
+        let sample = LinkSampleFfi(
+            rttMs: metrics.rttMilliseconds > 0 ? metrics.rttMilliseconds : -1,
+            targetFps: target,
+            presentedFps: metrics.presentedFPS,
+            // Metrics come once a second; a second with no new picture is a stall.
+            longestGapMs: metrics.presentedFPS < 1 && !isPaused ? 1000 : 0
+        )
+        linkGrade = linkHealth.sample(sample: sample)
+        if linkHealth.takeSlowHint(), notice.isEmpty {
+            notice = String(localized: "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.")
+        }
     }
 }

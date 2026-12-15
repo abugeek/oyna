@@ -231,3 +231,9 @@
 "Option" = "Opción";
 "Command" = "Comando";
 "Shift" = "Mayúsculas";
+"Fair connection" = "Conexión regular";
+"Slow connection" = "Conexión lenta";
+"The connection is slow. A closer Wi-Fi or a lower quality in Settings can help." = "La conexión es lenta. Un wifi más cercano o una calidad más baja en Ajustes pueden ayudar.";
+"Sharp" = "Nítida";
+"Reconnecting…" = "Reconectando…";
+"Connecting…" = "Conectando…";

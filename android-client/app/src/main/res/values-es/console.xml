@@ -156,4 +156,8 @@
  <string name="key_row_up">Flecha arriba</string>
  <string name="key_row_down">Flecha abajo</string>
  <string name="key_row_held">%1$s queda pulsada para la siguiente tecla</string>
+ <string name="link_good">La conexión es buena</string>
+ <string name="link_fair">La conexión es regular</string>
+ <string name="link_poor">La conexión es lenta</string>
+ <string name="link_slow_hint">La conexión es lenta. Un wifi más cercano o una calidad más baja en Ajustes pueden ayudar.</string>
 </resources>
