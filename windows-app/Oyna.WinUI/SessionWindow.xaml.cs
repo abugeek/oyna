@@ -77,6 +77,8 @@ public sealed partial class SessionWindow : Window
     private bool _autoHideTopBar = true;
     // "Show technical details" in Settings: unlocks Details and Use TCP in More.
     private readonly bool _developerExtras;
+    // The text both sides last agreed on, so a sync never echoes back.
+    private string? _lastClipboardText;
     private readonly DispatcherTimer _topBarHideTimer;
     private readonly DispatcherTimer _reconnectGraceTimer;
     private readonly DispatcherTimer _reconnectLongWaitTimer;
@@ -684,7 +686,17 @@ public sealed partial class SessionWindow : Window
         _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         if (!_windowActive)
         {
+            // Leaving the session is when a person pastes what they copied over
+            // there; ask for it now so it is waiting here.
+            if (_options.IsMine && _isStreaming && _session != IntPtr.Zero)
+            {
+                Native.oyna_session_request_clipboard(_session);
+            }
             return;
+        }
+        if (_options.IsMine)
+        {
+            _ = PushLocalClipboardAsync();
         }
         // The capture is dropped when the foreground is lost (a cursor trapped
         // in a window the person left is the worst failure here). Coming back
@@ -1773,8 +1785,45 @@ public sealed partial class SessionWindow : Window
         }
     }
 
+    /// Sends this PC's clipboard text to My Device when the person comes back
+    /// to the session, unless it is what the two already share.
+    private async Task PushLocalClipboardAsync()
+    {
+        if (!_isStreaming || _session == IntPtr.Zero)
+        {
+            return;
+        }
+        try
+        {
+            var view = Clipboard.GetContent();
+            if (!view.Contains(StandardDataFormats.Text))
+            {
+                return;
+            }
+            var text = await view.GetTextAsync();
+            if (string.IsNullOrEmpty(text) || text == _lastClipboardText || _session == IntPtr.Zero)
+            {
+                return;
+            }
+            _lastClipboardText = text;
+            if (Native.oyna_session_send_clipboard(_session, text) != Native.Ok)
+            {
+                Log.Write("clipboard", "the clipboard was not sent (too large or the session closed)");
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Write("clipboard", error.Message);
+        }
+    }
+
     private void ShowClipboard(string text)
     {
+        if (text == _lastClipboardText)
+        {
+            return;
+        }
+        _lastClipboardText = text;
         try
         {
             var package = new DataPackage();

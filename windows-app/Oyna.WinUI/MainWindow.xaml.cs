@@ -1380,6 +1380,9 @@ public sealed partial class MainWindow : Window
             Codec = codec,
             CodecMask = codecMask,
             InitialFilesToSend = initialFiles,
+            IsMine = _yours.Any(card =>
+                (string.Equals(card.Host, host, StringComparison.OrdinalIgnoreCase) && card.Port == port) ||
+                string.Equals(card.Name, name, StringComparison.OrdinalIgnoreCase)),
         };
         var sessionKey = $"{host}:{port}";
         if (_openSessions.TryGetValue(sessionKey, out var existing))

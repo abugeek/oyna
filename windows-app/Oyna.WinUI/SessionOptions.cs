@@ -32,4 +32,10 @@ internal sealed class SessionOptions
 
     /// <summary>Optional file paths to send as soon as the session starts streaming.</summary>
     public IReadOnlyList<string>? InitialFilesToSend { get; init; }
+
+    /// <summary>
+    /// One of My Devices: the clipboard follows the person both ways without
+    /// asking. Saved and one-time sessions keep the clipboard to themselves.
+    /// </summary>
+    public bool IsMine { get; init; }
 }

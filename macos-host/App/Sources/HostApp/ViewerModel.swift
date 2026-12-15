@@ -102,6 +102,8 @@ final class ViewerModel: ObservableObject {
     private var isScanning = false
     private var scanTimer: Timer?
     private var remembered: [RememberedDevice] = []
+    /// The text both sides last agreed on, so a clipboard sync never echoes.
+    private var lastClipboardText: String?
     private var lastFound: [DiscoveredHost] = []
 
     private static let rememberedKey = "rememberedDevices"
@@ -520,6 +522,32 @@ final class ViewerModel: ObservableObject {
         if let fresh = cards.first(where: { $0.id == resolvedName }) { connect(fresh) }
     }
 
+    /// My Devices share the clipboard both ways (native-experience.md): coming
+    /// back to the session sends what was copied on this Mac, and leaving it
+    /// asks the other device for what was copied there.
+    func syncClipboard(windowIsKey: Bool) {
+        guard let session else { return }
+        if windowIsKey {
+            guard let text = NSPasteboard.general.string(forType: .string),
+                  !text.isEmpty, text != lastClipboardText else { return }
+            lastClipboardText = text
+            do {
+                try session.sendClipboard(text: text)
+            } catch {
+                log("viewer: clipboard not sent: \(error)")
+            }
+        } else {
+            session.requestClipboard()
+        }
+    }
+
+    func receiveClipboard(_ text: String) {
+        guard text != lastClipboardText else { return }
+        lastClipboardText = text
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     func connect(_ card: DeviceCard, pinnedCode: String? = nil) {
         // One person watches one screen. A second click brings the open
         // session forward rather than opening a second one.
@@ -541,6 +569,11 @@ final class ViewerModel: ObservableObject {
             self?.sessionEnded()
         }
         controller.onSendFiles = { [weak self] in self?.chooseAndSendFiles() }
+        let mine = card.isMine
+        controller.onKeyChange = { [weak self] isKey in
+            guard mine else { return }
+            self?.syncClipboard(windowIsKey: isKey)
+        }
         window = controller
         openCardID = id
         controller.show()
@@ -716,9 +749,8 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     }
 
     func onClipboard(text: String) {
-        Task { @MainActor in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+        Task { @MainActor [weak self] in
+            self?.model?.receiveClipboard(text)
         }
     }
 

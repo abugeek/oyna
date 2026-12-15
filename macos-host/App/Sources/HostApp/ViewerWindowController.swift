@@ -38,6 +38,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     var renderer: ViewerRenderer { video.renderer }
     let audio = ViewerAudioPlayer()
     var onSendFiles: (() -> Void)?
+    /// Called when the session window becomes or stops being the key window.
+    var onKeyChange: ((Bool) -> Void)?
 
     private let window: NSWindow
     private let video: ViewerVideoView
@@ -318,6 +320,14 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     // MARK: - NSWindowDelegate
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        onKeyChange?(true)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        onKeyChange?(false)
+    }
 
     func windowDidResize(_ notification: Notification) {
         layoutCapsule()
