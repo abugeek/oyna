@@ -1303,6 +1303,15 @@ public sealed partial class MainWindow : Window
                 InfoBarSeverity.Warning);
             return;
         }
+        if (card.IsRoomPanel)
+        {
+            var target = card.Host.Contains(':')
+                ? $"[{card.Host}]:{card.Port}"
+                : $"{card.Host}:{card.Port}";
+            CastToRoom(card.Name, target);
+            ShowDevicesInfo($"Casting this PC to {card.Name}.", InfoBarSeverity.Success);
+            return;
+        }
         if (card.IsKnown)
         {
             if (!card.IsNearby || string.IsNullOrWhiteSpace(card.Host))
@@ -2976,3 +2985,5 @@ public sealed record TrustedDeviceItem(
 
     public bool FilesEnabled => (PermissionsBits & Native.PermFiles) != 0;
 }
+
+public sealed record TrustedDeviceItem(string Name, string PermissionLabel, string PublicKeyHex);

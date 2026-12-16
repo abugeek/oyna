@@ -49,4 +49,64 @@ public static class Program
             _ = new App();
         });
     }
+
+    private static (string? InstanceId, ushort? Port, string? DataDir, bool AllowMultiInstance) ParseLaunchOptions(string[] args)
+    {
+        string? instanceId = null;
+        ushort? port = null;
+        string? dataDir = null;
+        var allowMulti = IsTruthyEnv("OYNA_ALLOW_MULTI_INSTANCE");
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (TryReadOption(args, ref i, arg, "--instance", out var instValue))
+            {
+                instanceId = instValue;
+                allowMulti = true;
+            }
+            else if (TryReadOption(args, ref i, arg, "--port", out var portValue) &&
+                     ushort.TryParse(portValue, out var parsedPort) && parsedPort > 0)
+            {
+                port = parsedPort;
+            }
+            else if (TryReadOption(args, ref i, arg, "--data-dir", out var dirValue))
+            {
+                dataDir = dirValue;
+                allowMulti = true;
+            }
+        }
+
+        return (instanceId, port, dataDir, allowMulti);
+    }
+
+    private static bool TryReadOption(string[] args, ref int index, string current, string flag, out string? value)
+    {
+        if (string.Equals(current, flag, StringComparison.OrdinalIgnoreCase))
+        {
+            if (index + 1 < args.Length)
+            {
+                index++;
+                value = args[index];
+                return true;
+            }
+            value = null;
+            return false;
+        }
+        var prefix = flag + "=";
+        if (current.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            value = current[prefix.Length..];
+            return true;
+        }
+        value = null;
+        return false;
+    }
+
+    private static bool IsTruthyEnv(string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        return string.Equals(value, "1", StringComparison.Ordinal) ||
+               string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+    }
 }

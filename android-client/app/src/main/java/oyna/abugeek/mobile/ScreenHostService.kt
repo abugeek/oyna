@@ -1379,6 +1379,10 @@ class ScreenHostService : Service() {
                     if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
                     return
                 }
+                codec.releaseOutputBuffer(index, false)
+            } catch (error: IllegalStateException) {
+                if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
+                return
             }
         } finally {
             runCatching { codec.stop() }
@@ -1715,7 +1719,7 @@ class ScreenHostService : Service() {
         private const val UPLINK_NACK = 1
         private const val DATA_SHARDS = 10
         private const val PARITY_SHARDS = 2
-        private const val QUEUE_FRAMES = 4
-        private const val MAX_BITRATE_KBPS = 20_000
+        private const val QUEUE_FRAMES = 16
+        private const val MAX_BITRATE_KBPS = 8_000
     }
 }

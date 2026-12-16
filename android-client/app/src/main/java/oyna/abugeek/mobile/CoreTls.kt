@@ -50,6 +50,12 @@ data class PairOutcome(
             peerTier != FfiPairingChoice.MINE
 }
 
+/** Result and authenticated peer name from pairing. */
+data class PairOutcome(
+    val result: PairResult,
+    val peerName: String? = null,
+)
+
 /** The code and emblem the person compares on both screens. */
 data class PairingComparison(
     val digits: String,

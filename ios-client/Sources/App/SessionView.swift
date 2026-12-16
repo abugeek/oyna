@@ -467,7 +467,6 @@ struct SessionView: View {
 
     private func showControls() {
         controlsVisible = true
-        scheduleHide()
     }
 
     private func scheduleHide() {

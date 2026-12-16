@@ -50,6 +50,8 @@ public sealed class DeviceCard
 
     public bool IsLoginScreen => Role == "loginwindow";
 
+    public bool IsRoomPanel => string.Equals(Role, "room", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>One line under the name, in the §3 words.</summary>
     public string StatusLine
     {
@@ -58,6 +60,10 @@ public sealed class DeviceCard
             if (NeedsUpdate)
             {
                 return "Needs an Oyna update";
+            }
+            if (IsRoomPanel)
+            {
+                return IsNearby ? "Classroom panel · Click to cast" : "Not seen nearby";
             }
             if (!IsKnown)
             {
@@ -140,9 +146,11 @@ public sealed class DeviceCard
     /// <summary>One spoken label for the card: name first, then the status line.</summary>
     public string AccessibleName => $"{Name}, {StatusLine}";
 
-    public string AccessibleHint => IsKnown
-        ? "Opens this device in a window"
-        : "Adds this device after you compare a code";
+    public string AccessibleHint => IsRoomPanel
+        ? "Casts this PC to this classroom panel"
+        : IsKnown
+            ? "Opens this device in a window"
+            : "Adds this device after you compare a code";
 
     internal bool SameAs(DeviceCard other) =>
         Name == other.Name && CanonicalName == other.CanonicalName &&
