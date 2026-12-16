@@ -53,11 +53,12 @@ jobs:
         with:
           python-version: "3.11"
       # Plan 14 PR5: the redactor refuses keys/tokens, and the committed rig
-      # data must still come out unchanged (already redacted on 2026-10-31).
+      # data must come out unchanged; --check fails when a file still needs
+      # redaction (phase 1 redacted 2026-10-31, phase 2 2026-12-16).
       - name: Redactor self-test
         run: |
           python3 scripts/redact-rig-data.py --selftest
-          python3 scripts/redact-rig-data.py docs/verification/data > /dev/null
+          python3 scripts/redact-rig-data.py --check docs/verification/data
       # Plan 13 rule 8 / SEC8: no secret values in log calls.
       - name: Check logs for secret values
         run: python3 scripts/check-log-secrets.py
