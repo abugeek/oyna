@@ -36,6 +36,16 @@ mod windows_e2e {
     const WAIT_TIMEOUT: Duration = Duration::from_secs(20);
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    /// This test binary cannot be the host's `--wgc-worker` child: libtest
+    /// rejects the flag, so every session would wait 5 s for a worker that
+    /// never attaches and then fall back to DXGI. Force DXGI from the start so
+    /// sessions stream at once and the test does not depend on that wait.
+    fn use_dxgi_capture() {
+        // SAFETY: called while holding TEST_LOCK and before this test starts a
+        // host, so no host thread of this binary reads the variable meanwhile.
+        unsafe { std::env::set_var("OYNA_DXGI_CAPTURE", "1") };
+    }
+
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct ComparisonPrompt {
         id: u32,
@@ -239,6 +249,7 @@ mod windows_e2e {
         let _guard = TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        use_dxgi_capture();
         let port = reserve_loopback_port();
         let host_dir = tempfile::tempdir().expect("host temp dir");
         let viewer_dir = tempfile::tempdir().expect("viewer temp dir");
@@ -653,6 +664,7 @@ mod windows_e2e {
         let _guard = TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        use_dxgi_capture();
         let log_dir = tempfile::tempdir().expect("log temp dir");
         let log_dir_cstr = CString::new(log_dir.path().to_str().unwrap()).unwrap();
         assert_eq!(unsafe { oyna_win_ffi_init(log_dir_cstr.as_ptr()) }, OYNA_OK);
