@@ -510,7 +510,9 @@ fn probe_oyna_ports(
         }
     });
 
-    let mut hosts = found.lock().map(|guard| guard.clone()).unwrap_or_default();
+    let mut hosts = found
+        .lock()
+        .map_or_else(|_| Vec::new(), |guard| guard.clone());
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }
