@@ -67,6 +67,11 @@ pub struct InputInjector {
     touch_device: Option<windows_sys::Win32::UI::Controls::HSYNTHETICPOINTERDEVICE>,
     #[cfg(target_os = "windows")]
     pen_device: Option<windows_sys::Win32::UI::Controls::HSYNTHETICPOINTERDEVICE>,
+    /// Use real synthetic touch and pen devices when Windows offers them.
+    /// Always true outside tests; the fallback test turns it off so it
+    /// checks mouse emulation on any machine.
+    #[cfg(target_os = "windows")]
+    synthetic_pointer: bool,
 }
 
 // SAFETY: HSYNTHETICPOINTERDEVICE is an opaque Windows kernel handle;
@@ -87,6 +92,8 @@ impl InputInjector {
             touch_device: None,
             #[cfg(target_os = "windows")]
             pen_device: None,
+            #[cfg(target_os = "windows")]
+            synthetic_pointer: true,
         }
     }
 
@@ -588,7 +595,7 @@ impl InputInjector {
                 PT_TOUCH, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_PRESSURE,
             };
 
-            if self.touch_device.is_none() {
+            if self.synthetic_pointer && self.touch_device.is_none() {
                 // SAFETY: CreateSyntheticPointerDevice is a standard Win32 API.
                 let dev =
                     unsafe { CreateSyntheticPointerDevice(PT_TOUCH, 10, POINTER_FEEDBACK_DEFAULT) };
@@ -684,7 +691,7 @@ impl InputInjector {
                 PEN_MASK_TILT_Y, PT_PEN,
             };
 
-            if self.pen_device.is_none() {
+            if self.synthetic_pointer && self.pen_device.is_none() {
                 // SAFETY: CreateSyntheticPointerDevice is a standard Win32 API.
                 let dev =
                     unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) };
@@ -972,6 +979,12 @@ mod tests {
     #[test]
     fn test_injector_touch_and_pen_fallbacks() {
         let mut injector = InputInjector::new(0, 0, 1920, 1080);
+        // Windows machines that accept synthetic touch and pen input would
+        // never reach the mouse fallback this test checks.
+        #[cfg(target_os = "windows")]
+        {
+            injector.synthetic_pointer = false;
+        }
         let perm = GuestPermission::default();
 
         // Touch down, move, up
