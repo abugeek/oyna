@@ -47,6 +47,33 @@ LONG_HEX = re.compile(r"(?i)\b[0-9a-f]{32,}\b")
 LONG_TOKEN = re.compile(r"\b(?![0-9a-fA-F]{40,}\b)[A-Za-z0-9+/_-]{40,}={0,2}\b")
 # A JWT has dots, so the single-run pattern above would miss it.
 JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+)?")
+# A file or URL path such as `docs/verification/data/phase-1/soak-2026-11-03`
+# also matches LONG_TOKEN, because `/`, `-` and `_` are base64 characters. A
+# path is made of short words (lower, UPPER or CamelCase) and numbers; a key
+# or token has long runs that mix upper case, lower case and digits. So a run
+# with a `/` whose every piece is a short word or number is a path, not a
+# secret.
+PATH_PIECE = re.compile(r"[a-z]+\d*|[A-Z]+\d*|(?:[A-Z][a-z]+)+\d*|\d+")
+PATH_PIECE_MAX = 20
+# A UUID with a short label, such as the GPU id `nvidia-smi -L` prints, is an
+# identifier, not a key; the bare UUIDs in Android logs are too short to match.
+LABELLED_UUID = re.compile(
+    r"(?:[A-Za-z]{1,8}-)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+    r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def is_path_or_identifier(value: str) -> bool:
+    """True for a long run that is a path or a labelled UUID, not a token."""
+    if LABELLED_UUID.fullmatch(value):
+        return True
+    if "/" not in value:
+        return False
+    pieces = [piece for piece in re.split(r"[/_-]", value) if piece]
+    return bool(pieces) and all(
+        len(piece) <= PATH_PIECE_MAX and PATH_PIECE.fullmatch(piece) for piece in pieces
+    )
+
 
 # Placeholders from the 2026-10-31 redaction that must survive a second run.
 KNOWN_PLACEHOLDERS = {
@@ -117,18 +144,22 @@ class Redactor:
         r"(?i)(?:commit|revision|sha-?1|sha-?256|checksum|digest|hash|fingerprint)"
         r"[^\n]{0,24}$"
     )
+    # `branch: fix/phase2 @ <commit>`, as the rig-id scripts print it.
+    GIT_REF_CONTEXT = re.compile(r"(?i)\bbranch:[ \t]*\S+[ \t]*@[ \t]*$")
 
     def _assert_no_secrets(self, text: str) -> None:
         for match in LONG_HEX.finditer(text):
             context = text[max(0, match.start() - 60):match.start()]
-            if self.HASH_CONTEXT.search(context):
+            if self.HASH_CONTEXT.search(context) or self.GIT_REF_CONTEXT.search(context):
                 continue
             raise SecretFound(f"a long hex value (key or token): {match.group(0)[:16]}…")
-        for pattern, what in ((JWT, "a JWT"),
-                              (LONG_TOKEN, "a long token-looking value")):
-            match = pattern.search(text)
-            if match:
-                raise SecretFound(f"{what}: {match.group(0)[:16]}…")
+        match = JWT.search(text)
+        if match:
+            raise SecretFound(f"a JWT: {match.group(0)[:16]}…")
+        for match in LONG_TOKEN.finditer(text):
+            if is_path_or_identifier(match.group(0)):
+                continue
+            raise SecretFound(f"a long token-looking value: {match.group(0)[:16]}…")
         if "-----BEGIN " in text:
             raise SecretFound("a PEM private key")
 
@@ -220,6 +251,14 @@ def selftest() -> int:
         "key 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0",
         "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+        # Tokens that contain `/`, `-` or `_` are still refused, not taken for paths.
+        "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "GITHUB_TOKEN=ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0",
+        "url https://api.example.com/v1/session/Zk9mQ2xLb3RqVnBzWHlHdE1hUWJmTnJ2Y0tP",
+        "slack xoxb-1234567890-0987654321-AbCdEfGhIjKlMnOpQrStUvWx",
+        "base64 key: c2VjcmV0LWtleS1mb3ItdGVzdGluZy1vbmx5LWRvLW5vdC11c2U=",
+        # A 40-hex value next to "branch" but not as `branch: ref @` is still a key.
+        "branch secret 959df247d0ab7472a0af924cf8eacd6aa4d4fa0b",
     ):
         try:
             Redactor().redact(secret)
@@ -233,6 +272,21 @@ def selftest() -> int:
     check("a commit id is not a secret", Redactor().redact(commit) == commit)
     checksum = '{"sha256": "' + "ab" * 32 + '"}'
     check("a checksum is not a secret", Redactor().redact(checksum) == checksum)
+    # Harmless long values from the committed rig data must pass unchanged.
+    for harmless, why in (
+        ("output in docs/verification/data/phase-1/soak-2026-11-03/", "a repo path"),
+        ("see https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html",
+         "a documentation URL"),
+        ("C:/Users/Public/Documents/OynaCapture/session-2026-11-06/frames", "a Windows path"),
+        ("GPU 0: NVIDIA GeForce RTX 5070 (UUID: GPU-4cb3bc65-05a8-af67-3536-14af73597a8b)",
+         "a labelled GPU UUID"),
+        ("branch: fix/phase2-windows-android @ 959df247d0ab7472a0af924cf8eacd6aa4d4fa0b",
+         "a branch and its commit"),
+    ):
+        try:
+            check(f"{why} is not a secret", Redactor().redact(harmless) == harmless)
+        except SecretFound:
+            check(f"{why} is not a secret", False)
     return 0 if failures == 0 else 3
 
 
