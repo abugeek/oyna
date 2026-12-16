@@ -633,8 +633,7 @@ pub(super) async fn handle_packet(
                         if let Ok(done) = protocol::FileDone::decode(&packet.payload) {
                             let names = files
                                 .as_ref()
-                                .map(|session| session.saved_names().to_vec())
-                                .unwrap_or_default();
+                                .map_or_default(|session| session.saved_names().to_vec());
                             // Transfer id, status and counts only: names
                             // never reach a log line (plan 06 security
                             // checklist), but the observer is in-process.

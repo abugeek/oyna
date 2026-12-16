@@ -319,8 +319,7 @@ impl RecordingObserver {
     fn permission_problems(&self) -> Vec<String> {
         self.permission_problems
             .lock()
-            .map(|problems| problems.clone())
-            .unwrap_or_default()
+            .map_or_default(|problems| problems.clone())
     }
 }
 
@@ -1942,8 +1941,7 @@ impl PipelineState {
     fn opened_displays(&self) -> Vec<usize> {
         self.opened
             .lock()
-            .map(|opened| opened.iter().map(|(display, _, _)| *display).collect())
-            .unwrap_or_default()
+            .map_or_default(|opened| opened.iter().map(|(display, _, _)| *display).collect())
     }
 
     fn last_fps(&self, display: usize) -> Option<u32> {
@@ -2191,10 +2189,7 @@ struct FakeSelector {
 
 impl FakeSelector {
     fn asked(&self) -> Vec<ViewerScreen> {
-        self.asked
-            .lock()
-            .map(|asked| asked.clone())
-            .unwrap_or_default()
+        self.asked.lock().map_or_default(|asked| asked.clone())
     }
 }
 

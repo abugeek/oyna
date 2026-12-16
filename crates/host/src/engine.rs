@@ -165,7 +165,7 @@ pub async fn run_with_shutdown(
     };
 
     tracing::info!(
-        addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(),
+        addr = %listener.local_addr().map_or_default(|addr| addr.to_string()),
         platform = %config.platform,
         "OynaStream host listening"
     );
