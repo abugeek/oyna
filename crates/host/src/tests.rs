@@ -1041,7 +1041,7 @@ fn one_off_viewers_get_control_after_ten_seconds() {
     let mut watch_only = ViewerAccess::new(true, start);
     watch_only.mark_one_off();
     watch_only.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
-    assert!(!watch_only.control_allowed(start + Duration::from_secs(3_600)));
+    assert!(!watch_only.control_allowed(start + Duration::from_hours(1)));
 }
 
 #[test]
@@ -4012,7 +4012,7 @@ async fn a_paired_device_gets_one_thumbnail_without_activating() {
     let reply = preconnect_thumbnail_reply(ViewerAccess::new(false, Instant::now())).await;
     let (kind, payload) = reply.expect("a thumbnail keyframe");
     assert_eq!(kind, oyna_protocol::TYPE_VIDEO);
-    assert!(!payload.is_empty());
+    assert_ne!(payload.as_slice(), &[] as &[u8]);
 }
 
 #[tokio::test]

@@ -515,7 +515,7 @@ mod tests {
         access.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
 
         let before = start + Duration::from_millis(9_999);
-        let at = start + Duration::from_millis(10_000);
+        let at = start + Duration::from_secs(10);
         let after = start + Duration::from_millis(10_001);
 
         for action in [
@@ -548,7 +548,7 @@ mod tests {
         let start = Instant::now();
         let mut access = ViewerAccess::new(true, start);
         access.grant_files();
-        let later = start + Duration::from_secs(3_600);
+        let later = start + Duration::from_hours(1);
 
         assert!(!access.files_allowed(later), "files need control too");
         assert_eq!(

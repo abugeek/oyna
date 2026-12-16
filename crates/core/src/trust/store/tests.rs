@@ -1076,7 +1076,7 @@ fn remote_revocation_clears_active_once_grant() {
             &guest,
             Platform::Android,
             NOW,
-            std::time::Duration::from_secs(3600),
+            std::time::Duration::from_hours(1),
         )
         .unwrap();
     assert!(h.store.is_trusted_peer(&x.key()));

@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 /// How long a pairing offer stays open.
-pub const OFFER_LIFETIME: Duration = Duration::from_secs(120);
+pub const OFFER_LIFETIME: Duration = Duration::from_mins(2);
 /// Rejections allowed before the lockout starts.
 pub const MAX_REJECTIONS: u32 = 5;
 /// How long new attempts are refused after [`MAX_REJECTIONS`] rejections.
@@ -90,7 +90,7 @@ mod tests {
         let gate = OfferGate::new(start);
         assert!(gate.check(start + Duration::from_secs(119)).is_ok());
         assert_eq!(
-            gate.check(start + Duration::from_secs(120)),
+            gate.check(start + Duration::from_mins(2)),
             Err(GateError::Expired)
         );
     }

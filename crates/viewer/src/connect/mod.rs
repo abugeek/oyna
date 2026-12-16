@@ -259,7 +259,7 @@ impl ViewerRuntime {
         if let Ok(mut guard) = self.preconnect_pool.entry.lock()
             && let Some(entry) = guard.as_ref()
             && entry.key == key
-            && entry.created_at.elapsed() < Duration::from_millis(3000)
+            && entry.created_at.elapsed() < Duration::from_secs(3)
         {
             pre_opened = guard.take().map(|e| e.session);
         }
@@ -310,7 +310,7 @@ impl ViewerRuntime {
         if let Ok(guard) = self.preconnect_pool.entry.lock()
             && let Some(entry) = guard.as_ref()
             && entry.key == key
-            && entry.created_at.elapsed() < Duration::from_millis(3000)
+            && entry.created_at.elapsed() < Duration::from_secs(3)
         {
             return Ok(true);
         }
@@ -332,11 +332,11 @@ impl ViewerRuntime {
         }
 
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(3000)).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
             if let Ok(mut guard) = pool_clone.entry.lock()
                 && let Some(entry) = guard.as_ref()
                 && entry.key == key_clone
-                && entry.created_at.elapsed() >= Duration::from_millis(3000)
+                && entry.created_at.elapsed() >= Duration::from_secs(3)
             {
                 tracing::debug!("preconnect session expired after 3.0 s; dropping");
                 let _ = guard.take();

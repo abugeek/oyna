@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn import_clamps_ttl_and_enforces_capacity() {
-        let store = TicketStore::new(Duration::from_secs(60), 2);
+        let store = TicketStore::new(Duration::from_mins(1), 2);
         let tickets = vec![
             ExportedServerTicket {
                 key: b"k1".to_vec(),

@@ -657,7 +657,7 @@ async fn handle_connection(
                 let guest_key = one.peer_key;
                 let slot = ViewerSlot::acquire(&active_viewers, slots);
                 let served = tokio::time::timeout(
-                    Duration::from_secs(3_600),
+                    Duration::from_hours(1),
                     admit_and_serve_with_continuity(
                         one.stream,
                         peer,

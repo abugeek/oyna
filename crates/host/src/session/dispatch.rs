@@ -723,27 +723,28 @@ pub(super) async fn handle_packet(
                 Err(error) => tracing::warn!(%error, "malformed streamClose"),
             }
         }
-        TYPE_CLIPBOARD if access.allows(HostAction::ClipboardWrite, Instant::now()) => {
-            if payload.len() <= protocol::CLIPBOARD_LIMIT {
-                match String::from_utf8(payload) {
-                    Ok(text) => {
-                        if backends.clipboard.write_text(&text) {
-                            tracing::info!(bytes = text.len(), "clipboard updated");
-                        } else {
-                            tracing::warn!("clipboard update failed");
-                            if let Err(error) = packet_tx
-                                .send(protocol::notice_packet(
-                                    "Could not update the host clipboard",
-                                ))
-                                .await
-                            {
-                                tracing::debug!(?error, "packet_tx.send failed");
-                            }
+        TYPE_CLIPBOARD
+            if access.allows(HostAction::ClipboardWrite, Instant::now())
+                && payload.len() <= protocol::CLIPBOARD_LIMIT =>
+        {
+            match String::from_utf8(payload) {
+                Ok(text) => {
+                    if backends.clipboard.write_text(&text) {
+                        tracing::info!(bytes = text.len(), "clipboard updated");
+                    } else {
+                        tracing::warn!("clipboard update failed");
+                        if let Err(error) = packet_tx
+                            .send(protocol::notice_packet(
+                                "Could not update the host clipboard",
+                            ))
+                            .await
+                        {
+                            tracing::debug!(?error, "packet_tx.send failed");
                         }
                     }
-                    Err(error) => {
-                        tracing::warn!(%error, "clipboard payload is not UTF-8");
-                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "clipboard payload is not UTF-8");
                 }
             }
         }

@@ -8,11 +8,13 @@
     clippy::naive_bytecount
 )]
 
+use oyna_win_ffi::{OYNA_ERROR_INVALID_ARGUMENT, oyna_host_scan_offer_qr};
+#[cfg(windows)]
 use oyna_win_ffi::{
-    OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_OK, OynaHostConfig,
-    oyna_host_allow_pairing, oyna_host_close_pairing, oyna_host_free, oyna_host_scan_offer_qr,
-    oyna_host_start, oyna_host_stop,
+    OYNA_ERROR_NOT_AVAILABLE, OYNA_OK, OynaHostConfig, oyna_host_allow_pairing,
+    oyna_host_close_pairing, oyna_host_free, oyna_host_start, oyna_host_stop,
 };
+#[cfg(windows)]
 use std::ffi::CString;
 
 #[test]

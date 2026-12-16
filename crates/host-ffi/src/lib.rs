@@ -39,7 +39,8 @@ mod viewer;
 pub use viewer::{
     DiscoveredHost, PairingChoice, PairingConfig, PairingEvents, PairingOutcome, RemoteSession,
     ViewerAuth, ViewerConfig, ViewerEvents, ViewerFailure, ViewerMetrics, ViewerPairing,
-    ViewerStreamInfo, cancel_pre_connect, discover_hosts, pre_connect_host,
+    ViewerStreamInfo, ViewerThumbnail, cancel_pre_connect, discover_hosts, fetch_thumbnail,
+    pre_connect_host,
 };
 
 /// Keeps the non-blocking log writer alive for the process.

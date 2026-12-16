@@ -1468,7 +1468,7 @@ class MainActivity : ComponentActivity() {
                     updateModeButton()
                     // A pointer is only worth capturing when there is one.
                     pointerButton.visibility = if (hasPointer()) View.VISIBLE else View.GONE
-                    updatePointerButton()
+                    updatePointerCaptureButton()
                     player.setEnabled(features.audio && audioRoute.playsOnClient)
                 }
             }
@@ -2019,14 +2019,14 @@ class MainActivity : ComponentActivity() {
         // The window answers through the listener below; a refusal arrives as a
         // release with no capture in between.
         surfaceView.requestPointerCapture()
-        updatePointerButton()
+        updatePointerCaptureButton()
     }
 
     private fun releasePointerCapture(why: String) {
         if (!pointerCapture.release(why)) return
         surfaceView.releasePointerCapture()
         client?.sendRelative(0, 0, 0)
-        updatePointerButton()
+        updatePointerCaptureButton()
     }
 
     /**
@@ -2046,7 +2046,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun updatePointerButton() {
+    private fun updatePointerCaptureButton() {
         if (!::pointerButton.isInitialized) return
         pointerButton.backgroundTintList = ColorStateList.valueOf(
             if (pointerCapture.isCaptured) ConsoleStyle.accent(this) else 0x1FFFFFFF,
@@ -3467,13 +3467,13 @@ class MainActivity : ComponentActivity() {
         }
         this.trackpad.cancel()
         trackpadMode = trackpad
-        if (relativeMode != look) toggleRelativeMode() else updatePointerButton()
+        if (relativeMode != look) toggleRelativeMode() else updatePointerModeButton()
         if (trackpad) {
             Toast.makeText(this, R.string.pointer_trackpad_hint, Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun updatePointerButton() {
+    private fun updatePointerModeButton() {
         setCapsuleIcon(
             relativeButton,
             when {
@@ -3546,7 +3546,7 @@ class MainActivity : ComponentActivity() {
         scrolling = false
         twoFingerMode = TwoFingerMode.NONE
         swallowUntilUp = false
-        updatePointerButton()
+        updatePointerModeButton()
         hideKeyboard()
         client?.sendRelative(0, 0, 0)
     }
@@ -3744,7 +3744,7 @@ class MainActivity : ComponentActivity() {
             // A capture that outlived focus would keep the pointer away from
             // whatever the person switched to.
             surfaceView.releasePointerCapture()
-            updatePointerButton()
+            updatePointerCaptureButton()
         }
     }
 

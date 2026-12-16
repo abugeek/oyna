@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use oyna_protocol::RESUME_TOKEN_LEN;
 
 /// How long a resume token stays valid after creation (60 s per plan 18 / SC2).
-pub const RESUME_TOKEN_LIFETIME: Duration = Duration::from_secs(60);
+pub const RESUME_TOKEN_LIFETIME: Duration = Duration::from_mins(1);
 /// Maximum retained in-memory resume tokens to prevent unbounded growth under
 /// rapid reconnect churn.
 const MAX_RESUME_TOKENS: usize = 64;

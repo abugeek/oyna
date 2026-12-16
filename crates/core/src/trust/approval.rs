@@ -9,7 +9,7 @@ use crate::identity::{Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 use crate::pairing::validate_name;
 
 /// How long a request waits for an answer.
-pub const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
+pub const APPROVAL_LIFETIME: Duration = Duration::from_mins(2);
 
 const LABEL: &[u8] = b"oyna-approval-v1";
 

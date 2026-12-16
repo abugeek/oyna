@@ -38,13 +38,13 @@ impl DnsSdAdvertiser {
 impl Advertiser for DnsSdAdvertiser {
     fn register(&self, info: &AdvertiseInfo<'_>) -> Result<(), String> {
         let device_name = info.instance_name.trim();
-        let label = if !device_name.is_empty() {
-            device_name.to_string()
-        } else {
+        let label = if device_name.is_empty() {
             match info.rid {
                 Some(rid) => neutral_label("Mac", &rid),
                 None => "Mac".to_string(),
             }
+        } else {
+            device_name.to_string()
         };
         let txt = txt_record(
             (!device_name.is_empty()).then_some(device_name),

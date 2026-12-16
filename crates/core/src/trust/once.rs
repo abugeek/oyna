@@ -22,11 +22,11 @@ use super::TrustedDevice;
 use crate::identity::PUBLIC_KEY_LEN;
 
 /// How long a one-time device has to open its session after the pairing.
-pub const ONCE_START_WINDOW: Duration = Duration::from_secs(120);
+pub const ONCE_START_WINDOW: Duration = Duration::from_mins(2);
 /// How long a one-time device may reconnect after its session drops.
 pub const ONCE_RECONNECT_GRACE: Duration = Duration::from_secs(30);
 /// The longest a one-time pairing lasts, counted from the pairing.
-pub const ONCE_LIFETIME: Duration = Duration::from_secs(3_600);
+pub const ONCE_LIFETIME: Duration = Duration::from_hours(1);
 
 type Key = [u8; PUBLIC_KEY_LEN];
 

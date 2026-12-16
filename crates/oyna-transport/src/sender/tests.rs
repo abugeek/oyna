@@ -26,7 +26,7 @@ fn sends_a_frame_as_udp_datagrams() {
         parity_shards: 1,
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
-        heartbeat_interval: Duration::from_secs(60),
+        heartbeat_interval: Duration::from_mins(1),
         delay_gradient: false,
     })
     .unwrap();
@@ -90,7 +90,7 @@ fn parity_follows_data_after_the_spread_and_keyframes_get_more() {
         parity_shards: 1,
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
-        heartbeat_interval: Duration::from_secs(60),
+        heartbeat_interval: Duration::from_mins(1),
         delay_gradient: false,
     })
     .unwrap();
@@ -317,7 +317,7 @@ fn sends_sealed_audio_ahead_of_video_and_repairs_audio_nacks() {
             parity_shards: 1,
             queue_frames: 8,
             max_datagram_size: SenderConfig::default_max_datagram_size(),
-            heartbeat_interval: Duration::from_secs(60),
+            heartbeat_interval: Duration::from_mins(1),
             delay_gradient: false,
         },
         &token,
@@ -386,7 +386,7 @@ fn authenticated_sender_answers_sealed_udp_nacks_once() {
             parity_shards: 1,
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 8,
-            heartbeat_interval: Duration::from_secs(60),
+            heartbeat_interval: Duration::from_mins(1),
             delay_gradient: false,
         },
         &token,
@@ -448,7 +448,7 @@ fn plaintext_sender_does_not_read_uplink_nacks() {
         parity_shards: 1,
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 8,
-        heartbeat_interval: Duration::from_secs(60),
+        heartbeat_interval: Duration::from_mins(1),
         delay_gradient: false,
     })
     .unwrap();
@@ -491,7 +491,7 @@ fn authenticated_sender_surfaces_sealed_input_once() {
             parity_shards: 1,
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 64,
-            heartbeat_interval: Duration::from_secs(60),
+            heartbeat_interval: Duration::from_mins(1),
             delay_gradient: false,
         },
         &token,
@@ -543,7 +543,7 @@ fn sends_a_sealed_input_ack() {
             parity_shards: 1,
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 64,
-            heartbeat_interval: Duration::from_secs(60),
+            heartbeat_interval: Duration::from_mins(1),
             delay_gradient: false,
         },
         &token,
@@ -579,7 +579,7 @@ fn delay_gradient_stamps_departure_time_on_media_packets() {
         parity_shards: 1,
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 64,
-        heartbeat_interval: Duration::from_secs(60),
+        heartbeat_interval: Duration::from_mins(1),
         delay_gradient: true,
     })
     .unwrap();
@@ -611,7 +611,7 @@ fn audio_is_not_blocked_by_slow_paced_video_frame() {
         parity_shards: 2,
         queue_frames: 4,
         max_datagram_size: HEADER_SIZE + 512,
-        heartbeat_interval: Duration::from_secs(60),
+        heartbeat_interval: Duration::from_mins(1),
         delay_gradient: false,
     })
     .unwrap();

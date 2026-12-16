@@ -1379,11 +1379,10 @@ class ScreenHostService : Service() {
                     if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
                     return
                 }
-                codec.releaseOutputBuffer(index, false)
-            } catch (error: IllegalStateException) {
-                if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
-                return
             }
+        } catch (error: IllegalStateException) {
+            if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
+            return
         } finally {
             runCatching { codec.stop() }
             runCatching { codec.release() }

@@ -127,10 +127,10 @@ impl SessionHistory {
 
     /// Records the end of a session. Ending one twice keeps the first end.
     pub fn end(&mut self, id: u64, now: u64) {
-        if let Some(entry) = self.entry_mut(id) {
-            if entry.ended_at.is_none() {
-                entry.ended_at = Some(now.max(entry.started_at));
-            }
+        if let Some(entry) = self.entry_mut(id)
+            && entry.ended_at.is_none()
+        {
+            entry.ended_at = Some(now.max(entry.started_at));
         }
     }
 
@@ -271,15 +271,19 @@ mod tests {
 
     #[test]
     fn damaged_or_oversized_storage_reads_as_empty() {
-        assert!(
+        assert_eq!(
             SessionHistory::from_json("{not json")
                 .newest_first()
-                .is_empty()
+                .as_slice(),
+            &[]
         );
         let big = format!(
             "{{\"entries\":[], \"pad\":\"{}\"}}",
             "a".repeat(MAX_STORED_BYTES)
         );
-        assert!(SessionHistory::from_json(&big).newest_first().is_empty());
+        assert_eq!(
+            SessionHistory::from_json(&big).newest_first().as_slice(),
+            &[]
+        );
     }
 }

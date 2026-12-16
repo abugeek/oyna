@@ -555,8 +555,8 @@ mod tests {
         assert_eq!(ack.height, 1080);
         assert_eq!(ack.fps, 60);
         assert_eq!(ack.display_id, 0x0102_0304);
-        assert_eq!(ack.point_width, 1920.0);
-        assert_eq!(ack.point_height, 1080.0);
+        assert!((ack.point_width - 1920.0).abs() <= f32::EPSILON);
+        assert!((ack.point_height - 1080.0).abs() <= f32::EPSILON);
         assert_eq!(ack.transport, 1);
         assert_eq!(ack.input_space, 1);
         assert_eq!(ack.udp_source_port, 42_000);
