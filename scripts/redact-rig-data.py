@@ -11,7 +11,7 @@ know which address is the Mac and which is the PC:
 
     scripts/redact-rig-data.py --write \
         --mac-ip 192.168.1.5 --win-ip 192.168.1.9 --phone-ip 192.168.1.10 \
-        --mac-name "Abdullahs-Mac-mini" --win-name ABUPC --owner Abdullah \
+        --mac-name "Jordans-Mac-mini" --win-name JORDANPC --owner Jordan \
         docs/verification/data/phase-1/nightly/2026-11-02.json
 
 Without a role map every private address still becomes a stable placeholder
@@ -182,7 +182,7 @@ class Redactor:
         return text
 
     def _replace_roles(self, text: str) -> str:
-        # Longest first so "Abdullahs-Mac-mini" is replaced before "Abdullah".
+        # Longest first so "Jordans-Mac-mini" is replaced before "Jordan".
         for source, placeholder in sorted(self.names.items(), key=lambda item: -len(item[0])):
             text = re.sub(rf"(?i)\b{re.escape(source)}\b", placeholder, text)
         return text
@@ -310,43 +310,43 @@ def selftest() -> int:
     redactor = Redactor(
         roles={"192.168.1.5": "MAC_HOST_IP", "192.168.1.9": "WIN_PC_IP",
                "192.168.1.10": "PHONE_IP"},
-        names={"Abdullahs-Mac-mini": "mac-host", "ABUPC": "WIN-PC"},
-        owner="Abdullah",
+        names={"Jordans-Mac-mini": "mac-host", "JORDANPC": "WIN-PC"},
+        owner="Jordan",
     )
     fixture = (
-        "Host 192.168.1.5 (Abdullahs-Mac-mini.local), viewer 192.168.1.9 "
-        "(ABUPC), phone 192.168.1.10. Owner Abdullah. Pairing code 810 642. "
-        "MAC 02:00:5e:10:00:01. mail abdullah@example.com. "
+        "Host 192.168.1.5 (Jordans-Mac-mini.local), viewer 192.168.1.9 "
+        "(JORDANPC), phone 192.168.1.10. Owner Jordan. Pairing code 810 642. "
+        "MAC 02:00:5e:10:00:01. mail jordan@example.com. "
         "Other host 10.0.0.7 and HOST_1.local already redacted."
     )
     output = redactor.redact(fixture)
     check("the Mac address is a role placeholder", "MAC_HOST_IP" in output)
     check("the PC address is a role placeholder", "WIN_PC_IP" in output)
     check("the phone address is a role placeholder", "PHONE_IP" in output)
-    check("the Mac name is gone", "Abdullahs-Mac-mini" not in output)
-    check("the PC name is gone", "ABUPC" not in output)
-    check("the owner name is gone", "Abdullah" not in output)
+    check("the Mac name is gone", "Jordans-Mac-mini" not in output)
+    check("the PC name is gone", "JORDANPC" not in output)
+    check("the owner name is gone", "Jordan" not in output)
     check("the pairing code is gone", "810 642" not in output and "810" not in output)
     check("the MAC address is gone", "02:00:5e:10:00:01" not in output)
-    check("the email is gone", "abdullah@example.com" not in output)
+    check("the email is gone", "jordan@example.com" not in output)
     check("an unknown address becomes a stable placeholder", "LAN_IP_1" in output)
     check("a known placeholder survives", "HOST_1.local" in output)
     check("idempotent", redactor.redact(output) == output)
 
-    wifi = ('wifi SSID: "abu_home" UnderlyingNetworks: Null], '
+    wifi = ('wifi SSID: "maple_home" UnderlyingNetworks: Null], '
             "Scan probed for SSID 'NEIGHBOUR1995', mCurrentSSID = ab41BF1B38, SSID ''")
     wifi_out = Redactor().redact(wifi)
     check("Wi-Fi names are gone",
-          "abu_home" not in wifi_out and "NEIGHBOUR1995" not in wifi_out
+          "maple_home" not in wifi_out and "NEIGHBOUR1995" not in wifi_out
           and "ab41BF1B38" not in wifi_out)
     check("Wi-Fi redaction is idempotent", Redactor().redact(wifi_out) == wifi_out)
-    check("a bare SSID= is gone", "abu_home" not in Redactor().redact("  * SSID=abu_home"))
-    encoded = "id_str=%7B%22configKey%22%3A%22%5C%22abu_home%5C%22WPA_PSK%22%7D"
+    check("a bare SSID= is gone", "maple_home" not in Redactor().redact("  * SSID=maple_home"))
+    encoded = "id_str=%7B%22configKey%22%3A%22%5C%22maple_home%5C%22WPA_PSK%22%7D"
     encoded_out = Redactor().redact(encoded)
     check("a URL-encoded network name is gone",
-          "abu_home" not in encoded_out and Redactor().redact(encoded_out) == encoded_out)
+          "maple_home" not in encoded_out and Redactor().redact(encoded_out) == encoded_out)
     check("an adb serial is gone",
-          "ALDE6R" not in Redactor().redact("ALDE6R2516001927  device usb:2-1.2 product:X"))
+          "XQ7TEST" not in Redactor().redact("XQ7TEST000000042  device usb:2-1.2 product:X"))
     package = "com.example.framework.grs.local.model.CountryCodeBean"
     check("a Java package is not a host name", Redactor().redact(package) == package)
     check("Android logs are scanned", ".logcat" in TEXT_SUFFIXES)
@@ -359,7 +359,7 @@ def selftest() -> int:
     check("Android install folders and app hashes are gone",
           "sjzkATvg" not in apk_out and "hK5u0i" not in apk_out and "2XN0qk" not in apk_out)
     ids = ("udid:41BB722E93256EB97E2EE907B2BB918A14B86E18057FB8C36817A3843A9E "
-           "deviceId: 655B78FAAA316C74BC48489FF315A5B6***, serial: ALDE6R2516001927 "
+           "deviceId: 655B78FAAA316C74BC48489FF315A5B6***, serial: XQ7TEST000000042 "
            "Product ID:   00330-80000-00000-AA194 "
            "(UUID: GPU-4cb3bc65-05a8-af67-3536-14af73597a8b)")
     try:
@@ -368,7 +368,7 @@ def selftest() -> int:
         ids_out = ids
     check("hardware ids are gone",
           ids_out.count("<DEVICE_ID>") == 5 and "41BB722E" not in ids_out
-          and "ALDE6R" not in ids_out and "4cb3bc65" not in ids_out)
+          and "XQ7TEST" not in ids_out and "4cb3bc65" not in ids_out)
     check("hardware id redaction is idempotent", Redactor().redact(ids_out) == ids_out)
 
     # A run without roles still leaks nothing personal.

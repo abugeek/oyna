@@ -131,14 +131,14 @@ Xcode is signed in to that account.
 
 ```sh
 # Device host with an offer open: pair by comparing the code and emblem.
-PAIR_DEVICE=1 bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
+PAIR_DEVICE=1 bash ios-client/run-device.sh DEVICE_ID MACBOOK_IP 5901 h264
 
 # OPA2 long-code host: import the code, upgrade once, then delete it.
 PAIRING_FILE='/absolute/private/pairing.key' \
-  bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
+  bash ios-client/run-device.sh DEVICE_ID MACBOOK_IP 5901 h264
 
 # Device TLS: open a pairing offer on the host first.
-PAIR_DEVICE=1 bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 hevc
+PAIR_DEVICE=1 bash ios-client/run-device.sh DEVICE_ID MACBOOK_IP 5901 hevc
 ```
 
 The helper has no plaintext mode: set `PAIR_DEVICE=1` or `PAIRING_FILE` for a

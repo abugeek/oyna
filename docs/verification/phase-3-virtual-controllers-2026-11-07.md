@@ -32,7 +32,7 @@ ViGEmBus                                 Running            C:\WINDOWS\system32\
 
 | Check | Where | Result |
 |---|---|---|
-| `cargo test -p oyna-windows-host --features vigem-tests --test vigem_pads` | rig (`abupc`, Windows 11, RTX 5070, ViGEmBus 1.22.0) | 5 tests, 0 failures |
+| `cargo test -p oyna-windows-host --features vigem-tests --test vigem_pads` | rig (`win-pc`, Windows 11, RTX 5070, ViGEmBus 1.22.0) | 5 tests, 0 failures |
 | `cargo test -p oyna-windows-host` | rig | 34 tests, 0 failures |
 | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig | clean |
 | `cargo test --workspace --exclude oyna-tauri` | rig | all binaries pass |

@@ -53,12 +53,12 @@ warning and removed.
 | `cargo fmt --all -- --check` | Mac mini | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 1147 tests, 0 failures (10 of them new) |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1059 tests, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 1059 tests, 0 failures |
 
-| `the_real_display_configuration_is_readable` (ignored, run in the interactive session) | rig `abupc` | passes: `source 0 -> target 4355: 2560x1440 at 300.002 Hz, desktop (0, 0)`, 1 path, 72 bytes of path info, 128 bytes of mode info |
-| `the_real_display_configuration_round_trips` (ignored, run in the interactive session) | rig `abupc` | passes: the same configuration applied back with no display appearing, vanishing or changing size or rate |
-| `the_crash_path_round_trips_through_the_file` (ignored, run in the interactive session) | rig `abupc` | passes: capture, write, read back, apply, clear — the whole crash path against the machine's own displays |
+| `the_real_display_configuration_is_readable` (ignored, run in the interactive session) | rig `win-pc` | passes: `source 0 -> target 4355: 2560x1440 at 300.002 Hz, desktop (0, 0)`, 1 path, 72 bytes of path info, 128 bytes of mode info |
+| `the_real_display_configuration_round_trips` (ignored, run in the interactive session) | rig `win-pc` | passes: the same configuration applied back with no display appearing, vanishing or changing size or rate |
+| `the_crash_path_round_trips_through_the_file` (ignored, run in the interactive session) | rig `win-pc` | passes: capture, write, read back, apply, clear — the whole crash path against the machine's own displays |
 
 All three were run with someone at the machine, through a scheduled task in the
 logged-in session, and the task was deleted afterwards.

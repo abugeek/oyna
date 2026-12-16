@@ -113,7 +113,7 @@ in `fuzz/corpus/<target>/` after fixing it.
 Android (host already running; phone connected over adb):
 
 ```powershell
-.\scripts\smoke-real-device.ps1 -HostAddress 192.168.1.5 `
+.\scripts\smoke-real-device.ps1 -HostAddress WIN_PC_IP `
   -AndroidSerial TFY-LX1 -DurationSeconds 20
 ```
 
@@ -125,7 +125,7 @@ writes `logcat.txt` and `summary.txt` under `.tmp/smoke-android-<timestamp>/`.
 iPhone (macOS host):
 
 ```bash
-DEVICE_ID=... HOST=192.168.1.4 PORT=5901 \
+DEVICE_ID=... HOST=MACBOOK_IP PORT=5901 \
   bash scripts/smoke-ios-real-device.sh
 ```
 

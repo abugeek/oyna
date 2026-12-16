@@ -110,8 +110,8 @@ ffmpeg -f lavfi -i color=c=0xFF0000:s=320x240:r=10 -frames:v 10 \
 | `swift test --filter OynaRenderTests` | 6 tests, 0 failures |
 | `swift test` (whole package) | 72 + 6 tests, 0 failures |
 | `swift build` in `macos-host/` | clean |
-| `cargo clippy --workspace --all-targets -- -D warnings` (rig `abupc`) | exit 0 |
-| `cargo test --workspace` (rig `abupc`) | 1141 tests, 0 failures |
+| `cargo clippy --workspace --all-targets -- -D warnings` (rig `win-pc`) | exit 0 |
+| `cargo test --workspace` (rig `win-pc`) | 1141 tests, 0 failures |
 
 The rig run covers the Rust side of the same commit; `OynaRender` itself is
 Swift and is only built on the Mac.
