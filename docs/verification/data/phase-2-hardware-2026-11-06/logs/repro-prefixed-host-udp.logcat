@@ -159,7 +159,7 @@
 11-07 10:29:25.968 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:29:25.968 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:29:25.969 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 10:29:25.969 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:29:25.969 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:29:25.970 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:29:25.970 V/ActivityManager( 1529): startProcess: name=oyna.abugeek.android app=null knownToBeDead=false thread=null pid=-1 preloadStatus=-1
 11-07 10:29:25.970 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -633,7 +633,7 @@
 11-07 10:29:26.200 I/AGPService( 1607): GpuPolicyManager: m_currentPkgName - oyna.abugeek.android
 11-07 10:29:26.200 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 10:29:26.200 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 10:29:26.253 D/nativeloader(28415): Configuring clns-4 for other apk /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/lib/arm64:/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:29:26.253 D/nativeloader(28415): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:29:26.257 W/abugeek.android(28415): ApkAssets1 has N = 0
 11-07 10:29:26.257 W/abugeek.android(28415): ApkAssets1 has N = 0
 11-07 10:29:26.264 W/HwCust  (28415): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1049,7 +1049,7 @@
 11-07 10:29:26.655 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#2721 address = 0xb400007bb0c137f0
 11-07 10:29:26.655 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#2721] address:0xb400007bb0c137f0 has destroyed
 11-07 10:29:26.655 I/Oyna    (28415): low-latency Wi-Fi lock acquired
-11-07 10:29:26.727 D/nativeloader(28415): Load /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk): ok
+11-07 10:29:26.727 D/nativeloader(28415): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:29:26.818 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:29:26.819 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:29:26.821 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
@@ -1068,9 +1068,9 @@
 11-07 10:29:26.888 W/VideoCapabilities(28415): Unsupported mime image/vnd.android.heic
 11-07 10:29:26.942 W/VideoCapabilities(28415): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:29:26.943 W/VideoCapabilities(28415): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:29:26.964 D/nativeloader(28415): Load /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!classes4.dex): ok
+11-07 10:29:26.964 D/nativeloader(28415): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:29:26.970 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
-11-07 10:29:26.996 I/Oyna    (28415): start 192.168.1.5:5901
+11-07 10:29:26.996 I/Oyna    (28415): start WIN_PC_IP:5901
 11-07 10:29:27.001 I/HwForceDarkManager(28415): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:29:27.004 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:29:27.014 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1156,7 +1156,7 @@
 11-07 10:29:27.084 W/InputMethodManager(28415): startInputReason = 6
 11-07 10:29:27.084 I/Oyna    (28415): ack kind=2 size=41
 11-07 10:29:27.085 I/Oyna    (28415): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:29:27.086 I/Oyna    (28415): OYN2 UDP punch sent to 192.168.1.5:21098 from 37216
+11-07 10:29:27.086 I/Oyna    (28415): OYN2 UDP punch sent to WIN_PC_IP:21098 from 37216
 11-07 10:29:27.087 I/SurfaceControl(28415): nativeRelease 0xb400007d0e2cef10 count: 2
 11-07 10:29:27.087 I/SurfaceControl(28415): ~SurfaceControl 0xb400007d0e2cef10
 11-07 10:29:27.087 I/SurfaceControl(28415): nativeRelease 0xb400007d0e2d4240 count: 2
@@ -1664,9 +1664,9 @@
 11-07 10:29:31.305 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:29:31.305 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:29:31.331 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:29:31.337 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:29:31.337 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:29:31.338 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:29:31.343 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:29:31.343 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:29:31.343 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:29:31.348 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 10:29:31.359 D/ProfileInstaller(28415): Installing profile for oyna.abugeek.android

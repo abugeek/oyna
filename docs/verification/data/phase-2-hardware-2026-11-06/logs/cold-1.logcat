@@ -155,7 +155,7 @@
 11-07 11:00:36.780 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:00:36.780 I/ActivityTaskManager( 1529): executeRequest result:0
 11-07 11:00:36.781 V/ActivityManager( 1529): startProcess: name=oyna.abugeek.android app=null knownToBeDead=false thread=null pid=-1 preloadStatus=-1
-11-07 11:00:36.782 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:00:36.782 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:00:36.782 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:00:36.782 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:00:36.782 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -714,7 +714,7 @@
 11-07 11:00:37.108 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 11:00:37.108 W/ProcBatteryStats( 1529): timer is running , not start, name: com.hihonor.contacts, uid: 10042, tag: *job*/com.hihonor.contacts/com.android.contacts.hap.sim.SimJobIntentService
 11-07 11:00:37.113 D/AudioPolicyService( 1366): getUidState(10042) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
-11-07 11:00:37.115 D/nativeloader( 5957): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:00:37.115 D/nativeloader( 5957): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:00:37.120 I/AGPService( 1607): ExternalEventCode 80008 value 0
 11-07 11:00:37.120 I/AGPService( 1607): surface animation 0, previous animation count 3, rise count 2
 11-07 11:00:37.120 I/AGPService( 1607): animation rise switch off
@@ -1236,7 +1236,7 @@
 11-07 11:00:37.593 I/HwTypeface( 5990): update default font
 11-07 11:00:37.598 I/ActivityThread( 5990): finishPreloaded preloadStatus 0
 11-07 11:00:37.633 W/HwCust  ( 5990): CUST VERSION = false, use class = class com.android.providers.contacts.HwCustDataRowHandlerForGroupMembershipImpl
-11-07 11:00:37.643 D/nativeloader( 5957): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:00:37.643 D/nativeloader( 5957): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:00:37.649 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
 11-07 11:00:37.669 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 11:00:37.672 E/QMI_FW  ( 1874): qmi_cci_get_ref: ref count increased 2
@@ -1262,8 +1262,8 @@
 11-07 11:00:37.809 W/VideoCapabilities( 5957): Unsupported mime image/vnd.android.heic
 11-07 11:00:37.863 W/VideoCapabilities( 5957): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:00:37.864 W/VideoCapabilities( 5957): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:00:37.887 D/nativeloader( 5957): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:00:37.919 I/Oyna    ( 5957): start 192.168.1.5:5901
+11-07 11:00:37.887 D/nativeloader( 5957): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:00:37.919 I/Oyna    ( 5957): start WIN_PC_IP:5901
 11-07 11:00:37.924 I/HwForceDarkManager( 5957): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:00:37.927 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 11:00:37.928 I/WifiHAL (24974): send gennl msg of len : 140 to apps
@@ -1294,7 +1294,7 @@
 11-07 11:00:37.968 I/Oyna    ( 5957): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 11:00:37.971 D/CompatibilityChangeReporter( 5957): Compat change id reported: 163400105; UID 10248; state: ENABLED
 11-07 11:00:37.972 I/Oyna    ( 5957): no trust records to send
-11-07 11:00:37.974 I/Oyna    ( 5957): OYN2 UDP punch sent to 192.168.1.5:18890 from 37970
+11-07 11:00:37.974 I/Oyna    ( 5957): OYN2 UDP punch sent to WIN_PC_IP:18890 from 37970
 11-07 11:00:37.975 I/HwBrightnessPgSceneDetection( 1529): isHealthEyeWhenFlod() sIsContainsFoldPkgfalse
 11-07 11:00:37.975 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:00:37.976 I/InputDispatcher( 1529): Focus entered window: b365b9 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity (server) in display 0
@@ -1939,9 +1939,9 @@
 11-07 11:00:43.061 I/AppEyeFwkBlock( 1529): do monitor
 11-07 11:00:43.197 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed
 11-07 11:00:43.212 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:00:43.230 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:00:43.230 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:00:43.231 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:00:43.256 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:00:43.256 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:00:43.257 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:00:43.551 D/AudioPolicyService( 1366): getUidState(10037) cacheIter->second.first, return cacheIter->second.second(5)
 11-07 11:00:43.596 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2148,9 +2148,9 @@
 11-07 11:00:49.002 I/OynaStats( 5957): UDP media arr=33 key=0 src=32 vkbps=2351 akbps=0 gap=34.1/48.2/48.5 ptsgap=33.1/40.0/41.7 hskip=30 qdelay=1.9/17.9/18.2 fed=33 dec=33 drop=0/0/0/0 late=0:- a2r=45.6/46.9/46.9 dlat=14.6/18.8/19.5 pres=30 pgap=33.2/51.3/66.0 stutter=0 jb=34 aq=0 at=0 dq=0 udp dgram=377 nack=0 unack=0 rrtt=0 kreq=0
 11-07 11:00:49.062 I/AppEyeFwkBlock( 1529): do monitor
 11-07 11:00:49.296 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:00:49.353 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:00:49.353 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:00:49.353 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:00:49.398 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:00:49.398 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:00:49.399 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:00:49.414 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed
 11-07 11:00:49.448 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed

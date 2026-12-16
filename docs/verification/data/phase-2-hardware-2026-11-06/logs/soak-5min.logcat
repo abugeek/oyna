@@ -164,7 +164,7 @@
 11-07 10:54:40.529 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:54:40.529 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:54:40.529 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 10:54:40.530 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:54:40.530 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:54:40.530 D/HwWindowStateEx( 1529): construct win com.android.server.wm.HwWindowStateEx@fe3c10,comp ComponentInfo{oyna.abugeek.android/oyna.abugeek.mobile.MainActivity},mLayoutInCutoutLandscape false
 11-07 10:54:40.531 V/ActivityManager( 1529): startProcess: name=oyna.abugeek.android app=null knownToBeDead=false thread=null pid=-1 preloadStatus=-1
 11-07 10:54:40.531 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
@@ -632,7 +632,7 @@
 11-07 10:54:40.759 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 10:54:40.759 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
 11-07 10:54:40.785 E/Thermal-daemon:hn_thermal( 1633): [shell_back] tempNew :23  tempOld :22
-11-07 10:54:40.821 D/nativeloader( 5264): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:54:40.821 D/nativeloader( 5264): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:54:40.826 W/abugeek.android( 5264): ApkAssets1 has N = 0
 11-07 10:54:40.826 W/abugeek.android( 5264): ApkAssets1 has N = 0
 11-07 10:54:40.833 W/HwCust  ( 5264): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1041,7 +1041,7 @@
 11-07 10:54:41.235 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=da96bbd StatusBar)/@0x479a6f9 - animation-leash of insets_animation#3198] address:0xb400007bb0c2a470 has destroyed
 11-07 10:54:41.235 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3199 address = 0xb400007bb0b0d830
 11-07 10:54:41.235 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3199] address:0xb400007bb0b0d830 has destroyed
-11-07 10:54:41.304 D/nativeloader( 5264): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 10:54:41.304 D/nativeloader( 5264): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:54:41.313 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:54:41.313 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:54:41.394 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
@@ -1076,8 +1076,8 @@
 11-07 10:54:41.499 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
 11-07 10:54:41.518 W/VideoCapabilities( 5264): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:54:41.519 W/VideoCapabilities( 5264): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:54:41.541 D/nativeloader( 5264): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 10:54:41.572 I/Oyna    ( 5264): start 192.168.1.5:5901
+11-07 10:54:41.541 D/nativeloader( 5264): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 10:54:41.572 I/Oyna    ( 5264): start WIN_PC_IP:5901
 11-07 10:54:41.577 I/HwForceDarkManager( 5264): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:54:41.585 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:54:41.590 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1176,7 +1176,7 @@
 11-07 10:54:41.657 I/SurfaceControl( 5264): SurfaceControl 0xb400007d0e2aa290
 11-07 10:54:41.657 I/SurfaceControl( 5264): SurfaceControl 0xb400007d0e2a82f0
 11-07 10:54:41.659 I/Surface ( 5264): setFrameRate frameRate=60.0 compatibility=1 changeFrameRateStrategy=0
-11-07 10:54:41.659 I/Oyna    ( 5264): OYN2 UDP punch sent to 192.168.1.5:2334 from 43973
+11-07 10:54:41.659 I/Oyna    ( 5264): OYN2 UDP punch sent to WIN_PC_IP:2334 from 43973
 11-07 10:54:41.662 I/Oyna    ( 5264): no trust records to send
 11-07 10:54:41.664 I/SurfaceControl( 5264): nativeRelease 0xb400007d0e2b79c0 count: 2
 11-07 10:54:41.664 I/SurfaceControl( 5264): ~SurfaceControl 0xb400007d0e2b79c0
@@ -1693,7 +1693,7 @@
 11-07 10:54:44.612 D/AwareLog( 1682): iawared: WorkingsetProcessCommand subCmd = 357, userId=10248, pid=5264, oyna.abugeek.android
 11-07 10:54:44.612 D/AwareLog( 1682): iawared: WorkingsetPauseCollect oyna.abugeek.android
 11-07 10:54:44.626 W/rot_commitq_0_0(  423): type=1400 audit(0.0:185977): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:54:44.642 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:54:44.642 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:54:44.642 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:54:44.662 W/rot_commitq_0_0(  423): type=1400 audit(0.0:185978): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:54:44.694 W/rot_commitq_0_0(  423): type=1400 audit(0.0:185979): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -1862,12 +1862,12 @@
 11-07 10:54:50.575 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:54:50.645 I/OynaStats( 5264): UDP media arr=26 key=1 src=25 vkbps=2389 akbps=0 gap=42.0/51.1/56.0 ptsgap=42.5/50.1/52.6 hskip=24 qdelay=7.9/15.4/15.8 fed=26 dec=26 drop=0/0/0/0 late=0:- a2r=38.0/45.0/45.3 dlat=15.3/19.3/19.9 pres=24 pgap=34.3/53.7/66.6 stutter=1 jb=31 aq=0 at=0 dq=0 udp dgram=365 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:54:50.686 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:54:50.715 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:54:50.715 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:54:50.715 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:54:50.737 I/abugeek.android( 5264): Background concurrent copying GC freed 6018KB AllocSpace bytes, 288(5808KB) LOS objects, 49% free, 4417KB/8835KB, paused 276us,49us total 100.084ms
 11-07 10:54:50.742 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186141): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:54:50.782 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186142): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:54:50.788 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:54:50.788 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:54:50.789 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:54:50.826 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186143): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:54:50.862 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186144): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -2049,10 +2049,10 @@
 11-07 10:54:56.874 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186306): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:54:56.907 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:54:56.906 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186307): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:54:56.913 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:54:56.913 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:54:56.913 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:54:56.922 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186308): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:54:56.945 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:54:56.945 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:54:56.945 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:54:57.123 V/BroadcastQueue( 1529): Finished with ordered broadcast BroadcastRecord{db3d94e u0 null}
 11-07 10:54:57.128 E/AwareLog( 1529): HwMtmBroadcastResourceManager: iawareNeedSkipBroadcastSend param error!
@@ -2256,9 +2256,9 @@
 11-07 10:55:02.974 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186481): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:03.022 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186482): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:03.050 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:55:03.056 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:03.056 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:03.057 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:55:03.075 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:03.075 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:03.075 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:03.074 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186483): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:03.106 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186484): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -2405,11 +2405,11 @@
 11-07 10:55:09.120 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:09.120 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:55:09.120 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 10:55:09.130 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:09.130 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:09.131 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:09.134 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186646): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:09.170 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186647): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:09.220 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:09.220 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:09.220 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:09.218 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186648): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:09.234 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186649): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -2585,13 +2585,13 @@
 11-07 10:55:15.238 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186824): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:15.265 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:55:15.266 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186825): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:15.283 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:15.283 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:15.283 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:15.316 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:15.316 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:55:15.318 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186826): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:15.330 W/rot_commitq_0_0(  423): type=1400 audit(0.0:186827): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:15.363 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:15.363 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:15.363 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:15.449 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:55:15.449 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2762,7 +2762,7 @@
 11-07 10:55:21.466 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187003): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:21.492 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:55:21.498 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187004): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:21.507 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:21.507 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:21.508 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:21.519 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:21.520 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -2963,11 +2963,11 @@
 11-07 10:55:27.511 I/ActivityManager( 1529): App 10192/com.instagram.android targets O+, restricted
 11-07 10:55:27.519 D/AudioPolicyService( 1366): getUidState(10192) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
 11-07 10:55:27.551 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:55:27.561 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:27.561 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:27.561 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:27.562 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187177): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:27.578 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187178): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:27.652 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:27.652 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:27.653 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:27.669 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:27.669 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -3111,14 +3111,14 @@
 11-07 10:55:33.674 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187348): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:33.699 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:55:33.710 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187349): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:33.759 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:33.759 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:33.760 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:33.779 V/BroadcastQueue( 1529): Finished with ordered broadcast BroadcastRecord{4f49a09 u0 null}
 11-07 10:55:33.785 D/AudioPolicyService( 1366): getUidState(10192) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
 11-07 10:55:33.785 E/AwareLog( 1529): HwMtmBroadcastResourceManager: iawareNeedSkipBroadcastSend param error!
 11-07 10:55:33.787 I/ActivityManager( 1529): App 10192/com.instagram.android targets O+, restricted
 11-07 10:55:33.793 D/AudioPolicyService( 1366): getUidState(10192) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
-11-07 10:55:33.797 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:33.797 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:33.798 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:33.880 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:33.880 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -3289,9 +3289,9 @@
 11-07 10:55:39.826 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187519): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:39.839 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:55:39.842 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187520): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:39.927 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:39.927 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:39.927 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:55:39.939 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:39.939 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:39.940 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:40.059 E/AwareLog( 1529): HwMtmBroadcastResourceManager: iawareNeedSkipBroadcastSend param error!
 11-07 10:55:40.061 I/OynaStats( 5264): UDP media arr=30 key=0 src=30 vkbps=3169 akbps=0 gap=33.7/45.5/46.2 ptsgap=33.4/35.6/36.6 hskip=29 qdelay=8.0/13.2/15.0 fed=30 dec=30 drop=0/0/0/0 late=0:- a2r=40.4/47.9/48.1 dlat=15.1/17.1/17.3 pres=30 pgap=33.5/50.6/50.7 stutter=0 jb=33 aq=0 at=0 dq=1 udp dgram=473 nack=0 unack=0 rrtt=0 kreq=0
@@ -3545,11 +3545,11 @@
 11-07 10:55:45.922 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187688): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:45.974 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187689): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:45.983 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:55:46.002 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:46.002 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:46.002 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:46.010 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187690): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:46.058 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187691): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:46.084 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:46.084 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:46.084 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:46.129 I/OynaStats( 5264): UDP media arr=26 key=0 src=26 vkbps=2544 akbps=0 gap=41.3/52.2/53.6 ptsgap=45.0/50.7/50.8 hskip=23 qdelay=9.2/13.4/13.6 fed=26 dec=26 drop=0/0/0/0 late=0:- a2r=40.8/53.4/66.4 dlat=15.3/17.4/24.8 pres=26 pgap=34.5/51.7/53.1 stutter=0 jb=26 aq=0 at=0 dq=0 udp dgram=387 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:55:46.306 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -3862,7 +3862,7 @@
 11-07 10:55:52.142 W/rot_commitq_0_0(  423): type=1400 audit(0.0:187854): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:52.165 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:55:52.183 I/OynaStats( 5264): UDP media arr=30 key=0 src=30 vkbps=2551 akbps=0 gap=35.9/48.9/52.1 ptsgap=33.1/51.1/52.7 hskip=26 qdelay=8.0/14.3/14.7 fed=30 dec=30 drop=0/0/0/0 late=0:- a2r=43.4/51.0/51.6 dlat=15.1/16.6/17.1 pres=30 pgap=34.0/51.4/53.0 stutter=0 jb=27 aq=0 at=0 dq=0 udp dgram=407 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:55:52.229 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:52.229 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:52.229 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:52.527 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:52.528 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -4009,11 +4009,11 @@
 11-07 10:55:58.244 I/OynaStats( 5264): UDP media arr=26 key=0 src=25 vkbps=3009 akbps=0 gap=42.5/53.4/55.9 ptsgap=35.4/47.2/48.5 hskip=25 qdelay=9.7/14.6/14.7 fed=26 dec=26 drop=0/0/0/0 late=0:- a2r=32.0/41.9/42.0 dlat=15.7/16.7/17.2 pres=26 pgap=47.8/67.3/68.2 stutter=0 jb=28 aq=0 at=0 dq=1 udp dgram=443 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:55:58.258 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188009): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:58.270 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:55:58.281 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:55:58.281 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:55:58.282 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:58.286 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188010): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:55:58.338 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188011): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:55:58.372 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:55:58.372 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:55:58.373 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:55:58.772 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:55:58.772 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -4217,7 +4217,7 @@
 11-07 10:56:04.334 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188189): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:04.366 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188190): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:04.419 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:04.516 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:04.516 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:04.516 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:04.994 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:56:04.995 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -4358,7 +4358,7 @@
 11-07 10:56:10.518 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188371): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:10.546 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188372): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:10.561 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:10.601 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:10.601 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:10.601 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:10.872 I/WiFi_PRO( 1529): MSG_RETURN_AP_CURRY_RSSI rssi = -58
 11-07 10:56:10.872 I/QosMonitor( 1529): queryRtt: rttType = 3
@@ -4489,9 +4489,9 @@
 11-07 10:56:16.562 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188542): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:16.614 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188543): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:16.667 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:16.683 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:16.683 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:16.683 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:56:16.701 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:16.701 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:16.702 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:16.873 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:56:16.874 I/WifiHAL (24974): send gennl msg of len : 140 to apps
@@ -4621,7 +4621,7 @@
 11-07 10:56:22.731 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:56:22.746 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188711): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:56:22.762 W/rot_commitq_0_0(  423): type=1400 audit(0.0:188712): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:56:22.847 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:22.847 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:22.847 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:22.892 W/AlarmManager( 1529): WAKEUP alarm 392563e when: 47138375 maxWhen: 47138375 pkg: android proc: com.hihonor.android.pushagent.HiPushService tag: *walarm*:com.hihonor.push.alarm.HEARTBEAT trigger action: com.hihonor.push.alarm.HEARTBEAT
 11-07 10:56:22.893 I/ActivityManager( 1529): sendIntentSender target:PendingIntentRecord{ca11520 android broadcastIntent}, intent:flg=0x4 hwFlg=0x110
@@ -4804,7 +4804,7 @@
 11-07 10:56:29.135 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 10:56:29.185 I/TrafficMonitor( 1529): update:rxPkts:838,txPkts:12,rxBytes:953158,txBytes:879
 11-07 10:56:29.185 I/TrafficMonitor( 1529): gettimer:interval=2000
-11-07 10:56:29.207 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:29.207 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:29.208 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:29.521 I/OynaStats( 5264): UDP media arr=26 key=0 src=25 vkbps=2880 akbps=0 gap=39.7/55.1/57.2 ptsgap=43.5/49.4/50.0 hskip=24 qdelay=9.4/12.3/16.7 fed=26 dec=25 drop=0/0/0/0 late=0:- a2r=35.8/44.9/45.9 dlat=15.0/16.6/17.1 pres=25 pgap=33.4/52.6/71.1 stutter=1 jb=31 aq=0 at=0 dq=1 udp dgram=430 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:56:29.747 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -4940,7 +4940,7 @@
 11-07 10:56:35.301 I/vendor.honor.hardware.power@1.0-service( 1301): [HwCommSetPowerState] testScene: soc_control, value: 1 75 80 1 1
 11-07 10:56:35.304 I/SmartChgBase/Data( 3259): HidlPower: SetValue soc_control = 1 75 80 1 1 result 0
 11-07 10:56:35.304 I/SmartChgBase/Arb_HidlParam( 3259): SetHidlValue Success:[module:ASW, scene:soc_control, value:1 75 80 1 1]
-11-07 10:56:35.339 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:35.339 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:35.340 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:35.571 I/OynaStats( 5264): UDP media arr=31 key=0 src=30 vkbps=2795 akbps=0 gap=33.1/46.2/46.2 ptsgap=33.4/36.6/36.6 hskip=30 qdelay=7.4/13.3/13.6 fed=31 dec=30 drop=0/0/0/0 late=0:- a2r=36.6/43.2/43.2 dlat=15.2/16.8/17.2 pres=30 pgap=33.7/49.8/50.1 stutter=0 jb=28 aq=0 at=0 dq=1 udp dgram=419 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:56:35.926 W/rot_commitq_0_0(  423): type=1400 audit(0.0:189080): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -5058,9 +5058,9 @@
 11-07 10:56:41.255 I/TrafficMonitor( 1529): update:rxPkts:685,txPkts:11,rxBytes:729894,txBytes:723
 11-07 10:56:41.255 I/TrafficMonitor( 1529): gettimer:interval=2000
 11-07 10:56:41.353 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:41.359 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:41.359 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:41.359 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:56:41.382 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:41.382 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:41.382 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:41.626 I/OynaStats( 5264): UDP media arr=29 key=0 src=28 vkbps=2534 akbps=0 gap=34.4/46.3/48.2 ptsgap=33.6/40.2/49.6 hskip=29 qdelay=7.8/14.9/15.1 fed=28 dec=28 drop=0/0/0/0 late=0:- a2r=35.1/42.6/44.5 dlat=15.3/16.6/16.9 pres=29 pgap=33.7/50.5/50.9 stutter=0 jb=29 aq=0 at=0 dq=0 udp dgram=390 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:56:41.640 W/Watchdog( 1529): waitState=[0] waitedHalf=[false]
@@ -5192,9 +5192,9 @@
 11-07 10:56:47.304 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:56:47.304 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:56:47.424 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:47.431 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:47.431 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:47.431 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:56:47.526 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:47.526 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:47.527 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:47.675 I/OynaStats( 5264): UDP media arr=30 key=0 src=30 vkbps=2836 akbps=0 gap=32.6/45.1/46.3 ptsgap=33.4/36.8/37.1 hskip=28 qdelay=7.4/13.1/14.9 fed=30 dec=31 drop=0/0/0/0 late=0:- a2r=34.8/41.0/41.5 dlat=14.9/16.9/17.1 pres=31 pgap=33.4/50.7/51.3 stutter=0 jb=27 aq=0 at=0 dq=0 udp dgram=442 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:56:47.697 E/bms_file(23748): file /sys/class/hw_power/charger/direct_charger/direct_charge_succ is invalid
@@ -5335,9 +5335,9 @@
 11-07 10:56:53.458 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:56:53.458 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:56:53.571 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:53.578 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:53.578 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:53.578 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:56:53.669 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:56:53.669 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:56:53.670 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:53.736 I/OynaStats( 5264): UDP media arr=26 key=1 src=26 vkbps=2269 akbps=0 gap=34.0/49.9/54.4 ptsgap=33.6/49.0/49.2 hskip=26 qdelay=6.4/11.4/12.9 fed=27 dec=27 drop=0/0/0/0 late=0:- a2r=34.3/40.4/40.8 dlat=15.0/16.8/18.4 pres=27 pgap=33.7/54.7/70.2 stutter=0 jb=24 aq=0 at=0 dq=0 udp dgram=349 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:56:54.172 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
@@ -5464,7 +5464,7 @@
 11-07 10:56:59.688 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:56:59.688 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:56:59.699 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:56:59.711 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:56:59.711 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:56:59.712 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:56:59.794 I/OynaStats( 5264): UDP media arr=31 key=0 src=30 vkbps=3169 akbps=0 gap=33.5/46.8/51.3 ptsgap=33.4/36.3/50.2 hskip=29 qdelay=8.7/14.6/15.2 fed=31 dec=31 drop=0/0/0/0 late=0:- a2r=35.2/43.8/44.5 dlat=15.2/17.5/25.2 pres=31 pgap=33.5/50.6/55.3 stutter=0 jb=29 aq=0 at=0 dq=1 udp dgram=478 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:57:00.003 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: 30745b5, pkg=android, whenElapsed=47235483, shbElapsed= 0
@@ -5590,10 +5590,10 @@
 11-07 10:57:05.582 W/rot_commitq_0_0(  423): type=1400 audit(0.0:189914): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:05.630 W/rot_commitq_0_0(  423): type=1400 audit(0.0:189915): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:05.759 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:57:05.765 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:05.765 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:05.765 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:05.854 I/OynaStats( 5264): UDP media arr=30 key=0 src=29 vkbps=2719 akbps=0 gap=33.5/48.7/50.2 ptsgap=33.4/43.9/56.5 hskip=28 qdelay=6.5/12.2/12.2 fed=30 dec=30 drop=0/0/0/0 late=0:- a2r=33.3/39.5/41.9 dlat=15.3/16.2/16.9 pres=30 pgap=33.5/50.4/52.6 stutter=0 jb=22 aq=0 at=0 dq=0 udp dgram=411 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:57:05.855 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:05.855 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:05.856 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:05.882 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:57:05.882 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -5729,9 +5729,9 @@
 11-07 10:57:11.782 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190094): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:11.901 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:57:11.909 I/OynaStats( 5264): UDP media arr=30 key=0 src=29 vkbps=2326 akbps=0 gap=34.4/54.6/61.3 ptsgap=33.5/50.3/50.5 hskip=29 qdelay=7.4/12.9/13.0 fed=30 dec=29 drop=0/0/0/0 late=0:- a2r=37.9/40.9/41.0 dlat=15.1/17.7/17.9 pres=29 pgap=33.3/52.2/68.2 stutter=0 jb=26 aq=0 at=0 dq=1 udp dgram=359 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:57:11.927 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:11.927 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:11.928 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:57:12.000 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:12.000 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:12.001 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:12.055 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:57:12.055 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -5841,9 +5841,9 @@
 11-07 10:57:17.894 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190266): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:17.956 I/OynaStats( 5264): UDP media arr=28 key=0 src=28 vkbps=2960 akbps=0 gap=34.3/55.3/57.3 ptsgap=33.5/49.6/53.0 hskip=25 qdelay=7.9/12.9/14.2 fed=28 dec=29 drop=0/0/0/0 late=0:- a2r=35.8/42.3/43.3 dlat=15.2/16.8/17.7 pres=28 pgap=33.9/53.6/67.6 stutter=0 jb=27 aq=0 at=0 dq=0 udp dgram=442 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:57:18.044 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:57:18.050 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:18.050 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:18.051 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:57:18.143 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:18.143 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:18.144 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:18.181 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:57:18.181 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -5973,9 +5973,9 @@
 11-07 10:57:23.958 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190432): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:24.000 I/OynaStats( 5264): UDP media arr=28 key=0 src=28 vkbps=2072 akbps=0 gap=35.4/52.8/53.1 ptsgap=34.2/50.5/51.4 hskip=26 qdelay=4.1/15.0/16.2 fed=28 dec=28 drop=0/0/0/0 late=0:- a2r=37.5/44.7/45.3 dlat=14.9/16.3/16.6 pres=28 pgap=36.3/52.5/53.2 stutter=0 jb=29 aq=0 at=0 dq=1 udp dgram=337 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:57:24.158 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:57:24.166 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:24.166 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:24.166 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:57:24.185 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:24.185 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:24.185 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:24.217 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 10:57:24.373 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -6094,9 +6094,9 @@
 11-07 10:57:30.122 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190598): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:30.158 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190599): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:30.198 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:57:30.214 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:30.214 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:30.214 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:57:30.226 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:30.226 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:30.226 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:30.497 I/TrafficMonitor( 1529): expired arrive. level:-1
 11-07 10:57:30.497 I/TrafficMonitor( 1529): during_ms:2014,period_ms:2000
@@ -6227,9 +6227,9 @@
 11-07 10:57:36.206 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190760): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:36.254 W/rot_commitq_0_0(  423): type=1400 audit(0.0:190761): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:36.266 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:57:36.279 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:36.279 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:36.279 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:57:36.371 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:36.371 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:36.372 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:36.535 I/TrafficMonitor( 1529): expired arrive. level:-1
 11-07 10:57:36.535 I/TrafficMonitor( 1529): during_ms:2008,period_ms:2000
@@ -6476,7 +6476,7 @@
 11-07 10:57:48.486 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191098): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:48.538 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191099): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:48.550 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191100): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:57:48.556 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:57:48.556 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:57:48.557 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:48.596 I/TrafficMonitor( 1529): expired arrive. level:-1
 11-07 10:57:48.596 I/TrafficMonitor( 1529): during_ms:2010,period_ms:2000
@@ -6598,7 +6598,7 @@
 11-07 10:57:54.340 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:57:54.550 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191268): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:54.562 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:57:54.569 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:57:54.569 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:57:54.569 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:57:54.582 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191269): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:57:54.614 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191270): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -6734,9 +6734,9 @@
 11-07 10:58:00.522 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:58:00.522 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:58:00.613 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:00.640 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:00.640 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:00.640 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:58:00.641 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:00.641 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:00.642 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:00.683 I/TrafficMonitor( 1529): expired arrive. level:-1
 11-07 10:58:00.683 I/TrafficMonitor( 1529): during_ms:2009,period_ms:2000
@@ -6861,9 +6861,9 @@
 11-07 10:58:06.714 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 440215 ,tx_speed = 164 ,isSpeedOk = true ,mBestSpeedInPeriod = 440215
 11-07 10:58:06.740 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:58:06.740 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 10:58:06.745 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:06.745 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:06.745 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:58:06.784 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:06.784 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:06.784 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:06.797 W/AlarmManager( 1529): WAKEUP alarm 6cd9d5 when: 47162280 maxWhen: 47242280 pkg: com.google.android.gms proc: com.google.android.gms tag: *walarm*:com.google.android.location.ALARM_WAKEUP_ACTIVITY_DETECTION trigger action: com.google.android.location.ALARM_WAKEUP_ACTIVITY_DETECTION
 11-07 10:58:06.797 W/AlarmManager( 1529): WAKEUP alarm 3308abe when: 47229595 maxWhen: 47454595 pkg: com.instagram.android proc: com.instagram.android tag: *walarm*:action_batch_upload trigger action: action_batch_upload
@@ -6984,21 +6984,21 @@
 11-07 10:58:06.926 I/HwFrameworkSecurityPartsFactory( 5592): add HwFrameworkSecurityPartsFactory to memory.
 11-07 10:58:06.927 I/ResourcesManager( 5592): applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
 11-07 10:58:06.926 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191611): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:58:06.931 D/nativeloader( 5589): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/lib/arm64:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/base.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos
+11-07 10:58:06.931 D/nativeloader( 5589): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos
 11-07 10:58:06.931 D/nativeloader( 5589): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:58:06.934 D/nativeloader( 5592): Configuring clns-4 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/lib/arm64:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/base.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.tachyon
+11-07 10:58:06.934 D/nativeloader( 5592): Configuring clns-4 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.tachyon
 11-07 10:58:06.934 D/nativeloader( 5592): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:58:06.935 D/nativeloader( 5589): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/lib/arm64:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/base.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos
+11-07 10:58:06.935 D/nativeloader( 5589): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos
 11-07 10:58:06.935 D/nativeloader( 5589): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:58:06.938 D/nativeloader( 5589): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/lib/arm64:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/base.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos
-11-07 10:58:06.938 D/nativeloader( 5592): Configuring clns-5 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/lib/arm64:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/base.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.tachyon
+11-07 10:58:06.938 D/nativeloader( 5589): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos
+11-07 10:58:06.938 D/nativeloader( 5592): Configuring clns-5 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.tachyon
 11-07 10:58:06.938 D/nativeloader( 5592): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:58:06.938 D/nativeloader( 5589): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:58:06.962 W/rot_commitq_0_0(  423): type=1400 audit(0.0:191612): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:58:06.974 W/id.apps.tachyon( 5592): Failed to find entry 'classes.dex': Entry not found
 11-07 10:58:06.974 W/id.apps.tachyon( 5592): Failed to find entry 'classes.dex': Entry not found
 11-07 10:58:06.975 W/id.apps.tachyon( 5592): Failed to find entry 'classes.dex': Entry not found
-11-07 10:58:06.976 D/nativeloader( 5592): Configuring clns-6 for other apk /data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/base.apk:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.arm64_v8a.apk:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.ru.apk:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.xxxhdpi.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/lib/arm64:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/base.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/split_config.r
+11-07 10:58:06.976 D/nativeloader( 5592): Configuring clns-6 for other apk /data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/base.apk:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.arm64_v8a.apk:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.ru.apk:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.xxxhdpi.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/split_config.r
 11-07 10:58:06.981 W/id.apps.tachyon( 5592): ApkAssets1 has N = 0
 11-07 10:58:06.982 W/id.apps.tachyon( 5592): ApkAssets1 has N = 0
 11-07 10:58:06.982 W/id.apps.tachyon( 5592): ApkAssets1 has N = 0
@@ -7016,7 +7016,7 @@
 11-07 10:58:07.004 W/oid.apps.photos( 5589): Failed to find entry 'classes.dex': Entry not found
 11-07 10:58:07.007 W/oid.apps.photos( 5589): Failed to find entry 'classes.dex': Entry not found
 11-07 10:58:07.009 W/oid.apps.photos( 5589): Failed to find entry 'classes.dex': Entry not found
-11-07 10:58:07.010 D/nativeloader( 5589): Configuring clns-7 for other apk /data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/base.apk:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.arm64_v8a.apk:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.ru.apk:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.xxxhdpi.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/lib/arm64:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/base.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/split_config.ru.apk!/l
+11-07 10:58:07.010 D/nativeloader( 5589): Configuring clns-7 for other apk /data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/base.apk:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.arm64_v8a.apk:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.ru.apk:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.xxxhdpi.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.arm64_v8a.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/split_config.ru.apk!/l
 11-07 10:58:07.013 I/AwareBitmapCacher( 5592): init processName:com.google.android.apps.tachyon pid=5592 uid=10132
 11-07 10:58:07.037 W/oid.apps.photos( 5589): ApkAssets1 has N = 0
 11-07 10:58:07.037 W/oid.apps.photos( 5589): ApkAssets1 has N = 0
@@ -7055,11 +7055,11 @@
 11-07 10:58:07.121 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:8
 11-07 10:58:07.121 W/ProcBatteryStats( 1529): timer is running , not start, name: com.google.android.apps.tachyon, uid: 10132, tag: Application creation -> Application.onCreate -> Startup Listeners -> CrashStartupListener
 11-07 10:58:07.122 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 10:58:07.124 D/nativeloader( 5592): Load /data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/lib/arm64/libjingle_peerconnection_so.so using class loader ns clns-6 (caller=/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/base.apk): ok
+11-07 10:58:07.124 D/nativeloader( 5592): Load /data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/lib/arm64/libjingle_peerconnection_so.so using class loader ns clns-6 (caller=/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/base.apk): ok
 11-07 10:58:07.124 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:58:07.125 I/org.webrtc.Logging( 5592): vclib: jingle_peerconnection_so (382.0.1003547261.duo.android_20261019.01_p1) was loaded normally!
 11-07 10:58:07.125 I/org.webrtc.Logging( 5592): vclib: NativeLibraryLoader: loading jingle_peerconnection_so complete.
-11-07 10:58:07.126 D/nativeloader( 5592): Load /data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/lib/arm64/libnative_crash_handler_jni.so using class loader ns clns-6 (caller=/data/app/~~SE36Yf9gaXfEVsDPI0kKhA==/com.google.android.apps.tachyon-qZ9eQKz3mrjj3tVruMJCWQ==/base.apk!classes4.dex): ok
+11-07 10:58:07.126 D/nativeloader( 5592): Load /data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/lib/arm64/libnative_crash_handler_jni.so using class loader ns clns-6 (caller=/data/app/~~<APK_DIR>/com.google.android.apps.tachyon-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:58:07.128 I/PackageManager( 1529): setEnabledSetting pkg:com.google.android.apps.tachyon, className:com.google.android.libraries.communications.conference.ui.intents.ChitChatGatewayActivity, newState:1, flags:1, userId:0, CallingPid:5592, CallingUid:10132
 11-07 10:58:07.128 W/ProcBatteryStats( 1529): timer is not running , not stop, name: com.google.android.apps.tachyon, uid: 10132, tag: Application creation -> Application.onCreate -> Startup Listeners -> CrashStartupListener
 11-07 10:58:07.129 I/PackageManager( 1529): setEnabledSetting pkg:com.google.android.apps.tachyon, className:com.google.android.libraries.communications.conference.ui.intents.TelecomCallBackGatewayActivity, newState:1, flags:1, userId:0, CallingPid:5592, CallingUid:10132
@@ -7092,7 +7092,7 @@
 11-07 10:58:07.184 I/AppManager( 3189): dependence has been existed:5592 -> 2949
 11-07 10:58:07.198 I/TY_com.google.android.gms.auth.aang.migration.MigrationUtils( 5592): [000:059][5701] Using GoogleAuthClient for getToken for 1p app: com.google.android.apps.tachyon [CONTEXT service_id=343 ]
 11-07 10:58:07.200 I/TY_com.google.android.gms.auth.aang.migration.MigrationUtils( 5592): [000:060][5709] Using GoogleAuthClient for getToken for 1p app: com.google.android.apps.tachyon [CONTEXT service_id=343 ]
-11-07 10:58:07.204 D/nativeloader( 5589): Load /data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/lib/arm64/libnative_crash_handler_jni.so using class loader ns clns-7 (caller=/data/app/~~UmfqQxpLPI_oVrOVLArQ_w==/com.google.android.apps.photos-X6FXXrsPjaq40p7SaV1HlQ==/base.apk!classes2.dex): ok
+11-07 10:58:07.204 D/nativeloader( 5589): Load /data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/lib/arm64/libnative_crash_handler_jni.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.apps.photos-<APK_DIR>/base.apk!classes2.dex): ok
 11-07 10:58:07.206 D/CompatibilityChangeReporter( 1529): Compat change id reported: 161252188; UID 10036; state: DISABLED
 11-07 10:58:07.211 I/TY_com.google.android.apps.tachyon.gnp.GnpRegistrationDataProviderImpl( 5592): [000:072][5658] Retrieving and preparing registration payloads for accounts.
 11-07 10:58:07.213 I/AppManager( 3189): dependence has been existed:5592 -> 2949
@@ -7559,7 +7559,7 @@
 11-07 10:58:12.747 I/TrafficMonitor( 1529): count:226,rx_sum:703,tx_sum:14,rxBytes:745771,during_ms:2010,rx_speed:371030.3482587065,tx_speed:1283.582089552239,rto:50.214285714285715
 11-07 10:58:12.747 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 371030 ,tx_speed = 1283 ,isSpeedOk = true ,mBestSpeedInPeriod = 371030
 11-07 10:58:12.835 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:12.880 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:12.880 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:12.880 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:12.923 E/bms_file(23748): file /sys/class/hw_power/charger/direct_charger/direct_charge_succ is invalid
 11-07 10:58:12.924 E/bms_file(23748): file /sys/class/hw_power/charger/direct_charger/direct_charge_succ is invalid
@@ -7678,13 +7678,13 @@
 11-07 10:58:18.773 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 414436 ,tx_speed = 184 ,isSpeedOk = true ,mBestSpeedInPeriod = 414436
 11-07 10:58:18.903 I/keystore2(  623): keystore2::watchdog: Watchdog thread idle -> terminating. Have a great day.
 11-07 10:58:18.926 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:18.970 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:18.970 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:18.971 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:18.985 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -59, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 4175762, currentTxPackets: 32692, currentTxFailed: 4, currentRxBytes: 559325125, currentRxPackets: 484731
 11-07 10:58:18.986 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:58:18.990 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:58:18.990 I/WifiScoreReport( 1529):  rawScore = 72, score = 60, wifiInfo.score = 60
-11-07 10:58:19.044 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:19.044 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:19.044 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:19.047 I/AppEyeFwkBlock( 1529): do monitor
 11-07 10:58:19.074 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192019): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -7816,7 +7816,7 @@
 11-07 10:58:25.035 I/WifiScoreReport( 1529):  rawScore = 74, score = 60, wifiInfo.score = 60
 11-07 10:58:25.048 I/AppEyeFwkBlock( 1529): do monitor
 11-07 10:58:25.087 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:25.114 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:25.114 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:25.115 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:25.174 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192195): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:58:25.226 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192196): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -7937,11 +7937,11 @@
 11-07 10:58:31.135 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 10:58:31.136 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:58:31.155 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:31.161 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:31.161 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:31.162 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:31.174 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:58:31.188 I/aptouch_daemon( 1492): check_afe_status, afe[90 120 X1] [ctrl:X40020 ftr:X100] dif[27 -33] raw[36362 25397] [exp:X0 aN:0 lo:0]
-11-07 10:58:31.259 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:31.259 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:31.259 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:31.306 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192357): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:58:31.354 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192358): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -8086,9 +8086,9 @@
 11-07 10:58:37.117 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:58:37.117 I/WifiScoreReport( 1529):  rawScore = 74, score = 60, wifiInfo.score = 60
 11-07 10:58:37.265 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:37.297 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:37.297 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:37.297 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:58:37.303 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:37.303 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:37.303 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:37.450 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192524): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:58:37.466 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192525): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -8209,7 +8209,7 @@
 11-07 10:58:43.445 I/HwDualBandManager( 1529): handle2gApStrongWifiRssiChange
 11-07 10:58:43.445 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 8
 11-07 10:58:43.446 I/QosMonitor( 1529): postEventFromNative: msg=100,arg1=4,arg2=10
-11-07 10:58:43.447 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:43.447 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:43.447 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:43.450 D/HihonorWifiWatchdogStateMachine( 1529): nothing to do
 11-07 10:58:43.452 I/HihonorWifiWatchdogStateMachine( 1529): high data flow: protection_counter = 40,  not_detect_counter = 0
@@ -8224,7 +8224,7 @@
 11-07 10:58:43.458 I/HihonorWifiWatchdogStateMachine( 1529): PTcp RTT:0, rtt pkt=0, tcp_rx=0, tcp_tx=0, tcp_reTran=0, rtRate=0
 11-07 10:58:43.458 I/HihonorWifiWatchdogStateMachine( 1529): start computeQosLevel tcpRtt = 0 ,rssi = -59 ,mBestSpeedInPeriod = 550012
 11-07 10:58:43.458 I/HihonorWifiWatchdogStateMachine( 1529): smoothConsecutiveQosResults, currentQosLevel = 3
-11-07 10:58:43.463 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:43.463 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:43.464 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:43.598 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192703): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:58:43.611 I/PGAudioState( 3189): already clear stopByZero Time  sessionId : 465
@@ -8326,7 +8326,7 @@
 11-07 10:58:49.187 I/WifiScoreReport( 1529):  rawScore = 74, score = 60, wifiInfo.score = 60
 11-07 10:58:49.356 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 10:58:49.535 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:49.591 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:49.591 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:49.591 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:49.698 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192871): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:58:49.730 W/rot_commitq_0_0(  423): type=1400 audit(0.0:192872): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -8444,9 +8444,9 @@
 11-07 10:58:55.503 I/HihonorWifiWatchdogStateMachine( 1529): start computeQosLevel tcpRtt = 0 ,rssi = -64 ,mBestSpeedInPeriod = 421113
 11-07 10:58:55.503 I/HihonorWifiWatchdogStateMachine( 1529): smoothConsecutiveQosResults, currentQosLevel = 3
 11-07 10:58:55.622 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:58:55.648 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:58:55.648 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:58:55.648 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:58:55.738 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:58:55.738 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:58:55.739 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:58:55.783 I/OynaStats( 5264): UDP media arr=25 key=0 src=24 vkbps=2301 akbps=0 gap=41.9/53.7/57.3 ptsgap=43.2/49.7/50.9 hskip=25 qdelay=6.8/11.4/12.1 fed=25 dec=24 drop=0/0/0/0 late=0:- a2r=35.2/42.5/43.0 dlat=15.2/16.4/17.7 pres=24 pgap=47.4/54.6/65.5 stutter=0 jb=22 aq=0 at=0 dq=1 udp dgram=354 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:58:55.878 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193037): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -8618,12 +8618,12 @@
 11-07 10:58:59.569 W/earchbox:search(29375): ApkAssets1 has N = 0
 11-07 10:58:59.575 I/WebViewFactory(29375): Loading com.google.android.webview version 156.0.8078.47 (code 807804703)
 11-07 10:58:59.586 D/ApplicationLoaders(29375): Returning zygote-cached class loader: /system/framework/android.test.base.jar
-11-07 10:58:59.604 D/nativeloader(29375): Configuring clns-10 for other apk /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
+11-07 10:58:59.604 D/nativeloader(29375): Configuring clns-10 for other apk /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
 11-07 10:58:59.686 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:58:59.686 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:58:59.703 I/cr_WVCFactoryProvider(29375): version=156.0.8078.47 (807804703) minSdkVersion=29 multiprocess=true packageId=127 splits=config.xxxhdpi,lens_ondevice_engine_feature_module
-11-07 10:58:59.711 D/nativeloader(29375): Load /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a/libwebviewchromium.so using class loader ns clns-10 (caller=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk): ok
-11-07 10:58:59.723 D/nativeloader(29375): Load /system/lib64/libwebviewchromium_plat_support.so using class loader ns clns-10 (caller=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk): ok
+11-07 10:58:59.711 D/nativeloader(29375): Load /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a/libwebviewchromium.so using class loader ns clns-10 (caller=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk): ok
+11-07 10:58:59.723 D/nativeloader(29375): Load /system/lib64/libwebviewchromium_plat_support.so using class loader ns clns-10 (caller=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk): ok
 11-07 10:58:59.815 I/OynaStats( 5264): UDP media arr=30 key=0 src=29 vkbps=2926 akbps=0 gap=33.3/52.6/64.1 ptsgap=33.5/48.3/50.2 hskip=28 qdelay=7.0/16.9/20.7 fed=30 dec=29 drop=0/0/0/0 late=0:- a2r=43.1/50.5/50.6 dlat=14.3/17.6/17.6 pres=29 pgap=33.3/65.8/66.3 stutter=2 jb=34 aq=0 at=0 dq=1 udp dgram=443 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:58:59.838 I/cr_LibraryLoader(29375): Successfully loaded native library
 11-07 10:58:59.847 I/cr_CachingUmaRecorder(29375): Flushed 51 samples from 22 histograms, 0 samples were dropped.
@@ -8825,12 +8825,12 @@
 11-07 10:59:01.532 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:01.532 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:59:01.783 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:01.803 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:01.803 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:01.804 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:01.816 I/NearbySharing( 2949): Network state changed: NetworkState(isRestricted=false, isOnline=true, isCongested=false, isMetered=false, isWifiConnected=true)
 11-07 10:59:01.817 I/NearbySharing( 2949): Network state changed: NetworkState(isRestricted=false, isOnline=true, isCongested=false, isMetered=false, isWifiConnected=true)
 11-07 10:59:01.838 I/OynaStats( 5264): UDP media arr=30 key=0 src=29 vkbps=2945 akbps=0 gap=32.7/46.3/47.5 ptsgap=33.4/35.1/36.6 hskip=30 qdelay=9.4/13.9/15.9 fed=30 dec=30 drop=0/0/0/0 late=0:- a2r=41.4/53.1/53.8 dlat=15.3/16.2/26.1 pres=30 pgap=33.4/49.7/49.8 stutter=0 jb=38 aq=0 at=0 dq=0 udp dgram=451 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:59:01.879 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:01.879 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:01.880 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:01.978 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193222): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:02.009 I/TrafficMonitor( 1529): update:rxPkts:837,txPkts:15,rxBytes:948397,txBytes:1036
@@ -8868,9 +8868,9 @@
 11-07 10:59:02.534 I/Typeface( 5849): setSystemFontMap Typaface
 11-07 10:59:02.538 I/ResourcesManager( 5849): applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
 11-07 10:59:02.548 D/ApplicationLoaders( 5849): Returning zygote-cached class loader: /system/framework/android.test.base.jar
-11-07 10:59:02.564 D/nativeloader( 5849): Configuring clns-4 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.webview
+11-07 10:59:02.564 D/nativeloader( 5849): Configuring clns-4 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.webview
 11-07 10:59:02.564 D/nativeloader( 5849): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:59:02.570 D/nativeloader( 5849): Configuring clns-5 for other apk /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.webview
+11-07 10:59:02.570 D/nativeloader( 5849): Configuring clns-5 for other apk /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.webview
 11-07 10:59:02.572 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:02.572 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:59:02.575 W/webview_service( 5849): ApkAssets1 has N = 0
@@ -9074,9 +9074,9 @@
 11-07 10:59:07.876 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:59:07.884 I/OynaStats( 5264): UDP media arr=27 key=0 src=27 vkbps=2469 akbps=0 gap=34.5/52.9/53.2 ptsgap=33.5/47.7/49.4 hskip=26 qdelay=7.2/12.0/12.5 fed=27 dec=28 drop=0/0/0/0 late=0:- a2r=33.4/40.2/40.4 dlat=14.9/16.3/16.4 pres=27 pgap=36.9/52.5/53.4 stutter=0 jb=26 aq=0 at=0 dq=0 udp dgram=380 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:59:07.896 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:07.925 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:07.925 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:07.926 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:59:08.021 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:08.021 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:08.021 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:08.036 I/TrafficMonitor( 1529): update:rxPkts:862,txPkts:10,rxBytes:1001861,txBytes:684
 11-07 10:59:08.036 I/TrafficMonitor( 1529): no expired. level:5
@@ -9344,9 +9344,9 @@
 11-07 10:59:14.069 I/TrafficMonitor( 1529): during_ms:2010,period_ms:2000
 11-07 10:59:14.069 I/TrafficMonitor( 1529): count:257,rx_sum:732,tx_sum:9,rxBytes:795077,during_ms:2010,rx_speed:395560.69651741296,tx_speed:337.8109452736319,rto:81.33333333333333
 11-07 10:59:14.069 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 395560 ,tx_speed = 337 ,isSpeedOk = true ,mBestSpeedInPeriod = 408298
-11-07 10:59:14.109 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:14.109 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:14.109 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:59:14.167 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:14.167 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:14.168 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:14.242 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193564): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:14.290 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193565): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -9504,7 +9504,7 @@
 11-07 10:59:20.111 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:20.111 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:59:20.191 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:20.308 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:20.308 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:20.308 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:20.390 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193735): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:20.422 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193736): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -9676,9 +9676,9 @@
 11-07 10:59:26.299 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:26.299 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:59:26.434 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:26.440 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:26.440 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:26.440 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:59:26.453 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:26.453 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:26.453 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:26.486 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193903): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:26.518 W/rot_commitq_0_0(  423): type=1400 audit(0.0:193904): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -9815,9 +9815,9 @@
 11-07 10:59:32.480 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:32.480 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:59:32.496 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:32.527 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:32.527 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:32.527 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:59:32.598 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:32.598 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:32.598 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:32.598 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194085): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:32.634 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194086): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -9926,11 +9926,11 @@
 11-07 10:59:38.622 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:59:38.662 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:38.662 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 10:59:38.666 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:38.666 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:38.667 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:38.682 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194258): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:38.718 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194259): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:59:38.744 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:38.744 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:38.746 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:38.746 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194260): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:38.782 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194261): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -10071,11 +10071,11 @@
 11-07 10:59:44.772 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:59:44.776 I/BatteryService( 1529): Processing new values: info={chargerAcOnline=false,chargerUsbOnline=true,chargerWirelessOnline=false,maxChargingCurrent=0,maxChargingVoltage=0,batteryStatus=3=DISCHARGING,batteryHealth=2=GOOD,batteryPresent=true,batteryLevel=94,batteryVoltage=4266,batteryTemperature=229,batteryFullCharge=3112000,batteryChargeCounter=3500000,batteryTechnology=Unknown,batteryCapacityLevel=3=NORMAL,chargerDockOnline=false}, mBatteryLevelCritical=false, mPlugType=2, mLastPlugType=2
 11-07 10:59:44.776 I/BatteryService( 1529): check conditions changed
-11-07 10:59:44.794 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:44.794 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:44.795 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:44.834 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:44.834 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 10:59:44.892 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:44.892 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:44.892 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:44.898 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194439): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:44.914 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194440): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -10183,9 +10183,9 @@
 11-07 10:59:50.426 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:59:50.427 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:59:50.923 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:50.959 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:50.959 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:50.960 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:59:51.036 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:51.036 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:51.037 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:51.043 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:59:51.044 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -10304,9 +10304,9 @@
 11-07 10:59:56.296 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 332458 ,tx_speed = 184 ,isSpeedOk = true ,mBestSpeedInPeriod = 332458
 11-07 10:59:56.306 I/OynaStats( 5264): UDP media arr=31 key=0 src=30 vkbps=1978 akbps=0 gap=33.8/53.1/53.4 ptsgap=33.0/50.2/51.3 hskip=27 qdelay=3.4/14.4/14.4 fed=31 dec=32 drop=0/0/0/0 late=0:- a2r=38.7/41.9/41.9 dlat=15.1/18.1/19.6 pres=31 pgap=33.5/67.0/67.6 stutter=0 jb=26 aq=0 at=0 dq=0 udp dgram=335 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:59:57.079 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:59:57.098 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:59:57.098 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:59:57.098 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:59:57.177 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:59:57.177 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:59:57.177 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:59:57.194 W/rot_commitq_0_0(  423): type=1400 audit(0.0:194776): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:59:57.200 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -10534,9 +10534,9 @@
 11-07 11:00:02.916 D/DeviceStorageMonitorService( 1529): updateNotifications  oldLevel:0,newLevel0
 11-07 11:00:03.118 I/.hihonor.nearby( 3372): Explicit concurrent copying GC freed 159KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 2743KB/5486KB, paused 91us,72us total 27.757ms
 11-07 11:00:03.219 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:00:03.225 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:00:03.225 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:00:03.225 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:00:03.284 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:00:03.284 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:00:03.284 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:00:03.290 W/rot_commitq_0_0(  423): type=1400 audit(0.0:195001): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:00:03.316 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0

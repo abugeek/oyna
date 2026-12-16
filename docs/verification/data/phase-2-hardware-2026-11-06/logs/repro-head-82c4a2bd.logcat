@@ -84,7 +84,7 @@
 11-07 10:20:31.335  1529  2038 V ActivityManager: startProcess: name=oyna.abugeek.android app=null knownToBeDead=false thread=null pid=-1 preloadStatus=-1
 11-07 10:20:31.335  5455  6110 W HONOR_AWARENESS_AmsRegister: state : onPause comp : ComponentInfo{com.hihonor.android.launcher/com.hihonor.android.launcher.unihome.UniHomeLauncher} taskId : 6callingPackage:launchMode:-1processUid_act:0
 11-07 10:20:31.336  4450  4493 I Resources: LockDpi original config :{1.3 434mcc8mnc [ru_UZ,ru_RU] ldltr sw320dp w320dp h678dp 540dpi nrml long port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2388) mAppBounds=Rect(0, 99 - 1080, 2388) mMaxBounds=Rect(0, 0 - 1080, 2388) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} suim:1 fontWeightScale:123changeUserFlag:0changeUiModeFlag:0 s.812 fontWeightAdjustment=0} mLockDpi = true densityDpi = 540 dpi = 540
-11-07 10:20:31.337  3498  3498 I HnAppRec_13.0.1.120YOYOCardManager: onActivityPaused UniHomeLauncher
+11-07 10:20:31.337  3498  3498 I HnAppRec_LAN_IP_1YOYOCardManager: onActivityPaused UniHomeLauncher
 11-07 10:20:31.338  3498  3821 I CSM_YOYORecommend: handleBusiness in:
 11-07 10:20:31.338  3498  3821 I CSM_YOYORecommend: handleBusiness json:[{"widgetPageId":0,"exposureCount":"1","widgetId":"5","channelID":"0004000200020000","exposureDuration":"199099"},{"widgetPageId":4,"exposureCount":"0","widgetId":"7","channelID":"0004000200030000","exposureDuration":"0"}]
 11-07 10:20:31.338  1387  1387 I Layer   : [setLayer] [Task=855#2566] setlayer z = 4
@@ -702,7 +702,7 @@
 11-07 10:20:31.736 27265 27265 I Assistant.7.10.3.75.AssistantApplication: GlobalSettingContentObserver.getAgreementStatus() false
 11-07 10:20:31.736 27265 27265 I SystemFonts: loadHwSystemFonts, isNightMode false, fontWeightScale is 123
 11-07 10:20:31.737 27265 27265 I HwTypeface: update default font
-11-07 10:20:31.738 27264 27264 D nativeloader: Configuring clns-4 for other apk /data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/lib/arm64:/data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:20:31.738 27264 27264 D nativeloader: Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:20:31.738  1607 23858 I AGPService: ExternalEventCode 80008 value 0
 11-07 10:20:31.738  1607 23858 I AGPService: surface animation 0, previous animation count 3, rise count 2
 11-07 10:20:31.738  1607 23858 I AGPService: animation rise switch off
@@ -1261,7 +1261,7 @@
 11-07 10:20:32.283  1529  2085 I ActivityManager: Start proc 27354:com.hihonor.android.pushagent/u0a37 for content provider {com.hihonor.android.pushagent/com.hihonor.android.pushagent.provider.SystemEventProvider}
 11-07 10:20:32.284  1529  3252 E ProcessInfoCollector: getProcessInfo: failed to find this proc.
 11-07 10:20:32.293  3189  3375 I AppInfoRecord: oyna.abugeek.android AllFgServiceType:|mediaProjection
-11-07 10:20:32.304 27264 27264 D nativeloader: Load /data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/base.apk): ok
+11-07 10:20:32.304 27264 27264 D nativeloader: Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:20:32.314 27354 27354 I droid.pushagent: Using CollectorTypeCC GC.
 11-07 10:20:32.322 27354 27354 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
 11-07 10:20:32.327 27354 27354 D ActivityThread: Attach thread to application
@@ -1275,7 +1275,7 @@
 11-07 10:20:32.339 27354 27365 I HwFrameworkSecurityPartsFactory: add HwFrameworkSecurityPartsFactory to memory.
 11-07 10:20:32.340 27354 27354 I Typeface: setSystemFontMap Typaface
 11-07 10:20:32.342 27354 27354 I ResourcesManager: applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
-11-07 10:20:32.379 27354 27354 D nativeloader: Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=35, uses_libraries=ALL, library_path=/data/app/~~bCtUTi5G-8B1jJ3CqBxXQA==/com.hihonor.android.pushagent-sAHU-IDOZEwA_TIPthbZyQ==/lib/arm64:/data/app/~~bCtUTi5G-8B1jJ3CqBxXQA==/com.hihonor.android.pushagent-sAHU-IDOZEwA_TIPthbZyQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.pushagent
+11-07 10:20:32.379 27354 27354 D nativeloader: Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=35, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.hihonor.android.pushagent-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.android.pushagent-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.pushagent
 11-07 10:20:32.379 27354 27354 D nativeloader: Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:20:32.387   623   640 D keystore2: keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:20:32.389   623   640 D keystore2: keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
@@ -1290,7 +1290,7 @@
 11-07 10:20:32.413   623   623 D keystore2: keystore2::operation: name="oyna.abugeek.android" in finish().
 11-07 10:20:32.414   623   623 D keystore2: keystore2::operation: name="oyna.abugeek.android" in abort().
 11-07 10:20:32.417 25544 27335 I StubController: system app validUid:10189, isFriend:true
-11-07 10:20:32.419 27354 27354 D nativeloader: Configuring clns-5 for other apk /data/app/~~bCtUTi5G-8B1jJ3CqBxXQA==/com.hihonor.android.pushagent-sAHU-IDOZEwA_TIPthbZyQ==/base.apk. target_sdk_version=35, uses_libraries=, library_path=/data/app/~~bCtUTi5G-8B1jJ3CqBxXQA==/com.hihonor.android.pushagent-sAHU-IDOZEwA_TIPthbZyQ==/lib/arm64:/data/app/~~bCtUTi5G-8B1jJ3CqBxXQA==/com.hihonor.android.pushagent-sAHU-IDOZEwA_TIPthbZyQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.pushagent
+11-07 10:20:32.419 27354 27354 D nativeloader: Configuring clns-5 for other apk /data/app/~~<APK_DIR>/com.hihonor.android.pushagent-<APK_DIR>/base.apk. target_sdk_version=35, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.hihonor.android.pushagent-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.android.pushagent-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.pushagent
 11-07 10:20:32.419   623   623 D keystore2: keystore2::security_level: name="oyna.abugeek.android" in createOperation().
 11-07 10:20:32.425  1366 11716 D AudioPolicyService: getUidState(10020) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
 11-07 10:20:32.425   623   623 D keystore2: keystore2::operation: name="oyna.abugeek.android" in updateAad().
@@ -1368,7 +1368,7 @@
 11-07 10:20:32.506 27264 27264 W VideoCapabilities: Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:20:32.518  1529  2798 W ActivityManager: Permission Denial: getCurrentUser() from pid=27354, uid=10037 requires android.permission.INTERACT_ACROSS_USERS
 11-07 10:20:32.524 27354 27375 I HiPush10.0.19.308: [HiAnalyticsManager ] onEvent: 880300127
-11-07 10:20:32.530 27264 27264 D nativeloader: Load /data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~LzARH-63dYWb1jjMLHUT_A==/oyna.abugeek.android-WU88XEHmQBVSUT64owMbDQ==/base.apk!classes4.dex): ok
+11-07 10:20:32.530 27264 27264 D nativeloader: Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:20:32.533 27354 27380 D CompatibilityChangeReporter: Compat change id reported: 183155436; UID 10037; state: ENABLED
 11-07 10:20:32.537 27354 27380 I HianalyticsSDK-1.0.6.300-TaskThreadManager: [HaSdk-com.hihonor.android.pushagent:27354:53-O I] init spendTime=0.0.946042,isUnlock=true,isDefault=false
 11-07 10:20:32.539 27354 27354 E HiPush10.0.19.308: [SystemEx ] getCurrentUserId Permission Denial: getCurrentUser() from pid=27354, uid=10037 requires android.permission.INTERACT_ACROSS_USERS
@@ -1384,7 +1384,7 @@
 11-07 10:20:32.550  3259  3326 I SmartChgBase/Arb_HidlParam: SetHidlValue Success:[module:ASW, scene:soc_control, value:1 75 80 1 1]
 11-07 10:20:32.558   623   623 D keystore2: keystore2::service: name="com.hihonor.android.pushagent" in getKeyEntry().
 11-07 10:20:32.563   623   623 D keystore2: keystore2::security_level: name="com.hihonor.android.pushagent" in createOperation().
-11-07 10:20:32.565 27264 27264 I Oyna    : start 192.168.1.5:5901
+11-07 10:20:32.565 27264 27264 I Oyna    : start WIN_PC_IP:5901
 11-07 10:20:32.566 27354 27382 I SecurityComp10105302: EncryptUtil: setBouncycastleFlag: false
 11-07 10:20:32.571 27264 27264 I HwForceDarkManager: setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:20:32.574   623   623 D keystore2: keystore2::operation: name="com.hihonor.android.pushagent" in updateAad().
@@ -1454,7 +1454,7 @@
 11-07 10:20:32.706  1682  1695 E AwareLog: SetThreadToVipGroup:: iawared vipgroup set pid[27394] FAILED-NOT-TOP-APP!
 11-07 10:20:32.706  1682  1695 I AwareLog: SetThreadToVipGroup:: iawared vipgroup set pid[27401] Success!
 11-07 10:20:32.707 27264 27264 W InputMethodManager: startInputReason = 1
-11-07 10:20:32.707 27264 27388 I Oyna    : OYN2 UDP punch sent to 192.168.1.5:6277 from 46441
+11-07 10:20:32.707 27264 27388 I Oyna    : OYN2 UDP punch sent to WIN_PC_IP:6277 from 46441
 11-07 10:20:32.708  1529  2798 V InputMethodManagerService: startInputOrWindowGainedFocusInternalLocked: reason=WINDOW_FOCUS_GAIN client=android.os.BinderProxy@f9823e2 inputContext=null attribute=android.view.inputmethod.EditorInfo@f22b33 startInputFlags=VIEW_HAS_FOCUS|INITIAL_CONNECTION softInputMode=STATE_ALWAYS_HIDDEN|ADJUST_PAN|IS_FORWARD_NAVIGATION windowFlags=#81810180 unverifiedTargetSdkVersion=36 imeDispatcher=android.window.ImeOnBackInvokedDispatcher@cb81ef0
 11-07 10:20:32.708  1529  2798 D CompatibilityChangeReporter: Compat change id reported: 214016041; UID 10248; state: ENABLED
 11-07 10:20:32.708  1529  2798 V InputMethodManagerService: unbindCurrentInputLocked: client=android.os.BinderProxy@7b7704
@@ -1796,7 +1796,7 @@
 11-07 10:20:33.781 27264 27389 I Oyna    : requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-07 10:20:33.793 27264 27389 I Oyna    : ack kind=2 size=41
 11-07 10:20:33.793 27264 27389 I Oyna    : OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:20:33.794 27264 27388 I Oyna    : OYN2 UDP punch sent to 192.168.1.5:6279 from 47073
+11-07 10:20:33.794 27264 27388 I Oyna    : OYN2 UDP punch sent to WIN_PC_IP:6279 from 47073
 11-07 10:20:33.795 27264 27389 I Oyna    : no trust records to send
 11-07 10:20:33.838 27264 27389 I Oyna    : capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-07 10:20:33.843 27264 27389 I Oyna    : capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
@@ -2145,7 +2145,7 @@
 11-07 10:20:36.488  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.488  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.488  1387  1387 E SurfaceFlinger: checkContinuousFrameMiss ADD 2. reason:!mustComposite
-11-07 10:20:36.500 10915 10991 D libdsm  : Sending netbios packet to 192.168.1.3
+11-07 10:20:36.500 10915 10991 D libdsm  : Sending netbios packet to LAN_IP_3
 11-07 10:20:36.501 10915 10991 D libdsm  : netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:20:36.505  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.505  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2190,7 +2190,7 @@
 11-07 10:20:36.801 27264 27264 V Resource: printErrorResource, maybe not an error because module has entative action to load resource.
 11-07 10:20:36.822  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.822  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:20:36.832 26300 27323 D nativeloader: Load /data/data/com.facebook.orca/lib-compressed/libbloks_gpu_query.so using class loader ns clns-7 (caller=/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk): ok
+11-07 10:20:36.832 26300 27323 D nativeloader: Load /data/data/com.facebook.orca/lib-compressed/libbloks_gpu_query.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk): ok
 11-07 10:20:36.839  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.839  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.839  1387  1387 E SurfaceFlinger: checkContinuousFrameMiss ADD 1. reason:!mustComposite
@@ -2199,14 +2199,14 @@
 11-07 10:20:36.872  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.872  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.873  1387  1387 E SurfaceFlinger: checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 10:20:36.891 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/lib/arm64'
-11-07 10:20:36.900 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk!/lib/arm64-v8a'
-11-07 10:20:36.904 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arsegmentation.apk!/lib/arm64-v8a'
-11-07 10:20:36.905 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a'
-11-07 10:20:36.905 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a'
-11-07 10:20:36.905 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_executorch.apk!/lib/arm64-v8a'
+11-07 10:20:36.891 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/lib/arm64'
+11-07 10:20:36.900 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk!/lib/arm64-v8a'
+11-07 10:20:36.904 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arsegmentation.apk!/lib/arm64-v8a'
+11-07 10:20:36.905 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a'
+11-07 10:20:36.905 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a'
+11-07 10:20:36.905 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a'
 11-07 10:20:36.906  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:20:36.906 26300 27323 D vulkan  : searching for layers in '/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_i18n_ru_RU.apk!/lib/arm64-v8a'
+11-07 10:20:36.906 26300 27323 D vulkan  : searching for layers in '/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a'
 11-07 10:20:36.906  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:36.908 26300 27323 I iGraphics: [GetTotalMemory] total memory =5845204KB
 11-07 10:20:36.908 26300 27323 I iGraphics: [0020080c] pn: com.facebook.orca, p: 26300
@@ -2366,7 +2366,7 @@
 11-07 10:20:38.995  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:38.995  1387  1387 E SurfaceFlinger: checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:20:39.053  1492  1492 I aptouch_daemon: check_afe_status, idle out.
-11-07 10:20:39.124 31328 31350 D nativeloader: Load /data/app/~~zXLxhLguPkAOw9sjzkATvg==/com.google.android.googlequicksearchbox-hK5u0i_jTNG3m8wjhA4Qvw==/base.apk!/lib/arm64-v8a/libelements.so using class loader ns clns-7 (caller=/data/app/~~zXLxhLguPkAOw9sjzkATvg==/com.google.android.googlequicksearchbox-hK5u0i_jTNG3m8wjhA4Qvw==/base.apk!classes2.dex): ok
+11-07 10:20:39.124 31328 31350 D nativeloader: Load /data/app/~~<APK_DIR>/com.google.android.googlequicksearchbox-<APK_DIR>/base.apk!/lib/arm64-v8a/libelements.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.googlequicksearchbox-<APK_DIR>/base.apk!classes2.dex): ok
 11-07 10:20:39.128  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:39.128  1387  1387 I SurfaceFlinger: transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:20:39.128  1387  1387 E SurfaceFlinger: checkContinuousFrameMiss ADD 1. reason:!mustComposite
@@ -3875,12 +3875,12 @@
 11-07 10:20:40.109  5032  5553 W LatinCommonMetricsProcessor: LatinCommonMetricsProcessor.processInputMethodEntryChanged():2680 The new entry is equal to the old entry
 11-07 10:20:40.119  3189  3375 I AppManager: dependence has been existed:5032 -> 2949
 11-07 10:20:40.119 26594 26594 D ApplicationLoaders: Returning zygote-cached class loader: /system/framework/android.test.base.jar
-11-07 10:20:40.126 26594 26594 D nativeloader: Configuring clns-6 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
+11-07 10:20:40.126 26594 26594 D nativeloader: Configuring clns-6 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
 11-07 10:20:40.126 26594 26594 D nativeloader: Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:20:40.136 26594 26594 D nativeloader: Configuring clns-7 for other apk /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
+11-07 10:20:40.136 26594 26594 D nativeloader: Configuring clns-7 for other apk /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
 11-07 10:20:40.252 26594 26594 I cr_WVCFactoryProvider: version=156.0.8078.47 (807804703) minSdkVersion=29 multiprocess=true packageId=127 splits=<none>
-11-07 10:20:40.273 26594 26594 D nativeloader: Load /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a/libwebviewchromium.so using class loader ns clns-7 (caller=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk): ok
-11-07 10:20:40.286 26594 26594 D nativeloader: Load /system/lib64/libwebviewchromium_plat_support.so using class loader ns clns-7 (caller=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk): ok
+11-07 10:20:40.273 26594 26594 D nativeloader: Load /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a/libwebviewchromium.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk): ok
+11-07 10:20:40.286 26594 26594 D nativeloader: Load /system/lib64/libwebviewchromium_plat_support.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk): ok
 11-07 10:20:40.332 26594 27463 I chromium: [1107/102040.322922:INFO:android_webview/browser/variations/variations_seed_loader.cc:63] Failed to open file for reading.: No such file or directory (2)
 11-07 10:20:40.332 26594 27463 I chromium: [1107/102040.332785:INFO:android_webview/browser/variations/variations_seed_loader.cc:63] Failed to open file for reading.: No such file or directory (2)
 11-07 10:20:40.351  1298  2698 I ssc_motion: EventCb: start
@@ -4100,13 +4100,13 @@
 11-07 10:20:42.493  1529  2793 I TrafficMonitor: count:102,rx_sum:455,tx_sum:99,rxBytes:617157,during_ms:2006,rx_speed:307655.53339980065,tx_speed:1934.1974077766702,rto:4.595959595959596
 11-07 10:20:42.493  1529  2793 I HihonorWifiWatchdogStateMachine: Get speed information rx_speed = 307655 ,tx_speed = 1934 ,isSpeedOk = true ,mBestSpeedInPeriod = 307655
 11-07 10:20:42.543 10915 10991 D libdsm  : Sending netbios packet to 255.255.255.255
-11-07 10:20:42.550 10915 10991 D libdsm  : Sending netbios packet to 192.168.1.4
+11-07 10:20:42.550 10915 10991 D libdsm  : Sending netbios packet to LAN_IP_2
 11-07 10:20:42.550 10915 10991 D libdsm  : netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:20:42.570   423   423 W rot_commitq_0_0: type=1400 audit(0.0:155559): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:20:42.593 27264 27264 I OynaStats: TCP media arr=28 key=0 src=28 vkbps=2434 akbps=0 gap=35.0/47.4/51.4 ptsgap=33.8/41.7/51.8 hskip=28 qdelay=8.4/18.3/18.3 fed=28 dec=28 drop=0/0/0/0 late=0:- a2r=37.3/45.1/45.1 dlat=11.7/13.2/15.6 pres=27 pgap=33.6/51.0/53.3 stutter=0 jb=30 aq=0 at=0 dq=0 
 11-07 10:20:42.602   423   423 W rot_commitq_0_0: type=1400 audit(0.0:155560): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:20:42.634   423   423 W rot_commitq_0_0: type=1400 audit(0.0:155561): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:20:42.645 10915 10991 D libdsm  : Sending netbios packet to 192.168.1.3
+11-07 10:20:42.645 10915 10991 D libdsm  : Sending netbios packet to LAN_IP_3
 11-07 10:20:42.645 10915 10991 D libdsm  : netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:20:42.670   423   423 W rot_commitq_0_0: type=1400 audit(0.0:155562): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:20:42.702   423   423 W rot_commitq_0_0: type=1400 audit(0.0:155563): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process

@@ -419,7 +419,7 @@
 11-07 11:23:19.981 I/Layer   ( 1387): [setLayer] [Task=893#3692] setlayer z = 3
 11-07 11:23:19.981 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
 11-07 11:23:19.982 I/SurfaceControl( 1529): ~SurfaceControl 0xb400007d0e360f30
-11-07 11:23:19.982 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:23:19.982 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:23:19.982 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:23:19.982 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:23:19.982 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -1324,7 +1324,7 @@
 11-07 11:23:20.395 D/DisplayCutout( 1529): pathAndDisplayCutoutFromSpec sCachedDensity=3.375,sCachedDisplayWidth=1080,sCachedDisplayHeight=2388,density=3.375 displayWidth 1080 displayHeight 2388
 11-07 11:23:20.395 V/LocalDisplayAdapter( 1529): getDisplayDeviceInfoLocked called,1080x2388, 1080x2388displayCutout DisplayCutout{insets=Rect(0, 99 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0} boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(501, 0 - 579, 99), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]} cutoutPathParserInfo={CutoutPathParserInfo{displayWidth=1080 displayHeight=2388 physicalDisplayWidth=1080 physicalDisplayHeight=2388 density={3.375} cutoutSpec={M-39,0h78v99h-78z} rotation={0} scale={1.0} physicalPixelDisplaySizeRatio={1.0}}}}, roundedCorners null
 11-07 11:23:20.395 I/DisplayDeviceRepository( 1529): Display device changed: DisplayDeviceInfo{"Встроенный экран": uniqueId="local:129", 1080 x 2388, modeId 2, defaultModeId 1, supportedModes [{id=1, width=1080, height=2388, fps=90.0, alternativeRefreshRates=[60.000004]}, {id=2, width=1080, height=2388, fps=60.000004, alternativeRefreshRates=[90.0]}], colorMode 0, supportedColorModes [0], hdrCapabilities HdrCapabilities{mSupportedHdrTypes=[], mMaxLuminance=500.0, mMaxAverageLuminance=500.0, mMinLuminance=0.0}, allmSupported false, gameContentTypeSupported false, density 480, 391.885 x 391.323 dpi, appVsyncOff 1000000, presDeadline 16666666, cutout DisplayCutout{insets=Rect(0, 99 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0} boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(501, 0 - 579, 99), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]} cutoutPathParserInfo={CutoutPathParserInfo{displayWidth=1080 displayHeight=2388 physicalDisplayWidth=1080 physicalDisplayHeight=2388 density={3.375} cutoutSpec={M-39,0h78v99h-78z} rotation={0} scale={1.0} physicalPixelDisplaySizeRatio={1.0}}}}, touch INTERNAL, rotation 0, type INTERNAL, address {port=129}, deviceProductInfo null, state ON, frameRateOverride , brightnessMinimum 0.0, brightnessMaximum 1.0, brightnessDefault 0.12941177, FLAG_ALLOWED_TO_BE_DEFAULT_DISPLAY, FLAG_ROTATES_WITH_CONTENT, FLAG_SECURE, FLAG_SUPPORTS_PROTECTED_BUFFERS, installOrientation 0}
-11-07 11:23:20.396 D/nativeloader(11597): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:23:20.396 D/nativeloader(11597): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:23:20.397 D/SrManager( 3189): front pkgs: [oyna.abugeek.android]
 11-07 11:23:20.401 I/HwActivityTaskSupervisorEx( 1529): handleVrDisplayChanged displayId = 0
 11-07 11:23:20.401 D/DisplayManagerService( 1529): Ignore redundant display event 0/2 to 10192/4263
@@ -1769,7 +1769,7 @@
 11-07 11:23:20.866 I/NetworkKit_LocalManagerProxy( 2664): null|com.hihonor.android.totemweather.wb2|a|20|appGrs is not null and clear services.
 11-07 11:23:20.867 I/NetworkKit_CountryCodeBean( 2664): null|com.hihonor.framework.network.grs.local.model.CountryCodeBean|init|38|get issue_country code from SIM_COUNTRY
 11-07 11:23:20.869 I/DeviceIdentifiers( 1529): udid has been read success, return!
-11-07 11:23:20.914 D/nativeloader(11597): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:23:20.914 D/nativeloader(11597): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:23:21.002 W/binder:623_A(  623): type=1400 audit(0.0:231002): avc: denied { getattr } for path="/proc/11597/cmdline" dev="proc" ino=2345721 scontext=u:r:keystore:s0 tcontext=u:r:untrusted_app:s0:c248,c256,c512,c768 tclass=file permissive=0
 11-07 11:23:21.004 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:23:21.002 W/binder:623_A(  623): type=1400 audit(0.0:231003): avc: denied { getattr } for path="/proc/11597/cmdline" dev="proc" ino=2345721 scontext=u:r:keystore:s0 tcontext=u:r:untrusted_app:s0:c248,c256,c512,c768 tclass=file permissive=0
@@ -1793,7 +1793,7 @@
 11-07 11:23:21.074 W/VideoCapabilities(11597): Unsupported mime image/vnd.android.heic
 11-07 11:23:21.128 W/VideoCapabilities(11597): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:23:21.129 W/VideoCapabilities(11597): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:23:21.152 D/nativeloader(11597): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
+11-07 11:23:21.152 D/nativeloader(11597): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:23:21.164 I/sensors-hal( 1236): activate:211, android.sensor.accelerometer/11 en=0
 11-07 11:23:21.164 E/QMI_FW  ( 1236): qmi_cci_get_ref: ref count increased 2
 11-07 11:23:21.164 E/QMI_FW  ( 1236): qmi_cci_get_ref: ref count increased 2
@@ -1807,7 +1807,7 @@
 11-07 11:23:21.174 W/AppOps  ( 1529): Noting op not finished: uid 10036 pkg com.google.android.gms code 113 startTime of in progress event=1793983914861
 11-07 11:23:21.176 I/ActivityManager( 1529): sendIntentSender target:PendingIntentRecord{e441ead com.google.android.gms/fused_location_provider startService}, intent:hwFlg=0x10 pkg=com.google.android.gms
 11-07 11:23:21.183 W/AppOps  ( 1529): Noting op not finished: uid 10036 pkg com.google.android.gms code 113 startTime of in progress event=1793983914861
-11-07 11:23:21.184 I/Oyna    (11597): start 192.168.1.5:5901
+11-07 11:23:21.184 I/Oyna    (11597): start WIN_PC_IP:5901
 11-07 11:23:21.184 I/ActivityManager( 1529): sendIntentSender target:PendingIntentRecord{e2de430 com.google.android.gms/fused_location_provider startService}, intent:hwFlg=0x10 pkg=com.google.android.gms
 11-07 11:23:21.189 I/HwForceDarkManager(11597): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:23:21.192 W/AppOps  ( 1529): Noting op not finished: uid 10036 pkg com.google.android.gms code 113 startTime of in progress event=1793983914861
@@ -1866,7 +1866,7 @@
 11-07 11:23:21.249 I/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[11700] Success!
 11-07 11:23:21.251 I/Oyna    (11597): ack kind=2 size=41
 11-07 11:23:21.252 I/Oyna    (11597): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 11:23:21.254 I/Oyna    (11597): OYN2 UDP punch sent to 192.168.1.5:58504 from 37582
+11-07 11:23:21.254 I/Oyna    (11597): OYN2 UDP punch sent to WIN_PC_IP:58504 from 37582
 11-07 11:23:21.256 I/Oyna    (11597): no trust records to send
 11-07 11:23:21.262 D/DecorView(11597): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
 11-07 11:23:21.263 I/HwBrightnessPgSceneDetection( 1529): isHealthEyeWhenFlod() sIsContainsFoldPkgfalse
@@ -2505,18 +2505,18 @@
 11-07 11:23:22.745 D/HwFrameworkSecurityPartsFactory(11736): HwFrameworkSecurityPartsFactory in.
 11-07 11:23:22.745 I/HwFrameworkSecurityPartsFactory(11736): add HwFrameworkSecurityPartsFactory to memory.
 11-07 11:23:22.746 I/ResourcesManager(11736): applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
-11-07 11:23:22.763 D/nativeloader(11736): Configuring clns-shared-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/lib/arm64:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
+11-07 11:23:22.763 D/nativeloader(11736): Configuring clns-shared-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
 11-07 11:23:22.763 D/nativeloader(11736): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 11:23:22.768 D/nativeloader(11736): Configuring clns-shared-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/lib/arm64:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
+11-07 11:23:22.768 D/nativeloader(11736): Configuring clns-shared-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
 11-07 11:23:22.768 D/nativeloader(11736): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 11:23:22.770 D/nativeloader(11736): Configuring clns-shared-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/lib/arm64:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
+11-07 11:23:22.770 D/nativeloader(11736): Configuring clns-shared-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
 11-07 11:23:22.770 D/nativeloader(11736): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 11:23:22.772 I/ConnCureStateMonitor( 3145): handleMessage: msg[4]
 11-07 11:23:22.774 I/ConnCureStateMonitor( 3145): canPerformConnCure: airplane mode is on.
 11-07 11:23:22.774 D/ConnCureConfigUtil( 3145): isCaredApp: input = oyna.abugeek.android
 11-07 11:23:22.774 I/ConnCureStateMonitor( 3145): checkDataWhenCallPending isCaredApp:false,isAllowed:true,isDataEnabled:false
 11-07 11:23:22.774 E/ConnCureStateMonitor( 3145): checkDataWhileSlaveCall oversea version, return.
-11-07 11:23:22.780 D/nativeloader(11736): Configuring clns-shared-7 for other apk /data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/lib/arm64:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
+11-07 11:23:22.780 D/nativeloader(11736): Configuring clns-shared-7 for other apk /data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.android.totemweather:/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==:/system/lib64:/product_h/lib64:/system_ext/lib64
 11-07 11:23:22.807 W/id.totemweather(11736): ApkAssets1 has N = 0
 11-07 11:23:22.807 W/id.totemweather(11736): ApkAssets1 has N = 0
 11-07 11:23:22.809 W/HwCust  (11736): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -2538,7 +2538,7 @@
 11-07 11:23:22.848 E/Parcel  ( 1607): Reading a NULL string not supported here.
 11-07 11:23:22.848 I/AGPService( 1607): ExternalInfoCode 90001 enterInfo 
 11-07 11:23:22.848 I/AGPService( 1607): FrameRateManager::GetExternalInfo promotionWhitePkgList 0#
-11-07 11:23:22.880 D/nativeloader(11736): Load /data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk!/lib/arm64-v8a/libmmkv.so using class loader ns clns-shared-7 (caller=/data/app/~~Pc4xyqh9XPrLUHMStUk-1A==/com.hihonor.android.totemweather-me1ENrJZhA1rzKn1ibbYVw==/base.apk!classes8.dex): ok
+11-07 11:23:22.880 D/nativeloader(11736): Load /data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk!/lib/arm64-v8a/libmmkv.so using class loader ns clns-shared-7 (caller=/data/app/~~<APK_DIR>/com.hihonor.android.totemweather-<APK_DIR>/base.apk!classes8.dex): ok
 11-07 11:23:22.880 I/DeviceIdentifiers( 1529): udid has been read success, return!
 11-07 11:23:22.881 I/MMKV    (11736): current API level = 33, libc++_shared=0
 11-07 11:23:22.881 I/MMKV    (11736): <MMKV.cpp:175::initialize> version v2.4.0, page size 4096, arch arm64-v8a
@@ -2799,7 +2799,7 @@
 11-07 11:23:26.364 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:23:26.364 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:23:26.364 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:23:26.370 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:23:26.370 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:23:26.371 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:23:26.399 I/WiFi_PRO( 1529): MSG_RETURN_AP_CURRY_RSSI rssi = -65
 11-07 11:23:26.399 I/QosMonitor( 1529): queryRtt: rttType = 3
@@ -2825,7 +2825,7 @@
 11-07 11:23:26.412 I/TrafficMonitor( 1529): during_ms:2007,period_ms:2000
 11-07 11:23:26.412 I/TrafficMonitor( 1529): count:487,rx_sum:3430,tx_sum:11,rxBytes:4003096,during_ms:2007,rx_speed:1994567.015445939,tx_speed:875.9342301943199,rto:311.8181818181818
 11-07 11:23:26.412 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 1994567 ,tx_speed = 875 ,isSpeedOk = true ,mBestSpeedInPeriod = 1994567
-11-07 11:23:26.429 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:23:26.429 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:23:26.429 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:23:26.431 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:23:26.431 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -3338,9 +3338,9 @@
 11-07 11:23:32.462 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:23:32.462 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:23:32.462 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:23:32.473 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:23:32.473 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:23:32.474 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:23:32.476 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:23:32.476 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:23:32.477 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:23:32.478 W/rot_commitq_0_0(  423): type=1400 audit(0.0:231254): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:23:32.478 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false

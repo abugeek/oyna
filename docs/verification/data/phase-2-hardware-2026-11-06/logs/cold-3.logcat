@@ -164,7 +164,7 @@
 11-07 11:01:04.339 I/HwPCUtils( 1529): IS_PAD_ASYN_ASSIST_MODE is: false
 11-07 11:01:04.339 I/HwPCUtils( 1529): IS_PAD_ASYN_ASSIST_MODE is: false
 11-07 11:01:04.339 I/WindowManager( 1529): Virtual isVirtual can not dispatch to display, continue
-11-07 11:01:04.340 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:01:04.340 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:01:04.340 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:01:04.340 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:01:04.340 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -592,7 +592,7 @@
 11-07 11:01:04.615 I/TrafficMonitor( 1529): during_ms:2006,period_ms:2000
 11-07 11:01:04.615 I/TrafficMonitor( 1529): count:312,rx_sum:602,tx_sum:6,rxBytes:703924,during_ms:2006,rx_speed:350909.2721834497,tx_speed:185.44366899302096,rto:100.33333333333333
 11-07 11:01:04.615 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 350909 ,tx_speed = 185 ,isSpeedOk = true ,mBestSpeedInPeriod = 350909
-11-07 11:01:04.626 D/nativeloader( 6336): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:01:04.626 D/nativeloader( 6336): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:01:04.631 W/abugeek.android( 6336): ApkAssets1 has N = 0
 11-07 11:01:04.631 W/abugeek.android( 6336): ApkAssets1 has N = 0
 11-07 11:01:04.638 W/HwCust  ( 6336): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1035,7 +1035,7 @@
 11-07 11:01:05.043 D/WifiHAL (24974): wifi_set_latency_mode: 1
 11-07 11:01:05.044 I/Oyna    ( 6336): low-latency Wi-Fi lock acquired
 11-07 11:01:05.054 D/Layer   ( 1387): setExtensionLayerFlag, mDrawingState.extensionLayerFlag:0, extensionLayerFlag:0, layer name : SurfaceView[oyna.abugeek.android/oyna.abugeek.mobile.MainActivity](BLAST)#3312, type : BufferStateLayer
-11-07 11:01:05.115 D/nativeloader( 6336): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:01:05.115 D/nativeloader( 6336): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:01:05.197 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -60, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 4247238, currentTxPackets: 33420, currentTxFailed: 4, currentRxBytes: 631900253, currentRxPackets: 549282
 11-07 11:01:05.198 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:01:05.198 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
@@ -1059,8 +1059,8 @@
 11-07 11:01:05.275 W/VideoCapabilities( 6336): Unsupported mime image/vnd.android.heic
 11-07 11:01:05.329 W/VideoCapabilities( 6336): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:01:05.329 W/VideoCapabilities( 6336): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:01:05.352 D/nativeloader( 6336): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:01:05.384 I/Oyna    ( 6336): start 192.168.1.5:5901
+11-07 11:01:05.352 D/nativeloader( 6336): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:01:05.384 I/Oyna    ( 6336): start WIN_PC_IP:5901
 11-07 11:01:05.388 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:01:05.389 I/HwForceDarkManager( 6336): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:01:05.401 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1111,7 +1111,7 @@
 11-07 11:01:05.455 I/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[6415] Success!
 11-07 11:01:05.455 I/Oyna    ( 6336): ack kind=2 size=41
 11-07 11:01:05.456 I/Oyna    ( 6336): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 11:01:05.458 I/Oyna    ( 6336): OYN2 UDP punch sent to 192.168.1.5:18897 from 45768
+11-07 11:01:05.458 I/Oyna    ( 6336): OYN2 UDP punch sent to WIN_PC_IP:18897 from 45768
 11-07 11:01:05.460 I/Oyna    ( 6336): no trust records to send
 11-07 11:01:05.469 D/DecorView( 6336): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
 11-07 11:01:05.473 W/InputMethodManager( 6336): startInputReason = 1
@@ -1618,7 +1618,7 @@
 11-07 11:01:07.473 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:01:07.473 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 11:01:07.788 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:01:07.835 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:01:07.835 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:01:07.836 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:07.970 I/WiFi_PRO( 1529): MSG_RETURN_AP_CURRY_RSSI rssi = -60
 11-07 11:01:07.971 I/QosMonitor( 1529): queryRtt: rttType = 3
@@ -1761,7 +1761,7 @@
 11-07 11:01:13.653 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:01:13.653 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 11:01:13.840 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:01:13.872 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:01:13.872 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:01:13.873 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:14.042 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:01:14.043 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false

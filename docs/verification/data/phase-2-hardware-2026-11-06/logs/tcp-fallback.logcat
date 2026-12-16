@@ -2,12 +2,12 @@
 11-06 21:26:07.398 I/Oyna    ( 7064): 2.4 GHz Wi-Fi association; using UDP media
 11-06 21:26:07.674 I/Oyna    ( 7064): low-latency Wi-Fi lock acquired
 11-06 21:26:07.862 I/Oyna    ( 7064): device core opened as TFY-LX1
-11-06 21:26:07.962 I/Oyna    ( 7064): start 192.168.1.5:5901
+11-06 21:26:07.962 I/Oyna    ( 7064): start WIN_PC_IP:5901
 11-06 21:26:08.021 I/Oyna    ( 7064): OYN2 UDP listening on 48006 session=1963710243
 11-06 21:26:08.026 I/Oyna    ( 7064): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-06 21:26:08.043 I/Oyna    ( 7064): ack kind=2 size=41
 11-06 21:26:08.044 I/Oyna    ( 7064): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-06 21:26:08.045 I/Oyna    ( 7064): OYN2 UDP punch sent to 192.168.1.5:16298 from 48006
+11-06 21:26:08.045 I/Oyna    ( 7064): OYN2 UDP punch sent to WIN_PC_IP:16298 from 48006
 11-06 21:26:08.047 I/Oyna    ( 7064): no trust records to send
 11-06 21:26:08.098 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-06 21:26:08.114 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
@@ -18,7 +18,7 @@
 11-06 21:26:12.138 I/Oyna    ( 7064): ack kind=2 size=41
 11-06 21:26:12.138 I/Oyna    ( 7064): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-06 21:26:12.142 I/Oyna    ( 7064): no trust records to send
-11-06 21:26:12.142 I/Oyna    ( 7064): OYN2 UDP punch sent to 192.168.1.5:16300 from 38256
+11-06 21:26:12.142 I/Oyna    ( 7064): OYN2 UDP punch sent to WIN_PC_IP:16300 from 38256
 11-06 21:26:12.185 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-06 21:26:12.200 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-06 21:26:15.151 W/Oyna    ( 7064): UDP stalled (no UDP datagrams for 3000 ms); attempt=2 fallback=false
@@ -28,7 +28,7 @@
 11-06 21:26:16.229 I/Oyna    ( 7064): ack kind=2 size=41
 11-06 21:26:16.229 I/Oyna    ( 7064): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-06 21:26:16.232 I/Oyna    ( 7064): no trust records to send
-11-06 21:26:16.233 I/Oyna    ( 7064): OYN2 UDP punch sent to 192.168.1.5:16302 from 39571
+11-06 21:26:16.233 I/Oyna    ( 7064): OYN2 UDP punch sent to WIN_PC_IP:16302 from 39571
 11-06 21:26:16.280 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-06 21:26:16.281 I/Oyna    ( 7064): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-06 21:26:19.239 W/Oyna    ( 7064): UDP stalled (no UDP datagrams for 3000 ms); attempt=3 fallback=true

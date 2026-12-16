@@ -2,12 +2,12 @@
 11-06 21:25:49.376 I/Oyna    ( 6680): 2.4 GHz Wi-Fi association; using UDP media
 11-06 21:25:49.643 I/Oyna    ( 6680): low-latency Wi-Fi lock acquired
 11-06 21:25:49.835 I/Oyna    ( 6680): device core opened as TFY-LX1
-11-06 21:25:49.934 I/Oyna    ( 6680): start 192.168.1.5:5901
+11-06 21:25:49.934 I/Oyna    ( 6680): start WIN_PC_IP:5901
 11-06 21:25:50.001 I/Oyna    ( 6680): OYN2 UDP listening on 45450 session=685210209
 11-06 21:25:50.006 I/Oyna    ( 6680): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-06 21:25:50.021 I/Oyna    ( 6680): ack kind=2 size=41
 11-06 21:25:50.022 I/Oyna    ( 6680): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-06 21:25:50.027 I/Oyna    ( 6680): OYN2 UDP punch sent to 192.168.1.5:16296 from 45450
+11-06 21:25:50.027 I/Oyna    ( 6680): OYN2 UDP punch sent to WIN_PC_IP:16296 from 45450
 11-06 21:25:50.028 I/Oyna    ( 6680): no trust records to send
 11-06 21:25:50.085 I/Oyna    ( 6680): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
 11-06 21:25:50.096 I/Oyna    ( 6680): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true

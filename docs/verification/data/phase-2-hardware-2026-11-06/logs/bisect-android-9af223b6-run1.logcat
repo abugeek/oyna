@@ -391,7 +391,7 @@
 11-07 10:32:58.124 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:58.125 W/ndroid.systemui( 4450): ApkAssets1 has N = 0
 11-07 10:32:58.125 W/ndroid.systemui( 4450): ApkAssets1 has N = 0
-11-07 10:32:58.125 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:32:58.125 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:32:58.125 E/HwResourcesImpl( 1529): processName is null
 11-07 10:32:58.125 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:32:58.125 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -1602,7 +1602,7 @@
 11-07 10:32:58.501 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:58.501 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:58.502 E/HwResourcesImpl( 1529): processName is null
-11-07 10:32:58.502 D/nativeloader(29017): Configuring clns-4 for other apk /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/lib/arm64:/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:32:58.502 D/nativeloader(29017): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:32:58.503 D/CompatibilityChangeReporter( 1529): Compat change id reported: 135634846; UID 10036; state: DISABLED
 11-07 10:32:58.503 D/CompatibilityChangeReporter( 1529): Compat change id reported: 177438394; UID 10036; state: DISABLED
 11-07 10:32:58.503 W/system_server( 1529): ApkAssets1 has N = 0
@@ -3183,7 +3183,7 @@
 11-07 10:32:59.072 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:59.072 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:59.073 E/HwResourcesImpl( 1529): processName is null
-11-07 10:32:59.073 D/nativeloader(29017): Load /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk): ok
+11-07 10:32:59.073 D/nativeloader(29017): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:32:59.074 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:59.074 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:32:59.074 W/system_server( 1529): ApkAssets1 has N = 0
@@ -3587,8 +3587,8 @@
 11-07 10:32:59.248 W/VideoCapabilities(29017): Unsupported mime image/vnd.android.heic
 11-07 10:32:59.303 W/VideoCapabilities(29017): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:32:59.304 W/VideoCapabilities(29017): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:32:59.327 D/nativeloader(29017): Load /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!classes4.dex): ok
-11-07 10:32:59.357 I/Oyna    (29017): start 192.168.1.5:5901
+11-07 10:32:59.327 D/nativeloader(29017): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 10:32:59.357 I/Oyna    (29017): start WIN_PC_IP:5901
 11-07 10:32:59.363 I/HwForceDarkManager(29017): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:32:59.364 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 2. reason:!mustComposite
 11-07 10:32:59.375 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -3610,7 +3610,7 @@
 11-07 10:32:59.435 I/DebugKeepScreenOn( 1529): setHoldScreenLocked newHoldScreen:Session{958b230 29017:u0a10248} currentHoldScreen:Session{b698f3e 4450:u0a10071} wakeLockState:true
 11-07 10:32:59.437 I/HwBrightnessPgSceneDetection( 1529): isHealthEyeWhenFlod() sIsContainsFoldPkgfalse
 11-07 10:32:59.437 I/HwBrightnessPgSceneDetection( 1529): isHealthEyeWhenFlod() sIsContainsFoldPkgfalse
-11-07 10:32:59.439 I/Oyna    (29017): OYN2 UDP punch sent to 192.168.1.5:43644 from 47560
+11-07 10:32:59.439 I/Oyna    (29017): OYN2 UDP punch sent to WIN_PC_IP:43644 from 47560
 11-07 10:32:59.441 I/ActivityTaskManager( 1529): Displayed oyna.abugeek.android/oyna.abugeek.mobile.MainActivity: +1s324ms
 11-07 10:32:59.441 E/RtgSchedIpcFile(29017): RtgSchedIpcFile failed to open /proc/29017/rtg
 11-07 10:32:59.441 I/RmeSchedManager(29017): init Rme, version is: v1.0
@@ -4129,7 +4129,7 @@
 11-07 10:33:00.237 W/ContextImpl( 2976): Calling a method in the system process without a qualified user: android.app.ContextImpl.startService:1997 android.content.ContextWrapper.startService:817 android.content.ContextWrapper.startService:817 com.android.settings.applications.BlackListReceiver.onReceive:45 android.app.ActivityThread.handleReceiver:5108 
 11-07 10:33:00.244 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(19)
 11-07 10:33:00.244 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(19)
-11-07 10:33:00.246 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:33:00.246 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:33:00.249 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.249 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.255 I/GAST_18.0.29.312_MutliWindowAppManager(26478): initAddMultiWindowApps add game space
@@ -4216,7 +4216,7 @@
 11-07 10:33:00.282 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.282 I/Finsky  (22290): [49] RECEIVER_PACKAGE_MONITOR#logWorkEndAndFinishGoAsync: SUCCESS
 11-07 10:33:00.286 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 10:33:00.287 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:33:00.287 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:33:00.288 W/BlackListService( 2976): settings app is pulled up, onCreate is called
 11-07 10:33:00.291 I/HonorID_SDK_Oversea_log[8.0.1.380]SDKAccountManager(26478): account loginLevel is-1
 11-07 10:33:00.294 W/BlackListService( 2976): settings app is pulled up, onDestroy is called
@@ -4249,7 +4249,7 @@
 11-07 10:33:00.332 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.332 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.333 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 10:33:00.334 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk
+11-07 10:33:00.334 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:33:00.342 I/ProximityAuth( 2949): [RecentAppsMediator] Package added: (user=UserHandle{0}) oyna.abugeek.android
 11-07 10:33:00.343 D/AudioPolicyService( 1366): getUidState(10023) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
 11-07 10:33:00.343 I/Auth    ( 2949): (REDACTED) [SupervisedAccountIntentOperation] onHandleIntent: %s
@@ -4429,7 +4429,7 @@
 11-07 10:33:00.441 I/HSC_SEC_AI_PLUGIN_AvastAntiVirusEngine(25210): install
 11-07 10:33:00.441 I/HSC_SEC_AI_PLUGIN_AvastAntiVirusEngine(25210): scanInstalledPackage
 11-07 10:33:00.442 D/HwGameAssistantController( 1529): getGameList: [and.dinlygo.tripletile3d, and.lihuhu.MTBall, and.lihuhu.findmatch, and.lihuhu.mahjongtriple3d, and.matchgames.zenblossom, teskin.jewels.planet]
-11-07 10:33:00.442 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:33:00.442 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:33:00.443 W/ginbase:service(25241): ApkAssets1 has N = 0
 11-07 10:33:00.443 W/ginbase:service(25241): ApkAssets1 has N = 0
 11-07 10:33:00.443 I/GAST_18.0.29.312_GameListManager(26478): syncGameListToSystem currentGameList= [and.dinlygo.tripletile3d, and.lihuhu.MTBall, and.lihuhu.findmatch, and.lihuhu.mahjongtriple3d, and.matchgames.zenblossom, teskin.jewels.planet]
@@ -4474,7 +4474,7 @@
 11-07 10:33:00.462 I/GAST_18.0.29.312_AgreementHelper(26478): getCountryUdidSignState udidSignState=1
 11-07 10:33:00.462 I/GAST_18.0.29.312_AssistantAccountManager(26478): isLogin isProSigned=true
 11-07 10:33:00.462 I/HonorID_SDK_Oversea_log[8.0.1.380]SDKAccountManager(26478): isLogin
-11-07 10:33:00.465 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:33:00.465 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:33:00.466 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.466 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.466 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
@@ -4522,7 +4522,7 @@
 11-07 10:33:00.499 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.499 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.500 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 10:33:00.501 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk
+11-07 10:33:00.501 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:33:00.507 I/ActivityManager( 1529): App 10063/com.hihonor.id targets O+, restricted
 11-07 10:33:00.507 W/BroadcastQueue( 1529): Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_REPLACED dat=package: flg=0x4000010 (has extras) } to com.hihonor.id/com.hihonor.mms.MMSStaticPitReceiver
 11-07 10:33:00.513 W/BlackListService( 2976): settings app is pulled up, onCreate is called
@@ -4682,11 +4682,11 @@
 11-07 10:33:00.665 I/ResourcesManager(29149): applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
 11-07 10:33:00.666 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.666 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:33:00.679 D/nativeloader(29149): Configuring clns-4 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/lib/arm64:/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk!/lib/arm64-v8a:/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/split_config.ru.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.android.chrome
+11-07 10:33:00.679 D/nativeloader(29149): Configuring clns-4 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.android.chrome
 11-07 10:33:00.680 D/nativeloader(29149): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:33:00.683 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.683 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:33:00.684 D/nativeloader(29149): Configuring clns-5 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/lib/arm64:/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk!/lib/arm64-v8a:/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/split_config.ru.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.android.chrome
+11-07 10:33:00.684 D/nativeloader(29149): Configuring clns-5 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.android.chrome
 11-07 10:33:00.684 D/nativeloader(29149): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:33:00.687 I/ActivityThread(29149): Init compatible state: true
 11-07 10:33:00.689 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -4695,7 +4695,7 @@
 11-07 10:33:00.699 I/HwFrameworkSecurityPartsFactory(29149): add HwFrameworkSecurityPartsFactory to memory.
 11-07 10:33:00.700 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.700 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:33:00.714 D/nativeloader(29149): Configuring clns-6 for other apk /data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/lib/arm64:/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk!/lib/arm64-v8a:/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/split_config.ru.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.android.chrome
+11-07 10:33:00.714 D/nativeloader(29149): Configuring clns-6 for other apk /data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.android.chrome
 11-07 10:33:00.716 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.716 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.718 I/PowerRankManager( 3189): getUsageDataFromDubai startTime: 1794027600000 endTime: 1794029400000
@@ -4866,18 +4866,18 @@
 11-07 10:33:00.867 I/SurfaceFlinger( 1387): [onLayerDestroyed] [4760dd7 Toast#2815] address:0xb400007bb0c21bc0 has destroyed
 11-07 10:33:00.867 I/Layer   ( 1387): ~Layer layername: Toast#2818 address = 0xb400007bb0c35ab0
 11-07 10:33:00.868 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Toast#2818] address:0xb400007bb0c35ab0 has destroyed
-11-07 10:33:00.877 I/cr_LibraryLoader(29149): Loading chrome from within /data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk
+11-07 10:33:00.877 I/cr_LibraryLoader(29149): Loading chrome from within /data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk
 11-07 10:33:00.883 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.883 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.893 W/.android.chrome(29149): ApkAssets1 has N = 0
 11-07 10:33:00.893 W/.android.chrome(29149): ApkAssets1 has N = 0
 11-07 10:33:00.893 W/.android.chrome(29149): ApkAssets1 has N = 0
-11-07 10:33:00.894 D/nativeloader(29149): Load /data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk!/lib/arm64-v8a/libchromium_android_linker.so using class loader ns clns-6 (caller=/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk): ok
+11-07 10:33:00.894 D/nativeloader(29149): Load /data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk!/lib/arm64-v8a/libchromium_android_linker.so using class loader ns clns-6 (caller=/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk): ok
 11-07 10:33:00.895 I/cr_Linker(29149): loadLibraryImplLocked: chrome, relroMode=1
 11-07 10:33:00.900 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.900 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.900 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 10:33:00.901 E/cr_ChromiumAndroidLinker(29149): AndroidDlopenExt: android_dlopen_ext: dlopen failed: reserved address space 5238784 smaller than 206565376 bytes needed for "/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk!/lib/arm64-v8a/libchrome.so"
+11-07 10:33:00.901 E/cr_ChromiumAndroidLinker(29149): AndroidDlopenExt: android_dlopen_ext: dlopen failed: reserved address space 5238784 smaller than 206565376 bytes needed for "/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk!/lib/arm64-v8a/libchrome.so"
 11-07 10:33:00.901 E/cr_ChromiumAndroidLinker(29149): LoadWithDlopenExt: android_dlopen_ext() error
 11-07 10:33:00.901 E/cr_ChromiumAndroidLinker(29149): LoadLibrary: Failed to load native library: libchrome.so
 11-07 10:33:00.901 E/cr_Linker(29149): Unable to load with Linker, using the system linker instead
@@ -4930,7 +4930,7 @@
 11-07 10:33:00.984 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.984 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:00.982 W/rot_commitq_0_0(  423): type=1400 audit(0.0:173785): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:33:00.992 D/nativeloader(29149): Load /data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk!/lib/arm64-v8a/libchrome.so using class loader ns clns-6 (caller=/data/app/~~tGQ0EVH2GPodHF1eRNoeow==/com.android.chrome-9cDb3miLvWVryc9WpKEmig==/base.apk): ok
+11-07 10:33:00.992 D/nativeloader(29149): Load /data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk!/lib/arm64-v8a/libchrome.so using class loader ns clns-6 (caller=/data/app/~~<APK_DIR>/com.android.chrome-<APK_DIR>/base.apk): ok
 11-07 10:33:01.000 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:01.000 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:33:01.001 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
@@ -4994,11 +4994,11 @@
 11-07 10:33:01.732 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:33:01.732 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:33:01.818 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:33:01.842 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:01.842 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:01.842 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:01.874 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 10:33:01.877 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 10:33:01.884 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:01.884 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:01.885 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:01.905 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:33:02.006 W/rot_commitq_0_0(  423): type=1400 audit(0.0:173816): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -5159,7 +5159,7 @@
 11-07 10:33:07.930 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:33:07.930 W/ProcBatteryStats( 1529): timer is running , not start, name: com.google.android.gms, uid: 10036, tag: *gms_scheduler*/com.google.android.gms/.games.chimera.GamesSyncServiceMainProxy
 11-07 10:33:07.931 I/PlayGamesServices[GamesSyncAdapter]( 2949): Sync duration for cec641f3: 2
-11-07 10:33:07.936 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:07.936 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:07.936 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:07.953 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: 80b1eaf, pkg=com.google.android.gms, whenElapsed=46442464, shbElapsed= 0
 11-07 10:33:07.956 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
@@ -5196,7 +5196,7 @@
 11-07 10:33:08.012 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{57614a type 3 origWhen 46442464 whenElapsed 46442464 PendingIntent{fb9f6b5: PendingIntentRecord{a5f0579 com.google.android.gms/com.google.android.gms.scheduler broadcastIntent}} com.google.android.gms procName com.google.android.gms}]
 11-07 10:33:08.016 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: 9324816, pkg=com.google.android.gms, whenElapsed=46442464, shbElapsed= 0
 11-07 10:33:08.017 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 10:33:08.029 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:08.029 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:08.029 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:08.102 W/rot_commitq_0_0(  423): type=1400 audit(0.0:173992): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:33:08.122 W/rot_commitq_0_0(  423): type=1400 audit(0.0:173993): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -5368,13 +5368,13 @@
 11-07 10:33:13.314 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174132): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:33:13.488 I/OynaStats(29017): UDP media arr=30 key=1 src=29 vkbps=2768 akbps=0 gap=33.4/45.6/49.1 ptsgap=33.4/35.9/36.3 hskip=30 qdelay=7.3/12.8/17.9 fed=30 dec=30 drop=0/0/0/0 late=0:- a2r=37.1/46.6/46.7 dlat=12.8/15.0/15.6 pres=30 pgap=33.5/51.1/51.2 stutter=0 jb=29 aq=0 at=0 dq=0 udp dgram=527 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:33:14.055 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:33:14.063 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:14.063 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:14.064 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:14.149 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:33:14.149 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:33:14.172 E/bms_file(23748): file /sys/class/hw_power/charger/direct_charger/direct_charge_succ is invalid
 11-07 10:33:14.173 E/bms_file(23748): file /sys/class/hw_power/charger/direct_charger/direct_charge_succ is invalid
-11-07 10:33:14.174 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:14.174 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:14.174 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:14.175 E/bms_file(23748): file /sys/devices/platform/hihonor_charger/vbus read failed
 11-07 10:33:14.175 E/bms_file(23748): file /sys/devices/platform/soc/ae00000.qcom,mdss_mdp/backlight/panel0-backlight/brightness is invalid
@@ -5492,9 +5492,9 @@
 11-07 10:33:19.548 I/OynaStats(29017): UDP media arr=25 key=0 src=23 vkbps=2661 akbps=0 gap=44.1/51.7/55.5 ptsgap=45.4/49.0/49.8 hskip=24 qdelay=9.9/15.1/15.1 fed=25 dec=25 drop=0/0/0/0 late=1:9.2/9.2/9.2 a2r=31.0/40.8/40.8 dlat=13.6/16.8/17.5 pres=23 pgap=49.7/67.5/67.5 stutter=0 jb=28 aq=0 at=0 dq=0 udp dgram=485 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:33:19.680 I/t.HiPushService( 5751): Explicit concurrent copying GC freed 239KB AllocSpace bytes, 1(20KB) LOS objects, 49% free, 3246KB/6493KB, paused 175us,35us total 55.249ms
 11-07 10:33:20.187 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:33:20.194 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:20.194 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:20.194 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:33:20.204 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:20.204 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:20.204 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:20.300 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:33:20.300 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
