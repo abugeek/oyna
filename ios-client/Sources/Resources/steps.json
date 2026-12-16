@@ -4,7 +4,6 @@
     { "id": "welcome", "platforms": ["*"] },
     { "id": "name", "platforms": ["*"], "required": true },
     { "id": "role", "platforms": ["windows", "macos", "linux", "android"] },
-    { "id": "connections", "platforms": ["*"] },
     { "id": "permissions", "platforms": ["*"], "per_platform": true },
     { "id": "pair_first", "platforms": ["*"], "skippable": true }
   ],
