@@ -124,8 +124,6 @@ struct OnboardingView: View {
             welcomeStep
         case "name":
             nameStep
-        case "connections":
-            connectionsStep
         case "permissions":
             permissionsStep
         case "pair_first":
@@ -199,26 +197,6 @@ struct OnboardingView: View {
     private var previewName: String {
         let trimmed = deviceNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? CoreDevice.defaultDeviceName() : trimmed
-    }
-
-    private var connectionsStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            connectionCard(
-                icon: "clock",
-                title: "Just This Once",
-                description: "A quick visit. Nothing is saved."
-            )
-            connectionCard(
-                icon: "laptopcomputer",
-                title: "Saved",
-                description: "A device you use often, like a work PC or a friend's laptop."
-            )
-            connectionCard(
-                icon: "person.2.badge.key",
-                title: "My Devices",
-                description: "Only your own devices. They share clipboard, files and more."
-            )
-        }
     }
 
     private var permissionsStep: some View {
@@ -414,7 +392,6 @@ struct OnboardingView: View {
         switch id {
         case "welcome": return "Welcome to Oyna"
         case "name": return "Name this device"
-        case "connections": return "Three ways to connect"
         case "permissions": return "Permissions"
         case "pair_first": return "Pair your first device"
         default: return "Welcome to Oyna"
@@ -427,8 +404,6 @@ struct OnboardingView: View {
             return "Oyna connects your screens, mouse, clipboard and files across all your devices."
         case "name":
             return "Choose the name your other devices see when you connect."
-        case "connections":
-            return "Pick the level of access that fits each device."
         case "permissions":
             return "Allow these so Oyna can find your devices and let you know when they connect."
         case "pair_first":
@@ -450,23 +425,6 @@ struct OnboardingView: View {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
         }
-    }
-
-    private func connectionCard(icon: String, title: LocalizedStringKey, description: LocalizedStringKey) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(Color.oynaAccent)
-                .frame(width: 40, height: 40)
-                .background(Color.oynaAccent.opacity(0.12), in: .rect(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline)
-                Text(description).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
     }
 
     private func permissionCard(

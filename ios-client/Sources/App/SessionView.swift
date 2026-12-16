@@ -139,10 +139,9 @@ struct SessionView: View {
                     Circle().fill(session.qualityColor).frame(width: 8, height: 8)
                     // Stacked, so the quality word does not cut the name short.
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(session.deviceName).font(.subheadline.weight(.semibold))
-                        Text(session.qualityWord).font(.caption2).foregroundStyle(.secondary)
+                        Text(session.deviceName).font(.footnote.weight(.semibold)).lineLimit(2)
+                        Text(session.qualityWord).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 }
                 .padding(.leading, 14)
