@@ -22,9 +22,9 @@ final class DeviceTagTests: XCTestCase {
     func testTagIsNotTheName() {
         // The old line printed `trusted.name`; a name must not be recoverable
         // from the tag, and the tag must not contain it.
-        let name = "Abdullah's iPhone"
+        let name = "Jordan's iPhone"
         let tag = deviceTag(Data(name.utf8))
-        XCTAssertFalse(tag.contains("Abdullah"))
+        XCTAssertFalse(tag.contains("Jordan"))
         XCTAssertFalse(tag.contains("iPhone"))
     }
 }

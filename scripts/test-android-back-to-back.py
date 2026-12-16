@@ -4,9 +4,10 @@ import time
 import json
 import re
 import sys
+import os
 
 ADB = "/Users/abugeek/Library/Android/sdk/platform-tools/adb"
-HOST = "192.168.1.3"
+HOST = os.environ.get("OYNA_MAC_HOST") or sys.exit("Set OYNA_MAC_HOST to the Mac's LAN address (see scripts/RIG.md).")
 PORT = 5901
 CYCLES = 5
 
@@ -56,7 +57,7 @@ for cycle in range(1, CYCLES + 1):
         elif "OynaStats" in line:
             stats_lines.append(line)
 
-    connected = any("start 192.168.1.3" in l for l in lines)
+    connected = any(f"start {HOST}" in l for l in lines)
     streaming = len(stats_lines) > 0
 
     last_stat = stats_lines[-1] if stats_lines else "None"

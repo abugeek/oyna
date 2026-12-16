@@ -297,7 +297,7 @@ pub(crate) fn report_missing_permissions(backends: &Backends) {
 /// A short, stable tag for a device in logs: `dev#a1b2c3`.
 ///
 /// Plan 13 rule 8 / plan 14 C: a log may say which device connected, never its
-/// name. Device names are personal ("Abdullah's iPhone") and log files travel
+/// name. Device names are personal ("Jordan's iPhone") and log files travel
 /// in bug reports.
 fn device_tag(public_key: &[u8]) -> String {
     // FNV-1a: this is a label, not a security boundary.

@@ -3439,7 +3439,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
     let coordinator = Arc::new(crate::takeover::SessionCoordinator::new());
     let resume_tokens = Arc::new(crate::resume::ResumeTokenStore::new());
 
-    // 1. First viewer connects (ABUPC)
+    // 1. First viewer connects (STUDIO-PC)
     let (mut client1, host_side1) = tokio::io::duplex(8_192);
     let slot1 = crate::admission::ViewerSlot::acquire(&active_viewers, 1).expect("slot");
 
@@ -3452,7 +3452,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
         let _slot = slot1;
         let c_backends = test_backends(&c_state, FakePrompter::control());
         let info = crate::takeover::ActiveSessionInfo {
-            peer_name: "ABUPC".to_string(),
+            peer_name: "STUDIO-PC".to_string(),
             peer_key: [1u8; 32],
             is_owner: true,
         };
@@ -3488,12 +3488,12 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
         oyna_protocol::header::PacketType::Capabilities.wire_id()
     );
 
-    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "ABUPC"
+    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "STUDIO-PC"
     let (mut client2, host_side2) = tokio::io::duplex(8_192);
     let slot2_attempt = crate::admission::ViewerSlot::acquire(&active_viewers, 1);
     assert!(
         slot2_attempt.is_none(),
-        "no slot available while ABUPC is streaming"
+        "no slot available while STUDIO-PC is streaming"
     );
 
     let c_coord = Arc::clone(&coordinator);
@@ -3534,10 +3534,10 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
     assert_eq!(ack2_type, oyna_protocol::TYPE_ACK);
     let ack2 = oyna_protocol::HelloAck::decode(&ack2_payload).expect("decode ack2");
     assert_eq!(ack2.status, oyna_protocol::ACK_STATUS_IN_USE);
-    assert_eq!(ack2.holder_name.as_deref(), Some("ABUPC"));
+    assert_eq!(ack2.holder_name.as_deref(), Some("STUDIO-PC"));
     let _ = server2.await;
 
-    // 3. Second viewer reconnects WITH takeover flag: takes over from ABUPC
+    // 3. Second viewer reconnects WITH takeover flag: takes over from STUDIO-PC
     let (mut client3, host_side3) = tokio::io::duplex(8_192);
     let c_coord = Arc::clone(&coordinator);
     let c_tokens = Arc::clone(&resume_tokens);

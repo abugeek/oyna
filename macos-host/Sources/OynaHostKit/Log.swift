@@ -94,7 +94,7 @@ private func ipv4(in text: String, from start: String.Index) -> (String, String.
 /// A short, stable tag for a trusted device: `dev#a1b2c3`.
 ///
 /// Plan 13 rule 8 and plan 14 C: a log may say *which* device connected, but
-/// not its name. People call devices things like "Abdullah's iPhone", and a log
+/// not its name. People call devices things like "Jordan's iPhone", and a log
 /// that is attached to a bug report should not carry that. The tag is a hash of
 /// the identity key, so the same device is recognisable across lines and across
 /// days without naming it.

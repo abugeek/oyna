@@ -3917,7 +3917,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val DEFAULT_HOST = "192.168.1.5"
+        private const val DEFAULT_HOST = "127.0.0.1"
         private const val DEFAULT_PORT = RememberedDevices.DEFAULT_PORT
         private const val RELATIVE_SENSITIVITY = 1.75f
         private const val GAMEPAD_SENSITIVITY = 14f

@@ -68,5 +68,5 @@ public class OynaWindowCapture {
 "@
 
 $prefix = $args[0]
-if (-not $prefix) { $prefix = "C:\Users\abdul\win_oyna" }
+if (-not $prefix) { $prefix = Join-Path $env:USERPROFILE "win_oyna" }
 [OynaWindowCapture]::CaptureAll($prefix)

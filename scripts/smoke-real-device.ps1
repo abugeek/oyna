@@ -6,8 +6,8 @@
 # objective glass-to-glass and A/V check.
 #
 # Example:
-#   .\scripts\smoke-real-device.ps1 -HostAddress 192.168.1.5 -AndroidSerial TFY-LX1
-#   .\scripts\smoke-real-device.ps1 -HostAddress 192.168.1.5 -Apk android-client\app\build\outputs\apk\debug\app-debug.apk -Pairing "<code>"
+#   .\scripts\smoke-real-device.ps1 -HostAddress <HOST_IP> -AndroidSerial <ADB_SERIAL>
+#   .\scripts\smoke-real-device.ps1 -HostAddress <HOST_IP> -Apk android-client\app\build\outputs\apk\debug\app-debug.apk -Pairing "<code>"
 param(
     [Parameter(Mandatory = $true)]
     [string]$HostAddress,

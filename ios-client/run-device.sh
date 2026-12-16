@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 bash build-transport.sh
 DEVICE_ID="${1:?Usage: bash run-device.sh DEVICE_ID [HOST] [PORT] [h264|hevc|av1]}"
-HOST_ADDRESS="${2:-192.168.1.5}"
+HOST_ADDRESS="${2:-${OYNA_WIN_HOST:?Pass HOST or set OYNA_WIN_HOST}}"
 HOST_PORT="${3:-5901}"
 HOST_CODEC="${4:-hevc}"
 CONNECTION_ARGS=()

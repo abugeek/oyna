@@ -1,7 +1,7 @@
 param(
     [ValidateSet('device', 'oneoff')]
     [string]$AuthMode = 'device',
-    [string]$TargetAddress = '192.168.1.3:5903',
+    [string]$TargetAddress = $(if ($env:OYNA_MAC_HOST) { "$($env:OYNA_MAC_HOST):5903" } else { throw 'Pass -TargetAddress or set OYNA_MAC_HOST (see scripts/RIG.md).' }),
     [ValidateSet('Automatic', 'H.264', 'HEVC', 'AV1')]
     [string]$Codec = 'HEVC',
     [switch]$KeepExisting
