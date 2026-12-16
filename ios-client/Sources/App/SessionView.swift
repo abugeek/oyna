@@ -137,8 +137,13 @@ struct SessionView: View {
             HStack(spacing: 6) {
                 HStack(spacing: 8) {
                     Circle().fill(session.qualityColor).frame(width: 8, height: 8)
-                    Text(session.deviceName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(session.qualityWord).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    // Stacked, so the quality word does not cut the name short.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(session.deviceName).font(.subheadline.weight(.semibold))
+                        Text(session.qualityWord).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 }
                 .padding(.leading, 14)
                 .accessibilityElement(children: .combine)
