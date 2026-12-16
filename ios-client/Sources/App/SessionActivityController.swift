@@ -31,13 +31,15 @@ final class SessionActivityController {
     private func update(isLive: Bool) {
         guard let activity else { return }
         let state = SessionActivityAttributes.ContentState(isLive: isLive)
-        Task { await activity.update(.init(state: state, staleDate: nil)) }
+        nonisolated(unsafe) let current = activity
+        Task { await current.update(.init(state: state, staleDate: nil)) }
     }
 
     func end() {
         guard let activity else { return }
         self.activity = nil
-        Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        nonisolated(unsafe) let current = activity
+        Task { await current.end(nil, dismissalPolicy: .immediate) }
     }
 
     /// Mirrors saved devices for the widgets, then asks them to redraw.
