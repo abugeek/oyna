@@ -1186,14 +1186,14 @@ mod tests {
             frame.apply(finger(2, 55), 3),
             vec![(finger(2, 55), TouchPhase::Cancel)]
         );
-        assert!(frame.down.is_empty());
+        assert_eq!(frame.down.len(), 0);
     }
 
     #[test]
     fn touch_frame_ignores_unknown_ups_and_caps_fingers() {
         let mut frame = TouchFrame::default();
-        assert!(frame.apply(finger(7, 0), 2).is_empty());
-        assert!(frame.apply(finger(7, 0), 3).is_empty());
+        assert_eq!(frame.apply(finger(7, 0), 2).len(), 0);
+        assert_eq!(frame.apply(finger(7, 0), 3).len(), 0);
         // A move for a finger whose down was lost starts it.
         assert_eq!(
             frame.apply(finger(7, 0), 1),
@@ -1204,6 +1204,6 @@ mod tests {
         }
         assert_eq!(frame.down.len(), MAX_TOUCHES);
         frame.clear();
-        assert!(frame.down.is_empty());
+        assert_eq!(frame.down.len(), 0);
     }
 }
