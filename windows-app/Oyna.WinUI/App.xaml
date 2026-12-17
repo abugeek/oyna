@@ -19,6 +19,19 @@
             <Color x:Key="SystemAccentColorDark1">#0E7872</Color>
             <Color x:Key="SystemAccentColorDark2">#0A5F5A</Color>
             <Color x:Key="SystemAccentColorDark3">#074641</Color>
+            <!-- Onest for titles and the pairing digits (assets/brand/oyna/fonts).
+                 The variable font's SemiBold instance; Segoe UI Variable stands
+                 in if the file is missing. -->
+            <FontFamily x:Key="OynaDisplayFontFamily">ms-appx:///Assets/Fonts/Onest-Variable.ttf#Onest, Segoe UI Variable Display</FontFamily>
+            <Style x:Key="OynaTitleTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource OynaDisplayFontFamily}" />
+            </Style>
+            <Style x:Key="OynaTitleLargeTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleLargeTextBlockStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource OynaDisplayFontFamily}" />
+            </Style>
+            <!-- Keyed items stay together, ahead of ThemeDictionaries: items
+                 on both sides of that property element make the XAML compiler
+                 fail with WMC0035 (duplicate assignment to _Items). -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="OynaCanvasBrush" Color="#F4EFE6" />
@@ -37,16 +50,6 @@
                     <SolidColorBrush x:Key="OynaSessionBarBrush" Color="#F20C141D" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
-            <!-- Onest for titles and the pairing digits (assets/brand/oyna/fonts).
-                 The variable font's SemiBold instance; Segoe UI Variable stands
-                 in if the file is missing. -->
-            <FontFamily x:Key="OynaDisplayFontFamily">ms-appx:///Assets/Fonts/Onest-Variable.ttf#Onest, Segoe UI Variable Display</FontFamily>
-            <Style x:Key="OynaTitleTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
-                <Setter Property="FontFamily" Value="{StaticResource OynaDisplayFontFamily}" />
-            </Style>
-            <Style x:Key="OynaTitleLargeTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleLargeTextBlockStyle}">
-                <Setter Property="FontFamily" Value="{StaticResource OynaDisplayFontFamily}" />
-            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
