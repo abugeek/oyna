@@ -308,6 +308,11 @@ final class HostModel: ObservableObject {
         TrustedDeviceStore.runningHostForget = { [engine] key in
             try engine.forgetDevice(publicKey: key)
         }
+        // So are permission, ask-each-time and nickname changes: the engine
+        // decides with its own copy of the trust store.
+        TrustedDeviceStore.runningHostEdit = { [engine] key, edit in
+            try engine.editDevice(publicKey: key, edit)
+        }
     }
 
     func updateDeviceName(_ name: String) throws {
