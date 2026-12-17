@@ -14,6 +14,7 @@ import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -112,8 +113,22 @@ class MainActivity : ComponentActivity() {
     private val pickFiles = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) files.send(uris, client?.filesLimits?.value, client)
+        if (uris.isEmpty()) return@registerForActivityResult
+        // The file picker covers this screen, which ends the session (its
+        // video surface goes away), so the result usually arrives with no
+        // session. The files wait for the one that opens when the person
+        // comes back, instead of failing as "not allowed".
+        val stream = client
+        val limits = stream?.filesLimits?.value
+        if (stream != null && limits != null) {
+            files.send(uris, limits, stream)
+        } else {
+            pendingFiles = uris
+        }
     }
+
+    /** Files picked while no session was open; sent once the next one can take them. */
+    private var pendingFiles: List<Uri> = emptyList()
     private lateinit var statsView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
@@ -1552,6 +1567,15 @@ class MainActivity : ComponentActivity() {
             }
             launch {
                 stream.approvalAsk.collect { ask -> if (ask != null) showApprovalAsk(stream, ask) }
+            }
+            launch {
+                stream.filesLimits.collect { limits ->
+                    val waiting = pendingFiles
+                    if (limits != null && waiting.isNotEmpty() && !files.isBusy) {
+                        pendingFiles = emptyList()
+                        files.send(waiting, limits, stream)
+                    }
+                }
             }
             launch {
                 stream.notice.collect { notice ->
