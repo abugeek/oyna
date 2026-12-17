@@ -42,7 +42,7 @@ pub mod wmf;
 #[cfg(target_os = "windows")]
 pub use host::{
     HostArgs, cast_to, cast_to_observer, cast_to_observer_with_shutdown, cast_to_with_shutdown,
-    run, run_with_shutdown, run_with_shutdown_observer,
+    run, run_with_shutdown, run_with_shutdown_observer, run_with_shutdown_observer_and_coordinator,
 };
 pub use wake::WindowsWake;
 

@@ -308,4 +308,21 @@
     <string name="link_open_pair_body">Un enlace pide a Oyna emparejarse con este dispositivo y conectarse. Acepta solo si acabas de escanear su código.</string>
     <string name="link_open_body">Un enlace pide a Oyna conectarse a esta dirección. Acepta solo si querías abrirla.</string>
     <string name="link_open_connect">Conectar</string>
+    <string name="settings_copy_paste">Copiar y pegar</string>
+    <string name="settings_clipboard_sync">Compartir el portapapeles con mis dispositivos</string>
+    <string name="settings_clipboard_sync_on">Activado. Lo que copies aquí o en tu propio ordenador queda listo para pegar en el otro mientras estés conectado.</string>
+    <string name="settings_clipboard_sync_off">Desactivado. Usa Portapapeles en el menú de la sesión para enviar o traer texto.</string>
+    <string name="files_incoming">Recibiendo %1$s · %2$d%%</string>
+    <plurals name="files_incoming_saved">
+        <item quantity="one">%d archivo guardado en Descargas/Oyna. Toca para abrir.</item>
+        <item quantity="many">%d archivos guardados en Descargas/Oyna. Toca para abrir.</item>
+        <item quantity="other">%d archivos guardados en Descargas/Oyna. Toca para abrir.</item>
+    </plurals>
+    <string name="files_incoming_partial">Solo se guardaron %1$d de los archivos en Descargas/Oyna.</string>
+    <string name="files_incoming_stopped">Los archivos del ordenador dejaron de llegar. No se guardó nada a medias.</string>
+    <string name="files_incoming_too_large">Estos archivos son demasiado grandes para este teléfono.</string>
+    <string name="files_incoming_no_space">Este teléfono no tiene espacio para estos archivos.</string>
+    <string name="files_incoming_bad_name">Un nombre de archivo no se puede usar en este teléfono.</string>
+    <string name="files_incoming_busy">Ya están llegando otros archivos.</string>
+    <string name="files_incoming_refused">Este teléfono no pudo recibir estos archivos.</string>
 </resources>

@@ -307,4 +307,20 @@
     <string name="link_open_pair_body">A link asks Oyna to pair with this device and connect. Only say yes if you just scanned its code.</string>
     <string name="link_open_body">A link asks Oyna to connect to this address. Only say yes if you meant to open it.</string>
     <string name="link_open_connect">Connect</string>
+    <string name="settings_copy_paste">Copy and paste</string>
+    <string name="settings_clipboard_sync">Share clipboard with my devices</string>
+    <string name="settings_clipboard_sync_on">On. Text you copy here or on your own computer is ready to paste on the other while you\'re connected.</string>
+    <string name="settings_clipboard_sync_off">Off. Use Clipboard in the session menu to send or fetch text.</string>
+    <string name="files_incoming">Receiving %1$s · %2$d%%</string>
+    <plurals name="files_incoming_saved">
+        <item quantity="one">Saved %d file to Downloads/Oyna. Tap to open.</item>
+        <item quantity="other">Saved %d files to Downloads/Oyna. Tap to open.</item>
+    </plurals>
+    <string name="files_incoming_partial">Only %1$d of the files were saved to Downloads/Oyna.</string>
+    <string name="files_incoming_stopped">The files from the computer stopped coming. Nothing partial was kept.</string>
+    <string name="files_incoming_too_large">These files are too large for this phone.</string>
+    <string name="files_incoming_no_space">This phone doesn\'t have room for these files.</string>
+    <string name="files_incoming_bad_name">A file name can\'t be used on this phone.</string>
+    <string name="files_incoming_busy">Other files are already coming in.</string>
+    <string name="files_incoming_refused">This phone couldn\'t take these files.</string>
 </resources>

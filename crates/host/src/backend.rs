@@ -326,6 +326,14 @@ pub trait GamepadSource: Send + Sync {
     /// Opens the sink. `rumble` is called whenever the game changes a motor.
     fn open(&self, rumble: RumbleCallback) -> Box<dyn GamepadSink>;
 
+    /// Whether a pad here types and clicks instead of being a real pad (the
+    /// Mac, see [`crate::pad_keys`]). Then a session needs keyboard and
+    /// pointer permission to use one, so "controller only" never becomes
+    /// keyboard control.
+    fn acts_as_keyboard(&self) -> bool {
+        false
+    }
+
     /// What the platform's controller driver looks like right now.
     ///
     /// The default is [`ControllerDriver::Missing`], which is right for a
@@ -466,6 +474,16 @@ pub trait Clipboard: Send + Sync {
 
     /// Replaces the clipboard text; `false` when the OS refused.
     fn write_text(&self, text: &str) -> bool;
+
+    /// A number the system bumps on every clipboard change, when it keeps one
+    /// (`NSPasteboard.changeCount`, `GetClipboardSequenceNumber`).
+    ///
+    /// Automatic sync polls this a few times a second and reads the text only
+    /// when it moved. `None`, the default, makes the watcher compare the text
+    /// itself, about once a second.
+    fn change_count(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Opens the destination one receiving file session writes into.
@@ -816,6 +834,10 @@ pub struct Backends {
     /// `None` on a platform that cannot tell, and on a host that does not
     /// advertise the `cursor` capability.
     pub cursor: Option<Arc<dyn CursorSource>>,
+    /// The live-session handle the host app keeps, to send files to the
+    /// connected device. `None` makes the engine keep its own, which nothing
+    /// outside it can reach.
+    pub coordinator: Option<Arc<crate::takeover::SessionCoordinator>>,
 }
 
 impl fmt::Debug for Backends {
@@ -836,6 +858,7 @@ impl fmt::Debug for Backends {
             .field("fullscreen", &self.fullscreen.is_some())
             .field("display_selector", &self.display_selector.is_some())
             .field("cursor", &self.cursor.is_some())
+            .field("coordinator", &self.coordinator.is_some())
             .finish_non_exhaustive()
     }
 }

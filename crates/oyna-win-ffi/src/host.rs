@@ -389,6 +389,109 @@ pub unsafe extern "C" fn oyna_host_clear_history(host: *const OynaHost) -> i32 {
     OYNA_OK
 }
 
+/// No transfer from this PC has finished since the last read.
+pub const OYNA_SEND_NONE: i32 = 0;
+/// The last transfer from this PC reached the device.
+pub const OYNA_SEND_DELIVERED: i32 = 1;
+/// The last transfer from this PC did not reach the device (refused, stopped
+/// or failed); the message says why.
+pub const OYNA_SEND_NOT_DELIVERED: i32 = 2;
+
+/// ABI 18: sends files from this PC to the device connected now.
+///
+/// `paths` holds `count` NUL-terminated UTF-8 paths. On `OYNA_OK` the device's
+/// name goes into `name_buffer` (for "Sending to …") and the transfer runs in
+/// the session; `oyna_host_send_result` says how it ended. Returns
+/// `OYNA_ERROR_NOT_CONNECTED` when no device is connected and
+/// `OYNA_ERROR_NOT_AVAILABLE` when a transfer is already running.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `paths` must be null or point to
+/// `count` pointers, each null or a NUL-terminated string valid for this call;
+/// `name_buffer` must be null or point to `name_capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_send_files(
+    host: *const OynaHost,
+    paths: *const *const c_char,
+    count: u32,
+    name_buffer: *mut c_char,
+    name_capacity: usize,
+) -> i32 {
+    if host.is_null() || paths.is_null() || count == 0 || count > MAX_SEND_PATHS {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host and one to 256 paths are required",
+        );
+    }
+    let mut owned = Vec::with_capacity(count as usize);
+    for index in 0..count as usize {
+        // SAFETY: the caller promises `count` readable pointers.
+        let path = unsafe { *paths.add(index) };
+        if path.is_null() {
+            return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "a path is null");
+        }
+        // SAFETY: the caller promises NUL-terminated strings.
+        let Ok(path) = unsafe { std::ffi::CStr::from_ptr(path) }.to_str() else {
+            return fail_message(OYNA_ERROR_INVALID_ARGUMENT, "a path is not UTF-8");
+        };
+        owned.push(std::path::PathBuf::from(path));
+    }
+    // SAFETY: the caller promises a live handle.
+    match unsafe { (*host).inner.send_files(owned) } {
+        Ok(name) => {
+            if !name_buffer.is_null() && name_capacity > 0 {
+                // SAFETY: the caller promises `name_capacity` writable bytes.
+                unsafe { write_c_string(&name, name_buffer, name_capacity) };
+            }
+            OYNA_OK
+        }
+        Err(code) => code,
+    }
+}
+
+/// At most this many files go in one transfer from this PC.
+const MAX_SEND_PATHS: u32 = 256;
+
+/// ABI 18: how the last transfer from this PC ended, once.
+///
+/// Writes `OYNA_SEND_NONE` to `out_state` while nothing new has finished;
+/// otherwise `OYNA_SEND_DELIVERED` or `OYNA_SEND_NOT_DELIVERED` and one
+/// sentence for the banner into `buffer`, and forgets the result.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `buffer` must be null or point to
+/// `capacity` writable bytes; `out_state` must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_send_result(
+    host: *const OynaHost,
+    buffer: *mut c_char,
+    capacity: usize,
+    out_state: *mut i32,
+) -> i32 {
+    if host.is_null() || buffer.is_null() || capacity == 0 || out_state.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, buffer, capacity and out_state are required",
+        );
+    }
+    // SAFETY: the caller promises a live handle.
+    let result = unsafe { (*host).inner.take_send_result() };
+    let (state, message) = match result {
+        None => (OYNA_SEND_NONE, String::new()),
+        Some((true, message)) => (OYNA_SEND_DELIVERED, message),
+        Some((false, message)) => (OYNA_SEND_NOT_DELIVERED, message),
+    };
+    // SAFETY: the caller promises `capacity` writable bytes and a writable
+    // state slot.
+    unsafe {
+        write_c_string(&message, buffer, capacity);
+        *out_state = state;
+    }
+    OYNA_OK
+}
+
 /// Copies `text` as a NUL-terminated string, cut at a character boundary so a
 /// long name never ends in half a UTF-8 sequence.
 ///
@@ -504,7 +607,7 @@ mod engine {
     use oyna_device::HostAcceptor;
     use oyna_host_engine::{GamepadSource, HostObserver};
     use oyna_windows_host::device::prepare_with_runtime;
-    use oyna_windows_host::{HostArgs, run_with_shutdown_observer};
+    use oyna_windows_host::{HostArgs, run_with_shutdown_observer_and_coordinator};
     use tokio::sync::watch;
 
     use super::{
@@ -576,6 +679,12 @@ mod engine {
         pads_refused: AtomicU32,
         /// Who was on this PC, kept in `sessions.json` beside the identity.
         history: Mutex<crate::host_history::HostHistory>,
+        /// Hands "Send files…" to the session that is connected now.
+        coordinator: Arc<oyna_host_engine::SessionCoordinator>,
+        /// The device the last transfer went to, for its result sentence.
+        send_target: Mutex<String>,
+        /// How the last transfer from this PC ended, until the shell reads it.
+        send_result: Mutex<Option<(bool, String)>>,
     }
 
     impl Shared {
@@ -673,6 +782,28 @@ mod engine {
             tracing::info!(%peer, "winui host: viewer left");
         }
 
+        fn files_sent(
+            &self,
+            peer: std::net::SocketAddr,
+            outcome: &oyna_host_engine::SendFilesOutcome,
+        ) {
+            let device = self
+                .0
+                .send_target
+                .lock()
+                .map(|name| name.clone())
+                .unwrap_or_default();
+            let device = if device.is_empty() {
+                "The device".to_owned()
+            } else {
+                device
+            };
+            tracing::info!(%peer, delivered = outcome.delivered(), "winui host: files sent");
+            if let Ok(mut slot) = self.0.send_result.lock() {
+                *slot = Some((outcome.delivered(), outcome.sentence(&device)));
+            }
+        }
+
         fn permission_problem(&self, message: &str) {
             tracing::warn!(%message, "winui host: permission problem");
         }
@@ -736,6 +867,9 @@ mod engine {
             history: Mutex::new(crate::host_history::HostHistory::load(Some(
                 device_dir.clone(),
             ))),
+            coordinator: Arc::new(oyna_host_engine::SessionCoordinator::new()),
+            send_target: Mutex::new(String::new()),
+            send_result: Mutex::new(None),
         });
 
         if config.allow_pairing != 0 {
@@ -799,7 +933,13 @@ mod engine {
                         return;
                     }
                 };
-                match runtime.block_on(run_with_shutdown_observer(args, shutdown_rx, observer)) {
+                let coordinator = Some(Arc::clone(&thread_shared.coordinator));
+                match runtime.block_on(run_with_shutdown_observer_and_coordinator(
+                    args,
+                    shutdown_rx,
+                    observer,
+                    coordinator,
+                )) {
                     Ok(()) => thread_shared.set_state(OYNA_HOST_STOPPED, ""),
                     Err(error) => {
                         tracing::error!(%error, "winui host: engine stopped with an error");
@@ -904,6 +1044,38 @@ mod engine {
 
         pub(super) fn ack_files(&self) {
             self.shared.files_pending.store(0, Ordering::SeqCst);
+        }
+
+        /// Hands the files to the connected session; the device's name back.
+        pub(super) fn send_files(&self, paths: Vec<PathBuf>) -> Result<String, i32> {
+            if !self.is_running() {
+                crate::strings::set_last_error("the host is not running");
+                return Err(OYNA_ERROR_NOT_AVAILABLE);
+            }
+            match self.shared.coordinator.send_files(paths) {
+                Ok(name) => {
+                    if let Ok(mut target) = self.shared.send_target.lock() {
+                        target.clone_from(&name);
+                    }
+                    Ok(name)
+                }
+                Err(oyna_host_engine::SendFilesError::NoSession) => {
+                    crate::strings::set_last_error("no device is connected");
+                    Err(crate::OYNA_ERROR_NOT_CONNECTED)
+                }
+                Err(oyna_host_engine::SendFilesError::Busy) => {
+                    crate::strings::set_last_error("files are already being sent");
+                    Err(OYNA_ERROR_NOT_AVAILABLE)
+                }
+            }
+        }
+
+        pub(super) fn take_send_result(&self) -> Option<(bool, String)> {
+            self.shared
+                .send_result
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take())
         }
 
         #[allow(clippy::unused_self)]
@@ -1151,6 +1323,17 @@ mod engine {
 
         #[allow(clippy::unused_self)]
         pub(super) fn ack_files(&self) {}
+
+        #[allow(clippy::unused_self, clippy::needless_pass_by_value)]
+        pub(super) fn send_files(&self, _paths: Vec<std::path::PathBuf>) -> Result<String, i32> {
+            crate::strings::set_last_error("sharing this PC is Windows-only");
+            Err(OYNA_ERROR_NOT_AVAILABLE)
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn take_send_result(&self) -> Option<(bool, String)> {
+            None
+        }
 
         #[allow(clippy::unused_self)]
         pub(super) fn viewer_name(&self) -> String {

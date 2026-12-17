@@ -26,3 +26,10 @@ pub fn write_text(text: &str) -> bool {
     // SAFETY: as in `read_text`; the static is immutable and process-lifetime.
     pasteboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
 }
+
+/// The pasteboard's change count; it moves on every copy in any app.
+#[must_use]
+pub fn change_count() -> u64 {
+    let count = NSPasteboard::generalPasteboard().changeCount();
+    u64::try_from(count).unwrap_or_default()
+}

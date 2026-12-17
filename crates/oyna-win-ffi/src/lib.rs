@@ -59,12 +59,14 @@ pub use discovery::{
     OynaDiscovery, OynaHostCallback, OynaHostRecord, oyna_discovery_start, oyna_discovery_stop,
 };
 pub use host::{
-    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
-    OynaHostConfig, OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
+    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING,
+    OYNA_SEND_DELIVERED, OYNA_SEND_NONE, OYNA_SEND_NOT_DELIVERED, OynaHost, OynaHostConfig,
+    OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
     oyna_host_clear_history, oyna_host_close_pairing, oyna_host_controller_driver_detail,
     oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
-    oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
-    oyna_host_viewer_name, oyna_virtual_display_available,
+    oyna_host_send_files, oyna_host_send_result, oyna_host_set_paused, oyna_host_start,
+    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_host_viewer_name,
+    oyna_virtual_display_available,
 };
 pub use identity::{
     OynaIdentity, oyna_identity_device_name, oyna_identity_free, oyna_identity_has_chosen_name,
@@ -156,7 +158,10 @@ pub use session::{
 /// Version 16 added `oyna_host_viewer_name` (who is watching, by name, for
 /// the banner) and `oyna_host_clear_history`; the host keeps a list of past
 /// sessions in `sessions.json` beside the identity.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 17;
+/// Version 18 added `oyna_host_send_files` and `oyna_host_send_result`:
+/// files from this PC to the device connected now (a phone that said it can
+/// receive), with `OYNA_SEND_*` for how the transfer ended.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 18;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

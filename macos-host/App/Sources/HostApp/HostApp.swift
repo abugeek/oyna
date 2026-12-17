@@ -286,6 +286,10 @@ final class HostModel: ObservableObject {
         didSet { port = port.filter(\.isNumber) }
     }
     @Published private(set) var deviceName: String
+    /// The last "Sending to …" or "Sent 2 files to …" line, shown under the
+    /// watching card for a few seconds.
+    @Published private(set) var sendFilesLine: String?
+    private var sendFilesLineClear: DispatchWorkItem?
 
     /// Called after the viewer list changes so the delegate can redraw the
     /// banner; kept out of `Published` because the banner is AppKit.
@@ -355,6 +359,45 @@ final class HostModel: ObservableObject {
             SessionHistoryStore.shared.filesReceived(peer: peer, saved: Int(saved))
             self?.showFilesReceived(peer: peer, saved: saved, names: names)
         }
+        engine.onFilesSent = { [weak self] _, sentence in
+            Announce.say(sentence)
+            self?.showSendFilesLine(sentence)
+        }
+    }
+
+    /// Picks files and offers them to the connected device (one of My
+    /// Devices); the device saves them where its owner finds them.
+    func pickAndSendFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = L("send_files.prompt", "Send")
+        panel.message = L("send_files.message", "Choose files to send to the connected device.")
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        do {
+            let name = try engine.sendFiles(panel.urls)
+            let count = panel.urls.count
+            showSendFilesLine(count == 1
+                ? LF("send_files.sending_one", "Sending 1 file to %@…", name)
+                : String(format: L("send_files.sending_many", "Sending %d files to %@…"), count, name))
+        } catch SendFilesFailure.busy {
+            showSendFilesLine(L("send_files.busy", "Files are already on their way. Try again when they arrive."))
+        } catch {
+            showSendFilesLine(L("send_files.no_device",
+                                "Connect from one of your devices first, then send files to it."))
+        }
+    }
+
+    private func showSendFilesLine(_ line: String) {
+        sendFilesLineClear?.cancel()
+        sendFilesLine = line
+        let clear = DispatchWorkItem { [weak self] in self?.sendFilesLine = nil }
+        sendFilesLineClear = clear
+        // A transfer can take a while; the result replaces the line when it
+        // comes, and either stays long enough to read.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: clear)
     }
 
     /// Plan 06 M4: say files arrived, offer Finder, open nothing.

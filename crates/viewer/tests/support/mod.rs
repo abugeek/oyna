@@ -654,6 +654,7 @@ pub(crate) fn backends(
             .cursor
             .clone()
             .map(|cursor| cursor as Arc<dyn oyna_host_engine::CursorSource>),
+        coordinator: None,
     }
 }
 

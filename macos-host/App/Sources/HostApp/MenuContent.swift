@@ -70,6 +70,28 @@ struct MenuContent: View {
         .padding(10)
         .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
+        if model.viewers.contains(where: \.canSendFiles) {
+            sendFilesRow
+        }
+    }
+
+    /// Files from this Mac to the device that is watching (one of My Devices).
+    private var sendFilesRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                model.pickAndSendFiles()
+            } label: {
+                Label(L("send_files.button", "Send Files…"), systemImage: "paperplane")
+            }
+            .controlSize(.small)
+            if let line = model.sendFilesLine {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
     }
 
     private var permissionsRow: some View {

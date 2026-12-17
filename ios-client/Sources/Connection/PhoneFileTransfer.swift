@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import OynaStreamCore
 import OSLog
 
@@ -203,6 +204,105 @@ final class PhoneFileTransfer {
         case .badName: String(localized: "A file name can't be used there.")
         case .busy: String(localized: "Another transfer is already running.")
         case .other: String(localized: "The other device didn't take the files.")
+        }
+    }
+}
+
+/// "Share clipboard with my devices": on unless the person turns it off.
+///
+/// Also keeps the pasteboard's change count from the last sync (a number,
+/// never the text), so the app can tell whether something was copied on this
+/// phone since then without reading the clipboard, which iOS would ask about.
+enum ClipboardSyncSetting {
+    private static let key = "clipboardSync"
+    private static let changeKey = "clipboardSyncChangeCount"
+
+    static var isOn: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    static var lastSyncedChangeCount: Int? {
+        get { UserDefaults.standard.object(forKey: changeKey) as? Int }
+        set { UserDefaults.standard.set(newValue, forKey: changeKey) }
+    }
+}
+
+/// Files the computer sends to this iPhone or iPad.
+///
+/// The shared Rust receiver decides what is accepted and writes into
+/// Documents/Received, which the Files app shows under On My iPhone › Oyna.
+/// This keeps the row under the session bar up to date.
+@MainActor
+@Observable
+final class IncomingFiles {
+    enum Phase: Equatable {
+        case idle
+        case receiving(title: String, fraction: Double)
+        case saved(count: Int, complete: Bool)
+        case failed(String)
+    }
+
+    private(set) var phase: Phase = .idle
+
+    var isReceiving: Bool {
+        if case .receiving = phase { return true }
+        return false
+    }
+
+    /// Where received files land. The Files app lists it because the app
+    /// shares its Documents folder.
+    nonisolated static var folder: URL {
+        URL.documentsDirectory.appending(path: "Received", directoryHint: .isDirectory)
+    }
+
+    func apply(_ event: PhoneReceiveEvent) {
+        switch event {
+        case .started(_, _, let names):
+            let title = names.count == 1 ? names[0] : String(localized: "\(names.count) files")
+            phase = .receiving(title: title, fraction: 0)
+        case .progress(let received, let total):
+            if case .receiving(let title, _) = phase {
+                phase = .receiving(title: title, fraction: Double(received) / Double(max(total, 1)))
+            }
+        case .finished(let saved, let complete):
+            phase = .saved(count: saved.count, complete: complete)
+        case .refused(let reason):
+            phase = .failed(Self.words(for: reason))
+        case .cancelled:
+            phase = .failed(String(localized: "The files from the computer stopped coming. Nothing partial was kept."))
+        case .ignored:
+            break
+        }
+    }
+
+    /// The session went away while files were coming in.
+    func connectionEnded() {
+        if isReceiving {
+            phase = .failed(String(localized: "The files from the computer stopped coming. Nothing partial was kept."))
+        }
+    }
+
+    func dismiss() {
+        if !isReceiving { phase = .idle }
+    }
+
+    /// Opens the Received folder in the Files app.
+    func openInFiles() {
+        phase = .idle
+        var components = URLComponents()
+        components.scheme = "shareddocuments"
+        components.path = Self.folder.path
+        if let url = components.url { UIApplication.shared.open(url) }
+    }
+
+    private static func words(for reason: PhoneFilesRefusal) -> String {
+        switch reason {
+        case .tooLarge: String(localized: "These files are too large for this device.")
+        case .noSpace: String(localized: "This device doesn't have room for these files.")
+        case .badName: String(localized: "A file name can't be used on this device.")
+        case .busy: String(localized: "Other files are already coming in.")
+        default: String(localized: "This device couldn't take these files.")
         }
     }
 }

@@ -234,6 +234,10 @@ impl Clipboard for WindowsClipboard {
     fn write_text(&self, text: &str) -> bool {
         crate::clipboard::write_text(text)
     }
+
+    fn change_count(&self) -> Option<u64> {
+        Some(crate::clipboard::sequence_number())
+    }
 }
 
 /// WASAPI loopback capture with PCM and Opus output.

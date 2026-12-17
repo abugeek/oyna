@@ -623,6 +623,41 @@
                         AutomationProperties.LiveSetting="Polite"
                         AutomationProperties.AutomationId="ControllerDriverInfo" />
 
+                    <!-- Files from this PC to the device connected now (a phone that
+                         said it can receive). Shown only while someone is connected. -->
+                    <Border
+                        x:Name="SendFilesCard"
+                        Style="{StaticResource PlaceCardStyle}"
+                        Visibility="Collapsed">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="SendFilesTitle"
+                                    Text="Send files to the connected device"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    x:Name="SendFilesText"
+                                    Text="A phone saves them in its Downloads (Android) or in Files › Oyna (iPhone)."
+                                    TextWrapping="Wrap"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    AutomationProperties.LiveSetting="Polite"
+                                    AutomationProperties.AutomationId="SendFilesText" />
+                            </StackPanel>
+                            <Button
+                                x:Name="SendFilesButton"
+                                Grid.Column="1"
+                                Content="Send Files…"
+                                VerticalAlignment="Center"
+                                Click="SendFiles_Click"
+                                AutomationProperties.AutomationId="SendFilesButton" />
+                        </Grid>
+                    </Border>
+
                     <InfoBar
                         x:Name="FilesInfo"
                         IsOpen="False"

@@ -326,6 +326,10 @@ pub fn capabilities_packet_with_files(
 /// per plan. An absent field keeps the document byte-identical to the older
 /// functions' output.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent optional capability, not a state machine"
+)]
 pub struct CapabilityExtras<'a> {
     /// Plan 06 file transfer.
     pub files: Option<FilesCapability>,
@@ -352,6 +356,12 @@ pub struct CapabilityExtras<'a> {
     pub touch: bool,
     /// Phase 2 D5: pause control support.
     pub pause: bool,
+    /// Automatic clipboard sync (`CONTROL_CLIPBOARD_SYNC`); only for a paired
+    /// device that may read and write this host's clipboard.
+    pub clipboard_sync: bool,
+    /// The host can send files to this viewer (`CONTROL_RECEIVE_FILES`); only
+    /// for a paired device that may exchange files with this host.
+    pub send_files: bool,
 }
 
 /// Capabilities JSON with an optional `files` object and `wake` details.
@@ -423,6 +433,18 @@ pub fn capabilities_packet_with_extras(
             map.insert(
                 alloc::string::String::from("multiDisplay"),
                 multi_display.json(),
+            );
+        }
+        if extras.clipboard_sync {
+            map.insert(
+                alloc::string::String::from("clipboardSync"),
+                serde_json::json!({"version": 1}),
+            );
+        }
+        if extras.send_files {
+            map.insert(
+                alloc::string::String::from("sendFiles"),
+                serde_json::json!({"version": 1}),
             );
         }
         if extras.pause {
@@ -516,6 +538,8 @@ pub fn capabilities_packet_with_options(
             adv_key,
             touch: false,
             pause: false,
+            clipboard_sync: false,
+            send_files: false,
         },
     )
 }
@@ -726,6 +750,30 @@ mod tests {
         let mut stripped = with_json.clone();
         stripped.as_object_mut().expect("object").remove("advKey");
         assert_eq!(stripped, plain);
+    }
+
+    #[test]
+    fn clipboard_sync_and_send_files_are_added_only_when_offered() {
+        let without = capabilities_packet_with_display_name(1920, 1080, true, true, "Mac");
+        let plain: serde_json::Value =
+            serde_json::from_slice(&without[HEADER_SIZE..]).expect("JSON");
+        assert!(plain.get("clipboardSync").is_none());
+        assert!(plain.get("sendFiles").is_none());
+        let with = capabilities_packet_with_extras(
+            1920,
+            1080,
+            true,
+            true,
+            "Mac",
+            CapabilityExtras {
+                clipboard_sync: true,
+                send_files: true,
+                ..CapabilityExtras::default()
+            },
+        );
+        let json: serde_json::Value = serde_json::from_slice(&with[HEADER_SIZE..]).expect("JSON");
+        assert_eq!(json["clipboardSync"], serde_json::json!({"version": 1}));
+        assert_eq!(json["sendFiles"], serde_json::json!({"version": 1}));
     }
 
     #[test]

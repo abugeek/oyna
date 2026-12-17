@@ -112,8 +112,8 @@ pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostGame,
-    HostGamepad, HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatureVersion, HostFeatures, HostFiles,
+    HostGame, HostGamepad, HostUdpInput, HostWake, HostWakeInterface, InputSpace, MediaTransport,
     ResumeProgress, SessionSink, StreamInfo,
 };
 pub use thumbnail::{Thumbnail, thumbnail_request};
