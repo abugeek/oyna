@@ -73,6 +73,8 @@ public sealed partial class SessionWindow : Window
     /// `RawMouseInput`; this window only decides when to lock and how to send.
     private readonly DispatcherTimer _rawMouseTimer;
     private RawMouseInput? _rawMouseInput;
+    private SystemKeyHook? _systemKeys;
+    private readonly HostKeyTranslator _keys = new();
     private bool _mouseLocked;
     private bool _showTechnicalDetails;
     // The bar hides itself by default once the picture is up; More can keep it.
@@ -123,6 +125,7 @@ public sealed partial class SessionWindow : Window
     internal SessionWindow(SessionOptions options)
     {
         _options = options;
+        _keys.HostIsMac = options.HostIsMac;
         try
         {
             InitializeComponent();
@@ -306,6 +309,11 @@ public sealed partial class SessionWindow : Window
                 WinRT.Interop.WindowNative.GetWindowHandle(this),
                 ScheduleRawFlush,
                 OnMouseLockLost);
+            // Win+V, Alt+Tab and the Windows key go to the computer on screen
+            // while this window is in front, not to this PC.
+            _systemKeys = new SystemKeyHook(
+                () => _windowActive && _session != IntPtr.Zero && Volatile.Read(ref _windowClosed) == 0,
+                SendKeysym);
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -750,6 +758,11 @@ public sealed partial class SessionWindow : Window
         _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         if (!_windowActive)
         {
+            // An app switcher opened on a Mac by Alt+Tab is let go with the window.
+            foreach (var (keysym, down) in _keys.Reset())
+            {
+                SendRawKeysym(keysym, down);
+            }
             // Leaving the session is when a person pastes what they copied over
             // there; ask for it now so it is waiting here.
             if (_options.IsMine && _isStreaming && _session != IntPtr.Zero)
@@ -1516,9 +1529,26 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        keysym = MacKeyMapping.ForHost(keysym, _options.HostIsMac);
-        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
+        SendKeysym(keysym, down);
         e.Handled = true;
+    }
+
+    /// <summary>Sends a key as this PC's keyboard pressed it, mapped for the host.</summary>
+    private void SendKeysym(uint keysym, bool down)
+    {
+        foreach (var (mapped, mappedDown) in _keys.Translate(keysym, down))
+        {
+            SendRawKeysym(mapped, mappedDown);
+        }
+    }
+
+    private void SendRawKeysym(uint keysym, bool down)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
     }
 
     // ---- File drop (plan 06 M5) -------------------------------------------
@@ -1736,6 +1766,8 @@ public sealed partial class SessionWindow : Window
         _manualRelativeOverride = null;
         _rawMouseInput?.Dispose();
         _rawMouseInput = null;
+        _systemKeys?.Dispose();
+        _systemKeys = null;
         // The pads detach through the session and their polling thread reads
         // it, so they stop before the session is freed.
         _controllers?.Dispose();

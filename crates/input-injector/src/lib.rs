@@ -54,6 +54,91 @@ struct PressedKey {
     extended: bool,
 }
 
+/// The most fingers the synthetic touch device is created with.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const MAX_TOUCHES: usize = 10;
+
+/// One finger on the synthetic touch device, in virtual-desktop pixels.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TouchContact {
+    id: u32,
+    x: i32,
+    y: i32,
+    pressure: u16,
+    major_axis: u16,
+    minor_axis: u16,
+}
+
+/// What a finger does in one injected frame.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TouchPhase {
+    /// It just touched down.
+    Down,
+    /// It is still down (moved or not).
+    Hold,
+    /// It lifted.
+    Up,
+    /// It was cancelled.
+    Cancel,
+}
+
+/// The fingers that are down. Windows reads each injected touch frame as the
+/// complete set of contacts, so a frame naming only the finger that moved
+/// lifts every other one: a second finger used to cancel the first. Each
+/// frame from here repeats every finger still down.
+#[derive(Debug, Default)]
+struct TouchFrame {
+    down: Vec<TouchContact>,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+impl TouchFrame {
+    /// Applies one wire event (`action`: 0 down, 1 move, 2 up, 3 cancel) and
+    /// returns the full frame to inject. Empty when there is nothing to send
+    /// (an up for a finger that is not down, or an eleventh finger).
+    fn apply(&mut self, contact: TouchContact, action: u8) -> Vec<(TouchContact, TouchPhase)> {
+        let known = self.down.iter().position(|c| c.id == contact.id);
+        let phase = match (action, known) {
+            (2 | 3, None) => return Vec::new(),
+            (2, Some(_)) => TouchPhase::Up,
+            (3, Some(_)) => TouchPhase::Cancel,
+            (_, Some(_)) => TouchPhase::Hold,
+            // A move for an unknown finger (its down was lost) starts it.
+            (_, None) if self.down.len() >= MAX_TOUCHES => return Vec::new(),
+            (_, None) => TouchPhase::Down,
+        };
+        match known {
+            Some(index) => self.down[index] = contact,
+            None => self.down.push(contact),
+        }
+        let frame = self
+            .down
+            .iter()
+            .map(|c| {
+                (
+                    *c,
+                    if c.id == contact.id {
+                        phase
+                    } else {
+                        TouchPhase::Hold
+                    },
+                )
+            })
+            .collect();
+        if matches!(phase, TouchPhase::Up | TouchPhase::Cancel) {
+            self.down.retain(|c| c.id != contact.id);
+        }
+        frame
+    }
+
+    /// Forgets every finger.
+    fn clear(&mut self) {
+        self.down.clear();
+    }
+}
+
 /// OS-native input injector with stateful key tracking and permission enforcement.
 #[derive(Debug)]
 pub struct InputInjector {
@@ -72,6 +157,11 @@ pub struct InputInjector {
     /// checks mouse emulation on any machine.
     #[cfg(target_os = "windows")]
     synthetic_pointer: bool,
+    /// Fingers currently down on the synthetic touch device. Windows takes
+    /// each injected touch frame as the full set of contacts, so every frame
+    /// must repeat the fingers that did not move, or they are lifted.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    touches: TouchFrame,
 }
 
 // SAFETY: HSYNTHETICPOINTERDEVICE is an opaque Windows kernel handle;
@@ -94,6 +184,7 @@ impl InputInjector {
             pen_device: None,
             #[cfg(target_os = "windows")]
             synthetic_pointer: true,
+            touches: TouchFrame::default(),
         }
     }
 
@@ -608,38 +699,71 @@ impl InputInjector {
                 let abs_x = self.screen_x + i32::from(x).min(self.screen_width as i32 - 1);
                 let abs_y = self.screen_y + i32::from(y).min(self.screen_height as i32 - 1);
 
-                let flags = match action {
-                    0 => POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
-                    2 => POINTER_FLAG_UP,
-                    3 => POINTER_FLAG_UP | POINTER_FLAG_CANCELED,
-                    _ => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
-                };
+                let frame = self.touches.apply(
+                    TouchContact {
+                        id: touch_id,
+                        x: abs_x,
+                        y: abs_y,
+                        pressure,
+                        major_axis,
+                        minor_axis,
+                    },
+                    action,
+                );
+                if frame.is_empty() {
+                    return;
+                }
+                let infos: Vec<POINTER_TYPE_INFO> = frame
+                    .iter()
+                    .map(|(contact, phase)| {
+                        let flags = match phase {
+                            TouchPhase::Down => {
+                                POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                            }
+                            TouchPhase::Up => POINTER_FLAG_UP,
+                            TouchPhase::Cancel => POINTER_FLAG_UP | POINTER_FLAG_CANCELED,
+                            TouchPhase::Hold => {
+                                POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                            }
+                        };
+                        let half_w = i32::from(contact.major_axis) / 2;
+                        let half_h = i32::from(contact.minor_axis) / 2;
+                        // SAFETY: zeroed POINTER_TYPE_INFO is valid before assigning union fields.
+                        let mut info: POINTER_TYPE_INFO = unsafe { std::mem::zeroed() };
+                        info.r#type = PT_TOUCH;
+                        info.Anonymous.touchInfo.pointerInfo.pointerType = PT_TOUCH;
+                        info.Anonymous.touchInfo.pointerInfo.pointerId = contact.id;
+                        info.Anonymous.touchInfo.pointerInfo.ptPixelLocation = POINT {
+                            x: contact.x,
+                            y: contact.y,
+                        };
+                        info.Anonymous.touchInfo.pointerInfo.pointerFlags = flags;
+                        info.Anonymous.touchInfo.touchMask = TOUCH_MASK_CONTACTAREA
+                            | if contact.pressure > 0 {
+                                TOUCH_MASK_PRESSURE
+                            } else {
+                                0
+                            };
+                        info.Anonymous.touchInfo.pressure = u32::from(contact.pressure);
+                        info.Anonymous.touchInfo.rcContact = RECT {
+                            left: contact.x - half_w,
+                            top: contact.y - half_h,
+                            right: contact.x + half_w,
+                            bottom: contact.y + half_h,
+                        };
+                        info
+                    })
+                    .collect();
 
-                let half_w = i32::from(major_axis) / 2;
-                let half_h = i32::from(minor_axis) / 2;
-
-                // SAFETY: zeroed POINTER_TYPE_INFO is valid before assigning union fields.
-                let mut info: POINTER_TYPE_INFO = unsafe { std::mem::zeroed() };
-                info.r#type = PT_TOUCH;
-                info.Anonymous.touchInfo.pointerInfo.pointerType = PT_TOUCH;
-                info.Anonymous.touchInfo.pointerInfo.pointerId = touch_id;
-                info.Anonymous.touchInfo.pointerInfo.ptPixelLocation = POINT { x: abs_x, y: abs_y };
-                info.Anonymous.touchInfo.pointerInfo.pointerFlags = flags;
-                info.Anonymous.touchInfo.touchMask =
-                    TOUCH_MASK_CONTACTAREA | if pressure > 0 { TOUCH_MASK_PRESSURE } else { 0 };
-                info.Anonymous.touchInfo.pressure = u32::from(pressure);
-                info.Anonymous.touchInfo.rcContact = RECT {
-                    left: abs_x - half_w,
-                    top: abs_y - half_h,
-                    right: abs_x + half_w,
-                    bottom: abs_y + half_h,
-                };
-
-                // SAFETY: dev is a valid pointer device and info is initialized.
-                let success = unsafe { InjectSyntheticPointerInput(dev, &info, 1) };
+                // SAFETY: dev is a valid pointer device and every entry is initialized.
+                let success =
+                    unsafe { InjectSyntheticPointerInput(dev, infos.as_ptr(), infos.len() as u32) };
                 if success != 0 {
                     return;
                 }
+                // Windows refused the frame: forget the fingers so the next
+                // frame starts clean, then fall back to the mouse below.
+                self.touches.clear();
             }
         }
 
@@ -1015,5 +1139,71 @@ mod tests {
         assert_eq!(injector.last_button_mask, 0);
         injector.inject_pen(50, 50, 512, 0, 0, 0, 0, &denied);
         assert_eq!(injector.last_button_mask, 0);
+    }
+    fn finger(id: u32, x: i32) -> TouchContact {
+        TouchContact {
+            id,
+            x,
+            y: 10,
+            pressure: 0,
+            major_axis: 4,
+            minor_axis: 4,
+        }
+    }
+
+    #[test]
+    fn second_finger_keeps_the_first_down() {
+        let mut frame = TouchFrame::default();
+        assert_eq!(
+            frame.apply(finger(1, 10), 0),
+            vec![(finger(1, 10), TouchPhase::Down)]
+        );
+        // The second finger's frame repeats the first, still down.
+        assert_eq!(
+            frame.apply(finger(2, 50), 0),
+            vec![
+                (finger(1, 10), TouchPhase::Hold),
+                (finger(2, 50), TouchPhase::Down)
+            ]
+        );
+        // Moving the first keeps the second.
+        assert_eq!(
+            frame.apply(finger(1, 20), 1),
+            vec![
+                (finger(1, 20), TouchPhase::Hold),
+                (finger(2, 50), TouchPhase::Hold)
+            ]
+        );
+        // Lifting the first sends its up with the second still held, then forgets it.
+        assert_eq!(
+            frame.apply(finger(1, 20), 2),
+            vec![
+                (finger(1, 20), TouchPhase::Up),
+                (finger(2, 50), TouchPhase::Hold)
+            ]
+        );
+        assert_eq!(
+            frame.apply(finger(2, 55), 3),
+            vec![(finger(2, 55), TouchPhase::Cancel)]
+        );
+        assert!(frame.down.is_empty());
+    }
+
+    #[test]
+    fn touch_frame_ignores_unknown_ups_and_caps_fingers() {
+        let mut frame = TouchFrame::default();
+        assert!(frame.apply(finger(7, 0), 2).is_empty());
+        assert!(frame.apply(finger(7, 0), 3).is_empty());
+        // A move for a finger whose down was lost starts it.
+        assert_eq!(
+            frame.apply(finger(7, 0), 1),
+            vec![(finger(7, 0), TouchPhase::Down)]
+        );
+        for id in 0..20 {
+            frame.apply(finger(100 + id, 0), 0);
+        }
+        assert_eq!(frame.down.len(), MAX_TOUCHES);
+        frame.clear();
+        assert!(frame.down.is_empty());
     }
 }

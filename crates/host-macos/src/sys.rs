@@ -63,8 +63,8 @@ use objc2_core_video::{
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
     SCCaptureResolutionType, SCContentFilter, SCRunningApplication, SCScreenshotManager,
-    SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate,
-    SCStreamFrameInfoStatus, SCStreamOutput, SCWindow,
+    SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus,
+    SCStreamOutput, SCWindow,
 };
 
 // Types that cross the `sys` boundary in shared signatures.
@@ -495,12 +495,14 @@ impl CaptureStream {
         // arguments for the lifetime of the filter.
         let filter = unsafe {
             match own {
-                Some(app) => SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
-                    SCContentFilter::alloc(),
-                    &display,
-                    &NSArray::from_retained_slice(&[app]),
-                    &windows,
-                ),
+                Some(app) => {
+                    SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                        SCContentFilter::alloc(),
+                        &display,
+                        &NSArray::from_retained_slice(&[app]),
+                        &windows,
+                    )
+                }
                 None => SCContentFilter::initWithDisplay_excludingWindows(
                     SCContentFilter::alloc(),
                     &display,
