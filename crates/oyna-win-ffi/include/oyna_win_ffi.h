@@ -19,7 +19,9 @@
  * Threading: discovery and session callbacks run on Rust threads; a UI must
  * marshal them to its own dispatcher. Every function may be called from any
  * thread except oyna_discovery_stop (joins the scan thread) and
- * oyna_session_free (call only after the session reported CLOSED or FAILED).
+ * oyna_session_free, which may be called at any time from a thread that is
+ * not inside a session callback: it starts no callback after it, not even
+ * CLOSED, and returns once the running ones have returned.
  */
 #ifndef OYNA_WIN_FFI_H
 #define OYNA_WIN_FFI_H
