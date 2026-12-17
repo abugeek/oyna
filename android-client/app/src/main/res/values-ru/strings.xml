@@ -111,6 +111,8 @@
     <string name="add_waiting">Ждём %1$s…</string>
     <string name="add_cancelled">Устройство %1$s не добавлено.</string>
     <string name="add_failed">Не удалось добавить %1$s. Откройте Oyna на %1$s, выберите «Добавить устройство» и попробуйте снова.</string>
+    <string name="add_scan_failed">Не удалось добавить %1$s по QR-коду. На %1$s снова выберите «Добавить устройство» и отсканируйте новый код.</string>
+    <string name="scan_link_invalid">Этот QR-код не является кодом сопряжения Oyna. Снова покажите код на другом устройстве и отсканируйте его.</string>
     <string name="forget_everything_confirm_button">Забыть всё</string>
     <string name="host_channel_sharing">Доступ к экрану</string>
     <string name="host_channel_requests">Запросы на просмотр экрана</string>

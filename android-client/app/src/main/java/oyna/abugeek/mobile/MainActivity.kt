@@ -176,6 +176,8 @@ class MainActivity : ComponentActivity() {
     private var udp = true
     private var quality = StreamQuality()
     private var pairingCode: String? = null
+    /** The scanned QR link, used once to pair when the host asks. */
+    private var scanUrl: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
     /** How the link feels, graded in Rust so every app agrees. One per session. */
@@ -328,6 +330,9 @@ class MainActivity : ComponentActivity() {
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+        // A scanned QR link pairs by its secret when the host asks this phone
+        // to be added; it is not an old long code (see ConnectActivity).
+        scanUrl = intent.getStringExtra("scanUrl")?.trim()?.takeIf { ScanLink.isScanLink(it) }
         audioRoute = AudioOutputRoute.load(this)
         scaleMode = DisplayScaleMode.load(this)
 
@@ -2823,7 +2828,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             statusView.visibility = View.VISIBLE
             statusView.text = getString(R.string.add_waiting, deviceName)
-            val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
+            val scanned = scanUrl
+            scanUrl = null
+            val result = runCatching {
+                if (scanned != null) {
+                    stream.pairByScan(scanned)
+                } else {
+                    stream.pairDevice { comparison -> askPairingComparison(comparison) }
+                }
+            }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
             val outcome = result.getOrNull()
             val pairResult = outcome?.result
@@ -2857,7 +2870,9 @@ class MainActivity : ComponentActivity() {
                     restartSession()
                 }
                 else -> {
-                    val message = if (result.isFailure) {
+                    val message = if (result.isFailure && scanned != null) {
+                        getString(R.string.add_scan_failed, deviceName)
+                    } else if (result.isFailure) {
                         getString(R.string.add_failed, deviceName)
                     } else {
                         getString(R.string.add_cancelled, deviceName)

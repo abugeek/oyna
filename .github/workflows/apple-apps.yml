@@ -44,6 +44,10 @@ jobs:
         env:
           OYNA_CODESIGN_IDENTITY: ""
         run: macos-host/App/build.sh
+      # build.sh above leaves the merged Rust archive and the generated
+      # bindings the shared Apple package links against.
+      - name: Apple core tests
+        run: swift test --package-path apple-client-core
 
   ios-app:
     name: iPhone and iPad app (simulator build)

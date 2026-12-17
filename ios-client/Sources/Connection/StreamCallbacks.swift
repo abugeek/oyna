@@ -1,3 +1,4 @@
+import Foundation
 import OynaStreamCore
 
 struct StreamCallbacks: Sendable {

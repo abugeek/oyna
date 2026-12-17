@@ -8,13 +8,21 @@ import OynaHostKit
 /// knows the offer is live and can see how long it lasts.
 struct PairingWindow: View {
     let expiresAt: Date
-    /// The code a phone scans, or `nil` when the host could not make one.
+    /// The code a phone scans, as it is now. The window starts with
+    /// `initialQr`; `nil` means the host could not make one.
     ///
     /// A host that cannot draw a code still pairs: the person compares the six
     /// digits instead, which is what this window did before there was a QR.
-    var qr: QrModules?
+    let currentQr: () -> QrModules?
 
+    @State private var qr: QrModules?
     @State private var remaining: TimeInterval = 0
+
+    init(expiresAt: Date, initialQr: QrModules?, currentQr: @escaping () -> QrModules?) {
+        self.expiresAt = expiresAt
+        self.currentQr = currentQr
+        _qr = State(initialValue: initialQr)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -57,5 +65,10 @@ struct PairingWindow: View {
 
     private func tick() {
         remaining = expiresAt.timeIntervalSinceNow
+        // The offer rotates every 30 s, and a phone refuses a code that has
+        // rotated. Keep the last code on screen if the host has none now.
+        if qr != nil, remaining > 0, let next = currentQr(), next != qr {
+            qr = next
+        }
     }
 }

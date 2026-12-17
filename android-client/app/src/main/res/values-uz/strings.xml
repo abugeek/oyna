@@ -107,6 +107,8 @@
     <string name="add_waiting">%1$s kutilmoqda…</string>
     <string name="add_cancelled">%1$s qo‘shilmadi.</string>
     <string name="add_failed">%1$s qo‘shilmadi. %1$s qurilmasida Oyna ilovasini oching, «Qurilma qo‘shish»ni tanlang va qayta urinib ko‘ring.</string>
+    <string name="add_scan_failed">%1$s QR kod orqali qo‘shilmadi. %1$s qurilmasida «Qurilma qo‘shish»ni qayta tanlang va yangi kodni skanerlang.</string>
+    <string name="scan_link_invalid">Bu QR kod Oyna ulanish kodi emas. Kodni boshqa qurilmada qayta ko‘rsating va skanerlang.</string>
     <string name="forget_everything_confirm">Bu telefondagi Oyna nomi va kalitlari, siz qo‘shgan barcha qurilmalar va saqlangan sozlamalar o‘chiriladi, ilova birinchi ishga tushirish holatiga qaytadi. Boshqa qurilmalaringizda bu telefon u yerdan o‘chirmaguningizcha ro‘yxatda qoladi.</string>
     <string name="forget_everything_confirm_button">Hammasini unutish</string>
     <string name="host_channel_sharing">Ekranni ulashish</string>

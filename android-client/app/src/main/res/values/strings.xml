@@ -111,6 +111,8 @@
     <string name="add_waiting">Waiting for %1$s…</string>
     <string name="add_cancelled">%1$s wasn\'t added.</string>
     <string name="add_failed">Couldn\'t add %1$s. On %1$s, open Oyna and choose Add a device, then try again.</string>
+    <string name="add_scan_failed">Couldn\'t add %1$s with the QR code. On %1$s, choose Add a device again and scan the new code.</string>
+    <string name="scan_link_invalid">This QR code isn\'t an Oyna pairing code. Show the code again on the other device and scan it.</string>
     <string name="forget_everything_confirm_button">Forget everything</string>
     <string name="host_channel_sharing">Sharing this screen</string>
     <string name="host_channel_requests">Requests to see your screen</string>

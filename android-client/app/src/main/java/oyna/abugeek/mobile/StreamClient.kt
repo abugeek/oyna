@@ -515,6 +515,29 @@ class StreamClient(
         }
 
     /**
+     * Pairs this device with the host whose QR code the person scanned. The
+     * link's one-time secret stands in for comparing a code, so nothing is
+     * shown; the host must still have its pairing window open.
+     */
+    suspend fun pairByScan(qrUrl: String): PairOutcome =
+        withContext(Dispatchers.IO) {
+            val core = deviceCore ?: throw IOException("device identity is unavailable")
+            val raw = Socket().apply {
+                tcpNoDelay = true
+                connect(InetSocketAddress(host, port), 4_000)
+                soTimeout = 20_000
+            }
+            try {
+                val paired = CoreTls.pairScan(core, raw, qrUrl)
+                _status.value = "paired with $host"
+                Log.i(TAG, "device paired with $host by QR (${paired.result.name.lowercase()})")
+                paired
+            } finally {
+                runCatching { raw.close() }
+            }
+        }
+
+    /**
      * Forces a fresh handshake after Wi-Fi/cellular or access-point changes.
      *
      * Android can keep the same TCP socket across a default-network switch
