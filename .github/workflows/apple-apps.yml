@@ -1,0 +1,62 @@
+name: Apple apps
+
+# Builds the Mac menu-bar app and the iPhone/iPad app the way a person does on
+# their Mac (macos-host/App/build.sh, ios-client/build.sh), unsigned. The
+# "macOS host" workflow only builds the Swift package, which does not compile
+# the app's own sources, so a broken app could pass it.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "master"]
+    paths:
+      - "macos-host/**"
+      - "ios-client/**"
+      - "apple-client-core/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - "docs/onboarding/**"
+      - ".github/workflows/apple-apps.yml"
+  pull_request:
+    branches: ["main", "master"]
+    paths:
+      - "macos-host/**"
+      - "ios-client/**"
+      - "apple-client-core/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - "docs/onboarding/**"
+      - ".github/workflows/apple-apps.yml"
+
+jobs:
+  mac-app:
+    name: Mac app (unsigned build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build Oyna.app
+        env:
+          OYNA_CODESIGN_IDENTITY: ""
+        run: macos-host/App/build.sh
+
+  ios-app:
+    name: iPhone and iPad app (simulator build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build Oyna for the iOS Simulator
+        run: ios-client/build.sh

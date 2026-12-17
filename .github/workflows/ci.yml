@@ -32,6 +32,10 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Run Oyna.WinUI.Tests
         run: dotnet test windows-app/Oyna.WinUI.Tests/Oyna.WinUI.Tests.csproj
+      # The test project compiles a handful of files on their own, so it
+      # passes even when the app itself does not build. Build the whole app.
+      - name: Build the Windows app
+        run: dotnet build windows-app/Oyna.WinUI.sln -c Release
 
   msrv-check:
     name: Minimum Supported Rust Version (1.99.1)
