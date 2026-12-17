@@ -253,6 +253,9 @@ class ConnectActivity : ComponentActivity() {
     private fun openFromLink(data: android.net.Uri?) {
         if (data == null || data.scheme != "oyna") return
         if (data.host == "labs" && data.path == "/compose") {
+            // A test switch: any web page can open an oyna:// link, so only a
+            // debug build listens to it.
+            if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
             ComposeFlag.set(this, data.getQueryParameter("on") == "1")
             renderDevices()
             return
@@ -291,7 +294,14 @@ class ConnectActivity : ComponentActivity() {
             .putExtra("add", pairing == null && scanUrl == null)
         if (pairing != null) launch.putExtra("pairing", pairing)
         if (scanUrl != null) launch.putExtra("scanUrl", scanUrl)
-        startActivity(launch)
+        // Any app or web page can open an oyna:// link, so a link never
+        // connects or pairs on its own: the person says yes first.
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.link_open_title, host))
+            .setMessage(if (scanUrl != null) R.string.link_open_pair_body else R.string.link_open_body)
+            .setPositiveButton(R.string.link_open_connect) { _, _ -> startActivity(launch) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

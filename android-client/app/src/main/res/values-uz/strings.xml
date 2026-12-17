@@ -223,7 +223,7 @@
     <string name="onboarding_perm_allow">Ruxsat berish</string>
     <string name="onboarding_perm_open_settings">Sozlamalarni ochish</string>
     <string name="onboarding_pair_first_title">Birinchi qurilmani ulang</string>
-    <string name="onboarding_pair_first_body">Bir xil Wi-Fi tarmog‘idagi boshqa qurilmada Oyna’ni oching yoki qurilma bu telefonni qo‘shishini kuting.</string>
+    <string name="onboarding_pair_first_body">Yaqindagi qurilmani topib qo‘shing. Boshqa qurilma bu telefonni qo‘shishi uchun keyinroq «Bu qurilma» bo‘limida ulashishni yoqing.</string>
     <string name="onboarding_pair_first_hint">Istalgan vaqtda Qurilmalar bo‘limidan ham ulashingiz mumkin.</string>
     <string name="onboarding_pair_find_nearby">Yaqindagi qurilmalarni topish</string>
     <string name="onboarding_pair_open_offer">Qurilma bu telefonni qo‘shishini kutish</string>
@@ -300,4 +300,8 @@
     <string name="approval_body">U bu safar %1$s ni ko\'ra oladi va boshqara oladi. Faqat o\'zingiz biladigan qurilmaga ruxsat bering.</string>
     <string name="approval_allow">Ruxsat berish</string>
     <string name="approval_deny">Ruxsat bermaslik</string>
+    <string name="link_open_title">%1$s ga ulanilsinmi?</string>
+    <string name="link_open_pair_body">Havola Oyna’dan bu qurilma bilan juftlashib ulanishni so‘ramoqda. Faqat uning kodini hozirgina skanerlagan bo‘lsangiz rozi bo‘ling.</string>
+    <string name="link_open_body">Havola Oyna’dan shu manzilga ulanishni so‘ramoqda. Faqat uni ochmoqchi bo‘lgan bo‘lsangiz rozi bo‘ling.</string>
+    <string name="link_open_connect">Ulanish</string>
 </resources>

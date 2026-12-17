@@ -164,7 +164,13 @@ class SettingsSheet(
                     .putExtra(OnboardingActivity.EXTRA_REPLAY, true),
             )
         })
-        column.addView(row(activity.getString(R.string.settings_touch_help), null))
+        // A tip, not a button: drawn as quiet text so it doesn't look tappable.
+        column.addView(TextView(activity).apply {
+            text = activity.getString(R.string.settings_touch_help)
+            TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
+            setTextColor(ConsoleStyle.muted(context))
+            setPadding(0, 8.dp, 0, 8.dp)
+        })
 
         if (developer) {
             section(column, R.string.settings_developer)

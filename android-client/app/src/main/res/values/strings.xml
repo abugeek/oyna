@@ -226,7 +226,7 @@
     <string name="onboarding_perm_allow">Allow</string>
     <string name="onboarding_perm_open_settings">Open settings</string>
     <string name="onboarding_pair_first_title">Pair your first device</string>
-    <string name="onboarding_pair_first_body">Open Oyna on another device on the same Wi-Fi, or wait for a device to add this one.</string>
+    <string name="onboarding_pair_first_body">Find a nearby device to add it. To let another device add this phone, turn on sharing in This device later.</string>
     <string name="onboarding_pair_first_hint">You can also pair anytime from the Devices tab.</string>
     <string name="onboarding_pair_find_nearby">Find nearby devices</string>
     <string name="onboarding_pair_open_offer">Wait for a device to add this phone</string>
@@ -303,4 +303,8 @@
     <string name="approval_body">It could see and control %1$s this time. Only allow a device you know.</string>
     <string name="approval_allow">Allow</string>
     <string name="approval_deny">Don\'t Allow</string>
+    <string name="link_open_title">Connect to %1$s?</string>
+    <string name="link_open_pair_body">A link asks Oyna to pair with this device and connect. Only say yes if you just scanned its code.</string>
+    <string name="link_open_body">A link asks Oyna to connect to this address. Only say yes if you meant to open it.</string>
+    <string name="link_open_connect">Connect</string>
 </resources>

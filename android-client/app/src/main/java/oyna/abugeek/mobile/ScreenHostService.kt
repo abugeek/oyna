@@ -752,7 +752,11 @@ class ScreenHostService : Service() {
                 return
             }
             if (trustedName == null) {
-                if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) && !oneOff) {
+                // Without pairing the link is unencrypted and anyone on the
+                // network could reach it, so the owner is always asked then,
+                // whatever "Ask before connecting" says.
+                val mustAsk = settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) || deviceCore == null
+                if (mustAsk && !oneOff) {
                     val answer = approvals[address] ?: askOwner(null)
                     if (answer == "refuse") {
                         session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))

@@ -57,7 +57,6 @@ class OnboardingActivity : ComponentActivity() {
     private var core: Core? = null
     private var draftName = ""
     private var selectedRole = OnboardingPrefs.ROLE_BOTH
-    private var offerStatusText: String? = null
 
     private lateinit var root: LinearLayout
     private lateinit var stepContent: LinearLayout
@@ -393,28 +392,12 @@ class OnboardingActivity : ComponentActivity() {
         val deviceLabel = draftName.ifBlank { DeviceCore.deviceName(this) }
         stepContent.addView(infoCard(
             deviceLabel,
-            offerStatusText ?: getString(R.string.onboarding_pair_first_hint),
+            getString(R.string.onboarding_pair_first_hint),
         ), wide(8.dp))
         stepContent.addView(spacer())
         stepContent.addView(primaryButton(R.string.onboarding_pair_find_nearby) {
             finishOnboarding()
         }, wide(24.dp))
-        stepContent.addView(outlinedButton(R.string.onboarding_pair_open_offer) {
-            lifecycleScope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val active = core ?: DeviceCore.get(this@OnboardingActivity).also { core = it }
-                        active.openPairingOffer()
-                    }.onFailure { Log.w(TAG, "could not open pairing offer", it) }.isSuccess
-                }
-                offerStatusText = if (ok) {
-                    getString(R.string.this_device_add_ready, deviceLabel)
-                } else {
-                    getString(R.string.this_device_add_failed)
-                }
-                renderStep()
-            }
-        }, wide(8.dp))
         stepContent.addView(borderlessButton(R.string.onboarding_skip) {
             finishOnboarding()
         }, wide(4.dp))
@@ -515,14 +498,6 @@ class OnboardingActivity : ComponentActivity() {
         minHeight = 56.dp
         setOnClickListener { onClick() }
     }
-
-    private fun outlinedButton(resId: Int, onClick: () -> Unit) =
-        MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-            text = getString(resId)
-            isAllCaps = false
-            minHeight = 56.dp
-            setOnClickListener { onClick() }
-        }
 
     private fun borderlessButton(resId: Int, onClick: () -> Unit) =
         MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {

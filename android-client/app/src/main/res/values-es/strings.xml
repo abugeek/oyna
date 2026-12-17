@@ -257,7 +257,7 @@
     <string name="onboarding_perm_allow">Permitir</string>
     <string name="onboarding_perm_open_settings">Abrir ajustes</string>
     <string name="onboarding_pair_first_title">Empareja tu primer dispositivo</string>
-    <string name="onboarding_pair_first_body">Abre Oyna en otro dispositivo de la misma Wi-Fi, o espera a que un dispositivo añada este.</string>
+    <string name="onboarding_pair_first_body">Busca un dispositivo cercano para añadirlo. Para que otro dispositivo añada este teléfono, activa Compartir en Este dispositivo más tarde.</string>
     <string name="onboarding_pair_first_hint">También puedes emparejar cuando quieras desde la pestaña Dispositivos.</string>
     <string name="onboarding_pair_find_nearby">Buscar dispositivos cercanos</string>
     <string name="onboarding_pair_open_offer">Esperar a que un dispositivo añada este teléfono</string>
@@ -304,4 +304,8 @@
     <string name="approval_body">Podrá ver y controlar %1$s esta vez. Permítelo solo a un dispositivo que conozcas.</string>
     <string name="approval_allow">Permitir</string>
     <string name="approval_deny">No permitir</string>
+    <string name="link_open_title">¿Conectar con %1$s?</string>
+    <string name="link_open_pair_body">Un enlace pide a Oyna emparejarse con este dispositivo y conectarse. Acepta solo si acabas de escanear su código.</string>
+    <string name="link_open_body">Un enlace pide a Oyna conectarse a esta dirección. Acepta solo si querías abrirla.</string>
+    <string name="link_open_connect">Conectar</string>
 </resources>

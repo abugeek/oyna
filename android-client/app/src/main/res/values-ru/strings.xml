@@ -226,7 +226,7 @@
     <string name="onboarding_perm_allow">Разрешить</string>
     <string name="onboarding_perm_open_settings">Открыть настройки</string>
     <string name="onboarding_pair_first_title">Подключите первое устройство</string>
-    <string name="onboarding_pair_first_body">Откройте Oyna на другом устройстве в той же сети Wi-Fi или подождите, пока другое устройство добавит этот телефон.</string>
+    <string name="onboarding_pair_first_body">Найдите устройство рядом, чтобы добавить его. Чтобы другое устройство могло добавить этот телефон, позже включите общий доступ в разделе «Это устройство».</string>
     <string name="onboarding_pair_first_hint">Добавить устройство можно в любой момент на вкладке «Устройства».</string>
     <string name="onboarding_pair_find_nearby">Найти устройства рядом</string>
     <string name="onboarding_pair_open_offer">Ждать добавления этого телефона</string>
@@ -307,4 +307,8 @@
     <string name="approval_body">Он сможет видеть %1$s и управлять им в этот раз. Разрешайте только знакомым устройствам.</string>
     <string name="approval_allow">Разрешить</string>
     <string name="approval_deny">Не разрешать</string>
+    <string name="link_open_title">Подключиться к %1$s?</string>
+    <string name="link_open_pair_body">Ссылка просит Oyna выполнить сопряжение с этим устройством и подключиться. Соглашайтесь, только если вы только что отсканировали его код.</string>
+    <string name="link_open_body">Ссылка просит Oyna подключиться к этому адресу. Соглашайтесь, только если вы хотели его открыть.</string>
+    <string name="link_open_connect">Подключиться</string>
 </resources>
