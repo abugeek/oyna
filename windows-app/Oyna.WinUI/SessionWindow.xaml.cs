@@ -1516,6 +1516,7 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
+        keysym = MacKeyMapping.ForHost(keysym, _options.HostIsMac);
         _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
         e.Handled = true;
     }
