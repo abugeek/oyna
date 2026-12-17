@@ -299,4 +299,8 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
+    <string name="approval_title">Let %1$s use %2$s?</string>
+    <string name="approval_body">It could see and control %1$s this time. Only allow a device you know.</string>
+    <string name="approval_allow">Allow</string>
+    <string name="approval_deny">Don\'t Allow</string>
 </resources>

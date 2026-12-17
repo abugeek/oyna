@@ -1551,6 +1551,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             launch {
+                stream.approvalAsk.collect { ask -> if (ask != null) showApprovalAsk(stream, ask) }
+            }
+            launch {
                 stream.notice.collect { notice ->
                     if (notice.isNotBlank()) {
                         Toast.makeText(this@MainActivity, notice, Toast.LENGTH_SHORT).show()
@@ -3603,6 +3606,24 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, R.string.clipboard_requested, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    /** Names who asks for which device; only Allow lets the request through. */
+    private fun showApprovalAsk(stream: StreamClient, ask: ApprovalAsk) {
+        var answered = false
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.approval_title, ask.requester, ask.host))
+            .setMessage(getString(R.string.approval_body, ask.host))
+            .setPositiveButton(R.string.approval_allow) { _, _ ->
+                answered = true
+                stream.answerApproval(true)
+            }
+            .setNegativeButton(R.string.approval_deny) { _, _ ->
+                answered = true
+                stream.answerApproval(false)
+            }
+            .setOnDismissListener { if (!answered) stream.answerApproval(false) }
             .show()
     }
 

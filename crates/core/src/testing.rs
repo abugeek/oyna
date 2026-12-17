@@ -1,6 +1,7 @@
 //! Helpers for tests, here and in the native bindings. Not for production:
 //! the wrapping key lives in ordinary memory.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
@@ -13,6 +14,7 @@ pub struct MemoryKeyStore {
     key: LessSafeKey,
     deny_unlock: AtomicBool,
     unlocks: AtomicUsize,
+    last_reason: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for MemoryKeyStore {
@@ -38,6 +40,7 @@ impl MemoryKeyStore {
             key: LessSafeKey::new(unbound),
             deny_unlock: AtomicBool::new(false),
             unlocks: AtomicUsize::new(0),
+            last_reason: Mutex::new(None),
         }
     }
 
@@ -51,6 +54,16 @@ impl MemoryKeyStore {
     #[must_use]
     pub fn unlock_count(&self) -> usize {
         self.unlocks.load(Ordering::SeqCst)
+    }
+
+    /// What the last unlock prompt told the person, so a test can check
+    /// that a prompt names what it is about.
+    #[must_use]
+    pub fn last_unlock_reason(&self) -> Option<String> {
+        self.last_reason.lock().map_or_else(
+            |poisoned| poisoned.into_inner().clone(),
+            |guard| guard.clone(),
+        )
     }
 }
 
@@ -94,8 +107,12 @@ impl KeyStore for MemoryKeyStore {
         Ok(plain.to_vec())
     }
 
-    fn authenticate(&self, _reason: &str) -> Result<(), KeyStoreError> {
+    fn authenticate(&self, reason: &str) -> Result<(), KeyStoreError> {
         self.unlocks.fetch_add(1, Ordering::SeqCst);
+        match self.last_reason.lock() {
+            Ok(mut guard) => *guard = Some(reason.to_owned()),
+            Err(poisoned) => *poisoned.into_inner() = Some(reason.to_owned()),
+        }
         if self.deny_unlock.load(Ordering::SeqCst) {
             Err(KeyStoreError::Denied)
         } else {

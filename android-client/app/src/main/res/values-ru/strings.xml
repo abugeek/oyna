@@ -303,4 +303,8 @@
         <item quantity="many">%d мин</item>
         <item quantity="other">%d мин</item>
     </plurals>
+    <string name="approval_title">Разрешить %1$s использовать %2$s?</string>
+    <string name="approval_body">Он сможет видеть %1$s и управлять им в этот раз. Разрешайте только знакомым устройствам.</string>
+    <string name="approval_allow">Разрешить</string>
+    <string name="approval_deny">Не разрешать</string>
 </resources>

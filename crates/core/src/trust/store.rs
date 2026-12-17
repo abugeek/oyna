@@ -23,6 +23,36 @@ use crate::keystore::KeyStore;
 use crate::name::NameUpdate;
 use crate::pairing::{PairedPeer, validate_name};
 
+/// What a one-off access request asks, in words a person can check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalSummary {
+    /// The device asking, as it names itself. It chose this name, so it is
+    /// shown as a claim, cleaned of control characters and cut to a line.
+    pub requester_name: String,
+    pub requester_platform: Platform,
+    /// This person's own device that the request is for.
+    pub host_name: String,
+}
+
+/// A peer-supplied name made safe to show in one line of a prompt.
+fn shown_name(name: &str) -> String {
+    const MAX_CHARS: usize = 48;
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        return "An unnamed device".to_owned();
+    }
+    if trimmed.chars().count() <= MAX_CHARS {
+        return trimmed;
+    }
+    let mut short: String = trimmed.chars().take(MAX_CHARS - 1).collect();
+    short.push('…');
+    short
+}
+
 const TRUST_FILE: &str = "trust.sealed";
 const FORMAT_VERSION: u32 = 2;
 const MAX_PENDING_APPROVALS: usize = 16;
@@ -1251,8 +1281,28 @@ impl TrustStore {
         })
     }
 
+    /// Approving device: who is asking to use which of this person's
+    /// devices, checked the same way [`approve`](Self::approve) checks it, so
+    /// the app can name both before the person says yes.
+    pub fn describe_approval(
+        &self,
+        request: &ApprovalRequest,
+        now: u64,
+    ) -> Result<ApprovalSummary, TrustError> {
+        let host = self.personal_signer(&request.host_key)?;
+        if now >= request.expires_at {
+            return Err(TrustError::ApprovalExpired);
+        }
+        Ok(ApprovalSummary {
+            requester_name: shown_name(&request.requester_name),
+            requester_platform: request.requester_platform,
+            host_name: shown_name(host.display_name()),
+        })
+    }
+
     /// Approving device: signs an answer to a request about a host it trusts.
-    /// Asks for the unlock first.
+    /// Asks for the unlock first, naming who asks and for which device, so a
+    /// person never approves a stranger they were not shown.
     pub fn approve(
         &self,
         request: &ApprovalRequest,
@@ -1260,12 +1310,11 @@ impl TrustStore {
         identity: &Identity,
         now: u64,
     ) -> Result<Approval, TrustError> {
-        self.personal_signer(&request.host_key)?;
-        if now >= request.expires_at {
-            return Err(TrustError::ApprovalExpired);
-        }
-        self.keystore
-            .authenticate("Let a device use your computer")?;
+        let summary = self.describe_approval(request, now)?;
+        self.keystore.authenticate(&format!(
+            "Let {} use {}",
+            summary.requester_name, summary.host_name
+        ))?;
         Ok(Approval::sign(
             identity,
             request,

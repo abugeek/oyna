@@ -4394,9 +4394,9 @@ async fn saved_device_ask_each_time_prompts_before_serving_and_respects_deny_or_
 }
 
 #[tokio::test]
-async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrade_tier() {
+async fn saved_peer_does_not_receive_approval_requests_can_rename_and_cannot_upgrade_tier() {
     use oyna_core::testing::MemoryKeyStore;
-    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeAccept, TierUpgradeRequest};
+    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeRequest};
 
     struct TempDir(std::path::PathBuf);
     impl TempDir {
@@ -4515,7 +4515,8 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .await
         .unwrap();
 
-    // Send a TierUpgradeRequest from peer and wait for TYPE_TIER_UPGRADE_ACCEPT.
+    // A Saved peer asks to be moved into My Devices. The host must refuse:
+    // only the host's own person promotes a device (security invariant).
     let req = TierUpgradeRequest { nonce: [0x11; 16] };
     client
         .write_all(&oyna_protocol::packet(
@@ -4526,22 +4527,18 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .await
         .unwrap();
 
-    let mut accept_payload = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut saw_accept = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok((pkt_type, payload))) =
+        if let Ok(Ok((pkt_type, _))) =
             tokio::time::timeout(Duration::from_millis(200), read_packet(&mut client)).await
             && pkt_type == oyna_protocol::TYPE_TIER_UPGRADE_ACCEPT
         {
-            accept_payload = Some(payload);
+            saw_accept = true;
             break;
         }
     }
-    let accept = TierUpgradeAccept::decode(&accept_payload.expect("expected TierUpgradeAccept"))
-        .expect("decode accept");
-    let mut host_key = [0u8; 32];
-    host_key.copy_from_slice(host_runtime.identity().public_key());
-    assert!(accept.verify(&host_key, &peer_key));
+    assert!(!saw_accept, "a peer's own request must not be accepted");
 
     let device = host_runtime
         .trust()
@@ -4551,7 +4548,7 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .unwrap()
         .clone();
     assert_eq!(device.name, "Ali's Linux");
-    assert_eq!(device.kind, DeviceKind::Personal);
+    assert_eq!(device.kind, DeviceKind::Saved);
 
     drop(client);
     let _ = server.await;

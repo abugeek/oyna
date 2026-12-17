@@ -291,6 +291,11 @@ final class HostModel: ObservableObject {
         self.deviceName = resolvedName
         self.configuration.serviceName = resolvedName
         configureEngine()
+        // Every Remove in the app goes through the running engine, or the
+        // removed device kept connecting until the host restarted.
+        TrustedDeviceStore.runningHostForget = { [engine] key in
+            try engine.forgetDevice(publicKey: key)
+        }
     }
 
     func updateDeviceName(_ name: String) throws {

@@ -679,6 +679,25 @@ impl HostEngine {
         Ok(())
     }
 
+    /// Removes a device while the host runs: a Saved one is dropped, one of
+    /// My Devices is revoked, and a session it has open ends within a second.
+    /// Returns `false` when the running host did not trust it.
+    ///
+    /// Use this, not a second store handle, while the engine runs: the engine
+    /// keeps its own copy of the trust store, so a change made beside it was
+    /// ignored and later written over.
+    pub fn forget_device(&self, public_key: Vec<u8>) -> Result<bool, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let key: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| HostError::Device("a device key is 32 bytes".to_owned()))?;
+        running
+            .runtime
+            .forget(&key)
+            .map_err(|error| HostError::Device(error.to_string()))
+    }
+
     /// Revokes a trusted device by name.
     pub fn revoke_device(&self, name: String) -> Result<(), HostError> {
         let inner = lock(&self.inner);

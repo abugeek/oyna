@@ -296,4 +296,8 @@
         <item quantity="one">%d daq</item>
         <item quantity="other">%d daq</item>
     </plurals>
+    <string name="approval_title">%1$s qurilmasiga %2$s dan foydalanishga ruxsat berilsinmi?</string>
+    <string name="approval_body">U bu safar %1$s ni ko\'ra oladi va boshqara oladi. Faqat o\'zingiz biladigan qurilmaga ruxsat bering.</string>
+    <string name="approval_allow">Ruxsat berish</string>
+    <string name="approval_deny">Ruxsat bermaslik</string>
 </resources>

@@ -41,6 +41,10 @@ final class ClientSession {
     @ObservationIgnored private var gradedReconnects = 0
     private(set) var clipboardText: String?
     var errorMessage: String?
+    /// Another device asks to use one of this person's devices; shown as an
+    /// alert that names both, answered by `answerApproval`.
+    private(set) var approvalAsk: ApprovalAsk?
+    @ObservationIgnored private var approvalAnswer: CheckedContinuation<Bool, Never>?
     var notice = ""
     var trackpadMode = false
     /// The file transfer this session runs, if any.
@@ -414,7 +418,26 @@ final class ClientSession {
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
+        }, onApprovalRequest: { [weak self] requester, host in
+            guard let self, self.generation == id, self.attemptID == attempt else { return false }
+            return await self.askApproval(requester: requester, host: host)
         })
+    }
+
+    /// Shows who asks for which device and waits for the person's answer.
+    private func askApproval(requester: String, host: String) async -> Bool {
+        answerApproval(false)
+        return await withCheckedContinuation { continuation in
+            approvalAnswer = continuation
+            approvalAsk = ApprovalAsk(requester: requester, host: host)
+        }
+    }
+
+    func answerApproval(_ allow: Bool) {
+        let continuation = approvalAnswer
+        approvalAnswer = nil
+        approvalAsk = nil
+        continuation?.resume(returning: allow)
     }
 
     /// Sends the picked files to the connected host.
@@ -851,6 +874,7 @@ final class ClientSession {
     }
 
     func disconnect() {
+        answerApproval(false)
         SessionActivityController.shared.end()
         hasShownPicture = false
         wantsConnection = false
@@ -1262,4 +1286,11 @@ extension ClientSession {
             notice = String(localized: "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.")
         }
     }
+}
+
+/// A one-off access request, as the person sees it.
+struct ApprovalAsk: Identifiable, Equatable {
+    let id = UUID()
+    let requester: String
+    let host: String
 }

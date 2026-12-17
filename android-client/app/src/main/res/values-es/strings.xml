@@ -300,4 +300,8 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
+    <string name="approval_title">¿Dejar que %1$s use %2$s?</string>
+    <string name="approval_body">Podrá ver y controlar %1$s esta vez. Permítelo solo a un dispositivo que conozcas.</string>
+    <string name="approval_allow">Permitir</string>
+    <string name="approval_deny">No permitir</string>
 </resources>

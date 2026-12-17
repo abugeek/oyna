@@ -172,6 +172,15 @@ public final class RustEngine: HostEngine {
         }
     }
 
+    public func forgetDevice(publicKey: Data) throws -> Bool? {
+        guard running, started else { return nil }
+        do {
+            return try control.forgetDevice(publicKey: publicKey)
+        } catch OynaHostFfi.HostError.NotRunning {
+            return nil
+        }
+    }
+
     public func closeScanOffer() {
         guard running, started else { return }
         control.closeScanOffer()
