@@ -331,6 +331,24 @@ public sealed partial class MainWindow
                 case Native.PromptPairing:
                     await ShowHostPairingAsync(id, peer, digits, shapes, colors);
                     break;
+                case Native.PromptRemember:
+                    await ShowYesNoPromptAsync(
+                        id,
+                        Strings.Get("prompt.remember_title"),
+                        Strings.Format("prompt.remember_body", peer),
+                        list: null,
+                        Strings.Get("prompt.remember_yes"),
+                        Strings.Get("prompt.remember_no"));
+                    break;
+                case Native.PromptFiles:
+                    await ShowYesNoPromptAsync(
+                        id,
+                        Strings.Get("prompt.files_title"),
+                        Strings.Format("prompt.files_body", peer),
+                        list: digits,
+                        Strings.Get("prompt.files_yes"),
+                        Strings.Get("prompt.files_no"));
+                    break;
                 default:
                     Log.Write("host", $"prompt {id}: unknown kind {kind}; refusing");
                     AnswerHostPrompt(id, Native.PromptDeny);
@@ -424,4 +442,74 @@ public sealed partial class MainWindow
             ReturnToTrayIf(wasVisible);
         }
     }
+
+    /// Remember a visitor, or receive its files (ABI 17): a sheet in front of
+    /// everything with one yes and one no. The engine waits 25 s, and a
+    /// sheet closed without a yes counts as no.
+    private async Task ShowYesNoPromptAsync(
+        uint id,
+        string title,
+        string body,
+        string? list,
+        string yes,
+        string no)
+    {
+        var wasVisible = AppWindow.IsVisible;
+        var root = await EnsureShownAsync(toFront: true);
+        if (root is null || _cancelledPrompts.Remove(id))
+        {
+            AnswerHostPrompt(id, Native.PromptNo);
+            return;
+        }
+        var panel = new StackPanel { Spacing = 12, MaxWidth = 420 };
+        panel.Children.Add(new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrWhiteSpace(list))
+        {
+            panel.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 220,
+                Content = new TextBlock
+                {
+                    Text = list.TrimEnd(),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+                },
+            });
+        }
+        var cancelled = false;
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = panel,
+            PrimaryButtonText = yes,
+            CloseButtonText = no,
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = root,
+        };
+        _openPrompts[id] = () =>
+        {
+            cancelled = true;
+            dialog.Hide();
+        };
+        SetTopmost(true);
+        try
+        {
+            var result = await _dialogs.ShowAsync(dialog, () => !cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+            var answer = result == ContentDialogResult.Primary ? Native.PromptYes : Native.PromptNo;
+            Log.Write("host", $"prompt {id}: answer {answer}");
+            AnswerHostPrompt(id, answer);
+        }
+        finally
+        {
+            _openPrompts.Remove(id);
+            SetTopmost(false);
+            ReturnToTrayIf(wasVisible);
+        }
+    }
 }
+

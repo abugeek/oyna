@@ -450,4 +450,28 @@
   <data name="history.close" xml:space="preserve">
     <value>Close</value>
   </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>Remember this device?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} can connect again without asking. Nothing is saved unless you choose Remember.</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Remember</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Just this visit</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>Receive files?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} wants to send these files. They are saved to Downloads and never opened.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Receive</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Refuse</value>
+  </data>
 </root>

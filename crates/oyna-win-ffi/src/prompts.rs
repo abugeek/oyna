@@ -26,6 +26,15 @@ pub const OYNA_PROMPT_CONSENT: i32 = 0;
 /// Answer with [`OYNA_PROMPT_YES`], [`OYNA_PROMPT_MINE`], [`OYNA_PROMPT_ONCE`]
 /// or [`OYNA_PROMPT_NO`].
 pub const OYNA_PROMPT_PAIRING: i32 = 1;
+/// The prompt asks whether to remember a one-off visitor that was just let
+/// in (ABI 17): `peer` is its address, the rest null. Answer
+/// [`OYNA_PROMPT_YES`] to remember it, anything else for this visit only.
+pub const OYNA_PROMPT_REMEMBER: i32 = 2;
+/// The prompt asks whether a one-off visitor may send files (ABI 17): `peer`
+/// is its address, `digits` the list, one file per line with a `!!` line
+/// under a risky one, `shapes` and `colors` null. Answer [`OYNA_PROMPT_YES`]
+/// to receive, anything else to refuse.
+pub const OYNA_PROMPT_FILES: i32 = 3;
 
 /// Consent: refuse.
 pub const OYNA_PROMPT_DENY: i32 = 0;
@@ -91,8 +100,8 @@ mod engine {
     use oyna_windows_host::consent::{self, PromptShell, ShellPrompt};
 
     use super::{
-        OYNA_PROMPT_CONSENT, OYNA_PROMPT_PAIRING, OynaHostPromptCallback,
-        OynaHostPromptCancelCallback,
+        OYNA_PROMPT_CONSENT, OYNA_PROMPT_FILES, OYNA_PROMPT_PAIRING, OYNA_PROMPT_REMEMBER,
+        OynaHostPromptCallback, OynaHostPromptCancelCallback,
     };
     use crate::{OYNA_ERROR_NOT_AVAILABLE, OYNA_OK};
 
@@ -127,7 +136,12 @@ mod engine {
             };
             let user_data = callbacks.user_data as *mut c_void;
             match prompt {
-                ShellPrompt::Consent { peer } => {
+                ShellPrompt::Consent { peer } | ShellPrompt::Remember { peer } => {
+                    let kind = if matches!(prompt, ShellPrompt::Consent { .. }) {
+                        OYNA_PROMPT_CONSENT
+                    } else {
+                        OYNA_PROMPT_REMEMBER
+                    };
                     let Ok(peer) = CString::new(peer.to_string()) else {
                         return false;
                     };
@@ -137,9 +151,29 @@ mod engine {
                         (callbacks.on_prompt)(
                             user_data,
                             id,
-                            OYNA_PROMPT_CONSENT,
+                            kind,
                             peer.as_ptr(),
                             std::ptr::null(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                        );
+                    }
+                }
+                ShellPrompt::Files { peer, files } => {
+                    let (Ok(peer), Ok(files)) = (
+                        CString::new(peer.to_string()),
+                        CString::new(files.replace('\0', "")),
+                    ) else {
+                        return false;
+                    };
+                    // SAFETY: as above; the strings outlive the call.
+                    unsafe {
+                        (callbacks.on_prompt)(
+                            user_data,
+                            id,
+                            OYNA_PROMPT_FILES,
+                            peer.as_ptr(),
+                            files.as_ptr(),
                             std::ptr::null(),
                             std::ptr::null(),
                         );

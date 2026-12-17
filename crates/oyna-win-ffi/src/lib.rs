@@ -88,10 +88,10 @@ pub use presenter::{
     oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_MINE, OYNA_PROMPT_NO,
-    OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES,
-    OynaHostPromptCallback, OynaHostPromptCancelCallback, oyna_host_answer_prompt,
-    oyna_host_set_prompt_callbacks,
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_FILES,
+    OYNA_PROMPT_MINE, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING, OYNA_PROMPT_REMEMBER,
+    OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback, OynaHostPromptCancelCallback,
+    oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
@@ -156,7 +156,7 @@ pub use session::{
 /// Version 16 added `oyna_host_viewer_name` (who is watching, by name, for
 /// the banner) and `oyna_host_clear_history`; the host keeps a list of past
 /// sessions in `sessions.json` beside the identity.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 16;
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 17;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

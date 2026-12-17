@@ -450,4 +450,28 @@
   <data name="history.close" xml:space="preserve">
     <value>Закрыть</value>
   </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>Запомнить это устройство?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} сможет подключаться снова без вопроса. Ничего не сохраняется, пока вы не выберете «Запомнить».</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Запомнить</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Только в этот раз</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>Принять файлы?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} хочет отправить эти файлы. Они сохраняются в «Загрузки» и никогда не открываются.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Принять</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Отклонить</value>
+  </data>
 </root>

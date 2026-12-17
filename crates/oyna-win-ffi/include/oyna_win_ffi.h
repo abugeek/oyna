@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 16u
+#define OYNA_WIN_FFI_ABI_VERSION 17u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -602,6 +602,9 @@ int32_t oyna_host_set_paused(const void *host, int32_t paused);
 
 #define OYNA_PROMPT_CONSENT 0   /* peer = address; digits, shapes, colors null */
 #define OYNA_PROMPT_PAIRING 1   /* peer = name; digits = 6 ASCII; 4 shapes, 4 colors */
+#define OYNA_PROMPT_REMEMBER 2  /* ABI 17: peer = address; rest null; YES remembers it */
+#define OYNA_PROMPT_FILES 3     /* ABI 17: peer = address; digits = file list, one per
+                                   line, "!!" lines mark risky ones; YES receives */
 
 #define OYNA_PROMPT_DENY 0      /* consent answers */
 #define OYNA_PROMPT_VIEW_ONLY 1

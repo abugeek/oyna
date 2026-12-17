@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 16;
+    internal const uint AbiVersionExpected = 17;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -66,6 +66,8 @@ internal static unsafe class Native
     // ABI 6/14: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
     internal const int PromptConsent = 0;
     internal const int PromptPairing = 1;
+    internal const int PromptRemember = 2; // ABI 17: peer = address; Yes remembers it
+    internal const int PromptFiles = 3;    // ABI 17: digits = the file list; Yes receives
     internal const int PromptDeny = 0;
     internal const int PromptViewOnly = 1;
     internal const int PromptControl = 2;
