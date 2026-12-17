@@ -39,6 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let loginItem = LoginItem()
     let model = HostModel()
     private var onboardingWindow: NSWindow?
+    /// The trust notice: who is watching this Mac, with Pause and Stop, for as
+    /// long as anyone is. The stream itself leaves Oyna's own windows out, so
+    /// the notice is for the person at this Mac only.
+    private let banner = SessionBanner()
 
     /// Opening Oyna again (Finder, Spotlight, the Dock) is how a person looks for
     /// the app. A menu-bar app with no window answered that with nothing at all,
@@ -81,6 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.showOnboarding(startAt: .permissions)
         }
         AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
+        model.onViewersChanged = { [weak self] in self?.refreshBanner() }
+        // Forget Everything must stop the host before its identity is erased,
+        // or the running engine keeps serving (and rewriting) the old one.
+        ForgetEverything.beforeErase = { [weak self] in
+            self?.banner.hide()
+            self?.model.stop()
+            DevicesWindowController.shared.model.disconnect()
+        }
+        // A role change in Settings takes effect now, not at the next launch.
+        probe.onRoleChange = { [weak self] role in self?.applyRole(role) }
         // The offer is used up once the comparison is answered; leaving the
         // countdown on screen implies an offer that no longer exists.
         AppPrompter.shared.didAnswerPairing = { _ in
@@ -107,7 +121,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 showDevices()
             }
         }
-        checkWhatsNewIfNeeded()
     }
 
     func showOnboarding(startAt startStep: OnboardingStep? = nil) {
@@ -180,29 +193,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         GetToKnowWindowController.shared.show()
     }
 
-    private func checkWhatsNewIfNeeded() {
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
-        let entries: [(id: String, minVersion: String, title: String, body: String)] = [
-            (
-                id: "drop",
-                minVersion: "x.y.0",
-                title: L("whats_new.drop_title", "New in Oyna: Drop"),
-                body: L("whats_new.drop_body", "Send files to any connected device by dropping them onto its window.")
-            ),
-        ]
-        for entry in entries {
-            if probe.shouldShowWhatsNew(id: entry.id, minVersion: entry.minVersion, currentVersion: currentVersion) {
-                probe.markWhatsNewShown(entry.id)
-                let alert = NSAlert()
-                alert.messageText = entry.title
-                alert.informativeText = entry.body
-                alert.addButton(withTitle: L("stored.ok", "OK"))
-                alert.runModal()
-                break
-            }
-        }
-    }
-
     func sendFilesToViewer() {
         DevicesWindowController.shared.sendFiles()
     }
@@ -235,9 +225,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         StoredDataWindowController.shared.show()
     }
 
-    /// Viewer state is surfaced in the menu-bar icon and popover without a
-    /// floating banner over the shared desktop.
-    private func refreshBanner() {}
+    /// Shows, updates or hides the trust notice to match who is watching.
+    private func refreshBanner() {
+        let model = self.model
+        banner.update(viewers: model.viewers,
+                      isPaused: model.isPaused,
+                      onPause: { model.togglePause() },
+                      onStop: { model.stop() })
+    }
+
+    /// Hosting follows the role: a role that shares this Mac starts the host
+    /// when the permissions are there, and "View other screens" stops it.
+    func applyRole(_ role: OynaRole) {
+        guard probe.hasOnboarded else { return }
+        if role.needsHostPermissions {
+            if !model.isRunning {
+                if PermissionState.probe().isReady {
+                    model.start()
+                } else {
+                    showOnboarding(startAt: .permissions)
+                }
+            }
+        } else if model.isRunning {
+            model.stop()
+        }
+    }
 }
 
 /// Why a login-window change was refused by the daemon's reply.

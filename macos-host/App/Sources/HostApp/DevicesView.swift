@@ -564,6 +564,7 @@ struct DeviceCardView: View {
 struct EmptyDevicesView: View {
     let looking: Bool
     var onAddDevice: (() -> Void)? = nil
+    @ObservedObject private var localNetwork = LocalNetworkProbe.shared
 
     var body: some View {
         VStack(spacing: 16) {
@@ -579,16 +580,28 @@ struct EmptyDevicesView: View {
                 Button(L("this_mac.add_device", "Add a device…"), action: onAddDevice)
                     .buttonStyle(.borderedProminent)
             }
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            if localNetwork.access == .denied {
+                // A refused grant is not "nothing nearby": say so, and where.
+                VStack(spacing: 8) {
+                    Label(L("devices.local_network_off", "Local Network is off for Oyna, so nothing nearby can show here."),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                    Button(L("onboarding.open_settings", "Open Settings")) { localNetwork.openSettings() }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
+        .onAppear { localNetwork.check() }
     }
 }
 
