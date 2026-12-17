@@ -220,7 +220,6 @@ pub(crate) fn set_user_interactive_qos() {
     }
 }
 
-/// Blocks until ScreenCaptureKit returns the shareable content.
 /// This process as ScreenCaptureKit sees it, when it owns any window.
 fn own_application(content: &SCShareableContent) -> Option<Retained<SCRunningApplication>> {
     let pid = libc::pid_t::try_from(std::process::id()).ok()?;
@@ -233,6 +232,7 @@ fn own_application(content: &SCShareableContent) -> Option<Retained<SCRunningApp
         .find(|app| unsafe { app.processID() } == pid)
 }
 
+/// Blocks until ScreenCaptureKit returns the shareable content.
 fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let handler = block2::RcBlock::new(
