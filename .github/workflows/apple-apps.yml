@@ -17,8 +17,8 @@ on:
       - "Cargo.lock"
       - "docs/onboarding/**"
       - ".github/workflows/apple-apps.yml"
+  # No branch filter, so stacked pull requests get this build too.
   pull_request:
-    branches: ["main", "master"]
     paths:
       - "macos-host/**"
       - "ios-client/**"
