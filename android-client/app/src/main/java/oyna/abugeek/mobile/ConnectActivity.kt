@@ -1039,16 +1039,16 @@ class ConnectActivity : ComponentActivity() {
             devices.forEach { active.revoke(it.publicKey) }
         }
 
-    private companion object {
-        const val TAG = "OynaDevices"
-        const val KEY_PLACE = "place"
-        const val WAKE_TIMEOUT_MS = 30_000L
-        const val ACTION_OPEN_DEVICE = "oyna.abugeek.mobile.OPEN_DEVICE"
+    companion object {
+        private const val TAG = "OynaDevices"
+        private const val KEY_PLACE = "place"
+        private const val WAKE_TIMEOUT_MS = 30_000L
+        private const val ACTION_OPEN_DEVICE = "oyna.abugeek.mobile.OPEN_DEVICE"
         private const val EMPTY_HELP_AFTER_MS = 20_000L
         /** Opens the QR scanner on the Devices page. It only opens the camera, so it is harmless if another app sends it. */
         const val ACTION_SCAN_QR = "oyna.abugeek.mobile.SCAN_QR"
-        const val EXTRA_DEVICE = "device"
-        const val SHORTCUT_WAIT_MS = 3_000L
-        const val MAX_SHORTCUTS = 4
+        private const val EXTRA_DEVICE = "device"
+        private const val SHORTCUT_WAIT_MS = 3_000L
+        private const val MAX_SHORTCUTS = 4
     }
 }
