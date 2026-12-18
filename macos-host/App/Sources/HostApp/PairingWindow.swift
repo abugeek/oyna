@@ -45,8 +45,8 @@ struct PairingWindow: View {
                 Image(systemName: "timer")
                     .foregroundStyle(.secondary)
                 Text(remaining > 0
-                     ? LF("pairing_window.closes_in", "Offer closes in %@", timeText)
-                     : L("pairing_window.closed", "Offer closed"))
+                     ? LF("pairing_window.closes_in", "Code expires in %@", timeText)
+                     : L("pairing_window.closed", "This code has expired. Close this window and choose Add a device… for a new one."))
                     .monospacedDigit()
             }
         }
