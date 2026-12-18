@@ -217,10 +217,13 @@ pub async fn run_with_shutdown(
     // puts a system prompt on screen; the app shell owns the prompting calls.
     report_missing_permissions(&backends);
 
+    let coordinator = backends
+        .coordinator
+        .clone()
+        .unwrap_or_else(|| Arc::new(SessionCoordinator::new()));
     let config = Arc::new(config);
     let backends = Arc::new(backends);
     let active_viewers = Arc::new(AtomicUsize::new(0));
-    let coordinator = Arc::new(SessionCoordinator::new());
     let resume_tokens = Arc::new(ResumeTokenStore::new());
     let result = loop {
         tokio::select! {

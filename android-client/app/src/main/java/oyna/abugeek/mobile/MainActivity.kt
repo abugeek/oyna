@@ -2,6 +2,8 @@ package oyna.abugeek.mobile
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.DownloadManager
+import android.content.Intent
 import android.content.Context
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -63,6 +65,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
+import uniffi.oyna_viewer_ffi.PhoneFileReceiver
+import uniffi.oyna_viewer_ffi.PhoneFilesRefusal
+import uniffi.oyna_viewer_ffi.PhoneReceiveEvent
 import uniffi.oyna_viewer_ffi.LinkGradeFfi
 import uniffi.oyna_viewer_ffi.LinkHealthHandle
 import uniffi.oyna_viewer_ffi.LinkSampleFfi
@@ -167,6 +172,22 @@ class MainActivity : ComponentActivity() {
     private lateinit var keyRow: KeyRowView
     private var audioPlayer: AudioPlayer? = null
     private var clipboardFetchPending = false
+
+    /**
+     * Automatic clipboard sync with the person's own computer. [lastSyncedText]
+     * is the text both sides last agreed on, so a copy is never echoed back;
+     * [syncStartPending] is true until the first text of a session decides
+     * which side's clipboard wins (see [onSyncedClipboard]).
+     */
+    private var lastSyncedText: String? = null
+    private var lastSyncedAt = 0L
+    private var syncStartPending = false
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { pushClipboardIfChanged() }
+
+    /** Files the computer sends: what the row under the session bar shows. */
+    private var incomingActive = false
+    private var incomingSavedRow = false
+    private var incomingTitle = ""
 
     @Volatile
     private var surface: Surface? = null
@@ -451,7 +472,26 @@ class MainActivity : ComponentActivity() {
             background = pillDrawable(0xCC14171E.toInt(), 18.dp, 0x26FFFFFF)
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setOnClickListener { if (files.isBusy) files.cancel() else files.dismiss() }
+            setOnClickListener {
+                when {
+                    incomingActive -> client?.cancelIncomingFiles()
+                    incomingSavedRow -> {
+                        incomingSavedRow = false
+                        visibility = View.GONE
+                        runCatching {
+                            startActivity(
+                                Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                    files.isBusy -> files.cancel()
+                    else -> {
+                        files.dismiss()
+                        visibility = View.GONE
+                    }
+                }
+            }
         }
         files = PhoneFileTransfer(contentResolver, lifecycleScope) { id, args -> getString(id, *args) }
         lifecycleScope.launch { files.phase.collect { phase -> showFilePhase(phase) } }
@@ -1068,6 +1108,8 @@ class MainActivity : ComponentActivity() {
     /** Unified iOS-parity session controls menu (Audio output, Fit/Fill, Zoom, Quality, etc.). */
     /** The row under the session bar while files go to the other device. Tap: cancel or dismiss. */
     private fun showFilePhase(phase: PhoneFileTransfer.Phase) {
+        // Files coming from the computer own the row until they finish.
+        if (incomingActive) return
         val text = when (phase) {
             PhoneFileTransfer.Phase.Idle -> null
             is PhoneFileTransfer.Phase.Waiting -> getString(R.string.files_waiting, phase.title)
@@ -1566,6 +1608,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             launch {
+                stream.syncedClipboard.collect { text -> onSyncedClipboard(stream, text) }
+            }
+            launch {
+                stream.incomingFiles.collect { event -> onIncomingFiles(event) }
+            }
+            launch {
                 stream.approvalAsk.collect { ask -> if (ask != null) showApprovalAsk(stream, ask) }
             }
             launch {
@@ -1590,6 +1638,12 @@ class MainActivity : ComponentActivity() {
         // comparison then. Pairing up front broke every link to a host this
         // phone already trusts: the host refuses a second pairing, and the
         // viewer waits out its read timeout instead of streaming.
+        stream.fileReceiver = runCatching {
+            PhoneFileReceiver(IncomingFiles.folder(this).apply { mkdirs() }.path)
+        }.onFailure { Log.w("Oyna", "folder for received files unavailable", it) }.getOrNull()
+        syncStartPending = true
+        stream.setClipboardSync(ClipboardSyncSetting.isOn(this))
+        getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipboardListener)
         stream.start()
         gamepadJob = lifecycleScope.launch {
             while (isActive) {
@@ -1842,6 +1896,13 @@ class MainActivity : ComponentActivity() {
         mode = SessionModeFfi.DESK
         modePinned = false
         files.connectionEnded()
+        getSystemService(ClipboardManager::class.java)?.removePrimaryClipChangedListener(clipboardListener)
+        syncStartPending = false
+        if (incomingActive) {
+            // The receiver already removed the partial files.
+            incomingActive = false
+            fileRowView.text = getString(R.string.files_incoming_stopped)
+        }
         client?.stop()
         client = null
         policy?.close()
@@ -3662,6 +3723,127 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
     }
 
+    /**
+     * Text the computer copied, with clipboard sync on.
+     *
+     * The first text of a session is the computer's current clipboard. If the
+     * person copied something here since the last sync (or, on the first
+     * session, in the last two minutes), that copy is newer: it goes to the
+     * computer instead, so opening Oyna to paste never loses it.
+     */
+    private fun onSyncedClipboard(stream: StreamClient, text: String) {
+        if (!ClipboardSyncSetting.isOn(this)) return
+        val manager = getSystemService(ClipboardManager::class.java) ?: return
+        if (syncStartPending) {
+            syncStartPending = false
+            val clip = manager.primaryClip?.takeIf { it.itemCount > 0 }
+            val local = clip?.getItemAt(0)?.coerceToText(this)?.toString()
+            val copiedAt = clip?.description?.timestamp ?: 0L
+            val since = if (lastSyncedAt > 0) lastSyncedAt else System.currentTimeMillis() - FRESH_COPY_MS
+            if (!local.isNullOrEmpty() && local != text && local != lastSyncedText && copiedAt > since) {
+                rememberSynced(local)
+                stream.sendClipboard(local)
+                Log.i("Oyna", "clipboard sync: phone copy is newer chars=${local.length}")
+                return
+            }
+        }
+        rememberSynced(text)
+        val current = manager.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (current == text) return
+        manager.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+        Log.i("Oyna", "clipboard sync: from computer chars=${text.length}")
+    }
+
+    /** A copy made on this phone while Oyna is in front goes to the computer. */
+    private fun pushClipboardIfChanged() {
+        val stream = client ?: return
+        if (!stream.clipboardSyncOffered.value || !ClipboardSyncSetting.isOn(this)) return
+        val text = getSystemService(ClipboardManager::class.java)?.primaryClip
+            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (text.isNullOrEmpty() || text == lastSyncedText) return
+        // A copy made before the first text arrived is settled there.
+        syncStartPending = false
+        rememberSynced(text)
+        stream.sendClipboard(text)
+        Log.i("Oyna", "clipboard sync: to computer chars=${text.length}")
+    }
+
+    private fun rememberSynced(text: String) {
+        lastSyncedText = text
+        lastSyncedAt = System.currentTimeMillis()
+    }
+
+    /** Files the computer sends: progress in the row, then where they went. */
+    private fun onIncomingFiles(event: PhoneReceiveEvent) {
+        val text: String? = when (event) {
+            is PhoneReceiveEvent.Started -> {
+                incomingActive = true
+                incomingSavedRow = false
+                incomingTitle = if (event.names.size == 1) {
+                    event.names.first()
+                } else {
+                    getString(R.string.files_count, event.names.size)
+                }
+                getString(R.string.files_incoming, incomingTitle, 0)
+            }
+            is PhoneReceiveEvent.Progress -> {
+                val total = event.totalBytes.toLong().coerceAtLeast(1)
+                val percent = (event.receivedBytes.toLong() * 100 / total).toInt().coerceIn(0, 100)
+                getString(R.string.files_incoming, incomingTitle, percent)
+            }
+            is PhoneReceiveEvent.Finished -> {
+                incomingActive = false
+                val names = event.saved
+                val complete = event.complete
+                lifecycleScope.launch {
+                    val moved = withContext(Dispatchers.IO) { IncomingFiles.publish(this@MainActivity, names) }
+                    showIncomingResult(moved, complete && moved == names.size)
+                }
+                null
+            }
+            is PhoneReceiveEvent.Refused -> {
+                incomingActive = false
+                getString(
+                    when (event.reason) {
+                        PhoneFilesRefusal.TOO_LARGE -> R.string.files_incoming_too_large
+                        PhoneFilesRefusal.NO_SPACE -> R.string.files_incoming_no_space
+                        PhoneFilesRefusal.BAD_NAME -> R.string.files_incoming_bad_name
+                        PhoneFilesRefusal.BUSY -> R.string.files_incoming_busy
+                        else -> R.string.files_incoming_refused
+                    },
+                )
+            }
+            PhoneReceiveEvent.Cancelled -> {
+                incomingActive = false
+                getString(R.string.files_incoming_stopped)
+            }
+            PhoneReceiveEvent.Ignored -> return
+        }
+        if (text != null) showIncomingRow(text)
+    }
+
+    private fun showIncomingResult(moved: Int, complete: Boolean) {
+        incomingSavedRow = moved > 0
+        val text = if (complete) {
+            resources.getQuantityString(R.plurals.files_incoming_saved, moved, moved)
+        } else {
+            getString(R.string.files_incoming_partial, moved)
+        }
+        showIncomingRow(text)
+    }
+
+    private fun showIncomingRow(text: String) {
+        fileRowView.visibility = View.VISIBLE
+        fileRowView.text = text
+        fileRowView.contentDescription = if (incomingActive) {
+            getString(R.string.files_row_cancel_description, text)
+        } else {
+            text
+        }
+        if (!controlsVisible) setControlsVisible(true)
+    }
+
     private fun showDisplays() {
         val stream = client ?: return
         val displays = stream.features.value.displays
@@ -3985,6 +4167,9 @@ class MainActivity : ComponentActivity() {
         private const val RELATIVE_SENSITIVITY = 1.75f
         private const val GAMEPAD_SENSITIVITY = 14f
         private const val AUTO_HIDE_CONTROLS_MS = 3_500L
+
+        /** On a first session, a phone copy this recent beats the computer's clipboard. */
+        private const val FRESH_COPY_MS = 120_000L
         /**
          * Jitter buffer ceiling. It bounds added latency; outages longer than
          * this (e.g. Bluetooth coexistence slices) show as a brief hitch.

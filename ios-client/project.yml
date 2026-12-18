@@ -43,6 +43,10 @@ targets:
         # A mouse or trackpad on iPad arrives as a pointer with buttons, not as
         # a finger, so hover and right-click reach the remote computer.
         UIApplicationSupportsIndirectInputEvents: true
+        # Files the computer sends land in Documents/Received; these two keys
+        # make the Files app show that folder under On My iPhone › Oyna.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         # oyna://open?device=<id> from the Home Screen widget; oyna://p#… pairing.
         CFBundleURLTypes:
           - CFBundleURLName: oyna.abugeek.ios

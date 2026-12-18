@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 17;
+    internal const uint AbiVersionExpected = 18;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -157,6 +157,20 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_ack_files(IntPtr host);
+
+    /// <summary>ABI 18: files from this PC to the device connected now.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_send_files(
+        IntPtr host, IntPtr* paths, uint count, byte* nameBuffer, UIntPtr nameCapacity);
+
+    /// <summary>ABI 18: how the last transfer from this PC ended, once (<see cref="SendNone"/> when nothing new).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_send_result(
+        IntPtr host, byte* buffer, UIntPtr capacity, out int state);
+
+    internal const int SendNone = 0;
+    internal const int SendDelivered = 1;
+    internal const int SendNotDelivered = 2;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_error(IntPtr host, byte* buffer, UIntPtr capacity);

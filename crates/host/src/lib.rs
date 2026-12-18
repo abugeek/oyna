@@ -32,6 +32,7 @@ pub mod audio_redundancy;
 pub mod av1;
 pub mod backend;
 pub mod capabilities;
+pub mod clipboard_sync;
 pub mod control;
 pub mod display_policy;
 pub mod encoder_change;
@@ -43,6 +44,8 @@ pub mod input_tag;
 pub mod input_udp;
 pub mod observer;
 pub mod opus;
+pub mod outgoing_files;
+pub mod pad_keys;
 mod parameter_sets;
 pub mod permissions;
 pub mod power;
@@ -81,6 +84,8 @@ pub use gamepad::{
     next_viewer_id, no_gamepads,
 };
 pub use observer::{HostObserver, NoopObserver, SessionKind, ViewerLabel};
+pub use outgoing_files::{SendFilesOutcome, SendRefusal};
 pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};
 pub use power::{CountingPower, PowerAssertion, PowerHold, PowerScope, SessionPower};
 pub use prompter::{FilePrompt, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
+pub use takeover::{SendFilesError, SessionCoordinator};

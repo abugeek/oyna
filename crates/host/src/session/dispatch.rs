@@ -81,6 +81,7 @@ pub(super) async fn handle_packet(
     keys: MediaKeys<'_>,
     epoch_us: &Arc<AtomicU64>,
     visitor_files_ok: &mut bool,
+    extras: &mut super::extras::SessionExtras,
 ) {
     match kind {
         TYPE_MOUSE => {
@@ -172,7 +173,7 @@ pub(super) async fn handle_packet(
             // A viewer that speaks `udpInput` version 2 sends kind 5
             // instead; this stays for an older viewer and for the TCP
             // fallback.
-            if access.allows(HostAction::GamepadInput, Instant::now())
+            if super::helpers::pad_allowed(&backends.gamepads, *access, Instant::now())
                 && let Some(event) = GamepadEvent::parse(&payload)
             {
                 if log_input {
@@ -201,7 +202,7 @@ pub(super) async fn handle_packet(
             }
         }
         TYPE_PAD_ATTACH => {
-            if access.allows(HostAction::GamepadInput, Instant::now())
+            if super::helpers::pad_allowed(&backends.gamepads, *access, Instant::now())
                 && let Ok(attach) = oyna_protocol::PadAttach::decode(&payload)
             {
                 let assign = {
@@ -337,6 +338,26 @@ pub(super) async fn handle_packet(
                                 }
                             }
                         }
+                    }
+                    oyna_protocol::CONTROL_CLIPBOARD_SYNC => {
+                        let on = event.value != 0;
+                        tracing::info!(%peer, on, "viewer set clipboard sync");
+                        if let Some(text) =
+                            extras.set_clipboard_sync(on, *access, backends.clipboard.as_ref())
+                        {
+                            let packet = protocol::clipboard_packet_with_flags(
+                                &text,
+                                protocol::CLIPBOARD_FLAG_SYNC,
+                            );
+                            if let Err(error) = packet_tx.send(packet).await {
+                                tracing::debug!(?error, "packet_tx.send failed");
+                            }
+                        }
+                    }
+                    oyna_protocol::CONTROL_RECEIVE_FILES => {
+                        let on = event.value != 0;
+                        tracing::info!(%peer, on, "viewer can receive files");
+                        extras.set_viewer_receives_files(on);
                     }
                     CONTROL_CLIPBOARD_READ if access.allows(HostAction::ClipboardRead, now) => {
                         let text = backends.clipboard.read_text().unwrap_or_default();
@@ -535,6 +556,13 @@ pub(super) async fn handle_packet(
                 }
             }
         }
+        oyna_protocol::TYPE_FILE_REPLY
+        | oyna_protocol::TYPE_FILE_CREDIT
+        | oyna_protocol::TYPE_FILE_DONE => {
+            // Only a transfer this computer started gets these from a viewer.
+            extras.route_file_packet(kind, &payload);
+        }
+        TYPE_FILE_CANCEL if extras.route_file_packet(kind, &payload) => {}
         TYPE_FILE_OFFER | TYPE_FILE_DATA | TYPE_FILE_CANCEL => {
             let now = Instant::now();
             let mut allowed = access.allows(HostAction::FileTransfer, now);
@@ -699,6 +727,7 @@ pub(super) async fn handle_packet(
                 Ok(text) => {
                     if backends.clipboard.write_text(&text) {
                         tracing::info!(bytes = text.len(), "clipboard updated");
+                        extras.remember_clipboard(&text);
                     } else {
                         tracing::warn!("clipboard update failed");
                         if let Err(error) = packet_tx

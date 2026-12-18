@@ -1540,6 +1540,9 @@ public sealed partial class MainWindow : Window
         }
         _hostTimer.Stop();
         ShareFirewallBanner.IsOpen = false;
+        _sendingFiles = false;
+        SendFilesButton.IsEnabled = true;
+        SendFilesCard.Visibility = Visibility.Collapsed;
         var handle = _host;
         _host = IntPtr.Zero;
         ShowSharingOff();
@@ -1870,6 +1873,7 @@ public sealed partial class MainWindow : Window
             Log.Write("host", $"received {status.FilesPending} files");
         }
         MaybeOfferControllerDriver(status);
+        RefreshSendFiles(status);
         var stateChanged = status.State != _lastHostState;
         _lastHostState = status.State;
         switch (status.State)
@@ -1956,6 +1960,117 @@ public sealed partial class MainWindow : Window
             Native.oyna_host_error(_host, pointer, (UIntPtr)buffer.Length);
         }
         return Encoding.UTF8.GetString(buffer).TrimEnd('\0');
+    }
+
+    /// <summary>Whether a send from this PC is on its way; the button waits for it.</summary>
+    private bool _sendingFiles;
+
+    /// <summary>
+    /// The "Send files" card follows who is connected, and shows how the last
+    /// send ended once the engine knows.
+    /// </summary>
+    private unsafe void RefreshSendFiles(HostStatus status)
+    {
+        var connected = status.State == Native.HostRunning && status.Viewers > 0;
+        SendFilesCard.Visibility = connected || _sendingFiles ? Visibility.Visible : Visibility.Collapsed;
+        if (connected && !_sendingFiles)
+        {
+            var name = ReadViewerName();
+            SendFilesTitle.Text = string.IsNullOrEmpty(name)
+                ? "Send files to the connected device"
+                : $"Send files to {name}";
+        }
+        var buffer = new byte[512];
+        int state;
+        fixed (byte* pointer = buffer)
+        {
+            if (Native.oyna_host_send_result(_host, pointer, (UIntPtr)buffer.Length, out state) != 0)
+            {
+                return;
+            }
+        }
+        if (state == Native.SendNone)
+        {
+            return;
+        }
+        var end = Array.IndexOf(buffer, (byte)0);
+        var message = Encoding.UTF8.GetString(buffer, 0, end < 0 ? buffer.Length : end);
+        _sendingFiles = false;
+        SendFilesButton.IsEnabled = true;
+        SendFilesText.Text = message;
+        Log.Write("host", state == Native.SendDelivered ? "files sent" : "files not sent");
+    }
+
+    private async void SendFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host == IntPtr.Zero || _sendingFiles)
+        {
+            return;
+        }
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var files = await picker.PickMultipleFilesAsync();
+        if (files is null || files.Count == 0 || _host == IntPtr.Zero)
+        {
+            return;
+        }
+        var paths = files.Where(f => !string.IsNullOrEmpty(f.Path)).Select(f => f.Path).Take(256).ToList();
+        if (paths.Count == 0)
+        {
+            SendFilesText.Text = "These files can't be sent from here. Pick files saved on this PC.";
+            return;
+        }
+        var (code, name) = SendFilesNative(paths);
+        switch (code)
+        {
+            case Native.Ok:
+                _sendingFiles = true;
+                SendFilesButton.IsEnabled = false;
+                SendFilesText.Text = paths.Count == 1
+                    ? $"Sending {Path.GetFileName(paths[0])} to {name}…"
+                    : $"Sending {paths.Count} files to {name}…";
+                Log.Write("host", $"sending {paths.Count} files");
+                break;
+            case Native.ErrorNotConnected:
+                SendFilesText.Text = "No device is connected right now. Connect from your phone and try again.";
+                break;
+            default:
+                SendFilesText.Text = "Files are already on their way. Wait for them to finish, then try again.";
+                break;
+        }
+    }
+
+    private unsafe (int Code, string Name) SendFilesNative(IReadOnlyList<string> paths)
+    {
+        var handles = new IntPtr[paths.Count];
+        try
+        {
+            for (var index = 0; index < paths.Count; index++)
+            {
+                handles[index] = Marshal.StringToCoTaskMemUTF8(paths[index]);
+            }
+            var nameBuffer = new byte[256];
+            int code;
+            fixed (IntPtr* list = handles)
+            fixed (byte* name = nameBuffer)
+            {
+                code = Native.oyna_host_send_files(_host, list, (uint)handles.Length, name, (UIntPtr)nameBuffer.Length);
+            }
+            var end = Array.IndexOf(nameBuffer, (byte)0);
+            var text = Encoding.UTF8.GetString(nameBuffer, 0, end < 0 ? nameBuffer.Length : end);
+            return (code, string.IsNullOrEmpty(text) ? "the device" : text);
+        }
+        finally
+        {
+            foreach (var handle in handles)
+            {
+                if (handle != IntPtr.Zero)
+                {
+                    Marshal.FreeCoTaskMem(handle);
+                }
+            }
+        }
     }
 
     private void ShowFiles_Click(object sender, RoutedEventArgs e)

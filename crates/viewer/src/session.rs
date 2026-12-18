@@ -1293,6 +1293,17 @@ impl SessionHandle {
         Ok(())
     }
 
+    /// Turn automatic clipboard sync on or off (paired devices only; the host
+    /// ignores it otherwise). With it on, the host sends its text at once and
+    /// after every copy through [`crate::SessionSink::on_clipboard_sync`]; the
+    /// viewer sends its own copies with [`SessionHandle::send_clipboard`].
+    pub fn set_clipboard_sync(&self, on: bool) {
+        if !self.shared.is_closed() {
+            self.shared
+                .send_control(oyna_protocol::CONTROL_CLIPBOARD_SYNC, u32::from(on));
+        }
+    }
+
     /// Ask the host to send its clipboard.
     pub fn request_clipboard(&self) {
         if !self.shared.is_closed() {

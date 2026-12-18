@@ -76,13 +76,17 @@ pub use capabilities::{
     capabilities_packet_with_extras, capabilities_packet_with_files,
     capabilities_packet_with_files_and_wake, capabilities_packet_with_options,
 };
-pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
+pub use clipboard::{
+    CLIPBOARD_FLAG_SYNC, CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet,
+    clipboard_packet_with_flags, notice_packet,
+};
 pub use control::{
-    AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
-    CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
-    CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY, CONTROL_SET_FPS, CONTROL_SET_MODE,
-    CONTROL_SPEAKER_MUTE, CONTROL_THUMBNAIL, ControlCommand, ControlEvent, FeedbackEvent,
-    NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
+    AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_CLIPBOARD_SYNC,
+    CONTROL_FALLBACK_TCP, CONTROL_PAUSE, CONTROL_RECEIVE_FILES, CONTROL_REQUEST_CAPABILITIES,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY,
+    CONTROL_SET_FPS, CONTROL_SET_MODE, CONTROL_SPEAKER_MUTE, CONTROL_THUMBNAIL, ControlCommand,
+    ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet,
+    nack_payload,
 };
 pub use display::{DisplayCapability, SetDisplay};
 pub use files::{

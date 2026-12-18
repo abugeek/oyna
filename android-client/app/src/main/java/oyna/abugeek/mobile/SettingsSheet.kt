@@ -153,6 +153,27 @@ class SettingsSheet(
             },
         )
 
+        section(column, R.string.settings_copy_paste)
+        column.addView(
+            row(
+                activity.getString(R.string.settings_clipboard_sync),
+                activity.getString(
+                    if (ClipboardSyncSetting.isOn(activity)) {
+                        R.string.settings_clipboard_sync_on
+                    } else {
+                        R.string.settings_clipboard_sync_off
+                    },
+                ),
+            ) {
+                ClipboardSyncSetting.set(activity, !ClipboardSyncSetting.isOn(activity))
+                render()
+            }.apply {
+                if (ClipboardSyncSetting.isOn(activity)) {
+                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
+                }
+            },
+        )
+
         section(column, R.string.settings_help)
         column.addView(row(activity.getString(R.string.settings_get_to_know), null) {
             showGetToKnowOyna()

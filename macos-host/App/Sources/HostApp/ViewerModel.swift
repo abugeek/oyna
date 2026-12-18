@@ -773,6 +773,10 @@ final class ViewerModel: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     self.session = session
+                    // My Devices share the clipboard without asking: the host
+                    // sends every copy while the session is open. A host that
+                    // did not offer it ignores the switch.
+                    if mine { session.setClipboardSync(on: true) }
                     self.setPhase(.open, for: id)
                     self.markUsed(id)
                     self.offerHandoff(for: id)

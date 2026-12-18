@@ -22,6 +22,9 @@ public struct ViewerSession: Equatable, Identifiable {
 
     public var id: String { peer }
 
+    /// A paired device can be sent files; a visitor cannot.
+    public var canSendFiles: Bool { identified && (kind == "mine" || kind == "saved") }
+
     public init(peer: String, canControl: Bool, startedAt: Date = Date()) {
         self.peer = peer
         self.canControl = canControl
@@ -29,6 +32,14 @@ public struct ViewerSession: Equatable, Identifiable {
     }
 
     public var accessLabel: String { canControl ? "control" : "watch only" }
+}
+
+/// Why files could not be offered to the connected device.
+public enum SendFilesFailure: Error {
+    /// No paired device is connected.
+    case noDevice
+    /// Files are already on their way.
+    case busy
 }
 
 /// What the menu bar shows and what the engine object must support. Part A is
@@ -59,6 +70,12 @@ public protocol HostEngine: AnyObject {
 
     /// A viewer finished sending files; `names` are the saved file names.
     var onFilesReceived: ((String, UInt16, [String]) -> Void)? { get set }
+    /// Files sent with `sendFiles` arrived (`true`) or not; the sentence names
+    /// the device ("Sent 2 files to Abu's iPhone.").
+    var onFilesSent: ((Bool, String) -> Void)? { get set }
+    /// Offers files to the connected paired device and returns its name. The
+    /// result arrives through `onFilesSent`.
+    func sendFiles(_ urls: [URL]) throws -> String
 
     func start(_ configuration: EngineConfiguration) throws
     func stop()

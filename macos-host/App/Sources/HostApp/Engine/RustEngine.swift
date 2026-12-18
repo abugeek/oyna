@@ -14,6 +14,17 @@ public final class RustEngine: HostEngine {
     public var onChange: ((EngineStatus) -> Void)?
     public var onViewers: (([ViewerSession]) -> Void)?
     public var onFilesReceived: ((String, UInt16, [String]) -> Void)?
+    public var onFilesSent: ((Bool, String) -> Void)?
+
+    public func sendFiles(_ urls: [URL]) throws -> String {
+        do {
+            return try control.sendFiles(paths: urls.map(\.path))
+        } catch OynaHostFfi.HostError.SendBusy {
+            throw SendFilesFailure.busy
+        } catch {
+            throw SendFilesFailure.noDevice
+        }
+    }
 
     public private(set) var status: EngineStatus = .stopped
     public private(set) var viewers: [ViewerSession] = []
@@ -364,6 +375,14 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
             guard let owner = self?.owner else { return }
             log("rust engine: received \(saved) file(s) from \(peer)")
             owner.onFilesReceived?(peer, saved, names)
+        }
+    }
+
+    func filesSent(peer: String, result: SentFiles) {
+        DispatchQueue.main.async { [weak self] in
+            guard let owner = self?.owner else { return }
+            log("rust engine: file transfer to \(peer) ended (delivered: \(result.delivered))")
+            owner.onFilesSent?(result.delivered, result.message)
         }
     }
 
