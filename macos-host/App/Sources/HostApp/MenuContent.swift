@@ -51,6 +51,7 @@ struct MenuContent: View {
         }
     }
 
+    @ViewBuilder
     private var watchingCard: some View {
         HStack(spacing: 10) {
             Image(systemName: model.isPaused ? "pause.circle.fill" : "eye.fill")
