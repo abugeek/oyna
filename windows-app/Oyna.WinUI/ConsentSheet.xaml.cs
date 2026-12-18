@@ -20,8 +20,8 @@ public sealed partial class ConsentSheet : ContentDialog
     {
         InitializeComponent();
         Title = name.Length > 0
-            ? $"{name} wants to see your screen"
-            : "A device you haven't added wants to see your screen";
+            ? Strings.Format("consent.named_wants_to_see", name)
+            : Strings.Get("consent.unknown_wants_to_see");
         if (showDetails && address.Length > 0)
         {
             AddressText.Text = address;
@@ -31,8 +31,8 @@ public sealed partial class ConsentSheet : ContentDialog
         _controlTimer.Tick += (_, _) =>
         {
             _controlTimer.Stop();
-            SecondaryButtonText = "Allow Control Too";
-            ControlHintText.Text = "Control lets it move the pointer and type on this PC.";
+            SecondaryButtonText = Strings.Get("consent.allow_control_too");
+            ControlHintText.Text = Strings.Get("consent.control_ready");
         };
         Opened += (_, _) => _controlTimer.Start();
         Closed += (_, _) => _controlTimer.Stop();

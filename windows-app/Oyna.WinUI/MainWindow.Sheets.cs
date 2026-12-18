@@ -116,7 +116,7 @@ public sealed partial class MainWindow
         }
         if (_host == IntPtr.Zero)
         {
-            ShowDevicesInfo("Couldn't turn on sharing to create a QR code. Try again from This PC.", InfoBarSeverity.Warning);
+            ShowDevicesInfo(Strings.Get("qr.sharing_failed"), InfoBarSeverity.Warning);
             return;
         }
         _ = Native.oyna_host_allow_pairing(_host);
@@ -124,7 +124,7 @@ public sealed partial class MainWindow
         var qr = QrCodeRenderer.RenderQrFromHost(_host);
         if (qr is null)
         {
-            ShowDevicesInfo("Couldn't create a pairing QR code right now. Try again in a moment.", InfoBarSeverity.Warning);
+            ShowDevicesInfo(Strings.Get("qr.create_failed"), InfoBarSeverity.Warning);
             return;
         }
 
@@ -135,7 +135,7 @@ public sealed partial class MainWindow
             Height = 200,
             Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, "Pairing QR code");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, Strings.Get("main.host_qr_a11y"));
 
         var qrBorder = new Border
         {
@@ -166,7 +166,7 @@ public sealed partial class MainWindow
         {
             Title = Strings.Get("devices.qr_pair_title"),
             Content = panel,
-            CloseButtonText = "Done",
+            CloseButtonText = Strings.Get("common.done"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
@@ -406,7 +406,7 @@ public sealed partial class MainWindow
             AnswerHostPrompt(id, Native.PromptNo);
             return;
         }
-        var sheet = new PairingSheet(peer.Length > 0 ? peer : "a new device")
+        var sheet = new PairingSheet(peer.Length > 0 ? peer : Strings.Get("qr.a_new_device"))
         {
             XamlRoot = root,
             StaysOpenAfterAnswer = false,

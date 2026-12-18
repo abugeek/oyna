@@ -102,7 +102,7 @@ public sealed partial class PairingSheet : ContentDialog
         }
         DigitsText.Text = digits.Length == 6 ? $"{digits[..3]} {digits[3..]}" : digits;
         // Plan 15 AX3: the reader hears the code, not just "text".
-        AutomationProperties.SetName(DigitsText, $"Code {DigitsText.Text}");
+        AutomationProperties.SetName(DigitsText, Strings.Format("pairsheet.code_a11y", DigitsText.Text));
         Emblem.Fill(EmblemHost, shapes, colors);
         AutomationProperties.SetName(EmblemHost, Emblem.Spoken(shapes, colors));
         SetQrCode(qrBitmap);
@@ -135,7 +135,7 @@ public sealed partial class PairingSheet : ContentDialog
         IsSecondaryButtonEnabled = false;
         PrimaryButtonText = string.Empty;
         SecondaryButtonText = string.Empty;
-        CloseButtonText = "Close";
+        CloseButtonText = Strings.Get("common.close");
     }
 
     /// <summary>Close without answering, for example when the engine cancelled.</summary>
@@ -219,7 +219,7 @@ public sealed partial class PairingSheet : ContentDialog
             {
                 args.Cancel = true;
             }
-            CloseButtonText = "Close";
+            CloseButtonText = Strings.Get("common.close");
             QuestionText.Visibility = Visibility.Collapsed;
             OwnDevicePanel.Visibility = Visibility.Collapsed;
             SoftCapWarningBar.IsOpen = false;
@@ -227,8 +227,8 @@ public sealed partial class PairingSheet : ContentDialog
             OnceHintText.Visibility = Visibility.Collapsed;
             TypeCodeLink.Visibility = Visibility.Collapsed;
             StatusText.Text = choice == Native.PairAcceptOnce
-                ? $"Waiting for {_name}…"
-                : $"Waiting for {_name}. Windows may ask you to confirm with Windows Hello…";
+                ? Strings.Format("pairsheet.waiting", _name)
+                : Strings.Format("pairsheet.waiting_hello", _name);
         }
         Answered?.Invoke(choice, code);
     }
@@ -255,8 +255,8 @@ public sealed partial class PairingSheet : ContentDialog
         CodeBox.Visibility = Visibility.Visible;
         IsSecondaryButtonEnabled = false;
         SecondaryButtonText = string.Empty;
-        CloseButtonText = "Cancel";
-        PrimaryButtonText = "Use This Code";
+        CloseButtonText = Strings.Get("common.cancel");
+        PrimaryButtonText = Strings.Get("pairsheet.use_code");
         IsPrimaryButtonEnabled = false;
         CodeBox.Focus(FocusState.Programmatic);
     }
