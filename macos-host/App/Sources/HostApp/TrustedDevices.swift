@@ -142,12 +142,20 @@ public enum TrustedDeviceStore {
         return try device.core.wakeDevice(publicKey: publicKey)
     }
 
+    /// Set by the menu-bar host: removes a device through the running engine
+    /// and answers `nil` when it is not running. The engine holds its own
+    /// copy of the trust store, so a removal made only on disk was ignored
+    /// until a restart, and could be written over.
+    nonisolated(unsafe) public static var runningHostForget: ((Data) throws -> Bool?)?
+
     public static func removeSavedDevice(_ publicKey: Data, at directory: URL) throws {
+        if try runningHostForget?(publicKey) != nil { return }
         let device = try open(directory)
         try device.core.removeSavedDevice(publicKey: publicKey)
     }
 
     public static func revoke(_ device: TrustedDevice, at directory: URL) throws {
+        if try runningHostForget?(device.publicKey) != nil { return }
         let core = try open(directory)
         if device.tier == .saved {
             try core.core.removeSavedDevice(publicKey: device.publicKey)

@@ -13,7 +13,7 @@
 11-06 12:56:43.698 21256 21256 I Oyna    : low-latency Wi-Fi lock acquired
 11-06 12:56:43.837 21256 21256 I Oyna    : policy start 1920x1080@60 H.264 CQ84 8000kbps
 11-06 12:56:43.987 21256 21256 I Oyna    : device core opened as TFY-LX1
-11-06 12:56:44.045 21256 21256 I Oyna    : start 192.168.1.5:5901
+11-06 12:56:44.045 21256 21256 I Oyna    : start WIN_PC_IP:5901
 11-06 12:56:44.103 21256 21373 W Oyna    : pairing required
 11-06 12:56:44.103 21256 21373 W Oyna    : oyna.abugeek.mobile.StreamClient$PairingRequiredException: pair this device with the host first
 11-06 12:56:44.103 21256 21373 W Oyna    : 	at oyna.abugeek.mobile.StreamClient.connectOnce(StreamClient.kt:859)

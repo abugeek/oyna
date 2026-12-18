@@ -216,6 +216,38 @@ internal object CoreTls {
     }
 
     /**
+     * Pairs this Android device with a host whose QR code the person scanned.
+     *
+     * The link carries the offer's one-time secret, so there is nothing to
+     * compare by eye: the scan itself is the proof. The host still decides how
+     * far to trust this device. Returns the stored result and the host's name.
+     */
+    fun pairScan(
+        core: Core,
+        socket: Socket,
+        qrUrl: String,
+    ): PairOutcome {
+        val session = connect(core, socket, pairing = true)
+        val input = TlsInput(socket, session)
+        val output = TlsOutput(socket, session)
+        val start = core.beginPairingScanInitiator(session.pairingBinding(), qrUrl)
+        writeFrame(output, start.message)
+        val response = readFrame(input)
+        start.session.handleMessage(response)?.let { writeFrame(output, it) }
+        val localTier = runCatching { start.session.localTier() }.getOrNull()
+        val peerTier = runCatching { start.session.peerTier() }.getOrNull()
+        val tier = start.session.tier()
+        val peer = start.session.pairedPeer()
+        core.finishPairing(start.session, peer?.platform ?: Platform.UNKNOWN)
+        val result = when (tier) {
+            FfiPairingChoice.ONCE -> PairResult.ONCE
+            FfiPairingChoice.SAVE -> PairResult.SAVED
+            FfiPairingChoice.MINE -> PairResult.MINE
+        }
+        return PairOutcome(result, peer?.name, tier, localTier, peerTier)
+    }
+
+    /**
      * Answers a viewer's pairing request on this device's host. The caller
      * shows [PairingComparison] and returns the person's answer.
      */

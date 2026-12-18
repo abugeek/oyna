@@ -41,6 +41,10 @@ final class ClientSession {
     @ObservationIgnored private var gradedReconnects = 0
     private(set) var clipboardText: String?
     var errorMessage: String?
+    /// Another device asks to use one of this person's devices; shown as an
+    /// alert that names both, answered by `answerApproval`.
+    private(set) var approvalAsk: ApprovalAsk?
+    @ObservationIgnored private var approvalAnswer: CheckedContinuation<Bool, Never>?
     var notice = ""
     var trackpadMode = false
     /// The file transfer this session runs, if any.
@@ -262,7 +266,7 @@ final class ClientSession {
                     let errLower = error.localizedDescription.lowercased()
                     let portClosed = errLower.contains("refused") || errLower.contains("econnrefused")
                     status = portClosed
-                        ? "\(hostName) isn't sharing right now. Turn on sharing there to connect."
+                        ? "\(activityName) isn't sharing right now. Turn on sharing there to connect."
                         : "Reconnecting…"
                     notice = error.localizedDescription
                     let delay = RetryPolicy.delay(attempt: retries)
@@ -414,7 +418,26 @@ final class ClientSession {
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
+        }, onApprovalRequest: { [weak self] requester, host in
+            guard let self, self.generation == id, self.attemptID == attempt else { return false }
+            return await self.askApproval(requester: requester, host: host)
         })
+    }
+
+    /// Shows who asks for which device and waits for the person's answer.
+    private func askApproval(requester: String, host: String) async -> Bool {
+        answerApproval(false)
+        return await withCheckedContinuation { continuation in
+            approvalAnswer = continuation
+            approvalAsk = ApprovalAsk(requester: requester, host: host)
+        }
+    }
+
+    func answerApproval(_ allow: Bool) {
+        let continuation = approvalAnswer
+        approvalAnswer = nil
+        approvalAsk = nil
+        continuation?.resume(returning: allow)
     }
 
     /// Sends the picked files to the connected host.
@@ -744,6 +767,15 @@ final class ClientSession {
                 if outcome.downgradedFromMine {
                     tierMismatchNotice = String(localized: "Saved. The other person did not add it to My Devices.")
                 }
+                if isScanMode {
+                    // The link's secret has done its job. Left in place it
+                    // reads as an old long code, and the connect below tried
+                    // the legacy upgrade with it and failed.
+                    pairingCode = ""
+                    if let name = outcome.peerName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                        profileName = name
+                    }
+                }
                 if resolvedTier == .once {
                     // One-time access stays ephemeral and is not saved to SavedHosts.
                 } else {
@@ -757,7 +789,14 @@ final class ClientSession {
             } catch {
                 isConnecting = false
                 status = "Disconnected"
-                errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
+                if isScanMode {
+                    // The code rotates every 30 s and works once; a stale one
+                    // must not linger as a "long code" for the next connect.
+                    pairingCode = ""
+                    errorMessage = String(localized: "Couldn't add it with the QR code. On the other device, choose Add a device again and scan the new code.")
+                } else {
+                    errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
+                }
             }
         }
     }
@@ -774,22 +813,26 @@ final class ClientSession {
             return
         }
         let raw = url.absoluteString
-        if raw.hasPrefix("oyna://p#") || raw.contains("/p#") {
+        if ScanAddress.isScanLink(raw) {
             do {
                 let parsed = try parseScanPayload(url: raw)
-                if let first = parsed.addresses.first {
-                    let parts = first.split(separator: ":")
-                    if let host = parts.first {
-                        settings.host = String(host)
-                        if parts.count > 1, let port = Int(parts[1]) {
-                            settings.port = port
-                        }
-                    }
+                guard let target = parsed.addresses.lazy.compactMap({
+                    ScanAddress.split($0, defaultPort: ConnectionSettings.defaultPort)
+                }).first else {
+                    errorMessage = String(localized: "This QR code has no address to connect to. Show the code again on the other device and scan it.")
+                    return
                 }
+                // A new device starts from fresh settings. Writing the scanned
+                // address into the settings on screen gave it the id (and the
+                // Bonjour name) of whichever device was selected, so saving
+                // the new one replaced that saved device.
+                newHost()
+                settings.host = target.host
+                settings.port = target.port
                 pairingCode = raw
                 pair()
             } catch {
-                errorMessage = "Invalid pairing QR code: \(error.localizedDescription)"
+                errorMessage = String(localized: "This QR code isn't an Oyna pairing code. Show the code again on the other device and scan it.")
             }
         }
     }
@@ -831,6 +874,7 @@ final class ClientSession {
     }
 
     func disconnect() {
+        answerApproval(false)
         SessionActivityController.shared.end()
         hasShownPicture = false
         wantsConnection = false
@@ -1242,4 +1286,11 @@ extension ClientSession {
             notice = String(localized: "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.")
         }
     }
+}
+
+/// A one-off access request, as the person sees it.
+struct ApprovalAsk: Identifiable, Equatable {
+    let id = UUID()
+    let requester: String
+    let host: String
 }

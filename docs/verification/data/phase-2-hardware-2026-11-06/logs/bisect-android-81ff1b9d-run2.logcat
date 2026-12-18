@@ -91,7 +91,7 @@
 11-07 10:32:20.503 I/Layer   ( 1387): [setLayer] [Task=862#2793] setlayer z = 3
 11-07 10:32:20.503 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
 11-07 10:32:20.507 D/HwWindowStateEx( 1529): construct win com.android.server.wm.HwWindowStateEx@91cf3c1,comp ComponentInfo{oyna.abugeek.android/oyna.abugeek.mobile.MainActivity},mLayoutInCutoutLandscape false
-11-07 10:32:20.507 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:32:20.507 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:32:20.508 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:32:20.508 V/ActivityManager( 1529): startProcess: name=oyna.abugeek.android app=null knownToBeDead=false thread=null pid=-1 preloadStatus=-1
 11-07 10:32:20.508 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -553,7 +553,7 @@
 11-07 10:32:20.747 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
 11-07 10:32:20.789 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.adbd' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:32:20.791 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.resolv' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
-11-07 10:32:20.808 D/nativeloader(28815): Configuring clns-4 for other apk /data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/lib/arm64:/data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:32:20.808 D/nativeloader(28815): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:32:20.815 W/abugeek.android(28815): ApkAssets1 has N = 0
 11-07 10:32:20.815 W/abugeek.android(28815): ApkAssets1 has N = 0
 11-07 10:32:20.822 W/HwCust  (28815): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -970,7 +970,7 @@
 11-07 10:32:21.251 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#2778] address:0xb400007bb0c2a470 has destroyed
 11-07 10:32:21.252 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.os.statsd' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:32:21.264 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.cellbroadcast' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
-11-07 10:32:21.314 D/nativeloader(28815): Load /data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/base.apk): ok
+11-07 10:32:21.314 D/nativeloader(28815): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:32:21.333 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.scheduling' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:32:21.355 I/Finsky  (22290): [2] App states replicator found 46 unowned apps
 11-07 10:32:21.365 I/Finsky  (22290): [64] Completed 0 account content syncs with 0 successful.
@@ -1009,8 +1009,8 @@
 11-07 10:32:21.475 W/VideoCapabilities(28815): Unsupported mime image/vnd.android.heic
 11-07 10:32:21.529 W/VideoCapabilities(28815): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:32:21.530 W/VideoCapabilities(28815): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:32:21.553 D/nativeloader(28815): Load /data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~KLChZNy_RRGWKEJQ6QKNrQ==/oyna.abugeek.android-8LbNs2yrhxydD2l_bR9TFg==/base.apk!classes4.dex): ok
-11-07 10:32:21.585 I/Oyna    (28815): start 192.168.1.5:5901
+11-07 10:32:21.553 D/nativeloader(28815): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 10:32:21.585 I/Oyna    (28815): start WIN_PC_IP:5901
 11-07 10:32:21.591 I/HwForceDarkManager(28815): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:32:21.601 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:32:21.603 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1059,7 +1059,7 @@
 11-07 10:32:21.657 I/Oyna    (28815): ack kind=2 size=41
 11-07 10:32:21.657 D/DecorView(28815): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
 11-07 10:32:21.658 I/Oyna    (28815): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:32:21.660 I/Oyna    (28815): OYN2 UDP punch sent to 192.168.1.5:43636 from 39227
+11-07 10:32:21.660 I/Oyna    (28815): OYN2 UDP punch sent to WIN_PC_IP:43636 from 39227
 11-07 10:32:21.661 W/InputMethodManager(28815): startInputReason = 1
 11-07 10:32:21.662 I/Oyna    (28815): no trust records to send
 11-07 10:32:21.663 V/InputMethodManagerService( 1529): startInputOrWindowGainedFocusInternalLocked: reason=WINDOW_FOCUS_GAIN client=android.os.BinderProxy@b1b1c6b inputContext=null attribute=android.view.inputmethod.EditorInfo@98b4f1f startInputFlags=VIEW_HAS_FOCUS|INITIAL_CONNECTION softInputMode=STATE_ALWAYS_HIDDEN|ADJUST_PAN|IS_FORWARD_NAVIGATION windowFlags=#81810180 unverifiedTargetSdkVersion=36 imeDispatcher=android.window.ImeOnBackInvokedDispatcher@366526c
@@ -1683,9 +1683,9 @@
 11-07 10:32:28.169 I/SurfaceFlinger( 1387): onMessageRefresh visible layerName GestureNavRight#61
 11-07 10:32:28.169 I/SurfaceFlinger( 1387): onMessageRefresh visible layerName GestureNavBottom#2538
 11-07 10:32:28.232 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:32:28.239 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:32:28.239 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:32:28.240 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:32:28.297 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:32:28.297 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:32:28.298 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:32:28.306 I/WiFi_PRO( 1529): MSG_RETURN_AP_CURRY_RSSI rssi = -61
 11-07 10:32:28.307 I/QosMonitor( 1529): queryRtt: rttType = 3
@@ -1833,9 +1833,9 @@
 11-07 10:32:34.079 E/bms_file(23748): file /sys/devices/platform/soc/ae00000.qcom,mdss_mdp/backlight/panel0-backlight/brightness is invalid
 11-07 10:32:34.085 I/bms_behavior(23748): monitor interval count 219
 11-07 10:32:34.309 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:32:34.319 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:32:34.319 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:32:34.320 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:32:34.340 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:32:34.340 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:32:34.340 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:32:34.680 I/OynaStats(28815): UDP media arr=29 key=0 src=28 vkbps=2374 akbps=0 gap=33.5/49.8/54.6 ptsgap=33.6/41.1/41.1 hskip=29 qdelay=7.8/15.9/17.9 fed=29 dec=28 drop=0/0/0/0 late=0:- a2r=37.2/42.7/43.3 dlat=13.1/14.2/14.3 pres=29 pgap=33.7/50.6/66.1 stutter=0 jb=31 aq=0 at=0 dq=1 udp dgram=474 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:32:34.847 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -2062,9 +2062,9 @@
 11-07 10:32:40.358 I/HihonorWifiWatchdogStateMachine( 1529): start computeQosLevel tcpRtt = 0 ,rssi = -61 ,mBestSpeedInPeriod = 525327
 11-07 10:32:40.358 I/HihonorWifiWatchdogStateMachine( 1529): smoothConsecutiveQosResults, currentQosLevel = 3
 11-07 10:32:40.383 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:32:40.389 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:32:40.389 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:32:40.389 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:32:40.483 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:32:40.483 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:32:40.483 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:32:40.732 I/OynaStats(28815): UDP media arr=22 key=1 src=21 vkbps=2116 akbps=0 gap=46.7/53.6/54.8 ptsgap=46.8/51.0/51.8 hskip=22 qdelay=7.9/12.5/14.4 fed=22 dec=21 drop=0/0/0/0 late=0:- a2r=35.7/43.8/46.4 dlat=13.1/14.9/15.3 pres=21 pgap=48.9/68.4/69.6 stutter=0 jb=27 aq=0 at=0 dq=1 udp dgram=389 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:32:40.986 W/rot_commitq_0_0(  423): type=1400 audit(0.0:173262): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process

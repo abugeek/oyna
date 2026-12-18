@@ -70,9 +70,11 @@ mod imp {
         let directory = args
             .next()
             .expect("usage: device_probe <device-dir> [host:port]");
-        let address = args
-            .next()
-            .unwrap_or_else(|| "192.168.1.3:5901".to_string());
+        let address = args.next().unwrap_or_else(|| {
+            // The rig Mac from `OYNA_MAC_HOST` (scripts/RIG.md), else loopback.
+            let host = std::env::var("OYNA_MAC_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+            format!("{host}:5901")
+        });
         let (host, port) = address
             .rsplit_once(':')
             .ok_or("address must be HOST:PORT")?;

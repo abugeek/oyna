@@ -79,7 +79,7 @@ public class DesktopWindowCapture {
 
 $dest = $args[0]
 if (-not $dest) {
-    $dest = "C:\Users\abdul\.gemini\antigravity-cli\brain\9fd74c70-f07b-4936-8759-9613eaa1cda7\oyna_window_i18n.png"
+    $dest = Join-Path $env:TEMP "oyna_window_i18n.png"
 }
 
 $ok = [DesktopWindowCapture]::CaptureWindow($dest)

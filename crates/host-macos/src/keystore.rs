@@ -471,11 +471,20 @@ pub fn revoke_device(runtime: &DeviceRuntime, name: &str) -> Result<DeviceId, St
             .trust()
             .lock()
             .map_err(|_| "trust store lock poisoned".to_owned())?;
-        let device = trust
+        // Names repeat ("iPhone"), so refuse to guess: revoking the first
+        // match could cut off the wrong device and leave the right one in.
+        let mut matches = trust
             .devices()
             .into_iter()
-            .find(|device| device.name == name)
+            .filter(|device| device.name == name || device.display_name() == name);
+        let device = matches
+            .next()
             .ok_or_else(|| format!("no trusted device named {name}"))?;
+        if matches.next().is_some() {
+            return Err(format!(
+                "more than one trusted device is named {name}; rename one first"
+            ));
+        }
         (device.public_key, device.device_id())
     };
     let mut trust = runtime

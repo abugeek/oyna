@@ -146,7 +146,7 @@
 11-07 11:02:40.794 I/ActivityTaskManager( 1529): executeRequest result:0
 11-07 11:02:40.794 I/Layer   ( 1387): [setLayer] [Task=887#3494] setlayer z = 3
 11-07 11:02:40.794 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
-11-07 11:02:40.795 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:02:40.795 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:02:40.795 D/HwWindowStateEx( 1529): construct win com.android.server.wm.HwWindowStateEx@1bec2f3,comp ComponentInfo{oyna.abugeek.android/oyna.abugeek.mobile.MainActivity},mLayoutInCutoutLandscape false
 11-07 11:02:40.795 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:02:40.795 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -582,7 +582,7 @@
 11-07 11:02:41.041 I/TrafficMonitor( 1529): during_ms:2004,period_ms:2000
 11-07 11:02:41.041 I/TrafficMonitor( 1529): count:360,rx_sum:552,tx_sum:11,rxBytes:596298,during_ms:2004,rx_speed:297553.89221556886,tx_speed:361.27744510978044,rto:50.18181818181818
 11-07 11:02:41.041 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 297553 ,tx_speed = 361 ,isSpeedOk = true ,mBestSpeedInPeriod = 297553
-11-07 11:02:41.081 D/nativeloader( 7278): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:02:41.081 D/nativeloader( 7278): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:02:41.087 W/abugeek.android( 7278): ApkAssets1 has N = 0
 11-07 11:02:41.087 W/abugeek.android( 7278): ApkAssets1 has N = 0
 11-07 11:02:41.095 W/HwCust  ( 7278): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1052,7 +1052,7 @@
 11-07 11:02:41.536 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3493 address = 0xb400007bb0c499a0
 11-07 11:02:41.536 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3493] address:0xb400007bb0c499a0 has destroyed
 11-07 11:02:41.552 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:02:41.598 D/nativeloader( 7278): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:02:41.598 D/nativeloader( 7278): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:02:41.653 W/Watchdog( 1529): waitState=[0] waitedHalf=[false]
 11-07 11:02:41.654 W/Watchdog( 1529): watchdogKick kickCounter=[150]
 11-07 11:02:41.654 E/AES     ( 1529): open RT Monitor failed.
@@ -1082,8 +1082,8 @@
 11-07 11:02:41.756 W/VideoCapabilities( 7278): Unsupported mime image/vnd.android.heic
 11-07 11:02:41.810 W/VideoCapabilities( 7278): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:02:41.811 W/VideoCapabilities( 7278): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:02:41.835 D/nativeloader( 7278): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:02:41.865 I/Oyna    ( 7278): start 192.168.1.5:5901
+11-07 11:02:41.835 D/nativeloader( 7278): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:02:41.865 I/Oyna    ( 7278): start WIN_PC_IP:5901
 11-07 11:02:41.867 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -61, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 4306622, currentTxPackets: 33923, currentTxFailed: 4, currentRxBytes: 669923254, currentRxPackets: 583166
 11-07 11:02:41.869 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:02:41.869 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 2. reason:!mustComposite
@@ -1131,7 +1131,7 @@
 11-07 11:02:41.930 I/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[7350] Success!
 11-07 11:02:41.931 I/Oyna    ( 7278): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 11:02:41.931 D/DecorView( 7278): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
-11-07 11:02:41.932 I/Oyna    ( 7278): OYN2 UDP punch sent to 192.168.1.5:39795 from 49762
+11-07 11:02:41.932 I/Oyna    ( 7278): OYN2 UDP punch sent to WIN_PC_IP:39795 from 49762
 11-07 11:02:41.934 I/Oyna    ( 7278): no trust records to send
 11-07 11:02:41.935 W/InputMethodManager( 7278): startInputReason = 1
 11-07 11:02:41.936 V/InputMethodManagerService( 1529): startInputOrWindowGainedFocusInternalLocked: reason=WINDOW_FOCUS_GAIN client=android.os.BinderProxy@19eb71b inputContext=null attribute=android.view.inputmethod.EditorInfo@237a83a startInputFlags=VIEW_HAS_FOCUS|INITIAL_CONNECTION softInputMode=STATE_ALWAYS_HIDDEN|ADJUST_PAN|IS_FORWARD_NAVIGATION windowFlags=#81810180 unverifiedTargetSdkVersion=36 imeDispatcher=android.window.ImeOnBackInvokedDispatcher@dd07ceb
@@ -1773,12 +1773,12 @@
 11-07 11:02:48.453 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:02:48.453 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:02:48.513 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:02:48.531 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:02:48.531 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:02:48.531 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:02:48.553 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:02:48.553 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:02:48.553 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:02:48.595 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:02:48.595 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:02:48.595 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:02:48.670 W/rot_commitq_0_0(  423): type=1400 audit(0.0:199599): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:02:48.703 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false

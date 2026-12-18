@@ -38,4 +38,10 @@ internal sealed class SessionOptions
     /// asking. Saved and one-time sessions keep the clipboard to themselves.
     /// </summary>
     public bool IsMine { get; init; }
+
+    /// <summary>
+    /// The device is a Mac this PC has paired with: Ctrl is sent as Command,
+    /// so Ctrl+C and Ctrl+V copy and paste there.
+    /// </summary>
+    public bool HostIsMac { get; init; }
 }

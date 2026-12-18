@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import statistics
@@ -176,7 +177,8 @@ def main() -> None:
         "--launch", metavar="EXTRAS",
         help="(re)launch the activity with these `am start` extras, e.g. \"--ez udp true\"; '' for none",
     )
-    parser.add_argument("--host", default="192.168.1.3")
+    parser.add_argument("--host", default=os.environ.get("OYNA_MAC_HOST"),
+                        help="host address (default: $OYNA_MAC_HOST)")
     parser.add_argument("--port", default="5901")
     parser.add_argument("--pairing-file", default="/tmp/orch-pairing.key")
     parser.add_argument("--json", help="write the result JSON here")
@@ -188,6 +190,8 @@ def main() -> None:
         help="streaming host clock minus this PC clock, if the machines are not NTP-synced",
     )
     args = parser.parse_args()
+    if not args.analyze and not args.host:
+        parser.error("pass --host or set OYNA_MAC_HOST")
 
     if args.analyze:
         with open(args.analyze, encoding="utf-8") as handle:

@@ -1,0 +1,45 @@
+name: Android app
+
+# Builds the Android app and runs its unit tests, with the Rust libraries and
+# the generated Kotlin bindings built first (android-client/build-native.sh),
+# so a change that breaks the app shows up before someone installs it.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "master"]
+    paths:
+      - "android-client/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - ".github/workflows/android.yml"
+  # No branch filter, so stacked pull requests get this build too.
+  pull_request:
+    paths:
+      - "android-client/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - ".github/workflows/android.yml"
+
+jobs:
+  build:
+    name: Android build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build the Rust libraries and Kotlin bindings
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: android-client/build-native.sh
+      - name: Build the app and run unit tests
+        working-directory: android-client
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest

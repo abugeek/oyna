@@ -15,7 +15,7 @@
 # Run it from the Mac. It drives the Windows app through the OynaStartNow and
 # OynaConnectReal scheduled tasks, which run in the interactive session.
 #
-#   scripts/soak-session.sh --minutes 40 --cycle 8
+#   OYNA_CLIENT_HOST=<pc-ssh-alias> scripts/soak-session.sh --minutes 40 --cycle 8
 #
 # Exits non-zero on the first failed check, after printing a summary.
 
@@ -26,7 +26,7 @@ HOST_LOG="$HOME/Library/Logs/Oyna Host/host.log"
 # The Rust engine (default since 09-M6) writes its session lines here; the
 # host.log only carries app start/announce lines.
 ENGINE_LOG="$HOME/Library/Logs/Oyna Host/engine.log"
-CLIENT="${OYNA_CLIENT_HOST:-abupc-lan}"
+CLIENT="${OYNA_CLIENT_HOST:-}"
 TOTAL_MIN=40
 CYCLE_MIN=8
 OUT_DIR=""
@@ -45,6 +45,11 @@ while [ $# -gt 0 ]; do
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+if [ "$CLIENT_ENABLED" -eq 1 ] && [ -z "$CLIENT" ]; then
+    echo "set OYNA_CLIENT_HOST to the Windows PC's ssh alias, or pass --no-client" >&2
+    exit 2
+fi
 
 if [ -z "$OUT_DIR" ]; then
     OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oyna-soak.XXXXXX")"

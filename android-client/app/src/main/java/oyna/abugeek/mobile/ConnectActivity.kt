@@ -261,15 +261,22 @@ class ConnectActivity : ComponentActivity() {
         var host = ""
         var port = RememberedDevices.DEFAULT_PORT
         var pairing: String? = null
-        if (raw.startsWith("oyna://p#") || raw.contains("/p#")) {
+        var scanUrl: String? = null
+        if (ScanLink.isScanLink(raw)) {
+            // A scanned QR code: the link's secret pairs this device, then the
+            // session opens over device TLS. It is not an old long code, so it
+            // must not go in "pairing" (that looped on "invalid pairing code").
             try {
-                val address = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses.firstOrNull() ?: return
-                val parts = address.split(':')
-                host = parts[0]
-                if (parts.size > 1) port = parts[1].toIntOrNull() ?: RememberedDevices.DEFAULT_PORT
-                pairing = raw
+                val addresses = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses
+                val target = addresses.firstNotNullOfOrNull {
+                    ScanLink.splitAddress(it, RememberedDevices.DEFAULT_PORT)
+                } ?: return
+                host = target.first
+                port = target.second
+                scanUrl = raw
             } catch (e: Exception) {
                 Log.w(TAG, "Could not parse the scanned link: $e")
+                Toast.makeText(this, R.string.scan_link_invalid, Toast.LENGTH_LONG).show()
                 return
             }
         } else {
@@ -281,8 +288,9 @@ class ConnectActivity : ComponentActivity() {
         val launch = Intent(this, MainActivity::class.java)
             .putExtra("host", host)
             .putExtra("port", port)
-            .putExtra("add", pairing == null)
+            .putExtra("add", pairing == null && scanUrl == null)
         if (pairing != null) launch.putExtra("pairing", pairing)
+        if (scanUrl != null) launch.putExtra("scanUrl", scanUrl)
         startActivity(launch)
     }
 

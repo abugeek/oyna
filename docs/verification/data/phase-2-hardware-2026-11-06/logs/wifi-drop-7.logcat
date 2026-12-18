@@ -455,7 +455,7 @@
 11-07 11:06:03.410 I/nStackXDFinder( 3145): IsTargetPrefixAndUpdateRealPrefix:[1225] :UpdateActiveNetworkPrefix success
 11-07 11:06:03.410 D/nStackXDFinder( 3145): IfAddrMsgHandle:[92] :Interface wlan0 delete address.
 11-07 11:06:03.410 E/nStackXDFinder( 3145): UpdateLocalNetworkInterface:[632] :g_networkType is wlan0 and interfaceInfo is wlan0
-11-07 11:06:03.411 D/IpClient/wlan0( 3204): addressRemoved: 192.168.1.10/24 on ifindex 180 flags 0x00000000 scope 0
+11-07 11:06:03.411 D/IpClient/wlan0( 3204): addressRemoved: PHONE_IP/24 on ifindex 180 flags 0x00000000 scope 0
 11-07 11:06:03.417 W/AlarmManager( 3204): Unrecognized alarm listener com.android.networkstack.android.net.ip.IpClientLinkObserver$Dhcp6PdPreferredPrefixAlarmListener@8fa309a
 11-07 11:06:03.418 D/DhcpClient( 3204): doQuit
 11-07 11:06:03.422 E/Oyna    ( 7278): socket error: Software caused connection abort
@@ -477,7 +477,7 @@
 11-07 11:06:03.431 E/IpClient.wlan0( 3204): Failed to set accept_ra_defrtr to 1: android.os.ServiceSpecificException: No such file or directory (code 2)
 11-07 11:06:03.431 W/AlarmManager( 3204): Unrecognized alarm listener com.android.networkstack.android.net.ip.IpClientLinkObserver$Dhcp6PdPreferredPrefixAlarmListener@8fa309a
 11-07 11:06:03.432 E/msys    ( 4263): E[N MQTT]readErr(155)=>TCPStreamTransport readErr
-11-07 11:06:03.432 E/msys    ( 4263): E[N MQTT]onReadError(729)=>Read Error: AsyncSocketException: recv() failed (peer=157.240.225.20:443), type = Internal error, errno = 103 (Software caused connection abort)
+11-07 11:06:03.432 E/msys    ( 4263): E[N MQTT]onReadError(729)=>Read Error: AsyncSocketException: recv() failed (peer=LAN_IP_50:443), type = Internal error, errno = 103 (Software caused connection abort)
 11-07 11:06:03.433 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 11:06:03.434 E/HiPush10.0.19.308( 5751): [ChannelModule ] onCaught current state=AVAILABLE Software caused connection abort
 11-07 11:06:03.434 I/HiPush10.0.19.308( 5751): [AlarmTools ] enter cancelAlarm(Action=com.hihonor.android.push.intent.CREATE_SOCKET_TIME_OUT)
@@ -543,7 +543,7 @@
 11-07 11:06:03.486 I/HnChrReportConnImpl( 1529): HnChrReportConnImpl getInstance.
 11-07 11:06:03.486 I/HnChrReportConnImpl( 1529): handleChrLogItemFlow, cause = 28000
 11-07 11:06:03.486 I/HnChrReportConnImpl( 1529): handleChrLogItemFlow, str = 28000,1794031563486,0,5,41005, com.android.shell, 1
-11-07 11:06:03.486 E/HiPush10.0.19.308( 5751): [ChannelModule ] onConnectFailed Network is unreachable: 43.156.18.122/43.156.18.122:5223
+11-07 11:06:03.486 E/HiPush10.0.19.308( 5751): [ChannelModule ] onConnectFailed Network is unreachable: LAN_IP_51/LAN_IP_51:5223
 11-07 11:06:03.486 I/HiPush10.0.19.308( 5751): [AlarmTools ] enter cancelAlarm(Action=com.hihonor.android.push.intent.CREATE_SOCKET_TIME_OUT)
 11-07 11:06:03.486 I/HnChrReportConnImpl( 1529): HnChrReportConnImpl notifyDataToChr.
 11-07 11:06:03.487 I/WifiService( 1529): setWifiEnabled package=com.android.shell uid=2000 enable=true isPrivileged=true
@@ -553,7 +553,7 @@
 11-07 11:06:03.487 E/CHR_ChrProtocolTxtManager( 3599): [hasReachTxtLimitLineForMap]:/data/log/protocol/wifi_flow_record.txt is not exist!
 11-07 11:06:03.487 I/HiPush10.0.19.308( 5751): [ThreadExecutors ] async task finish duration=0ms
 11-07 11:06:03.487 E/CHR_ProtocolFlowCacheManager( 3599): report level or causeId not allowed: 5,41005
-11-07 11:06:03.488 E/HiPush10.0.19.308( 5751): [pkl-ChannelManagerModule ] pkl://channel/channelState/st?state=DISCONNECT&reason=onConnectFailed&address=43****22 Network is unreachable: 43.156.18.122/43.156.18.122:5223
+11-07 11:06:03.488 E/HiPush10.0.19.308( 5751): [pkl-ChannelManagerModule ] pkl://channel/channelState/st?state=DISCONNECT&reason=onConnectFailed&address=43****22 Network is unreachable: LAN_IP_51/LAN_IP_51:5223
 11-07 11:06:03.488 E/HiPush10.0.19.308( 5751): [ChannelModule ] SSL handshake failed SslHandler removed before handshake completed
 11-07 11:06:03.488 I/HotspotComponent( 3599): handleEvent
 11-07 11:06:03.488 I/HotspotComponent( 3599): handleEvent not handle the event:1030
@@ -656,7 +656,7 @@
 11-07 11:06:03.580 I/WiFi_PRO_WifiProConfigStore( 1529): ab41BF1B38, networkQosLevel updateWifiConfig Succeed
 11-07 11:06:03.580 I/WifiConnectivityMonitor( 1529): ###DisconnectedMonitorState, enter()
 11-07 11:06:03.580 I/WiFi_PRO_EvaluateController( 1529): updateEvaluate Level  succeed!.new Level = 0
-11-07 11:06:03.580 I/WiFi_PRO_WifiProStateMachine( 1529): After reset wifiqoslevel, mCurrentSsid = ab41BF1B38, accessType = 4, qosLevel = 0
+11-07 11:06:03.580 I/WiFi_PRO_WifiProStateMachine( 1529): After reset wifiqoslevel, mCurrentSsid = <SSID>, accessType = 4, qosLevel = 0
 11-07 11:06:03.580 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 82
 11-07 11:06:03.581 I/WiFi_PRO( 1529): action received = android.net.wifi.STATE_CHANGE, mBroadcastNotified = true, mTcpRxRequestedViaBroadcast = false
 11-07 11:06:03.581 I/WifiConnectivityMonitor( 1529): try to disconnect from MSDPService
@@ -672,7 +672,7 @@
 11-07 11:06:03.598 D/P2pLinkChrService( 1529): onReceive, other action
 11-07 11:06:03.600 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:03.602 I/GnssNetworkConnectivityHandler( 1529): Network connection lost. Available networks count: 0
-11-07 11:06:03.602 I/GnssNetworkConnectivityHandler( 1529): updateNetworkState, state=CLOSED, connected=false, network=150, capabilities=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&VALIDATED&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps TransportInfo: <SSID: <unknown ssid>, Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -65, Link speed: 65Mbps, Tx Link speed: 65Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 65Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: -1, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none><none>MLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -65 AdminUids: [1000] SSID: "abu_home" UnderlyingNetworks: Null], availableNetworkCount: 0
+11-07 11:06:03.602 I/GnssNetworkConnectivityHandler( 1529): updateNetworkState, state=CLOSED, connected=false, network=150, capabilities=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&VALIDATED&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps TransportInfo: <SSID: <unknown ssid>, Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -65, Link speed: 65Mbps, Tx Link speed: 65Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 65Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: -1, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none><none>MLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -65 AdminUids: [1000] SSID: "<SSID>" UnderlyingNetworks: Null], availableNetworkCount: 0
 11-07 11:06:03.606 I/HwConnectivityExService( 1529): Wifi  DISCONNECTED
 11-07 11:06:03.606 I/HwConnectivityExService( 1529): hintUserSwitchToMobileWhileWifiDisconnected, state=DISCONNECTED, type =1, mLastWifiState =DISCONNECTED
 11-07 11:06:03.607 I/HwConnectivityExService( 1529): enableDefaultTypeAPN(true) in hintUserSwitchToMobileWhileWifiDisconnected
@@ -919,7 +919,7 @@
 11-07 11:06:03.669 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:06:03.669 I/WiFi_PRO_WifiProStateMachine( 1529): WifiDisConnectedState is Enter
 11-07 11:06:03.669 I/WiFi_PRO_EvaluateController( 1529): updateEvaluate Level  succeed!.new Level = 0
-11-07 11:06:03.669 I/WiFi_PRO_WifiProStateMachine( 1529): After reset wifiqoslevel, mCurrentSsid = ab41BF1B38, accessType = 4, qosLevel = 0
+11-07 11:06:03.669 I/WiFi_PRO_WifiProStateMachine( 1529): After reset wifiqoslevel, mCurrentSsid = <SSID>, accessType = 4, qosLevel = 0
 11-07 11:06:03.669 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 82
 11-07 11:06:03.669 W/WiFi_PRO( 1529): stopBqeService, mIsBQEServiceStart = false
 11-07 11:06:03.669 W/WiFi_PRO( 1529): stopALLMonitor
@@ -1003,19 +1003,19 @@
 11-07 11:06:03.703 D/ImsExternalCallTracker( 3610): refreshExternalCallState
 11-07 11:06:03.706 I/AppManager( 3189): dependence has been existed:1529 -> 2949
 11-07 11:06:03.710 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:03.710 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:03.710 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:03.710 I/ConnectionCapabilities( 3372): retrieve in
-11-07 11:06:03.710 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:03.710 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:03.710 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:03.710 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
-11-07 11:06:03.710 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:03.710 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
 11-07 11:06:03.710 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
-11-07 11:06:03.710 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:03.710 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:03.711 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
 11-07 11:06:03.711 D/DeviceMonitorService( 3372): getLocalBasicInfo is called
 11-07 11:06:03.711 I/DeviceMonitorService( 3372): myself process
-11-07 11:06:03.711 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:03.711 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:03.711 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:03.711 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:03.712 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 0
 11-07 11:06:03.712 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
 11-07 11:06:03.712 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
@@ -1268,7 +1268,7 @@
 11-07 11:06:04.149 I/WifiCountryCode( 1529): Receive onDriverCountryCodeChanged US
 11-07 11:06:04.150 I/cnss-daemon( 1738): nl80211 response handler invoked
 11-07 11:06:04.150 I/cnss-daemon( 1738): nl80211_response_handler: cmd 103, vendorID 4980, subcmd 181  received
-11-07 11:06:04.150 I/cnss-daemon( 1738): interop issues ap: ff:ff:ff:ff:ff:ff
+11-07 11:06:04.150 I/cnss-daemon( 1738): interop issues ap: <MAC_ADDRESS>
 11-07 11:06:04.150 I/cnss-daemon( 1738): interop issues ap: driver trigger update
 11-07 11:06:04.177 E/wificond( 1638): Failed to find expected wiphy info from NL80211_CMD_GET_WIPHY responses
 11-07 11:06:04.177 I/wificond( 1638): 2.4Ghz frequencies:
@@ -1933,7 +1933,7 @@
 11-07 11:06:04.393 D/HalDevMgr( 1529): canCreateTypeComboSupportRequestedCreateTypeCombo: chipCombo=[1, 0, 0, 1, 0], requestedCombo=[2, 0, 0, 0, 0]
 11-07 11:06:04.394 D/HalDevMgr( 1529): Requested type not supported by combo
 11-07 11:06:04.394 D/HalDevMgr( 1529): Device cannot support createTypeCombo={0=2}
-11-07 11:06:04.394 I/HihonorWifiWatchdogStateMachine( 1529):  BSSID changed, bssid:00:eb:**:**:35:81 was disconnected. set mCurrentBssid=null
+11-07 11:06:04.394 I/HihonorWifiWatchdogStateMachine( 1529):  BSSID changed, bssid:00:eb:**:**:35:81 was disconnected. set mCurrentBssid=<SSID>
 11-07 11:06:04.395 I/HihonorWifiWatchdogStateMachine( 1529): afterDisconnectProcess enter for bssid:00:eb:**:**:35:81
 11-07 11:06:04.395 I/HihonorWifiWatchdogStateMachine( 1529): save bssid:00:eb:**:**:35:81 history record, mEntriesSize = 46
 11-07 11:06:04.395 D/WifiNetworkFactory( 1529): got request NetworkRequest [ REQUEST id=1221, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_VCN_MANAGED Forbidden: LOCAL_NETWORK Uid: 1000 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]
@@ -2034,7 +2034,7 @@
 11-07 11:06:04.427 W/WifiNative( 1529): startMonitoring connectTries sleep:50
 11-07 11:06:04.430 I/WifiP2pLinkAgent( 1529): BroadcastReceiver: android.net.wifi.WIFI_STATE_CHANGED
 11-07 11:06:04.431 I/WifiEnhanceServiceImpl( 1529): enter handleChangeAutoJoin
-11-07 11:06:04.431 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:04.431 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:04.431 I/ActivityManager( 1529): App 10038/com.hihonor.gamecenter targets O+, restricted
 11-07 11:06:04.434 D/AudioPolicyService( 1366): getUidState(99027) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
 11-07 11:06:04.435 D/AudioPolicyService( 1366): getUidState(10038) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
@@ -2778,7 +2778,7 @@
 11-07 11:06:04.622 I/WifiDisplayController( 1529): updateScanState in.
 11-07 11:06:04.622 I/WifiDisplayController( 1529): DesiredDevice is null
 11-07 11:06:04.623 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 11:06:04.623 I/WifiConfigManager( 1529): retrieve sorted hiddenLists_SSID= SAEFFE6167 SHE21872E7 ho97956975 VI24B6E864 VI24B6E864
+11-07 11:06:04.623 I/WifiConfigManager( 1529): retrieve sorted hiddenLists_SSID= <SSID> SHE21872E7 ho97956975 VI24B6E864 VI24B6E864
 11-07 11:06:04.623 I/GCLog   ( 7424): WifiStateChangeReceiver: WifiStateChangeReceiver:action：android.net.wifi.WIFI_STATE_CHANGED
 11-07 11:06:04.623 I/HnChrReportConnImpl( 1529): HnChrReportConnImpl getInstance.
 11-07 11:06:04.623 I/HnChrReportConnImpl( 1529): handleChrLogItemFlow, cause = 28000
@@ -2972,7 +2972,7 @@
 11-07 11:06:04.685 I/wpa_supplicant( 8930): wpa_driver_nl80211_driver_cmd BTCOEXSCAN-STOP len = 0, 4096
 11-07 11:06:04.686 I/WifiClientModeImpl[wlan0]( 1529): userCloseWifiWhenSelfCure = false, wifiState = 3
 11-07 11:06:04.686 I/WifiClientModeImpl( 1529): NetworkStateChange DISCONNECTED/DISCONNECTED
-11-07 11:06:04.686 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:04.686 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:04.686 I/wpa_supplicant( 8930): wpa_driver_nl80211_driver_cmd RXFILTER-STOP len = 0, 4096
 11-07 11:06:04.687 I/wpa_supplicant( 8930): wpa_driver_nl80211_driver_cmd RXFILTER-ADD 2 len = 0, 4096
 11-07 11:06:04.688 I/wpa_supplicant( 8930): wpa_driver_nl80211_driver_cmd RXFILTER-START len = 0, 4096
@@ -3136,7 +3136,7 @@
 11-07 11:06:04.725 I/WifiProStatisticsManager( 1529): acc wifi connection time:15 s, total12883
 11-07 11:06:04.725 I/WifiProStatisticsManager( 1529): wifi connected end.
 11-07 11:06:04.732 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:04.732 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:04.732 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:04.732 I/DeviceMonitorService( 3372): ip is null, stop wifi auth link
 11-07 11:06:04.732 I/DeviceMonitorService( 3372): closeWifiAuthLink: clear publish info
 11-07 11:06:04.732 I/BusManager( 3372): BusManager stopBus
@@ -3145,12 +3145,12 @@
 11-07 11:06:04.732 I/WlanManager( 3372): stopListening: leave.
 11-07 11:06:04.732 I/ConnectionCapabilities( 3372): retrieve in
 11-07 11:06:04.732 D/HihonorWifiWatchdogStateMachine( 1529): nothing to do.
-11-07 11:06:04.732 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:04.732 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:04.733 I/HotspotComponent( 3599): handleEvent
 11-07 11:06:04.733 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:04.733 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
-11-07 11:06:04.733 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:04.733 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.733 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.733 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.733 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
 11-07 11:06:04.733 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
 11-07 11:06:04.733 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
@@ -3165,8 +3165,8 @@
 11-07 11:06:04.733 I/Hicom_PathDecision( 3145): handleWifiEnableStateChanged. isWifiSwitchOn: false
 11-07 11:06:04.733 I/Hicom_PathDecision( 3145): clearPathForbiddenSet
 11-07 11:06:04.733 I/WifiDftDataBaseManager( 3599): addOrUpdateSunsetRecord enter
-11-07 11:06:04.734 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:04.734 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.734 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.734 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.734 E/WifiDftDataBaseManager( 3599): updateSunsetRecord enter
 11-07 11:06:04.734 D/HihonorWifiWatchdogStateMachine( 1529): nothing to do.
 11-07 11:06:04.734 V/BatteryExternalStatsWorker( 1529): WiFi energy data was reset, new WiFi energy data is WifiActivityEnergyInfo{ mTimeSinceBootMillis=47720213 mStackState=3 mControllerTxDurationMillis=2 mControllerRxDurationMillis=3 mControllerScanDurationMillis=0 mControllerIdleDurationMillis=20 mControllerEnergyUsedMicroJoules=0 }
@@ -3277,19 +3277,19 @@
 11-07 11:06:04.758 D/TileServices( 4450): Couldn't find tile for ComponentInfo{com.google.android.gms/com.google.android.gms.nearby.sharing.SharingTileService}
 11-07 11:06:04.762 I/ConnectInfo( 3372): recordAddressInfo: retrieveAll, name: p2p0, ip: null, mac: 2A:12:93***
 11-07 11:06:04.769 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:04.769 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:04.769 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:04.770 I/DeviceMonitorService( 3372): ip is null, stop wifi auth link
 11-07 11:06:04.770 I/DeviceMonitorService( 3372): closeWifiAuthLink: clear publish info
 11-07 11:06:04.770 I/BusManager( 3372): BusManager stopBus
-11-07 11:06:04.770 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:04.770 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:04.770 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:04.770 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 0
 11-07 11:06:04.770 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:04.770 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
-11-07 11:06:04.770 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.770 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
 11-07 11:06:04.770 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
 11-07 11:06:04.770 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
-11-07 11:06:04.770 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.770 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.770 I/WlanManager( 3372): stopListening: enter.
 11-07 11:06:04.770 I/WlanManager( 3372): stopListening: leave.
 11-07 11:06:04.770 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 1
@@ -3297,8 +3297,8 @@
 11-07 11:06:04.770 I/ConnectionCapabilities( 3372): retrieve in
 11-07 11:06:04.770 I/DeviceMonitorService( 3372): myself process
 11-07 11:06:04.770 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
-11-07 11:06:04.770 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:04.770 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.770 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.770 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.771 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
 11-07 11:06:04.771 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
 11-07 11:06:04.773 I/ConnectionCapabilities( 3372): retrieve finish, BLE: false, BR: false, WIFI: true, P2P: true, 2.4G: false, 5G: false, ETH: false, isWifiSwitchOn: true, isApSwitchOn: false, isWifiConnect: false, MAGICLINK_AP:false, MQTT:false, LinkTime:false
@@ -3315,25 +3315,25 @@
 11-07 11:06:04.796 I/HwDataServiceChrManagerImpl( 3610): onReceive: action=android.net.wifi.WIFI_STATE_CHANGED
 11-07 11:06:04.796 I/HwDataServiceChrManagerImpl( 3610): mIsWifiConnected = false
 11-07 11:06:04.800 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:04.800 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:04.800 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:04.800 I/ConnectionCapabilities( 3372): retrieve in
 11-07 11:06:04.801 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 0
-11-07 11:06:04.801 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:04.801 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:04.801 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
 11-07 11:06:04.801 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:04.801 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
 11-07 11:06:04.801 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:04.801 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
-11-07 11:06:04.801 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.801 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
 11-07 11:06:04.801 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
 11-07 11:06:04.801 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 1
-11-07 11:06:04.801 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.801 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.801 I/ConnectionCapabilities( 3372): isNetworkAvailable:false
 11-07 11:06:04.801 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
 11-07 11:06:04.801 D/DeviceMonitorService( 3372): getLocalBasicInfo is called
 11-07 11:06:04.801 I/DeviceMonitorService( 3372): myself process
-11-07 11:06:04.802 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:04.803 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.802 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.803 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.805 I/ConnectionCapabilities( 3372): retrieve finish, BLE: false, BR: false, WIFI: true, P2P: true, 2.4G: false, 5G: false, ETH: false, isWifiSwitchOn: true, isApSwitchOn: false, isWifiConnect: false, MAGICLINK_AP:false, MQTT:false, LinkTime:false
 11-07 11:06:04.805 I/ConnectInfo( 3372): retrieveAll in
 11-07 11:06:04.808 I/ConnectInfo( 3372): recordAddressInfo: retrieveAll, name: dummy0, ip: null, mac: 66:3A:68***
@@ -3343,26 +3343,26 @@
 11-07 11:06:04.823 I/ConnectInfo( 3372): recordAddressInfo: retrieveAll, name: bond0, ip: null, mac: 16:28:77***
 11-07 11:06:04.827 I/ConnectInfo( 3372): recordAddressInfo: retrieveAll, name: p2p0, ip: null, mac: 2A:12:93***
 11-07 11:06:04.835 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:04.835 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:04.835 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:04.836 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 0
 11-07 11:06:04.836 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
 11-07 11:06:04.836 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
 11-07 11:06:04.836 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
 11-07 11:06:04.836 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 1
 11-07 11:06:04.837 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
-11-07 11:06:04.837 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:04.837 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:04.838 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:04.838 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
-11-07 11:06:04.838 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:04.838 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.838 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.838 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.838 D/DeviceMonitorService( 3372): getLocalBasicInfo is called
 11-07 11:06:04.838 I/DeviceMonitorService( 3372): myself process
-11-07 11:06:04.839 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:04.839 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:04.839 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:04.839 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:04.841 I/nearby  ( 3372): P2pChannelSM:isWifiServiceEnable mode: 1 isWifiEnabled: true
 11-07 11:06:04.843 I/nearby  ( 3372): P2pChannelSM:isWifiServiceEnable mode: 1 isWifiEnabled: true
 11-07 11:06:04.942 I/nearby  ( 3372): P2pChannelSM:wifi mode state change action 1
-11-07 11:06:04.944 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:04.944 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:04.962 I/P2pLinkManager( 3372): P2pLinkBroadcastReceiver: action = android.net.wifi.p2p.STATE_CHANGED
 11-07 11:06:04.962 I/P2pLinkManager( 3372): P2pLinkBroadcastReceiver: onReceive: STATE_CHANGED: p2p enabled.
 11-07 11:06:04.962 I/NetworkUtils( 3372): getNetworkInterfaces, ifName:p2p-wlan
@@ -3404,7 +3404,7 @@
 11-07 11:06:05.164 D/UsageStatsService( 1529): Got 0 results from disk
 11-07 11:06:05.164 D/UsageStatsService( 1529): Current stats beginTime=1793991600000 endTime=1794031563711
 11-07 11:06:05.165 I/UsageStatsService( 1529): User[0] Results: 1
-11-07 11:06:05.202 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:05.202 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:05.280 I/dyos    ( 5417): SBP: No network country code for subId 1
 11-07 11:06:05.307 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:06:05.307 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -3413,13 +3413,13 @@
 11-07 11:06:05.391 I/HONOR_AWARENESS_AbilityContext( 5455): [1794031565393] subscribe list is empty for {dataId=3011, mode=0,params=[]}, ignore this publish
 11-07 11:06:05.431 I/HONOR_AWARENESS_BroadcastAbility( 5455): onReceive : android.net.wifi.WIFI_STATE_CHANGED
 11-07 11:06:05.431 I/HONOR_AWARENESS_AbilityContext( 5455): [1794031565433] subscribe list is empty for {dataId=3011, mode=0,params=[]}, ignore this publish
-11-07 11:06:05.460 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:05.460 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:05.554 W/RealtimeClientManager( 4263): Channel state: MqttChannelState{mConnectionState=CONNECTING, mDisconnectionReason=null, mLastConnectionMs=47705046, mLastDisconnectMs=47719995}
 11-07 11:06:05.561 E/msys    ( 4263): E[N MQTT]onConnectError(636)=>Connect Error: folly::AsyncSocketException: AsyncSocketException: connect failed (immediately), type = Socket not open, errno = 101 (Network is unreachable)
 11-07 11:06:05.564 W/RealtimeClientManager( 4263): Channel state: MqttChannelState{mConnectionState=DISCONNECTED, mDisconnectionReason=null, mLastConnectionMs=47705046, mLastDisconnectMs=47721047}
-11-07 11:06:05.718 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
-11-07 11:06:05.975 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
-11-07 11:06:06.232 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:05.718 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:05.975 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:06.232 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:06.261 I/AppManager( 3189): dependence has been existed:5417 -> 2949
 11-07 11:06:06.314 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:06:06.314 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -3428,10 +3428,10 @@
 11-07 11:06:06.410 I/wpa_supplicant( 8930): nl80211: Drv Event 34 (NL80211_CMD_NEW_SCAN_RESULTS) received for wlan0
 11-07 11:06:06.411 I/wpa_supplicant( 8930): wlan0: nl80211: New scan results available
 11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID ''
-11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID 'SALOHIDDIN1995'
-11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID 'SHIMGE76'
-11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID 'home-innbox'
-11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID 'VIRUS'
+11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID '<SSID>'
+11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID '<SSID>'
+11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID '<SSID>'
+11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan probed for SSID '<SSID>'
 11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Scan included frequencies: 2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462 2467 2472 5180 5200 5220 5240 5260 5280 5300 5320
 11-07 11:06:06.411 I/wpa_supplicant( 8930): wlan0: Event SCAN_RESULTS (3) received
 11-07 11:06:06.411 I/wpa_supplicant( 8930): nl80211: Received scan results (2 BSSes)
@@ -3448,8 +3448,8 @@
 11-07 11:06:06.448 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:06:06.450 D/HwWifiServiceFactory( 1529): getHwWifiDevicePolicy() is callled
 11-07 11:06:06.450 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
-11-07 11:06:06.452 I/SavedNetworkNominator( 1529): findScanDetailByLastScanResult ssid = ab41BF1B38, bssid = 00:eb:**:**:35:81
-11-07 11:06:06.452 I/SavedNetworkNominator( 1529): saved available networks ssid = ab41BF1B38:00:eb:**:**:35:81(2.4GHz) -61
+11-07 11:06:06.452 I/SavedNetworkNominator( 1529): findScanDetailByLastScanResult ssid = <SSID>, bssid = 00:eb:**:**:35:81
+11-07 11:06:06.452 I/SavedNetworkNominator( 1529): saved available networks ssid = <SSID>:00:eb:**:**:35:81(2.4GHz) -61
 11-07 11:06:06.452 E/Thermal-daemon:hn_thermal( 1633): [pa_0] tempNew :26  tempOld :25
 11-07 11:06:06.453 D/HwWifiServiceFactory( 1529): getHwWifiDevicePolicy() is callled
 11-07 11:06:06.453 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
@@ -3519,7 +3519,7 @@
 11-07 11:06:06.492 W/libc    ( 8930): Access denied finding property "persist.vendor.sys.mdpp"
 11-07 11:06:06.492 I/wpa_supplicant( 8930): mdpp-wpa: MDPP switch is off
 11-07 11:06:06.492 I/wpa_supplicant( 8930): Notifying state change event to hidl control: 1
-11-07 11:06:06.492 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:06.492 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:06.494 I/QC-NETMGR-LIB( 1697): NetmgrNetdClientRemoveInterfaceFromOemNetwork(): Looking for Netd service
 11-07 11:06:06.494 I/QC-NETMGR-LIB( 1697): NetmgrNetdClientRemoveInterfaceFromOemNetwork(): starting command
 11-07 11:06:06.494 I/QC-NETMGR-LIB( 1697): removeInterfaceFromOemNetwork(): Attempting removeInterfaceFromOemNetwork
@@ -3554,7 +3554,7 @@
 11-07 11:06:06.504 I/HotspotComponent( 3599): handleEvent
 11-07 11:06:06.506 I/WifiClientModeImpl[wlan0]( 1529): Connecting with 32:c0:**:**:a2:56 as the mac address
 11-07 11:06:06.507 W/wificond( 1638): Scan is not started. Ignore abort request
-11-07 11:06:06.508 I/SupplicantStaIfaceHalHidlImp( 1529): connectToNetwork "abu_home"WPA_PSK CandidateSecurityParams is Security Parameters:
+11-07 11:06:06.508 I/SupplicantStaIfaceHalHidlImp( 1529): connectToNetwork "<SSID>"WPA_PSK CandidateSecurityParams is Security Parameters:
 11-07 11:06:06.508 I/SupplicantStaIfaceHalHidlImp( 1529):  Type: 2
 11-07 11:06:06.508 I/SupplicantStaIfaceHalHidlImp( 1529):  Enabled: true
 11-07 11:06:06.508 I/SupplicantStaIfaceHalHidlImp( 1529):  KeyMgmt: WPA_PSK
@@ -3577,7 +3577,7 @@
 11-07 11:06:06.514 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:06:06.514 D/ScanResultRecords( 1529): getOriSsid: bssid is not exist in records.
 11-07 11:06:06.515 I/android.system.suspend@1.0-service(  622): incSuspendCounter++ success,name:netmgr_wl mUseSuspendCounter:1 mSuspendCounter:4: Success
-11-07 11:06:06.515 I/SupplicantStaNetworkHal( 1529): ssid=ab41BF1B38 oriSsid=6162755f686f6d65 oriSsidRecord=null
+11-07 11:06:06.515 I/SupplicantStaNetworkHal( 1529): ssid=<SSID> oriSsid=<SSID> oriSsidRecord=null
 11-07 11:06:06.515 I/CLD80211( 1815): lowi-server: initialized exit socket pair
 11-07 11:06:06.515 I/SupplicantStaNetworkHal( 1529): saveWifiConfiguration set bssidStr = ******
 11-07 11:06:06.516 D/wpa_supplicant( 8930): BSSID any
@@ -3634,15 +3634,15 @@
 11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0: 0: 00:**:**:**:35:81 freq=2462 level=-61 snr=57 est_throughput=65000
 11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0: [PMF]ssid-ieee80211w=3,wpa_s-conf-pmf=1
 11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0:    selected based on RSN IE
-11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0:    selected BSS 00:**:**:**:35:81 ssid='abu_home'
-11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0: Considering connect request: reassociate: 1  selected: 00:**:**:**:35:81  bssid: 00:**:**:**:00:00  pending: 00:**:**:**:00:00  wpa_state: DISCONNECTED  ssid=0xb400007517c36a30  current_ssid=0xb400007517c36a30
+11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0:    selected BSS 00:**:**:**:35:81 ssid='<SSID>'
+11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0: Considering connect request: reassociate: 1  selected: 00:**:**:**:35:81  bssid: 00:**:**:**:00:00  pending: 00:**:**:**:00:00  wpa_state: DISCONNECTED  ssid=<SSID>  current_ssid=<SSID>
 11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0: Request association with 00:**:**:**:35:81
 11-07 11:06:06.532 I/wpa_supplicant( 8930): set wlan mtu to 1500
 11-07 11:06:06.532 I/wpa_supplicant( 8930): TDLS: TDLS is allowed in the target BSS
 11-07 11:06:06.532 I/wpa_supplicant( 8930): TDLS: TDLS channel switch allowed in the target BSS
 11-07 11:06:06.532 I/wpa_supplicant( 8930): wlan0: No ongoing scan/p2p-scan found to abort
 11-07 11:06:06.533 I/wpa_supplicant( 8930): wlan0: Starting radio work 'connect'@0xb40000747dc2db00 after 0.000058 second wait
-11-07 11:06:06.533 I/wpa_supplicant( 8930): wlan0: Trying to associate with SSID 'abu_home'
+11-07 11:06:06.533 I/wpa_supplicant( 8930): wlan0: Trying to associate with SSID '<SSID>'
 11-07 11:06:06.533 I/wpa_supplicant( 8930): wlan0: Cancelling scan request
 11-07 11:06:06.533 I/wpa_supplicant( 8930): wlan0: RSN: clearing own RSNXE
 11-07 11:06:06.533 I/wpa_supplicant( 8930): RSN: PMKSA cache search - network_ctx=0xb400007517c36a30 try_opportunistic=0 akmp=0x0
@@ -3684,7 +3684,7 @@
 11-07 11:06:06.539 I/wpa_supplicant( 8930): nl80211: Key management set PSK
 11-07 11:06:06.539 I/wpa_supplicant( 8930): nl80211: Connect (ifindex=183)
 11-07 11:06:06.539 I/wpa_supplicant( 8930):   * freq=2462
-11-07 11:06:06.539 I/wpa_supplicant( 8930):   * SSID=abu_home
+11-07 11:06:06.539 I/wpa_supplicant( 8930):   * SSID=<SSID>
 11-07 11:06:06.539 I/wpa_supplicant( 8930):   * pairwise=0xfac04
 11-07 11:06:06.539 I/wpa_supplicant( 8930):   * group=0xfac04
 11-07 11:06:06.539 I/wpa_supplicant( 8930):   * Auth Type 0
@@ -3745,7 +3745,7 @@
 11-07 11:06:06.583 I/wpa_supplicant( 8930): nl80211: Associated with 00:**:**:**:35:81
 11-07 11:06:06.583 I/wpa_supplicant( 8930): nl80211: Operating frequency for the associated BSS from scan results: 2462 MHz
 11-07 11:06:06.583 I/wpa_supplicant( 8930): nl80211: Associated with 00:**:**:**:35:81
-11-07 11:06:06.583 I/wpa_supplicant( 8930): nl80211: Set drv->ssid based on scan res info to 'abu_home'
+11-07 11:06:06.583 I/wpa_supplicant( 8930): nl80211: Set drv->ssid based on scan res info to '<SSID>'
 11-07 11:06:06.583 I/wpa_supplicant( 8930): wlan0: Event ASSOC (0) received
 11-07 11:06:06.583 I/wpa_supplicant( 8930): wlan0: Association info event
 11-07 11:06:06.583 I/wpa_supplicant( 8930): wlan0: freq=2462 MHz
@@ -4333,7 +4333,7 @@
 11-07 11:06:06.717 I/WifiStatStore( 3599): SupplicantStateChange:FOUR_WAY_HANDSHAKE isWifipro:false
 11-07 11:06:06.717 I/wpa_supplicant( 8930): wlan0: radio_work_free('connect'@0xb40000747dc2db00): num_active_works --> 0
 11-07 11:06:06.717 I/HotspotComponent( 3599): handleEvent
-11-07 11:06:06.717 I/wpa_supplicant( 8930): wlan0: CTRL-EVENT-CONNECTED - Connection to 00:**:**:**:35:81 completed [id=0 id_str=%7B%22configKey%22%3A%22%5C%22abu_home%5C%22WPA_PSK%22%2C%22creatorUid%22%3A%221000%22%7D]
+11-07 11:06:06.717 I/wpa_supplicant( 8930): wlan0: CTRL-EVENT-CONNECTED - Connection to 00:**:**:**:35:81 completed [id=0 id_str=%7B%22configKey%22%3A%22%5C%22%3CSSID%3E%5C%22WPA_PSK%22%2C%22creatorUid%22%3A%221000%22%7D]
 11-07 11:06:06.717 I/WifiStatStore( 3599): SupplicantStateChange:GROUP_HANDSHAKE isWifipro:false
 11-07 11:06:06.722 I/wpa_supplicant( 8930): Notifying state change event to hidl control: 9
 11-07 11:06:06.724 E/wpa_supplicant( 8930): wpa_driver_nl80211_driver_cmd: failed to issue private commands
@@ -4352,7 +4352,7 @@
 11-07 11:06:06.728 I/WifiClientModeImpl[wlan0]( 1529): userCloseWifiWhenSelfCure = false, wifiState = 3
 11-07 11:06:06.728 I/WifiClientModeImpl( 1529): NetworkStateChange CONNECTING/CONNECTING
 11-07 11:06:06.730 I/ConnectivityService( 1529): Update score for net 151 : +IS_UNMETERED
-11-07 11:06:06.731 D/ConnectivityService( 1529): registerNetworkAgent NetworkAgentInfo{network{151}  handle{651945758733}  ni{WIFI CONNECTING extra: } created=2026-11-07T06:06:06.731Z Score(Policies : IS_UNMETERED ; KeepConnected : 0)  acceptPartialConnectivity  lp{{LinkAddresses: [ ] DnsAddresses: [ ] Domains: null MTU: 0 Routes: [ ]}}  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=72000Kbps LinkDnBandwidth>=72000Kbps Specifier: <WifiNetworkAgentSpecifier [WifiConfiguration=, SSID="abu_home", BSSID=00:eb:d8:ad:35:81, band=1, mMatchLocalOnlySpecifiers=false]> TransportInfo: <SSID: "abu_home", Security type: 2, Supplicant state: GROUP_HANDSHAKE, Wi-Fi standard: 4, RSSI: -127, Link speed: -1Mbps, Tx Link speed: -1Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: -1Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: 71, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"abu_home"wpa2-pskMLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> AllowedUids: <{1000}> OwnerUid: 1000 AdminUids: [1000] SSID: "abu_home" UnderlyingNetworks: Null]}  factorySerialNumber=9}
+11-07 11:06:06.731 D/ConnectivityService( 1529): registerNetworkAgent NetworkAgentInfo{network{151}  handle{651945758733}  ni{WIFI CONNECTING extra: } created=2026-11-07T06:06:06.731Z Score(Policies : IS_UNMETERED ; KeepConnected : 0)  acceptPartialConnectivity  lp{{LinkAddresses: [ ] DnsAddresses: [ ] Domains: null MTU: 0 Routes: [ ]}}  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=72000Kbps LinkDnBandwidth>=72000Kbps Specifier: <WifiNetworkAgentSpecifier [WifiConfiguration=, SSID="<SSID>", BSSID=<MAC_ADDRESS>, band=1, mMatchLocalOnlySpecifiers=false]> TransportInfo: <SSID: "<SSID>", Security type: 2, Supplicant state: GROUP_HANDSHAKE, Wi-Fi standard: 4, RSSI: -127, Link speed: -1Mbps, Tx Link speed: -1Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: -1Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: 71, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"<SSID>"wpa2-pskMLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> AllowedUids: <{1000}> OwnerUid: 1000 AdminUids: [1000] SSID: "<SSID>" UnderlyingNetworks: Null]}  factorySerialNumber=9}
 11-07 11:06:06.732 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:06:06.732 D/ConnectivityService( 1529): Message EVENT_NETWORK_SCORE_CHANGED enqueued for agent with netId 151
 11-07 11:06:06.733 D/wpa_supplicant( 8930): nl80211: Event message available
@@ -4375,7 +4375,7 @@
 11-07 11:06:06.747 D/ConnectivityService( 1529): Setting DNS servers for network 151 to []
 11-07 11:06:06.747 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: c478738, pkg=com.google.android.networkstack, whenElapsed=47740228, shbElapsed= 0
 11-07 11:06:06.748 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [], domains: [], tlsName: , tlsServers: [], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: []})
-11-07 11:06:06.749 E/Oyna    ( 7278): socket error: failed to connect to /192.168.1.5 (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
+11-07 11:06:06.749 E/Oyna    ( 7278): socket error: failed to connect to /WIN_PC_IP (port 5901) from /:: (port 0) after 4000ms: connect failed: ENETUNREACH (Network is unreachable)
 11-07 11:06:06.750 I/Unitedfence_OuterConditionMonitor( 3109): mBroadcastReceiver.onReceive,action=android.net.wifi.STATE_CHANGE
 11-07 11:06:06.755 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 11:06:06.756 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
@@ -4421,9 +4421,9 @@
 11-07 11:06:06.798 D/HicomNfManager( 3145): NETWORK_STATE_CHANGED_ACTION is :false
 11-07 11:06:06.801 I/HotspotComponent( 3599): handleEvent
 11-07 11:06:06.801 I/HotspotComponent( 3599): handleEvent not handle the event:1020
-11-07 11:06:06.801 D/DhcpClient( 3204): l2key: Wacfd89ac83630fb lease address: /192.168.1.10 lease expiry: 1794117949180 current time: 1794031566801
+11-07 11:06:06.801 D/DhcpClient( 3204): l2key: Wacfd89ac83630fb lease address: /PHONE_IP lease expiry: 1794117949180 current time: 1794031566801
 11-07 11:06:06.802 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: 5c7cfe, pkg=com.google.android.networkstack, whenElapsed=47727284, shbElapsed= 0
-11-07 11:06:06.803 D/DhcpClient( 3204): Broadcasting DHCPREQUEST ciaddr=0.0.0.0 request=192.168.1.10 serverid=null
+11-07 11:06:06.803 D/DhcpClient( 3204): Broadcasting DHCPREQUEST ciaddr=0.0.0.0 request=PHONE_IP serverid=null
 11-07 11:06:06.804 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: c99cf7b, pkg=com.google.android.networkstack, whenElapsed=47723235, shbElapsed= 0
 11-07 11:06:06.804 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 11:06:06.804 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
@@ -4433,15 +4433,15 @@
 11-07 11:06:06.821 I/WifiStatStore( 3599): updateDhcpState state 0
 11-07 11:06:06.821 D/WifiCHRStateManager( 3599): updateWifiDhcpFailEvent, phase is :0
 11-07 11:06:06.840 I/BoosterTelephonyCollector( 3145): WifiManager:Wifi other state
-11-07 11:06:06.852 D/DhcpClient( 3204): Received packet: 32:c0:ca:38:a2:56 ACK: your new IP /192.168.1.10, netmask /255.255.255.0, gateways [/192.168.1.1] DNS servers: /192.168.1.1 , lease time 86400, domain null
-11-07 11:06:06.853 D/DhcpClient( 3204): Confirmed lease: com.android.networkstack.android.net.DhcpResults@62961793 DHCP server /192.168.1.1 Vendor info null lease 86400 seconds Servername  CaptivePortalApiUrl http://192.168.1.1:2050/splash.html/
+11-07 11:06:06.852 D/DhcpClient( 3204): Received packet: <MAC_ADDRESS> ACK: your new IP /PHONE_IP, netmask /255.255.255.0, gateways [/ROUTER_IP] DNS servers: /ROUTER_IP , lease time 86400, domain null
+11-07 11:06:06.853 D/DhcpClient( 3204): Confirmed lease: com.android.networkstack.android.net.DhcpResults@62961793 DHCP server /ROUTER_IP Vendor info null lease 86400 seconds Servername  CaptivePortalApiUrl http://ROUTER_IP:2050/splash.html/
 11-07 11:06:06.854 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{f4020b9 type 2 origWhen 47740276 whenElapsed 47740276 com.google.android.networkstack com.google.android.networkstack procName com.android.networkstack.process}]
 11-07 11:06:06.856 I/wpa_supplicant( 8930): nl80211: set_p2p_powersave (legacy_ps=1 opp_ps=-1 ctwindow=-1)
 11-07 11:06:06.857 I/nStackXDFinder( 3145): IsTargetPrefixAndUpdateRealPrefix:[1225] :UpdateActiveNetworkPrefix success
 11-07 11:06:06.857 D/nStackXDFinder( 3145): IfAddrMsgHandle:[90] :Interface wlan0 got new address.
 11-07 11:06:06.860 I/HotspotComponent( 3599): handleEvent
 11-07 11:06:06.860 I/HotspotComponent( 3599): handleEvent not handle the event:1020
-11-07 11:06:06.861 D/IpClient/wlan0( 3204): addressUpdated: 192.168.1.10/24 on ifindex 183 flags 0x00000000 scope 0
+11-07 11:06:06.861 D/IpClient/wlan0( 3204): addressUpdated: PHONE_IP/24 on ifindex 183 flags 0x00000000 scope 0
 11-07 11:06:06.862 I/wpa_supplicant( 8930): wpa_driver_nl80211_driver_cmd BTCOEXMODE 2 len = 0, 4096
 11-07 11:06:06.862 I/WifiStatStore( 3599): updateDhcpState state 2
 11-07 11:06:06.862 D/WifiCHRStateManager( 3599): updateWifiDhcpFailEvent, phase is :2
@@ -4456,8 +4456,8 @@
 11-07 11:06:06.867 D/DhcpClient( 3204): Scheduling expiry in 86399s
 11-07 11:06:06.868 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{c478738 type 2 origWhen 47740228 whenElapsed 47740228 com.google.android.networkstack com.google.android.networkstack procName com.android.networkstack.process}]
 11-07 11:06:06.874 I/WifiClientModeImpl[wlan0]( 1529): L2ConnectedState, case CMD_IP_CONFIGURATION_SUCCESSFUL
-11-07 11:06:06.874 D/ConnectivityService( 1529): Setting DNS servers for network 151 to [/192.168.1.1]
-11-07 11:06:06.875 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [192.168.1.1], domains: [], tlsName: , tlsServers: [], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: [wlan0]})
+11-07 11:06:06.874 D/ConnectivityService( 1529): Setting DNS servers for network 151 to [/ROUTER_IP]
+11-07 11:06:06.875 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [ROUTER_IP], domains: [], tlsName: , tlsServers: [], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: [wlan0]})
 11-07 11:06:06.875 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:06:06.875 I/WifiClientModeImpl[wlan0]( 1529): userCloseWifiWhenSelfCure = false, wifiState = 3
 11-07 11:06:06.875 I/WifiClientModeImpl( 1529): NetworkStateChange CONNECTED/CONNECTED
@@ -4469,11 +4469,11 @@
 11-07 11:06:06.877 I/hievent_jni( 1529): hievent_writer_write finish
 11-07 11:06:06.877 I/WifiClientModeImpl[wlan0]( 1529): handleConnectedInWifiPro
 11-07 11:06:06.877 W/DnsManager( 1529): updatePrivateDns(151, PrivateDnsConfig{strict:dns.adguard.com/[], dohName=, dohIps=[], dohPath=, dohPort=-1})
-11-07 11:06:06.877 D/ConnectivityService( 1529): Setting DNS servers for network 151 to [/192.168.1.1]
-11-07 11:06:06.877 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [192.168.1.1], domains: [], tlsName: dns.adguard.com, tlsServers: [], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: [wlan0]})
+11-07 11:06:06.877 D/ConnectivityService( 1529): Setting DNS servers for network 151 to [/ROUTER_IP]
+11-07 11:06:06.877 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [ROUTER_IP], domains: [], tlsName: dns.adguard.com, tlsServers: [], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: [wlan0]})
 11-07 11:06:06.880 W/Parcel  ( 1529): **** enforceInterface() expected 'android.os.INetworkManagementService' but read 'android.net.wifi.INetworkManager'
 11-07 11:06:06.881 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{847b306 type 2 origWhen 48920100 whenElapsed 48920100 android android procName system}]
-11-07 11:06:06.882 D/ConnectivityService( 1529): Switching to new default network for: uid/pid:1000/1529 activeRequest: 1 callbackRequest: 1 [NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_VCN_MANAGED RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false declaredMethods: NONE using NetworkAgentInfo{network{151}  handle{651945758733}  ni{WIFI CONNECTED extra: } created=2026-11-07T06:06:06.731Z Score(Policies : TRANSPORT_PRIMARY&IS_UNMETERED ; KeepConnected : 0)  created 47722229 acceptPartialConnectivity  lp{{InterfaceName: wlan0 LinkAddresses: [ 192.168.1.10/24 ] DnsAddresses: [ /192.168.1.1 ] Domains: null MTU: 0 ServerAddress: /192.168.1.1 CaptivePortalApiUrl: http://192.168.1.1:2050/splash.html/ TcpBufferSizes: 524288,2097152,8388608,262144,524288,4194304 Routes: [ fe80::/64 -> :: wlan0 mtu 0,192.168.1.0/24 -> 0.0.0.0 wlan0 mtu 0,0.0.0.0/0 -> 192.168.1.1 wlan0 mtu 0 ]}}  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps Specifier: <WifiNetworkAgentSpecifier [WifiConfiguration=, SSID="abu_home", BSSID=00:eb:d8:ad:35:81, band=1, mMatchLocalOnlySpecifiers=false]> TransportInfo: <SSID: "abu_home", Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -60, Link speed: 86Mbps, Tx Link speed: 86Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 86Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: 71, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"abu_home"wpa2-pskMLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -60 OwnerUid: 1000 AdminUids: [1000] SSID: "abu_home" UnderlyingNetworks: Null]}  factorySerialNumber=9}
+11-07 11:06:06.882 D/ConnectivityService( 1529): Switching to new default network for: uid/pid:1000/1529 activeRequest: 1 callbackRequest: 1 [NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_VCN_MANAGED RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false declaredMethods: NONE using NetworkAgentInfo{network{151}  handle{651945758733}  ni{WIFI CONNECTED extra: } created=2026-11-07T06:06:06.731Z Score(Policies : TRANSPORT_PRIMARY&IS_UNMETERED ; KeepConnected : 0)  created 47722229 acceptPartialConnectivity  lp{{InterfaceName: wlan0 LinkAddresses: [ PHONE_IP/24 ] DnsAddresses: [ /ROUTER_IP ] Domains: null MTU: 0 ServerAddress: /ROUTER_IP CaptivePortalApiUrl: http://ROUTER_IP:2050/splash.html/ TcpBufferSizes: 524288,2097152,8388608,262144,524288,4194304 Routes: [ fe80::/64 -> :: wlan0 mtu 0,LAN_SUBNET/24 -> 0.0.0.0 wlan0 mtu 0,0.0.0.0/0 -> ROUTER_IP wlan0 mtu 0 ]}}  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps Specifier: <WifiNetworkAgentSpecifier [WifiConfiguration=, SSID="<SSID>", BSSID=<MAC_ADDRESS>, band=1, mMatchLocalOnlySpecifiers=false]> TransportInfo: <SSID: "<SSID>", Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -60, Link speed: 86Mbps, Tx Link speed: 86Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 86Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: 71, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"<SSID>"wpa2-pskMLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -60 OwnerUid: 1000 AdminUids: [1000] SSID: "<SSID>" UnderlyingNetworks: Null]}  factorySerialNumber=9}
 11-07 11:06:06.884 I/HwWifiStateMachine( 1529): randommac, wifi connected, config network id: 71
 11-07 11:06:06.884 I/DeviceStateService( 3189): changed wifi connected : true
 11-07 11:06:06.885 I/HwWifiStateMachine( 1529): randommac, current connect use random mac
@@ -4497,13 +4497,13 @@
 11-07 11:06:06.909 D/QCNEJ/NativeHalConnector( 3562): -> SND notifyDefaultNetworkChanged(1)
 11-07 11:06:06.909 I/WiFi_PRO_WifiProStateMachine( 1529): network state has changed, mIsVpnWorking == false
 11-07 11:06:06.912 V/Resource( 3204): printErrorResource, maybe not an error because module has entative action to load resource.
-11-07 11:06:06.913 D/NetworkMonitor/151( 3204): Fetching captive portal data from http://192.168.1.1:2050/splash.html/
+11-07 11:06:06.913 D/NetworkMonitor/151( 3204): Fetching captive portal data from http://ROUTER_IP:2050/splash.html/
 11-07 11:06:06.913 D/NetworkMonitor/151( 3204): Invalid captive portal API protocol: http
 11-07 11:06:06.913 V/Resource( 3204): printErrorResource, maybe not an error because module has entative action to load resource.
 11-07 11:06:06.913 V/Resource( 3204): printErrorResource, maybe not an error because module has entative action to load resource.
 11-07 11:06:06.915 V/Resource( 3204): printErrorResource, maybe not an error because module has entative action to load resource.
 11-07 11:06:06.919 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: adcb2f3, pkg=android, whenElapsed=47732402, shbElapsed= 0
-11-07 11:06:06.920 W/WifiScoreReport( 1529): Cannot start external scoring netId=151 currentNetId=151 currentNetCapabilities=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps Specifier: <WifiNetworkAgentSpecifier [WifiConfiguration=, SSID="abu_home", BSSID=00:eb:d8:ad:35:81, band=1, mMatchLocalOnlySpecifiers=false]> TransportInfo: <SSID: "abu_home", Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -60, Link speed: 86Mbps, Tx Link speed: 86Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 86Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: 71, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"abu_home"wpa2-pskMLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -60 AllowedUids: <{1000}> OwnerUid: 1000 AdminUids: [1000] SSID: "abu_home" UnderlyingNetworks: Null] sessionId=1512
+11-07 11:06:06.920 W/WifiScoreReport( 1529): Cannot start external scoring netId=151 currentNetId=151 currentNetCapabilities=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps Specifier: <WifiNetworkAgentSpecifier [WifiConfiguration=, SSID="<SSID>", BSSID=<MAC_ADDRESS>, band=1, mMatchLocalOnlySpecifiers=false]> TransportInfo: <SSID: "<SSID>", Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -60, Link speed: 86Mbps, Tx Link speed: 86Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 86Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: 71, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"<SSID>"wpa2-pskMLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -60 AllowedUids: <{1000}> OwnerUid: 1000 AdminUids: [1000] SSID: "<SSID>" UnderlyingNetworks: Null] sessionId=1512
 11-07 11:06:06.920 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:06:06.922 I/Hicom_Monitor( 3145): HicomNetworkCallback.onAvailable: network=151, active network=151, ifaceName = wlan0
 11-07 11:06:06.922 I/Hicom_Monitor( 3145): HicomNetworkCallback: net type: 2 changed, notify
@@ -4775,7 +4775,7 @@
 11-07 11:06:06.977 D/QCNEJ/NativeHalConnector( 3562): -> SND notifyWifiAvailable(v4Connected = truev6Connected = , false, isAndroidValidated = false)
 11-07 11:06:06.977 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): SRC @ 0x7904b47000, size 8192
 11-07 11:06:06.977 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): DST @ 0x7904b3e000, size 8192
-11-07 11:06:06.978 D/NetworkMonitor/151( 3204): PROBE_DNS connectivitycheck.gstatic.com 64ms OK 142.251.38.99
+11-07 11:06:06.978 D/NetworkMonitor/151( 3204): PROBE_DNS connectivitycheck.gstatic.com 64ms OK LAN_IP_36
 11-07 11:06:06.978 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): SRC @ 0x790474b000, size 76
 11-07 11:06:06.978 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): DST @ 0xb4000076b2fb5a50, size 92
 11-07 11:06:06.978 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): SRC @ 0x790474b080, size 16
@@ -5024,7 +5024,7 @@
 11-07 11:06:07.004 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): mmap(0x7904b47000, 8192) referred by fd 23
 11-07 11:06:07.004 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): allocating 8192 bytes for size 8192
 11-07 11:06:07.006 I/HiView  ( 1800): Begin report 908001007
-11-07 11:06:07.006 D/NetworkMonitor/151( 3204): PROBE_DNS www.google.com 92ms OK 142.251.150.119,142.251.155.119,142.251.156.119,142.251.153.119,142.251.152.119,142.251.151.119,142.251.154.119,142.251.157.119
+11-07 11:06:07.006 D/NetworkMonitor/151( 3204): PROBE_DNS www.google.com 92ms OK LAN_IP_10,LAN_IP_11,LAN_IP_12,LAN_IP_8,LAN_IP_9,LAN_IP_7,LAN_IP_6,LAN_IP_13
 11-07 11:06:07.006 I/HiEvent ( 1800): Flatten done: 908001007
 11-07 11:06:07.007 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{e562ad2 type 1 origWhen 1794290764411 whenElapsed 306919894 PendingIntent{b87515d: PendingIntentRecord{b600422 com.hihonor.hiview broadcastIntent}} com.hihonor.hiview procName com.hihonor.hiview}]
 11-07 11:06:07.007 D/vendor.qti.hardware.qteeconnector@1.0-gp(  628): mmap(0x7904b3e000, 8192) referred by fd 29
@@ -5184,9 +5184,9 @@
 11-07 11:06:07.017 E/AuthManager( 3372): startMonitor fail, busPort error
 11-07 11:06:07.018 E/AuthManager( 3372): get ip,port fail, return null
 11-07 11:06:07.018 E/DeviceMonitorService( 3372): get publishInfo fail
-11-07 11:06:07.020 D/NetworkMonitor/151( 3204): PROBE_DNS connectivitycheck.platform.hihonorcloud.com 107ms OK 27.128.217.41,218.94.231.41,182.40.54.41,175.12.90.41,119.167.237.41,171.214.23.41,111.225.213.41,124.237.233.41,61.147.237.41,183.60.227.41
+11-07 11:06:07.020 D/NetworkMonitor/151( 3204): PROBE_DNS connectivitycheck.platform.hihonorcloud.com 107ms OK LAN_IP_16,LAN_IP_21,LAN_IP_19,LAN_IP_15,LAN_IP_18,LAN_IP_23,LAN_IP_14,LAN_IP_20,LAN_IP_17,LAN_IP_22
 11-07 11:06:07.021 I/Oyna    ( 7278): OYN2 UDP listening on 42043 session=733384666
-11-07 11:06:07.021 D/NetworkMonitor/151( 3204): PROBE_DNS developers.google.cn 105ms OK 74.125.131.110
+11-07 11:06:07.021 D/NetworkMonitor/151( 3204): PROBE_DNS developers.google.cn 105ms OK LAN_IP_35
 11-07 11:06:07.021 I/Oyna    ( 7278): requesting H.264 1920x1080@60, 8000kbps, CQ84, mask=0x1 + OYN2 UDP
 11-07 11:06:07.022 I/WiFi_PRO_WifiProStateMachine( 1529): setWifiCSPState state is not change, ignore! mLastCSPState:1
 11-07 11:06:07.022 D/ChipDefination( 1529): getChipCapability Finish.type:3,ability:0
@@ -5225,11 +5225,11 @@
 11-07 11:06:07.024 I/NearbyMediums( 2949): callee: null 1529/3472
 11-07 11:06:07.024 I/NearbyMediums( 2949): 
 11-07 11:06:07.024 I/NearbyMediums( 2949): [DeviceCapabilities] Skip refreshing cached wifi channels because it is not supported (refreshCacheWifiChannelsRightAfterNetworkCallbackInvoked:false isWifiGetUsableChannelsSupported:false)
-11-07 11:06:07.025 D/NetworkMonitor/151( 3204): PROBE_DNS developers.google.cn 93ms OK 74.125.131.110
+11-07 11:06:07.025 D/NetworkMonitor/151( 3204): PROBE_DNS developers.google.cn 93ms OK LAN_IP_35
 11-07 11:06:07.029 I/WiFi_PRO_WifiProStateMachine( 1529): accessType = : 4,qosLevel = 3,wifiProNoInternetAccess = false
 11-07 11:06:07.029 I/WiFi_PRO_WifiProConfigStore( 1529): ab41BF1B38, internetAccessType updateWifiConfig Succeed
 11-07 11:06:07.029 I/WiFi_PRO_EvaluateController( 1529): updateEvaluateRecords internetAccessType succeed! new type =  0
-11-07 11:06:07.029 I/WiFi_PRO_WifiProStateMachine( 1529): After reset wifi network type, mCurrentSsid = ab41BF1B38, accessType = 0, qosLevel = 0
+11-07 11:06:07.029 I/WiFi_PRO_WifiProStateMachine( 1529): After reset wifi network type, mCurrentSsid = <SSID>, accessType = 0, qosLevel = 0
 11-07 11:06:07.029 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 82
 11-07 11:06:07.033 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 11:06:07.033 D/Choreographer( 4450): still have 44 traversal callbacks
@@ -5238,7 +5238,7 @@
 11-07 11:06:07.037 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:1073,returnCode:0, latencyMs:7, netId:151,DnsCount:81, FailCount:19, wifiNetId:151, StatEnum:0
 11-07 11:06:07.038 I/Oyna    ( 7278): ack kind=2 size=41
 11-07 11:06:07.038 I/Oyna    ( 7278): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 11:06:07.040 I/Oyna    ( 7278): OYN2 UDP punch sent to 192.168.1.5:35610 from 42043
+11-07 11:06:07.040 I/Oyna    ( 7278): OYN2 UDP punch sent to WIN_PC_IP:35610 from 42043
 11-07 11:06:07.040 I/Oyna    ( 7278): no trust records to send
 11-07 11:06:07.041 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 11:06:07.042 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:1073,returnCode:0, latencyMs:8, netId:151,DnsCount:82, FailCount:19, wifiNetId:151, StatEnum:0
@@ -5248,7 +5248,7 @@
 11-07 11:06:07.054 I/WiFi_PRO_WifiProUIDisplayManager( 1529): notificateNetAccessChange hasInternet = true
 11-07 11:06:07.054 E/HwDualBandManager( 1529): DefaultState MSG_WIFI_CONNECTED
 11-07 11:06:07.054 E/HwDualBandManager( 1529): Enter ConnectedState
-11-07 11:06:07.055 E/HwDualBandManager( 1529): Enter ConnectedState ssid = ab41BF1B38
+11-07 11:06:07.055 E/HwDualBandManager( 1529): Enter ConnectedState ssid = <SSID>
 11-07 11:06:07.055 I/HwAutoConnectManager( 1529): ##MSG_RECV_NETWORK_CONNECTED
 11-07 11:06:07.056 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed
 11-07 11:06:07.068 W/RealtimeClientManager( 4263): Channel state: MqttChannelState{mConnectionState=CONNECTED, mDisconnectionReason=null, mLastConnectionMs=47705046, mLastDisconnectMs=47721047}
@@ -5269,7 +5269,7 @@
 11-07 11:06:07.175 D/wpa_supplicant( 8930): CTRL-DEBUG: ctrl_sock-sendto: sock=15 sndbuf=212992 outq=0 send_len=1348
 11-07 11:06:07.176 E/QMI_FW  ( 1652): qmi_cci_get_ref: ref count increased 2
 11-07 11:06:07.177 E/QMI_FW  ( 1652): qmi_cci_get_ref: ref count increased 2
-11-07 11:06:07.184 D/NetworkMonitor/151( 3204): PROBE_DNS connectivitycheck.platform.hihonorcloud.com 22ms OK 27.128.217.41,218.94.231.41,182.40.54.41,175.12.90.41,119.167.237.41,171.214.23.41,111.225.213.41,124.237.233.41,61.147.237.41,183.60.227.41
+11-07 11:06:07.184 D/NetworkMonitor/151( 3204): PROBE_DNS connectivitycheck.platform.hihonorcloud.com 22ms OK LAN_IP_16,LAN_IP_21,LAN_IP_19,LAN_IP_15,LAN_IP_18,LAN_IP_23,LAN_IP_14,LAN_IP_20,LAN_IP_17,LAN_IP_22
 11-07 11:06:07.190 W/RealtimeClientManager( 4263): Channel state: MqttChannelState{mConnectionState=CONNECTED_AND_ACKED, mDisconnectionReason=null, mLastConnectionMs=47722672, mLastDisconnectMs=47721047}
 11-07 11:06:07.201 D/NetworkMonitor/151( 3204): PROBE_HTTP http://developers.google.cn/generate_204 time=179ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Connection=[close], Content-Length=[0], Cross-Origin-Resource-Policy=[cross-origin], Date=[Sat, 07 Nov 2026 06:06:07 GMT], X-Android-Received-Millis=[1794031567200], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1794031567118]}
 11-07 11:06:07.210 I/VolteParaOptimization( 3145): process wifi changed
@@ -5309,15 +5309,15 @@
 11-07 11:06:07.405 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:1073,returnCode:0, latencyMs:3, netId:151,DnsCount:85, FailCount:19, wifiNetId:151, StatEnum:0
 11-07 11:06:07.412 D/NetworkMonitor/151( 3204): PROBE_HTTPS https://developers.google.cn/generate_204 time=387ms ret=204 request={Connection=[close], User-Agent=[Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36]} headers={null=[HTTP/1.1 204 No Content], Alt-Svc=[h3=":443"; ma=2592000,h3-29=":443"; ma=2592000], Connection=[close], Content-Length=[0], Cross-Origin-Resource-Policy=[cross-origin], Date=[Sat, 07 Nov 2026 06:06:07 GMT], X-Android-Received-Millis=[1794031567411], X-Android-Response-Source=[NETWORK 204], X-Android-Selected-Protocol=[http/1.1], X-Android-Sent-Millis=[1794031567242]}
 11-07 11:06:07.413 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed
-11-07 11:06:07.414 D/NetworkMonitor/151( 3204): Strict mode hostname resolution 9ms OK 94.140.14.14,94.140.15.15
+11-07 11:06:07.414 D/NetworkMonitor/151( 3204): Strict mode hostname resolution 9ms OK LAN_IP_26,LAN_IP_27
 11-07 11:06:07.415 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
-11-07 11:06:07.415 D/NetworkMonitor/151( 3204): Strict mode hostname resolution OK: dns.adguard.com [/2a10:50c0::ad2:ff, /2a10:50c0::ad1:ff, /94.140.14.14, /94.140.15.15]
-11-07 11:06:07.417 W/DnsManager( 1529): updatePrivateDns(151, PrivateDnsConfig{strict:dns.adguard.com/[/2a10:50c0::ad2:ff, /2a10:50c0::ad1:ff, /94.140.14.14, /94.140.15.15], dohName=, dohIps=[], dohPath=, dohPort=-1})
-11-07 11:06:07.417 D/ConnectivityService( 1529): Setting DNS servers for network 151 to [/192.168.1.1]
-11-07 11:06:07.417 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [192.168.1.1], domains: [], tlsName: dns.adguard.com, tlsServers: [94.140.14.14, 94.140.15.15], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: [wlan0]})
+11-07 11:06:07.415 D/NetworkMonitor/151( 3204): Strict mode hostname resolution OK: dns.adguard.com [/2a10:50c0::ad2:ff, /2a10:50c0::ad1:ff, /LAN_IP_26, /LAN_IP_27]
+11-07 11:06:07.417 W/DnsManager( 1529): updatePrivateDns(151, PrivateDnsConfig{strict:dns.adguard.com/[/2a10:50c0::ad2:ff, /2a10:50c0::ad1:ff, /LAN_IP_26, /LAN_IP_27], dohName=, dohIps=[], dohPath=, dohPort=-1})
+11-07 11:06:07.417 D/ConnectivityService( 1529): Setting DNS servers for network 151 to [/ROUTER_IP]
+11-07 11:06:07.417 D/DnsManager( 1529): sendDnsConfigurationForNetwork(ResolverParamsParcel{netId: 151, sampleValiditySeconds: 1800, successThreshold: 25, minSamples: 8, maxSamples: 64, baseTimeoutMsec: 0, retryCount: 0, servers: [ROUTER_IP], domains: [], tlsName: dns.adguard.com, tlsServers: [LAN_IP_26, LAN_IP_27], tlsFingerprints: [], caCertificate: , tlsConnectTimeoutMs: 0, resolverOptions: null, transportTypes: [1], meteredNetwork: false, dohParams: null, interfaceNames: [wlan0]})
 11-07 11:06:07.419 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:1073,returnCode:0, latencyMs:4, netId:151,DnsCount:86, FailCount:19, wifiNetId:151, StatEnum:0
-11-07 11:06:07.419 W/resolv  ( 1040): Validating DnsTlsServer {94.140.15.15/dns.adguard.com} with mark 0xf0097
-11-07 11:06:07.422 W/resolv  ( 1040): Validating DnsTlsServer {94.140.14.14/dns.adguard.com} with mark 0xf0097
+11-07 11:06:07.419 W/resolv  ( 1040): Validating DnsTlsServer {LAN_IP_27/dns.adguard.com} with mark 0xf0097
+11-07 11:06:07.422 W/resolv  ( 1040): Validating DnsTlsServer {LAN_IP_26/dns.adguard.com} with mark 0xf0097
 11-07 11:06:07.425 I/VolteParaOptimization( 3145): process wifi changed
 11-07 11:06:07.429 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:06:07.429 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -5420,8 +5420,8 @@
 11-07 11:06:07.893 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 11:06:07.899 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:07.901 I/Hicom_Monitor( 3145): notifyWifiRssiChanged, newRssi: -60
-11-07 11:06:07.903 W/resolv  ( 1040): validateDnsTlsServer returned 1 for {94.140.15.15/dns.adguard.com}
-11-07 11:06:07.903 W/resolv  ( 1040): validateDnsTlsServer returned 1 for {94.140.14.14/dns.adguard.com}
+11-07 11:06:07.903 W/resolv  ( 1040): validateDnsTlsServer returned 1 for {LAN_IP_27/dns.adguard.com}
+11-07 11:06:07.903 W/resolv  ( 1040): validateDnsTlsServer returned 1 for {LAN_IP_26/dns.adguard.com}
 11-07 11:06:07.903 W/resolv  ( 1040): Validation success
 11-07 11:06:07.904 W/resolv  ( 1040): Validation success
 11-07 11:06:07.906 I/FactorChangeMonitor( 3372): onLinkPropertiesChanged
@@ -5559,22 +5559,22 @@
 11-07 11:06:08.225 I/ConnectInfo( 3372): recordAddressInfo: retrieveAll, name: bond0, ip: null, mac: 16:28:77***
 11-07 11:06:08.231 I/ConnectInfo( 3372): recordAddressInfo: retrieveAll, name: p2p0, ip: null, mac: 2A:12:93***
 11-07 11:06:08.240 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:08.240 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:08.240 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:08.240 I/DeviceMonitorService( 3372): monitor try to get ip, count: 0
-11-07 11:06:08.241 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:08.241 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:08.241 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:08.241 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
-11-07 11:06:08.241 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:08.241 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:08.241 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:08.241 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:08.241 D/DeviceMonitorService( 3372): getLocalBasicInfo is called
 11-07 11:06:08.241 I/DeviceMonitorService( 3372): myself process
 11-07 11:06:08.241 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 0
 11-07 11:06:08.241 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
 11-07 11:06:08.241 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
 11-07 11:06:08.241 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
-11-07 11:06:08.241 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:08.241 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
 11-07 11:06:08.241 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 1
-11-07 11:06:08.241 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:08.241 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:08.241 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
 11-07 11:06:08.242 D/FactorChangeMonitor( 3372): use interface: ^(ap|wlan)[0-9]{1}$
 11-07 11:06:08.243 D/DeviceInfoUtils( 3372): intfName: wlan0; Address: ***8.1.10
@@ -5990,7 +5990,7 @@
 11-07 11:06:08.380 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:06:08.380 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 11:06:08.389 I/TrafficStats( 2949): tagSocketFd(-1, 1031, -1) failed with errno-9
-11-07 11:06:08.391 D/NetworkMonitor/151( 3204): PROBE_PRIVDNS 87f25df3-dnsotls-ds.metric.gstatic.com 973696us: [87f25df3-dnsotls-ds.metric.gstatic.com/142.251.14.94]
+11-07 11:06:08.391 D/NetworkMonitor/151( 3204): PROBE_PRIVDNS 87f25df3-dnsotls-ds.metric.gstatic.com 973696us: [87f25df3-dnsotls-ds.metric.gstatic.com/LAN_IP_28]
 11-07 11:06:08.391 E/msgr.msys(26300): E[N mns:DGWClient]onResolverSuccess(417)=>Cache refresh succeeded with system DNS resolver. IP count: 1
 11-07 11:06:08.392 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 11:06:08.395 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:10036,returnCode:0, latencyMs:1389, netId:151,DnsCount:87, FailCount:19, wifiNetId:151, StatEnum:0
@@ -6006,7 +6006,7 @@
 11-07 11:06:08.403 D/com.android.ons.ONSProfileActivator( 3610): Internet connection available
 11-07 11:06:08.408 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:10192,returnCode:0, latencyMs:1400, netId:151,DnsCount:89, FailCount:19, wifiNetId:151, StatEnum:0
 11-07 11:06:08.410 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:1073,returnCode:0, latencyMs:970, netId:151,DnsCount:90, FailCount:19, wifiNetId:151, StatEnum:0
-11-07 11:06:08.411 I/GnssNetworkConnectivityHandler( 1529): updateNetworkState, state=CLOSED, connected=true, network=151, capabilities=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&VALIDATED&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps TransportInfo: <SSID: <unknown ssid>, Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -60, Link speed: 86Mbps, Tx Link speed: 86Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 86Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: -1, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none><none>MLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -60 AdminUids: [1000] SSID: "abu_home" UnderlyingNetworks: Null], availableNetworkCount: 1
+11-07 11:06:08.411 I/GnssNetworkConnectivityHandler( 1529): updateNetworkState, state=CLOSED, connected=true, network=151, capabilities=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&VALIDATED&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=30619Kbps LinkDnBandwidth>=45584Kbps TransportInfo: <SSID: <unknown ssid>, Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 4, RSSI: -60, Link speed: 86Mbps, Tx Link speed: 86Mbps, Max Supported Tx Link speed: 72Mbps, Rx Link speed: 86Mbps, Max Supported Rx Link speed: 72Mbps, Frequency: 2462MHz, Net ID: -1, Metered hint: false, score: 0, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none><none>MLO Information: , AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>> SignalStrength: -60 AdminUids: [1000] SSID: "<SSID>" UnderlyingNetworks: Null], availableNetworkCount: 1
 11-07 11:06:08.434 D/ConnectivityService( 1529): NetReassign [no changes] [c 0] [a 3] [i 32]
 11-07 11:06:08.436 I/FactorChangeMonitor( 3372): 151onCapabilitiesChanged: { internet: true, validated: true}
 11-07 11:06:08.436 I/HwConnectivityExService( 1529): onCapabilitiesChanged: network is wifi
@@ -6255,7 +6255,7 @@
 11-07 11:06:08.510 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:08.512 I/QImsService( 3610): ImsServiceStateReceiver : shallShowHDIcon config showHDIcon : true phoneId : 1
 11-07 11:06:08.512 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 11:06:08.513 I/WifiClientModeImpl( 1529): Default Gateway MAC address of 00:eb:d8:ad:35:81 from routes is : 54:c2:50:c1:98:b0
+11-07 11:06:08.513 I/WifiClientModeImpl( 1529): Default Gateway MAC address of <MAC_ADDRESS> from routes is : <MAC_ADDRESS>
 11-07 11:06:08.513 D/ImsMultiEndpointImpl( 3610): Message received: what = 2
 11-07 11:06:08.513 D/ImsMultiEndpointImpl( 3610): EVENT_CAPABILITIES_CHANGED
 11-07 11:06:08.513 D/ImsMultiEndpointImpl( 3610): updateCapabilities:: Video = false, Voice = false
@@ -6410,23 +6410,23 @@
 11-07 11:06:08.573 W/BroadcastQueue( 1529): Skipping delivery of excluded package Intent { act=android.intent.action.SERVICE_STATE flg=0x1000010 (has extras) } to ProcessRecord{d6a6e26 3610:com.android.phone/1001} (pid=3610, uid=1001) excludes package com.android.phone due to sender android (uid 1001)
 11-07 11:06:08.573 W/BroadcastQueue( 1529): Skipping delivery of excluded package Intent { act=android.intent.action.SERVICE_STATE flg=0x1000010 (has extras) } to ProcessRecord{d6a6e26 3610:com.android.phone/1001} (pid=3610, uid=1001) excludes package com.android.phone due to sender android (uid 1001)
 11-07 11:06:08.574 E/ConnectInfo( 3372): getBluetoothAddress is empty
-11-07 11:06:08.574 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: 655B78FAAA316C74BC48489FF315A5B6***, type: 2
+11-07 11:06:08.574 I/DeviceRepository( 3372): postDeviceInfoChanged, deviceId: <DEVICE_ID>, type: 2
 11-07 11:06:08.574 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 0
 11-07 11:06:08.574 I/DeviceInfoSynchronize( 3372): handleMessage: send info type: 1
 11-07 11:06:08.574 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 0
 11-07 11:06:08.574 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
-11-07 11:06:08.574 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916
+11-07 11:06:08.574 I/DeviceRepository( 3372): postDeviceInfoChanged, local device, type: 2, networkId: <DEVICE_ID>
 11-07 11:06:08.574 I/DeviceInfoSynchronize( 3372): sendDeviceInfo for type: 1
 11-07 11:06:08.574 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
 11-07 11:06:08.574 D/DeviceRepository( 3372): getAllDevicesIDByIdType is called, and return number of deviceId: 0, type: 2
 11-07 11:06:08.574 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v0,  type: 2
-11-07 11:06:08.574 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:08.575 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:08.574 I/DeviceRepository( 3372): num = 1 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:08.575 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:08.575 D/DeviceMonitorService( 3372): getLocalBasicInfo is called
 11-07 11:06:08.575 W/BroadcastQueue( 1529): Permission Denial: receiving Intent { act=android.intent.action.SERVICE_STATE flg=0x1000010 (has extras) } to com.google.android.cellbroadcastreceiver/com.android.cellbroadcastreceiver.CellBroadcastReceiver requires android.permission.READ_PHONE_STATE due to sender android (uid 1001)
 11-07 11:06:08.575 I/DeviceMonitorService( 3372): myself process
-11-07 11:06:08.575 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: D96680C52663093BAA202574A28A9FA75F2818FD428AF2FF37D0A8D6B813A916 type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
-11-07 11:06:08.576 E/DeviceRepository( 3372): device info is null, key=D96680C52663093BAA202574A28A9FA7***
+11-07 11:06:08.575 I/DeviceRepository( 3372): num = 0 onDeviceInfoChanged v1, devId: <DEVICE_ID> type: DeviceInfoType{name=NETWORK_INFO, mValue=2}
+11-07 11:06:08.576 E/DeviceRepository( 3372): device info is null, key=<DEVICE_ID>
 11-07 11:06:08.576 I/WiFi_PRO_EvaluateController( 1529): updateEvaluateRecords internetAccessType succeed! new type =  4
 11-07 11:06:08.576 I/WiFi_PRO_WifiProStateMachine( 1529): WiFi internet check level = 5, isKeepConnected = false, mIsUserHandoverWiFi = false
 11-07 11:06:08.576 D/ServiceStateProvider( 3610): subId=1
@@ -6504,14 +6504,14 @@
 11-07 11:06:08.620 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:08.625 I/QosMonitor( 1529): resetRtt: rttType = 3
 11-07 11:06:08.625 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 8
-11-07 11:06:08.625 E/HwDualBandManager( 1529): Enter InternetReadyState mCurrentSSID = ab41BF1B38
+11-07 11:06:08.625 E/HwDualBandManager( 1529): Enter InternetReadyState mCurrentSSID = <SSID>
 11-07 11:06:08.626 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:08.627 I/Hicom_Monitor( 3145): notifyWifiInternetAccessChanged, isWiFiNoInternet: false
 11-07 11:06:08.627 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:5
 11-07 11:06:08.627 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:08.628 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: d09185d, pkg=com.google.android.gms, whenElapsed=48024111, shbElapsed= 0
 11-07 11:06:08.630 I/HwDualBandManager( 1529): getAuthType  networkId= 71 config.getAuthType() = 1
-11-07 11:06:08.631 I/HwDualBandManager( 1529): ConnectedState apInfo.mApBSSID = 00:eb:**:**:35:81  apInfo.mApSSID = ab41BF1B38 apInfo.mChannelFrequency = 2462 apInfo.mServingBand = 1
+11-07 11:06:08.631 I/HwDualBandManager( 1529): ConnectedState apInfo.mApBSSID = 00:eb:**:**:35:81  apInfo.mApSSID = <SSID> apInfo.mChannelFrequency = 2462 apInfo.mServingBand = 1
 11-07 11:06:08.631 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:06:08.640 W/HwDualBandManager( 1529): updateAPRelation
 11-07 11:06:08.640 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 12
@@ -6524,7 +6524,7 @@
 11-07 11:06:08.652 E/HwDualBandManager( 1529): handleDualbandWifiMixType
 11-07 11:06:08.654 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 12
 11-07 11:06:08.655 E/HwDualBandManager( 1529): mMixLists.size() = 3
-11-07 11:06:08.656 I/HwDualBandManager( 1529): ssid = MA985424C9 have no internet
+11-07 11:06:08.656 I/HwDualBandManager( 1529): ssid = <SSID> have no internet
 11-07 11:06:08.661 E/HwDualBandManager( 1529): filter mMixAPList.size() = 0
 11-07 11:06:08.667 D/QCNEJ/WlanStaInfoRelay( 3562): Received action: android.net.wifi.LINK_CONFIGURATION_CHANGED
 11-07 11:06:08.667 E/QCNEJ/WlanStaInfoRelay( 3562): update link properties given null lp
@@ -6763,7 +6763,7 @@
 11-07 11:06:10.622 I/TrafficMonitor( 1529): count:1,rx_sum:0,tx_sum:0,rxBytes:0,during_ms:0,rx_speed:0.0,tx_speed:0.0,rto:0.0
 11-07 11:06:10.623 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 0 ,tx_speed = 0 ,isSpeedOk = false ,mBestSpeedInPeriod = 0
 11-07 11:06:10.634 W/rot_commitq_0_0(  423): type=1400 audit(0.0:204226): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 11:06:10.736 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:06:10.736 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:06:10.737 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:06:10.838 I/cnss-daemon( 1738): Ready to update GW parameters
 11-07 11:06:10.839 E/cnss-daemon( 1738): Invalid mac address
@@ -7111,7 +7111,7 @@
 11-07 11:06:16.868 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:06:16.869 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:06:16.869 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:06:16.876 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:06:16.876 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:06:16.876 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:06:16.940 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:06:16.940 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -7119,7 +7119,7 @@
 11-07 11:06:16.957 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:06:16.957 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:06:16.958 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 2. reason:!mustComposite
-11-07 11:06:16.982 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:06:16.982 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:06:16.983 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:06:17.029 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 52
 11-07 11:06:17.029 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 68

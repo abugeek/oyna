@@ -1,6 +1,6 @@
 //! Pairs with a remote host and checks that a device session carries video.
 //!
-//! `cargo run -p oyna-device --example pair_remote -- 192.168.1.3 5901`
+//! `cargo run -p oyna-device --example pair_remote -- <host-address> 5901`
 //!
 //! `OYNA_ONCE=1` answers "Just this once", then checks that nothing was
 //! stored and, after the session and the reconnect grace, that the host

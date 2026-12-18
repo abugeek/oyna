@@ -20,7 +20,7 @@ mapping (05-M1) and the FFI surface (03-M5, Windows half) were already merged.
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 64 test binaries, 1010 tests, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
-| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj` | rig (`abupc`, Windows 11, RTX 5070) | succeeded, 0 warnings, 0 errors |
+| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj` | rig (`win-pc`, Windows 11, RTX 5070) | succeeded, 0 warnings, 0 errors |
 | `dotnet test Oyna.WinUI.Tests/Oyna.WinUI.Tests.csproj` | rig | 6 tests, 0 failures |
 
 The rig run used a throwaway worktree at `D:/tmp/oyna-verify` on this branch;

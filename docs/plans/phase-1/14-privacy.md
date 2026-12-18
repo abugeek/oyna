@@ -21,7 +21,7 @@ Related: plan 13 (security; rule 8 "logs carry no secrets"), vision
 
 | Area | Today | Problem |
 |---|---|---|
-| mDNS advertising | `crates/bonjour-discovery/src/advertiser.rs` puts `name` (device name, e.g. "abdullahs-mac-mini"), a permanent `uuid`, `os`, `ver`, `codec`, `fps` in TXT records; the Swift host's `Advertiser.swift` advertises the Mac's name | Anyone on school/café Wi-Fi can see who owns the machine and track it over time |
+| mDNS advertising | `crates/bonjour-discovery/src/advertiser.rs` puts `name` (device name, e.g. "mac-host"), a permanent `uuid`, `os`, `ver`, `codec`, `fps` in TXT records; the Swift host's `Advertiser.swift` advertises the Mac's name | Anyone on school/café Wi-Fi can see who owns the machine and track it over time |
 | Planned TXT (plan 02) | `mid` = hash of `IOPlatformUUID` | A permanent machine identifier |
 | Tauri log | `src-tauri/src/app_log.rs` appends to `/tmp/oyna-app.log` (macOS) or the temp dir, no size limit | Readable by other local users on macOS; grows forever |
 | Swift / Android logs | stdout / `Log.i` with peer IPs and device names (`CoreListener.swift`, `Server.swift`, `MainActivity.kt`) | Addresses and names in plain logs |

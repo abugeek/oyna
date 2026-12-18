@@ -24,8 +24,8 @@ target it already had.
 | `./gradlew connectedDebugAndroidTest` | TFY-LX1, Android 13 | 28 tests, 0 failures |
 | `./gradlew lintDebug` | Mac mini | 9 errors, all pre-existing; none in the new code |
 | `npm run check:ipc` | Mac mini | 49 commands checked, table matches |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc`, Windows 11, RTX 5070 | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1010 tests, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc`, Windows 11, RTX 5070 | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 1010 tests, 0 failures |
 
 **Not verified: the plan's rig check, which is "—" for this milestone.** M2 has
 no rig check of its own; the audible result is M3's click-track measurement,

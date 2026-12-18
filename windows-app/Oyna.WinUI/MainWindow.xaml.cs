@@ -1303,15 +1303,6 @@ public sealed partial class MainWindow : Window
                 InfoBarSeverity.Warning);
             return;
         }
-        if (card.IsRoomPanel)
-        {
-            var target = card.Host.Contains(':')
-                ? $"[{card.Host}]:{card.Port}"
-                : $"{card.Host}:{card.Port}";
-            CastToRoom(card.Name, target);
-            ShowDevicesInfo($"Casting this PC to {card.Name}.", InfoBarSeverity.Success);
-            return;
-        }
         if (card.IsKnown)
         {
             if (!card.IsNearby || string.IsNullOrWhiteSpace(card.Host))
@@ -1394,6 +1385,20 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Whether the device is a Mac this PC paired with, by its name or the
+    /// name it was given here. Unknown devices keep their keys as pressed.
+    /// </summary>
+    private bool IsPairedMac(string name) =>
+        !string.IsNullOrWhiteSpace(name) &&
+        ReadTrustedDevices().Any(item =>
+            item.Platform == PlatformMacOs &&
+            (string.Equals(item.CanonicalName, name, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(item.DisplayName, name, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>The trust store's platform byte for macOS (oyna-core <c>Platform</c>).</summary>
+    private const byte PlatformMacOs = 2;
+
     private readonly Dictionary<string, SessionWindow> _openSessions = new(StringComparer.OrdinalIgnoreCase);
 
     private void OpenDevice(
@@ -1428,6 +1433,7 @@ public sealed partial class MainWindow : Window
             IsMine = _yours.Any(card =>
                 (string.Equals(card.Host, host, StringComparison.OrdinalIgnoreCase) && card.Port == port) ||
                 string.Equals(card.Name, name, StringComparison.OrdinalIgnoreCase)),
+            HostIsMac = IsPairedMac(name),
         };
         var sessionKey = $"{host}:{port}";
         _memory.MarkUsed(name);
@@ -2056,7 +2062,7 @@ public sealed partial class MainWindow : Window
                     index,
                     nameBuf,
                     256,
-                    out _,
+                    out var platform,
                     out var control,
                     keyBuf) != Native.Ok)
             {
@@ -2101,7 +2107,8 @@ public sealed partial class MainWindow : Window
                 kind,
                 askEachTime != 0,
                 permissionsBits,
-                lastSeen));
+                lastSeen,
+                platform));
         }
         return items;
     }
@@ -2979,11 +2986,10 @@ public sealed record TrustedDeviceItem(
     byte Kind,
     bool AskEachTime,
     byte PermissionsBits,
-    ulong LastSeen)
+    ulong LastSeen,
+    byte Platform = 0)
 {
     public bool ClipboardEnabled => (PermissionsBits & Native.PermClipboard) != 0;
 
     public bool FilesEnabled => (PermissionsBits & Native.PermFiles) != 0;
 }
-
-public sealed record TrustedDeviceItem(string Name, string PermissionLabel, string PublicKeyHex);

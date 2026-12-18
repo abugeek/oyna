@@ -6,6 +6,6 @@
 2026-11-06T15:59:31.048629Z DEBUG oyna_device::runtime: pairing confirmation reply received
 2026-11-06T15:59:31.054295Z  INFO oyna_device::keystore_windows: asking for the Windows Hello device unlock reason="Add a device"
 2026-11-06T15:59:37.555730Z  INFO oyna_device::keystore_windows: Windows Hello answered the device unlock result=UserConsentVerificationResult(0)
-2026-11-06T15:59:37.558777Z  INFO oyna_host_engine::engine: device paired peer=192.168.1.10:39126 device=dev#f4ac8d
+2026-11-06T15:59:37.558777Z  INFO oyna_host_engine::engine: device paired peer=PHONE_IP:39126 device=dev#f4ac8d
 2026-11-06T15:59:40.630020Z  INFO oyna_device::keystore_windows: asking for the Windows Hello device unlock reason="Introduce your devices"
 2026-11-06T15:59:48.425519Z  INFO oyna_device::keystore_windows: Windows Hello answered the device unlock result=UserConsentVerificationResult(0)

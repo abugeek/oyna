@@ -20,7 +20,7 @@ reads, and it does not depend on the driver.
 | `cargo fmt --all -- --check` | Mac mini (macOS 27.2, arm64) | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 64 test binaries, 1028 tests, 0 failures |
-| `cargo test --workspace --exclude oyna-tauri` | rig (`abupc`, Windows 11, RTX 5070) | all binaries pass |
+| `cargo test --workspace --exclude oyna-tauri` | rig (`win-pc`, Windows 11, RTX 5070) | all binaries pass |
 | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig | clean |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
 

@@ -88,7 +88,7 @@ The prompt names the peer address, not a verified name.
 
 **R5 — mDNS is unauthenticated (low).**
 The record is neutral (`rid`, `role`, `state`, `ver`) and the SRV target still
-uses the Mac's Local Host Name (`Abdullahs-Mac-mini.local`). Old builds that
+uses the Mac's Local Host Name (`mac-host.local`). Old builds that
 have not updated advertise personal `name`/`uuid` fields. The setup warning
 about a personal host name (plan 14 A) is not implemented.
 

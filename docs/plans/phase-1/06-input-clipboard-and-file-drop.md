@@ -139,7 +139,7 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
 - **Limits:** per file `maxFileBytes`; per transfer `maxTransferBytes`; reject
   if free space after the transfer would drop below 2 GiB.
 - **Consent:** own devices with `files` → no prompt, a banner "Receiving 3
-  files from ABUPC" with Cancel. **One-off visitors (owner decision): every
+  files from WIN-PC" with Cancel. **One-off visitors (owner decision): every
   transfer asks the person at the Mac** through `HostPrompter`
   ("<visitor> wants to send 2 files (14 MB): report.pdf, notes.txt. Only accept
   files you expect." Accept / Decline; no answer in 25 s = declined, status 1).

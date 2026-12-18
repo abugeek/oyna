@@ -51,9 +51,9 @@ pub use session::{
     session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 pub use trust::{
-    APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, MY_DEVICES_REVIEW_AFTER,
-    MY_DEVICES_SOFT_CAP, ONCE_LIFETIME, ONCE_RECONNECT_GRACE, ONCE_START_WINDOW, Permissions,
-    Platform, RecordBody, SignedRecord, TrustError, TrustStore, TrustedDevice, WakeDetails,
-    WakeInterface,
+    APPROVAL_LIFETIME, Approval, ApprovalRequest, ApprovalSummary, DeviceEvent, DeviceKind,
+    MY_DEVICES_REVIEW_AFTER, MY_DEVICES_SOFT_CAP, ONCE_LIFETIME, ONCE_RECONNECT_GRACE,
+    ONCE_START_WINDOW, Permissions, Platform, RecordBody, SignedRecord, TrustError, TrustStore,
+    TrustedDevice, WakeDetails, WakeInterface,
 };
 pub use upgrade::{UpgradeChannel, UpgradeHello, UpgradeRole, certificate_fingerprint};

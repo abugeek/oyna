@@ -7,11 +7,11 @@ Run it from a non-loopback machine; the Windows host deliberately suppresses
 relative injection for local clients.
 
 Example:
-    python scripts/remote-relative-probe.py 192.168.1.5 5901
+    python scripts/remote-relative-probe.py <WIN_HOST> 5901
 
 Expected on the host (with --log-input):
-    input: mouse peer=192.168.1.3 x=40 y=25 ... action=4
-    input: mouse peer=192.168.1.3 x=65521 y=65526 ... action=4
+    input: mouse peer=<THIS_MACHINE> x=40 y=25 ... action=4
+    input: mouse peer=<THIS_MACHINE> x=65521 y=65526 ... action=4
 and the host cursor should end up +25,+15 pixels from where it started.
 """
 from __future__ import annotations

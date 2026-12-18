@@ -92,10 +92,7 @@ struct Recorder {
 
 impl Recorder {
     fn events(&self) -> Vec<String> {
-        self.events
-            .lock()
-            .map(|events| events.clone())
-            .unwrap_or_default()
+        self.events.lock().map_or_default(|events| events.clone())
     }
 }
 

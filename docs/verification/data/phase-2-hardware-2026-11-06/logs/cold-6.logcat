@@ -152,7 +152,7 @@
 11-07 11:01:45.672 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:01:45.672 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:01:45.672 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 11:01:45.675 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:01:45.675 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:01:45.675 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:01:45.675 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:01:45.675 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -597,7 +597,7 @@
 11-07 11:01:45.960 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:01:45.960 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:01:45.960 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
-11-07 11:01:45.966 D/nativeloader( 6778): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:01:45.966 D/nativeloader( 6778): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:01:45.970 W/abugeek.android( 6778): ApkAssets1 has N = 0
 11-07 11:01:45.970 W/abugeek.android( 6778): ApkAssets1 has N = 0
 11-07 11:01:45.978 W/HwCust  ( 6778): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1059,7 +1059,7 @@
 11-07 11:01:46.404 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3381] address:0xb400007bb0c499a0 has destroyed
 11-07 11:01:46.405 I/Oyna    ( 6778): low-latency Wi-Fi lock acquired
 11-07 11:01:46.420 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:01:46.476 D/nativeloader( 6778): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:01:46.476 D/nativeloader( 6778): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:01:46.566 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:01:46.567 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:01:46.569 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
@@ -1079,10 +1079,10 @@
 11-07 11:01:46.636 W/VideoCapabilities( 6778): Unsupported mime image/vnd.android.heic
 11-07 11:01:46.689 W/VideoCapabilities( 6778): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:01:46.690 W/VideoCapabilities( 6778): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:01:46.714 D/nativeloader( 6778): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
+11-07 11:01:46.714 D/nativeloader( 6778): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:01:46.728 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:01:46.729 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 11:01:46.744 I/Oyna    ( 6778): start 192.168.1.5:5901
+11-07 11:01:46.744 I/Oyna    ( 6778): start WIN_PC_IP:5901
 11-07 11:01:46.749 I/HwForceDarkManager( 6778): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:01:46.754 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 2. reason:!mustComposite
 11-07 11:01:46.761 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1147,7 +1147,7 @@
 11-07 11:01:46.822 V/InputMethodManagerService( 1529): Creating new session for client ClientState{6643c5b uid=10248 pid=6778 displayId=0}
 11-07 11:01:46.823 V/InputMethodManagerService( 1529): Creating new accessibility sessions for client ClientState{6643c5b uid=10248 pid=6778 displayId=0}
 11-07 11:01:46.824 V/InputMethod( 5032): unbindInput(): binding=InputBinding{android.os.BinderProxy@9be0175 / uid 10095 / pid 3498} ic=RemoteInputConnection{idHash=#7daa145}
-11-07 11:01:46.824 I/Oyna    ( 6778): OYN2 UDP punch sent to 192.168.1.5:39775 from 41274
+11-07 11:01:46.824 I/Oyna    ( 6778): OYN2 UDP punch sent to WIN_PC_IP:39775 from 41274
 11-07 11:01:46.825 I/DecorView[]( 5032): set decor visibility 8
 11-07 11:01:46.825 D/InputEventReceiver( 5032): dispatchInputInterval 0
 11-07 11:01:46.827 V/InputMethodManagerService( 1529): Enabling: SessionState{uid 10248 pid 6778 method 849035a session 6dd95d1 channel ClientState{6643c5b uid=10248 pid=6778 displayId=0} (server)}
@@ -1766,9 +1766,9 @@
 11-07 11:01:53.220 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:01:53.221 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:01:53.420 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:01:53.434 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:01:53.434 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:01:53.435 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:01:53.503 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:01:53.503 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:01:53.503 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:53.513 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -59, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 4281406, currentTxPackets: 33693, currentTxFailed: 4, currentRxBytes: 650757384, currentRxPackets: 566107
 11-07 11:01:53.514 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827

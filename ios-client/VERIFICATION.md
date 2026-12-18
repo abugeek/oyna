@@ -81,7 +81,7 @@ fixture cleanup. No Screen Recording or Accessibility permission is needed for m
   desktop/capture cadence was lower. This is not a 60/120 fps benchmark.
   Later the capture source became unavailable and the host closed the session;
   busy/unavailable capture responses are treated as retryable by the client.
-- Existing Windows host `192.168.1.5:5901` accepted TCP connections but returned
+- Existing Windows host `WIN_PC_IP:5901` accepted TCP connections but returned
   no OYN1 response to either TCP or UDP requests during this run. Its live
   streaming path could not be validated. It has not received the new macOS
   pairing/audio/clipboard/display extensions.

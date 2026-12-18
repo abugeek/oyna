@@ -50,6 +50,8 @@ const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
 
 /// How often the host asks what its own cursor is doing (plan 07 M6).
 const CURSOR_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+/// How often a running session checks that its device is still trusted.
+const TRUST_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How often the host asks whether a full-screen game is in front (plan 02 M5).
 ///
@@ -889,7 +891,9 @@ where
     let mut cursor_tick = tokio::time::interval(CURSOR_CHECK_INTERVAL);
     cursor_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut cursor_captured = false;
-    let upgrade_in_flight = Arc::new(AtomicBool::new(false));
+    // A device removed on this host while its session runs is cut off within
+    // about a second, instead of keeping the screen until it disconnects.
+    let mut last_trust_check = Instant::now();
     // Run `read_packet` in its own task so `tokio::select!` only polls a
     // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
     // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
@@ -988,6 +992,15 @@ where
                         }
                     }
                 }
+                if let Some(trust) = trust
+                    && last_trust_check.elapsed() >= TRUST_CHECK_INTERVAL
+                {
+                    last_trust_check = Instant::now();
+                    if !trust.runtime.still_trusts(&trust.peer_key) {
+                        tracing::warn!(%peer, "the device was removed; ending its session");
+                        break Err("the device was removed on this host".to_owned());
+                    }
+                }
                 continue;
             }
             packet = reader_rx.recv() => match packet {
@@ -1071,7 +1084,6 @@ where
             keys,
             &epoch_us,
             &mut visitor_files_ok,
-            &upgrade_in_flight,
         )
         .await;
     };

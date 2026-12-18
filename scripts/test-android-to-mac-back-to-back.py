@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
 Runs multiple back-to-back streaming sessions from Android Host -> Mac Viewer
-using `cargo run -p oyna-host-ffi --example mac_viewer_probe -- 192.168.1.10:5901 --one-off --h264 --secs 4`.
+using `cargo run -p oyna-host-ffi --example mac_viewer_probe -- <ANDROID_HOST>:5901 --one-off --h264 --secs 4`.
 Validates handshake, frame receipt, RTT, and graceful teardown.
 """
 import subprocess
 import time
 import sys
+import os
 
 CYCLES = 5
-TARGET = "192.168.1.10:5901"
+TARGET = (os.environ.get("OYNA_ANDROID_HOST") or sys.exit("Set OYNA_ANDROID_HOST to the Android phone's LAN address (see scripts/RIG.md).")) + ":5901"
 
 def run_cycle(cycle_num):
     print(f"\n==================================================")

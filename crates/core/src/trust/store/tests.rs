@@ -1165,6 +1165,55 @@ fn approving_needs_the_unlock_and_a_host_the_approver_trusts() {
 }
 
 #[test]
+fn an_approval_names_who_asks_and_for_which_device() {
+    let (mut h, p, x) = headless();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    let summary = p.store.describe_approval(&request, NOW).unwrap();
+    assert_eq!(summary.requester_name, "Laptop");
+    assert_eq!(summary.requester_platform, Platform::Windows);
+    assert_eq!(summary.host_name, "Mac mini");
+    // The unlock prompt itself names both, so even a phone app that shows no
+    // dialog of its own never asks the person to approve a nameless stranger.
+    p.store
+        .approve(&request, Permissions::VIEW, &p.identity, NOW)
+        .unwrap();
+    assert_eq!(
+        p.keystore.last_unlock_reason().as_deref(),
+        Some("Let Laptop use Mac mini")
+    );
+    // A device that does not know the host learns nothing from the request.
+    let outsider = Node::personal();
+    assert!(matches!(
+        outsider.store.describe_approval(&request, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+    assert!(matches!(
+        p.store.describe_approval(&request, request.expires_at),
+        Err(TrustError::ApprovalExpired)
+    ));
+}
+
+#[test]
+fn an_approval_shows_a_hostile_name_as_one_short_line() {
+    let (mut h, p, x) = headless();
+    let mut request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    request.requester_name = format!("Mom's\nPhone\u{7}{}", "x".repeat(200));
+    let summary = p.store.describe_approval(&request, NOW).unwrap();
+    assert!(!summary.requester_name.chars().any(char::is_control));
+    assert!(summary.requester_name.starts_with("Mom's Phone"));
+    assert_eq!(summary.requester_name.chars().count(), 48);
+    request.requester_name = " \t ".to_owned();
+    let summary = p.store.describe_approval(&request, NOW).unwrap();
+    assert_eq!(summary.requester_name, "An unnamed device");
+}
+
+#[test]
 fn a_revoked_device_cannot_ask_to_come_back_through_approval() {
     let (mut h, p, x) = headless();
     h.store.revoke(&x.key(), &h.identity, NOW).unwrap();
