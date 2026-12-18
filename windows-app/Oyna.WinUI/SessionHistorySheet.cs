@@ -27,7 +27,7 @@ public sealed partial class MainWindow
             var list = new StackPanel { Spacing = 10 };
             foreach (var session in sessions)
             {
-                var name = string.IsNullOrWhiteSpace(session.Peer) || session.Peer == "Guest"
+                var name = string.IsNullOrWhiteSpace(session.Peer) || session.Peer == Strings.Get("history.guest")
                     ? Strings.Get("history.guest")
                     : session.Peer;
                 var row = new StackPanel { Spacing = 2 };

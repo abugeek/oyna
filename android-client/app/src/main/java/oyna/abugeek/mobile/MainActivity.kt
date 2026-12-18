@@ -1335,6 +1335,7 @@ class MainActivity : ComponentActivity() {
             requestedQualityPercent = quality.qualityPercent,
             deviceCore = runCatching { DeviceCore.get(this) }.getOrNull(),
             oneOff = intent.getBooleanExtra("oneOff", false),
+            visitorName = DeviceCore.deviceName(this),
             initialAudioRoute = audioRoute,
         )
         val initialJitterMs = when {

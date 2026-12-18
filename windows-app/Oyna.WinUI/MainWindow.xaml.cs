@@ -50,6 +50,8 @@ public sealed partial class MainWindow : Window
     private uint _lastFilesPending;
     private int _lastHostState = -1;
     private int _lastTrustedCount = -1;
+    // Viewer count at the last device-list refresh, so "Connected now" follows people coming and going.
+    private long _lastViewerCount = -1;
     private bool _hostPairingOpen;
     private bool _updatingTrustedLists;
     private bool _updatingSettingsCombos;
@@ -215,6 +217,8 @@ public sealed partial class MainWindow : Window
 
     private void ApplyLocalizedCopy()
     {
+        // Every local:Loc key in the XAML, in the language just chosen.
+        Loc.Refresh();
         MyDevicesSectionHeader.Text = Strings.Get("devices.my_devices");
         SavedSectionHeader.Text = Strings.Get("devices.saved");
         NearbySectionHeader.Text = Strings.Get("devices.nearby");
@@ -600,10 +604,10 @@ public sealed partial class MainWindow : Window
         }
         if (menu.Items.Count == 0)
         {
-            menu.Items.Add(new MenuFlyoutItem { Text = "No one nearby yet", IsEnabled = false });
+            menu.Items.Add(new MenuFlyoutItem { Text = Strings.Get("main.no_one_nearby"), IsEnabled = false });
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        var byAddress = new MenuFlyoutItem { Text = "Someone else…" };
+        var byAddress = new MenuFlyoutItem { Text = Strings.Get("main.someone_else") };
         byAddress.Click += (_, _) => ShowAddressForm(oneTimeHelp: true);
         menu.Items.Add(byAddress);
         menu.ShowAt((FrameworkElement)sender);
@@ -640,14 +644,14 @@ public sealed partial class MainWindow : Window
         ShowPlace(ThisPcNav);
     }
 
-    private void UpdateSharingBeacon(string statusText, Windows.UI.Color dotColor)
+    private void UpdateSharingBeacon(string statusText, Windows.UI.Color dotColor, bool paused)
     {
         SharingPaneDot.Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(dotColor);
         SharingPaneBeacon.Visibility = Visibility.Visible;
-        var tip = $"{statusText} — click to manage";
+        var tip = Strings.Format("main.beacon_tip", statusText);
         ToolTipService.SetToolTip(SharingPaneBeacon, tip);
         AutomationProperties.SetName(SharingPaneBeacon, tip);
-        TrayIcon.SetSharing(true, statusText.Contains("paused", StringComparison.OrdinalIgnoreCase));
+        TrayIcon.SetSharing(true, paused);
     }
 
     private void HideSharingBeacon()
@@ -776,7 +780,7 @@ public sealed partial class MainWindow : Window
             var handle = StartDiscovery(out var error);
             if (handle == IntPtr.Zero)
             {
-                LookingText.Text = "Oyna can't look for devices on this network right now.";
+                LookingText.Text = Strings.Get("main.cant_look");
                 Log.Write("discovery", $"start failed ({error}): {Native.LastError()}");
                 return;
             }
@@ -801,12 +805,12 @@ public sealed partial class MainWindow : Window
                     _missedScans[name] = missed;
                 }
             }
-            LookingText.Text = "Watching for devices";
+            LookingText.Text = Strings.Get("main.watching");
             Rebuild();
         }
         catch (Exception error)
         {
-            LookingText.Text = "Oyna can't look for devices on this network right now.";
+            LookingText.Text = Strings.Get("main.cant_look");
             Log.Write("discovery", error.ToString());
         }
         finally
@@ -1088,10 +1092,18 @@ public sealed partial class MainWindow : Window
         };
         yours.Sort(recentFirst);
         saved.Sort(recentFirst);
+        foreach (var card in yours)
+        {
+            card.Preview = _previews.SlotFor(card.CardKey);
+        }
         nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
         Sync(_yours, yours);
         Sync(_saved, saved);
         Sync(_nearby, nearby);
+        if (DevicesPlace.Visibility == Visibility.Visible && AppWindow.IsVisible)
+        {
+            _previews.Refresh(_yours, card => _openSessions.ContainsKey($"{card.Host}:{card.Port}"));
+        }
 
         YoursSection.Visibility = _yours.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SavedSection.Visibility = _saved.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1221,7 +1233,7 @@ public sealed partial class MainWindow : Window
             }
             var primary = new MenuFlyoutItem
             {
-                Text = card.IsKnown ? "Open" : "Add…"
+                Text = card.IsKnown ? Strings.Get("main.connect") : Strings.Get("main.pair")
             };
             primary.Click += (_, _) => OpenOrAdd(card);
             menu.Items.Add(primary);
@@ -1233,7 +1245,7 @@ public sealed partial class MainWindow : Window
             }
             if (!card.IsKnown && !card.NeedsUpdate)
             {
-                var help = new MenuFlyoutItem { Text = "Help someone (view only)" };
+                var help = new MenuFlyoutItem { Text = Strings.Get("main.help_someone_view_only") };
                 help.Click += (_, _) => OpenDevice(card.Name, card.Host, card.Port, Native.AuthOneOff, string.Empty);
                 menu.Items.Add(help);
             }
@@ -1266,7 +1278,7 @@ public sealed partial class MainWindow : Window
             else if (card.IsKnown && _memory.Contains(card.CanonicalName))
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
-                var forget = new MenuFlyoutItem { Text = "Remove from this list" };
+                var forget = new MenuFlyoutItem { Text = Strings.Get("main.remove_from_list") };
                 forget.Click += (_, _) =>
                 {
                     _memory.Forget(card.CanonicalName);
@@ -1301,7 +1313,7 @@ public sealed partial class MainWindow : Window
         if (card.NeedsUpdate)
         {
             ShowDevicesInfo(
-                $"{card.Name} has an old version of Oyna. Update Oyna there, then open it again.",
+                Strings.Format("main.old_version", card.Name),
                 InfoBarSeverity.Warning);
             return;
         }
@@ -1402,6 +1414,7 @@ public sealed partial class MainWindow : Window
     private const byte PlatformMacOs = 2;
 
     private readonly Dictionary<string, SessionWindow> _openSessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CardPreviews _previews = new(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
 
     private void OpenDevice(
         string name,
@@ -1492,7 +1505,7 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        ShareStatusText.Text = "Turning on…";
+        ShareStatusText.Text = Strings.Get("main.turning_on");
         ShareToggle.IsEnabled = false;
         try
         {
@@ -1503,7 +1516,7 @@ public sealed partial class MainWindow : Window
             });
             if (handle == IntPtr.Zero)
             {
-                ShareStatusText.Text = "Couldn't turn on sharing. Try again, or send a report from Settings.";
+                ShareStatusText.Text = Strings.Get("main.share_failed");
                 Log.Write("host", $"start failed ({error}): {Native.LastError()}");
                 ShareToggle.IsOn = false;
                 return;
@@ -1522,7 +1535,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShareStatusText.Text = "Couldn't turn on sharing. Try again, or send a report from Settings.";
+            ShareStatusText.Text = Strings.Get("main.share_failed");
             Log.Write("host", exception.ToString());
             ShareToggle.IsOn = false;
         }
@@ -1546,11 +1559,14 @@ public sealed partial class MainWindow : Window
         var handle = _host;
         _host = IntPtr.Zero;
         ShowSharingOff();
+        // Nobody can be connected once sharing is off; drop "Connected now".
+        _lastViewerCount = -1;
+        RefreshTrustedDevices();
         if (handle == IntPtr.Zero)
         {
             return;
         }
-        ShareStatusText.Text = "Turning off…";
+        ShareStatusText.Text = Strings.Get("main.turning_off");
         ShareToggle.IsEnabled = false;
         try
         {
@@ -1564,7 +1580,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShareStatusText.Text = "Sharing didn't stop cleanly. Quit Oyna from the tray to be sure.";
+            ShareStatusText.Text = Strings.Get("main.share_stop_failed");
             Log.Write("host", exception.ToString());
         }
         finally
@@ -1602,13 +1618,13 @@ public sealed partial class MainWindow : Window
         if (sharing)
         {
             MatchSessionText.Text = _matchScreen.IsOn
-                ? "On for this session. This PC's own screen goes dark while someone is watching."
-                : "Off for this session. This PC's own screen is used as it is.";
+                ? Strings.Get("main.match_on_now")
+                : Strings.Get("main.match_off_now");
             return;
         }
         MatchSessionText.Text = _matchScreen.IsOn
-            ? "On for the next session. This PC's own screen will go dark while someone is watching."
-            : "Off for the next session. This PC's own screen is used as it is.";
+            ? Strings.Get("main.match_on_next")
+            : Strings.Get("main.match_off_next");
     }
 
     private SharingBanner? _watchingBanner;
@@ -1668,7 +1684,7 @@ public sealed partial class MainWindow : Window
             _matchScreen.Save();
         }
         UpdateMatchSession();
-        ShareStatusText.Text = "Off. Your other devices can't see this PC.";
+        ShareStatusText.Text = Strings.Get("main.share_status");
         _hostPairingOpen = false;
         RefreshTrustedDevices(pairingOpen: false);
         AllowPairingButton.IsEnabled = false;
@@ -1751,7 +1767,7 @@ public sealed partial class MainWindow : Window
             case ControllerDriver.Ready:
                 var version = ReadControllerDriverDetail();
                 ControllerDriverText.Text = string.IsNullOrWhiteSpace(version)
-                    ? "ViGEmBus is installed."
+                    ? Strings.Get("main.driver_installed")
                     : version.StartsWith("ViGEmBus", StringComparison.OrdinalIgnoreCase)
                         ? version
                         : $"ViGEmBus {version}";
@@ -1764,14 +1780,14 @@ public sealed partial class MainWindow : Window
                 break;
             case ControllerDriver.Missing:
                 ControllerDriverText.Text = _driverNote
-                    ?? "Not installed. Controllers from your other devices won't show up in games.";
+                    ?? Strings.Get("main.driver_missing");
                 ControllerDriverIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
                 ControllerDriverIcon.Glyph = "";
                 ControllerDriverIcon.Visibility = Visibility.Visible;
                 InstallControllerDriverButton.Visibility = Visibility.Visible;
                 break;
             default:
-                ControllerDriverText.Text = "Couldn't check the controller driver. Details are in the log.";
+                ControllerDriverText.Text = Strings.Get("main.driver_check_failed");
                 ControllerDriverIcon.Visibility = Visibility.Collapsed;
                 InstallControllerDriverButton.Visibility = Visibility.Collapsed;
                 break;
@@ -1787,11 +1803,11 @@ public sealed partial class MainWindow : Window
             if (!await ControllerDriver.InstallAsync())
             {
                 Log.Write("host", "controller driver install could not start");
-                _driverNote = "Couldn't start the installer. Get ViGEmBus from github.com/ViGEm/ViGEmBus/releases.";
+                _driverNote = Strings.Get("main.driver_install_failed");
             }
             else if (!bundled)
             {
-                _driverNote = "This build doesn't include the driver. Download and run the ViGEmBus installer from the page that just opened, then come back.";
+                _driverNote = Strings.Get("main.driver_download");
             }
             if (_driverNote is not null)
             {
@@ -1813,16 +1829,14 @@ public sealed partial class MainWindow : Window
         }
         var dialog = new ContentDialog
         {
-            Title = "Controllers need a small driver",
+            Title = Strings.Get("main.driver_dialog_title"),
             Content = new TextBlock
             {
-                Text = "Oyna shows your controllers to games through ViGEmBus, a free "
-                    + "open-source driver. Install it now? Windows will ask for permission "
-                    + "once, and controllers work from then on.",
+                Text = Strings.Get("main.driver_dialog_body"),
                 TextWrapping = TextWrapping.Wrap,
             },
-            PrimaryButtonText = "Install",
-            CloseButtonText = "Not now",
+            PrimaryButtonText = Strings.Get("main.driver_install"),
+            CloseButtonText = Strings.Get("common.not_now"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = root,
         };
@@ -1867,8 +1881,8 @@ public sealed partial class MainWindow : Window
         {
             _lastFilesPending = status.FilesPending;
             FilesInfo.Message = status.FilesPending == 1
-                ? "1 file from your devices is in Downloads\\Oyna."
-                : $"{status.FilesPending} files from your devices are in Downloads\\Oyna.";
+                ? Strings.Get("main.files_one")
+                : Strings.Format("main.files_many", status.FilesPending);
             FilesInfo.IsOpen = true;
             Log.Write("host", $"received {status.FilesPending} files");
         }
@@ -1881,10 +1895,10 @@ public sealed partial class MainWindow : Window
             case Native.HostRunning:
                 ShareStatusText.Text = status.Viewers switch
                 {
-                    _ when status.Paused != 0 => "Paused. Your devices keep the last picture until you resume.",
-                    0 => "On. This PC asks you before anyone sees it.",
-                    1 => "On. 1 device is watching now.",
-                    _ => $"On. {status.Viewers} devices are watching now.",
+                    _ when status.Paused != 0 => Strings.Get("main.share_paused"),
+                    0 => Strings.Get("main.share_on"),
+                    1 => Strings.Get("main.share_on_one"),
+                    _ => Strings.Format("main.share_on_many", status.Viewers),
                 };
                 WatchingBadge.Value = (int)Math.Min(status.Viewers, 99);
                 WatchingBadge.Visibility = status.Viewers > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1892,15 +1906,16 @@ public sealed partial class MainWindow : Window
                     ? Windows.UI.Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B)
                     : Windows.UI.Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E);
                 var beaconLabel = status.Paused != 0
-                    ? "Share this PC is paused"
+                    ? Strings.Get("main.beacon_paused")
                     : status.Viewers > 0
-                        ? $"Share this PC is on ({status.Viewers} watching)"
-                        : "Share this PC is on";
-                UpdateSharingBeacon(beaconLabel, beaconColor);
+                        ? Strings.Format("main.beacon_watching", status.Viewers)
+                        : Strings.Get("main.sharing_pane_beacon_tip");
+                UpdateSharingBeacon(beaconLabel, beaconColor, status.Paused != 0);
                 UpdateWatchingBanner(status);
                 _hostPairingOpen = status.PairingOpen != 0;
-                if ((int)status.Trusted != _lastTrustedCount)
+                if ((int)status.Trusted != _lastTrustedCount || status.Viewers != _lastViewerCount)
                 {
+                    _lastViewerCount = status.Viewers;
                     RefreshTrustedDevices(_hostPairingOpen);
                     Rebuild();
                 }
@@ -1929,7 +1944,7 @@ public sealed partial class MainWindow : Window
                     Autostart.Disable();
                 }
                 HideWatchingBanner();
-                ShareStatusText.Text = "Sharing stopped. Turn it on again, or send a report from Settings.";
+                ShareStatusText.Text = Strings.Get("main.share_stopped");
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
                 HideSharingBeacon();
@@ -1941,7 +1956,7 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.HostStopping:
                 HideWatchingBanner();
-                ShareStatusText.Text = "Turning off…";
+                ShareStatusText.Text = Strings.Get("main.turning_off");
                 AllowPairingButton.IsEnabled = false;
                 WatchingBadge.Visibility = Visibility.Collapsed;
                 UpdateHostQr(pairingOpen: false);
@@ -1977,8 +1992,8 @@ public sealed partial class MainWindow : Window
         {
             var name = ReadViewerName();
             SendFilesTitle.Text = string.IsNullOrEmpty(name)
-                ? "Send files to the connected device"
-                : $"Send files to {name}";
+                ? Strings.Get("main.send_files_title")
+                : Strings.Format("main.send_files_to", name);
         }
         var buffer = new byte[512];
         int state;
@@ -2018,7 +2033,7 @@ public sealed partial class MainWindow : Window
         var paths = files.Where(f => !string.IsNullOrEmpty(f.Path)).Select(f => f.Path).Take(256).ToList();
         if (paths.Count == 0)
         {
-            SendFilesText.Text = "These files can't be sent from here. Pick files saved on this PC.";
+            SendFilesText.Text = Strings.Get("main.send_files_bad");
             return;
         }
         var (code, name) = SendFilesNative(paths);
@@ -2028,15 +2043,15 @@ public sealed partial class MainWindow : Window
                 _sendingFiles = true;
                 SendFilesButton.IsEnabled = false;
                 SendFilesText.Text = paths.Count == 1
-                    ? $"Sending {Path.GetFileName(paths[0])} to {name}…"
-                    : $"Sending {paths.Count} files to {name}…";
+                    ? Strings.Format("main.sending_one", Path.GetFileName(paths[0]), name)
+                    : Strings.Format("main.sending_many", paths.Count, name);
                 Log.Write("host", $"sending {paths.Count} files");
                 break;
             case Native.ErrorNotConnected:
-                SendFilesText.Text = "No device is connected right now. Connect from your phone and try again.";
+                SendFilesText.Text = Strings.Get("main.send_none_connected");
                 break;
             default:
-                SendFilesText.Text = "Files are already on their way. Wait for them to finish, then try again.";
+                SendFilesText.Text = Strings.Get("main.send_busy");
                 break;
         }
     }
@@ -2059,7 +2074,7 @@ public sealed partial class MainWindow : Window
             }
             var end = Array.IndexOf(nameBuffer, (byte)0);
             var text = Encoding.UTF8.GetString(nameBuffer, 0, end < 0 ? nameBuffer.Length : end);
-            return (code, string.IsNullOrEmpty(text) ? "the device" : text);
+            return (code, string.IsNullOrEmpty(text) ? Strings.Get("main.the_device") : text);
         }
         finally
         {
@@ -2107,19 +2122,19 @@ public sealed partial class MainWindow : Window
     {
         if (_host == IntPtr.Zero)
         {
-            TrustedText.Text = "Turn on sharing first.";
+            TrustedText.Text = Strings.Get("main.share_first");
             return;
         }
         if (Native.oyna_host_allow_pairing(_host) == Native.Ok)
         {
-            TrustedText.Text = "A new device can be added for two minutes. Scan the QR code with your phone or pick this PC on the other device.";
+            TrustedText.Text = Strings.Get("main.pairing_open");
             AllowPairingButton.IsEnabled = false;
             UpdateHostQr(pairingOpen: true);
             Log.Write("host", "pairing offer opened");
         }
         else
         {
-            TrustedText.Text = "Couldn't allow a new device. Try again.";
+            TrustedText.Text = Strings.Get("main.pairing_failed");
             Log.Write("host", $"pairing offer failed: {Native.LastError()}");
         }
     }
@@ -2144,12 +2159,12 @@ public sealed partial class MainWindow : Window
     {
         var baseText = count switch
         {
-            0 => "No devices added yet.",
-            1 => "1 paired device.",
-            _ => $"{count} paired devices.",
+            0 => Strings.Get("main.trusted"),
+            1 => Strings.Get("main.paired_one"),
+            _ => Strings.Format("main.paired_many", count),
         };
         return pairingOpen
-            ? $"{baseText} A new device can be added for two minutes."
+            ? Strings.Format("main.paired_open", baseText)
             : baseText;
     }
 
@@ -2188,7 +2203,7 @@ public sealed partial class MainWindow : Window
             var canonicalName = Marshal.PtrToStringUTF8((IntPtr)nameBuf) ?? string.Empty;
             if (string.IsNullOrWhiteSpace(canonicalName))
             {
-                canonicalName = "Unnamed device";
+                canonicalName = Strings.Get("main.unnamed");
             }
             byte kind = Native.DeviceKindPersonal;
             byte askEachTime = 0;
@@ -2214,7 +2229,14 @@ public sealed partial class MainWindow : Window
             var keyBytes = new byte[32];
             new ReadOnlySpan<byte>(keyBuf, 32).CopyTo(keyBytes);
             var displayName = string.IsNullOrWhiteSpace(nickname) ? canonicalName : nickname;
-            var subtitle = BuildDeviceSubtitle(canonicalName, nickname, kind, permissionsBits);
+            var connected = false;
+            if (_host != IntPtr.Zero &&
+                Native.oyna_host_device_connected(_host, keyBuf, out var connectedByte) == Native.Ok)
+            {
+                connected = connectedByte != 0;
+            }
+            var subtitle = BuildDeviceSubtitle(canonicalName, nickname, kind, permissionsBits) +
+                " · " + DevicePresence.Describe(connected, lastSeen, (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             items.Add(new TrustedDeviceItem(
                 canonicalName,
                 nickname,
@@ -2240,18 +2262,18 @@ public sealed partial class MainWindow : Window
         }
         if (kind == Native.DeviceKindPersonal)
         {
-            parts.Add("My Devices · View, control, clipboard, files");
+            parts.Add(Strings.Get("main.perm_mine"));
         }
         else
         {
-            var perms = new List<string> { "View", "Control" };
+            var perms = new List<string> { Strings.Get("main.perm_view"), Strings.Get("main.perm_control") };
             if ((permissionsBits & Native.PermClipboard) != 0)
             {
-                perms.Add("Clipboard");
+                perms.Add(Strings.Get("devices.clipboard"));
             }
             if ((permissionsBits & Native.PermFiles) != 0)
             {
-                perms.Add("Files");
+                perms.Add(Strings.Get("devices.files"));
             }
             parts.Add(string.Join(", ", perms));
         }
@@ -2337,7 +2359,7 @@ public sealed partial class MainWindow : Window
             .Where(item => item is not null)
             .Select(item => item!.DisplayName)
             .ToList();
-        var summary = names.Count > 0 ? string.Join(", ", names) : "these devices";
+        var summary = names.Count > 0 ? string.Join(", ", names) : Strings.Get("main.these_devices");
 
         var root = await EnsureShownAsync(toFront: false);
         if (root is null)
@@ -2353,7 +2375,7 @@ public sealed partial class MainWindow : Window
                 TextWrapping = TextWrapping.Wrap,
             },
             PrimaryButtonText = Strings.Get("devices.remove"),
-            CloseButtonText = "Cancel",
+            CloseButtonText = Strings.Get("common.cancel"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
@@ -2493,7 +2515,7 @@ public sealed partial class MainWindow : Window
         if (status != Native.Ok)
         {
             Log.Write("trust", $"promote_to_mine failed ({status}): {Native.LastError()}");
-            var err = $"Couldn't add {item.DisplayName} to My Devices. {Native.LastError()}".Trim();
+            var err = Strings.Format("main.make_mine_failed", item.DisplayName, Native.LastError()).Trim();
             TrustedText.Text = err;
             ShowDevicesInfo(err, InfoBarSeverity.Warning);
             return;
@@ -2548,7 +2570,7 @@ public sealed partial class MainWindow : Window
             Title = Strings.Get("devices.rename_title"),
             Content = panel,
             PrimaryButtonText = Strings.Get("settings.save"),
-            CloseButtonText = "Cancel",
+            CloseButtonText = Strings.Get("common.cancel"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = root,
         };
@@ -2611,7 +2633,7 @@ public sealed partial class MainWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                 },
                 PrimaryButtonText = Strings.Get("devices.remove"),
-                CloseButtonText = "Cancel",
+                CloseButtonText = Strings.Get("common.cancel"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = root,
             };
@@ -2624,7 +2646,7 @@ public sealed partial class MainWindow : Window
         if (status != Native.Ok)
         {
             Log.Write("trust", $"revoke failed ({status}): {Native.LastError()}");
-            TrustedText.Text = "Couldn't remove that device. Try again.";
+            TrustedText.Text = Strings.Get("main.remove_failed");
             return;
         }
         _memory.Forget(item.CanonicalName);
@@ -2875,22 +2897,22 @@ public sealed partial class MainWindow : Window
         if (Native.oyna_virtual_display_available() == 0)
         {
             MatchScreenToggle.IsEnabled = false;
-            MatchScreenText.Text = "Not available yet.";
+            MatchScreenText.Text = Strings.Get("main.match_unavailable");
             MatchScreenDetailText.Text =
-                "This needs the Oyna virtual display driver, which isn't installed on this PC.";
+                Strings.Get("main.match_needs_driver");
             return;
         }
         MatchScreenToggle.IsEnabled = true;
         if (!MatchScreenToggle.IsOn)
         {
-            MatchScreenText.Text = "Off. This PC's own screen is used as it is.";
+            MatchScreenText.Text = Strings.Get("main.match_off");
             MatchScreenDetailText.Text =
-                "Turn this on to use a display shaped like the viewer's when theirs is faster than this PC's.";
+                Strings.Get("main.match_off_hint");
             return;
         }
-        MatchScreenText.Text = "On. Used when the other device's screen is faster than this PC's.";
+        MatchScreenText.Text = Strings.Get("main.match_on");
         MatchScreenDetailText.Text =
-            "Oyna adds a display shaped like the viewer's and uses only that one, so the game is on the screen being sent. This PC's own screen goes dark until the session ends, then comes back.";
+            Strings.Get("main.match_on_hint");
     }
 
     private void Diagnostics_Click(object sender, RoutedEventArgs e)
@@ -2935,7 +2957,7 @@ public sealed partial class MainWindow : Window
         package.SetText(text.ToString());
         Clipboard.SetContent(package);
         Clipboard.Flush();
-        ReportText.Text = "Report copied. Paste it into an email or chat.";
+        ReportText.Text = Strings.Get("main.report_copied");
         ReportText.Visibility = Visibility.Visible;
         Log.Write("app", "report copied");
     }
@@ -2945,14 +2967,14 @@ public sealed partial class MainWindow : Window
         var address = HostBox.Text.Trim();
         if (address.Length == 0)
         {
-            AdvancedStatusText.Text = "Enter the other device's address first.";
+            AdvancedStatusText.Text = Strings.Get("main.need_address");
             return;
         }
         var known = FoundAt(address);
         var (host, port) = ParseAddress(address, known?.Value.Port ?? Native.DefaultPort);
         if (known is { } match && match.Value.Security == "legacy")
         {
-            AdvancedStatusText.Text = $"{match.Key} has an old version of Oyna. Update Oyna there first.";
+            AdvancedStatusText.Text = Strings.Format("main.old_version_first", match.Key);
             return;
         }
 
@@ -2965,7 +2987,7 @@ public sealed partial class MainWindow : Window
         };
         if (auth == Native.AuthPinned && code.Length == 0)
         {
-            AdvancedStatusText.Text = "Enter the long code shown on the other device.";
+            AdvancedStatusText.Text = Strings.Get("main.need_long_code");
             return;
         }
         AdvancedStatusText.Text = string.Empty;
@@ -2977,7 +2999,7 @@ public sealed partial class MainWindow : Window
         var address = HostBox.Text.Trim();
         if (address.Length == 0)
         {
-            AdvancedStatusText.Text = "Enter the other device's address first.";
+            AdvancedStatusText.Text = Strings.Get("main.need_address");
             return;
         }
         var known = FoundAt(address);
@@ -3006,7 +3028,7 @@ public sealed partial class MainWindow : Window
             Rebuild();
             AdvancedStatusText.Text = downgraded
                 ? Strings.Get("pairing.downgraded_saved")
-                : $"{name} is added. It is on the Devices page.";
+                : Strings.Format("main.added", name);
             AuthBox.SelectedIndex = 0;
             PairingCodeBox.Text = string.Empty;
         });

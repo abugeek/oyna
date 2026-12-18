@@ -21,6 +21,8 @@
     <Compile Include="..\Oyna.WinUI\Input\MacKeyMapping.cs" Link="MacKeyMapping.cs" />
     <Compile Include="..\Oyna.WinUI\QrCodeRenderer.cs" Link="QrCodeRenderer.cs" />
     <Compile Include="..\Oyna.WinUI\Strings.cs" Link="Strings.cs" />
+    <Compile Include="..\Oyna.WinUI\DevicePresence.cs" Link="DevicePresence.cs" />
+    <Compile Include="..\Oyna.WinUI\CardPreviewPolicy.cs" Link="CardPreviewPolicy.cs" />
     <EmbeddedResource Include="..\Oyna.WinUI\Strings\en\Resources.resw" LogicalName="Oyna.Strings.en.Resources.resw" />
     <EmbeddedResource Include="..\Oyna.WinUI\Strings\uz\Resources.resw" LogicalName="Oyna.Strings.uz.Resources.resw" />
     <EmbeddedResource Include="..\Oyna.WinUI\Strings\ru\Resources.resw" LogicalName="Oyna.Strings.ru.Resources.resw" />

@@ -257,7 +257,8 @@ struct DevicesGrid: View {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                     ForEach(cards) { card in
                         DeviceCardView(card: card, preview: model.previewImages[card.id],
-                                       justAdded: model.justAdded == card.id) {
+                                       justAdded: model.justAdded == card.id,
+                                       connectedNow: isConnectedNow(card)) {
                             model.activate(card)
                         }
                         .contextMenu { menu(for: card) }
@@ -265,6 +266,13 @@ struct DevicesGrid: View {
                 }
             }
         }
+    }
+
+    /// Whether this paired device has a session open on this Mac right now,
+    /// matched by its device key (names repeat; keys do not).
+    private func isConnectedNow(_ card: DeviceCard) -> Bool {
+        guard let key = card.stored?.publicKey else { return false }
+        return host.viewers.contains { $0.publicKey == key }
     }
 
     @ViewBuilder
@@ -406,6 +414,8 @@ struct DeviceCardView: View {
     /// The last still picture of this device's screen, for the person's own devices.
     var preview: NSImage? = nil
     let justAdded: Bool
+    /// It has a session open on this Mac right now (a phone using this Mac).
+    var connectedNow: Bool = false
     let onOpen: () -> Void
     @State private var hovering = false
     @State private var bloomScale: CGFloat = 1
@@ -445,7 +455,7 @@ struct DeviceCardView: View {
         .onChange(of: justAdded) { added in if added { playBloom() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.displayName)
-        .accessibilityValue(card.statusLine)
+        .accessibilityValue(statusText)
         .accessibilityHint(card.isKnown
                            ? L("card.hint_open", "Opens this device in a window")
                            : L("card.hint_add", "Adds this device after you compare a code"))
@@ -501,7 +511,7 @@ struct DeviceCardView: View {
                         .fill(statusDotColor)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
-                    Text(card.statusLine)
+                    Text(statusText)
                         .font(.caption)
                         .foregroundStyle(statusColor)
                         .lineLimit(2)
@@ -531,8 +541,25 @@ struct DeviceCardView: View {
         return .secondary
     }
 
+    /// Whether the card is resting, so a live state can replace its line.
+    private var isResting: Bool { card.phase == .idle || card.phase == .unreachable }
+
+    /// The line under the name. A device using this Mac says so; a paired
+    /// phone, which never shows up nearby, says when it last connected.
+    private var statusText: String {
+        guard isResting else { return card.statusLine }
+        if connectedNow { return L("card.connected_now", "Connected now") }
+        if card.opensThisMacOnly, let lastSeen = card.stored?.lastSeen, lastSeen > 0 {
+            var seen = card
+            seen.lastUsed = Date(timeIntervalSince1970: TimeInterval(lastSeen))
+            if let line = seen.lastUsedLine { return "\(card.statusLine) · \(line)" }
+        }
+        return card.statusLine
+    }
+
     private var statusDotColor: Color {
         if case .failed = card.phase { return .orange }
+        if connectedNow && isResting { return .green }
         if card.phase == .unreachable { return .secondary }
         if card.isLoginWindow { return .orange }
         if !card.isKnown { return Color.oynaAccent }

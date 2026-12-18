@@ -18,7 +18,9 @@
 use std::ffi::c_void;
 
 /// The prompt is the consent question: `peer` is the asker's address,
-/// `digits`, `shapes` and `colors` are null. Answer with
+/// `shapes` and `colors` are null, and `digits` is null or, since ABI 19, the
+/// name a one-off visitor gave for itself (its own claim, never checked: show
+/// it as what the device calls itself). Answer with
 /// [`OYNA_PROMPT_DENY`], [`OYNA_PROMPT_VIEW_ONLY`] or [`OYNA_PROMPT_CONTROL`].
 pub const OYNA_PROMPT_CONSENT: i32 = 0;
 /// The prompt is the host's half of pairing: `peer` is the other device's
@@ -27,7 +29,8 @@ pub const OYNA_PROMPT_CONSENT: i32 = 0;
 /// or [`OYNA_PROMPT_NO`].
 pub const OYNA_PROMPT_PAIRING: i32 = 1;
 /// The prompt asks whether to remember a one-off visitor that was just let
-/// in (ABI 17): `peer` is its address, the rest null. Answer
+/// in (ABI 17): `peer` is its address, `digits` null or (ABI 19) the name it
+/// gave as for [`OYNA_PROMPT_CONSENT`], the rest null. Answer
 /// [`OYNA_PROMPT_YES`] to remember it, anything else for this visit only.
 pub const OYNA_PROMPT_REMEMBER: i32 = 2;
 /// The prompt asks whether a one-off visitor may send files (ABI 17): `peer`
@@ -136,7 +139,7 @@ mod engine {
             };
             let user_data = callbacks.user_data as *mut c_void;
             match prompt {
-                ShellPrompt::Consent { peer } | ShellPrompt::Remember { peer } => {
+                ShellPrompt::Consent { peer, name } | ShellPrompt::Remember { peer, name } => {
                     let kind = if matches!(prompt, ShellPrompt::Consent { .. }) {
                         OYNA_PROMPT_CONSENT
                     } else {
@@ -145,6 +148,12 @@ mod engine {
                     let Ok(peer) = CString::new(peer.to_string()) else {
                         return false;
                     };
+                    // ABI 19: the visitor's own name rides in `digits`. The
+                    // hello decoder already removed control characters, so a
+                    // NUL cannot be in it; a name that fails anyway is
+                    // dropped rather than refusing the prompt.
+                    let name = name.as_deref().and_then(|name| CString::new(name).ok());
+                    let name_ptr = name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
                     // SAFETY: the shell promised the callback stays valid
                     // until it clears it, which waits for this read guard.
                     unsafe {
@@ -153,7 +162,7 @@ mod engine {
                             id,
                             kind,
                             peer.as_ptr(),
-                            std::ptr::null(),
+                            name_ptr,
                             std::ptr::null(),
                             std::ptr::null(),
                         );

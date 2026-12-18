@@ -374,6 +374,36 @@ pub unsafe extern "C" fn oyna_host_viewer_name(
     OYNA_OK
 }
 
+/// Whether the trusted device with this 32-byte public key is connected to
+/// this PC now (ABI 19), for "Connected now" in the device list. Writes 1 or
+/// 0 to `out_connected`. A visitor without a trust record never counts.
+///
+/// # Safety
+///
+/// `host` must be null or a live handle; `public_key` must be null or point to
+/// 32 readable bytes; `out_connected` must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_host_device_connected(
+    host: *const OynaHost,
+    public_key: *const u8,
+    out_connected: *mut u8,
+) -> i32 {
+    if host.is_null() || public_key.is_null() || out_connected.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "host, public_key and out_connected are required",
+        );
+    }
+    let mut key = [0_u8; 32];
+    // SAFETY: the caller promises 32 readable bytes.
+    key.copy_from_slice(unsafe { std::slice::from_raw_parts(public_key, 32) });
+    // SAFETY: the handle is live by contract.
+    let connected = unsafe { (*host).inner.device_connected(&key) };
+    // SAFETY: the caller promises a writable byte.
+    unsafe { *out_connected = u8::from(connected) };
+    OYNA_OK
+}
+
 /// Empties the list of past sessions in `sessions.json`. Saved devices stay.
 ///
 /// # Safety
@@ -670,6 +700,9 @@ mod engine {
         viewers: AtomicU32,
         /// Each connected viewer and whether it may control, for the banner.
         sessions: Mutex<Vec<(std::net::SocketAddr, bool)>>,
+        /// The public key of each connected viewer that has a trust record,
+        /// so the device list can say which of its devices is here now.
+        connected_keys: Mutex<Vec<(std::net::SocketAddr, [u8; 32])>>,
         acceptor: Mutex<Option<Arc<HostAcceptor>>>,
         shutdown: Mutex<Option<watch::Sender<bool>>>,
         port: u16,
@@ -736,6 +769,11 @@ mod engine {
                         .map(|(_, control)| *control)
                 })
                 .unwrap_or(false);
+            if let Some(key) = viewer.public_key
+                && let Ok(mut keys) = self.0.connected_keys.lock()
+            {
+                keys.push((peer, key));
+            }
             if let Ok(mut history) = self.0.history.lock() {
                 history.started(peer, viewer.name.as_deref(), viewer.kind, control);
             }
@@ -775,6 +813,9 @@ mod engine {
                 && let Some(index) = sessions.iter().position(|(address, _)| *address == peer)
             {
                 sessions.swap_remove(index);
+            }
+            if let Ok(mut keys) = self.0.connected_keys.lock() {
+                keys.retain(|(address, _)| *address != peer);
             }
             if let Ok(mut history) = self.0.history.lock() {
                 history.ended(peer);
@@ -851,6 +892,7 @@ mod engine {
             detail: Mutex::new(String::new()),
             viewers: AtomicU32::new(0),
             sessions: Mutex::new(Vec::new()),
+            connected_keys: Mutex::new(Vec::new()),
             acceptor: Mutex::new(Some(acceptor.clone())),
             shutdown: Mutex::new(None),
             port,
@@ -1027,6 +1069,14 @@ mod engine {
                 .ok()
                 .and_then(|history| history.current_name().map(str::to_owned))
                 .unwrap_or_default()
+        }
+
+        /// Whether a viewer with this public key is connected now.
+        pub(super) fn device_connected(&self, key: &[u8; 32]) -> bool {
+            self.shared
+                .connected_keys
+                .lock()
+                .is_ok_and(|keys| keys.iter().any(|(_, connected)| connected == key))
         }
 
         pub(super) fn clear_history(&self) {
@@ -1331,6 +1381,11 @@ mod engine {
         #[allow(clippy::unused_self)]
         pub(super) fn viewer_name(&self) -> String {
             String::new()
+        }
+
+        #[allow(clippy::unused_self)]
+        pub(super) fn device_connected(&self, _key: &[u8; 32]) -> bool {
+            false
         }
 
         #[allow(clippy::unused_self)]

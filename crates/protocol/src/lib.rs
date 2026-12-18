@@ -108,8 +108,8 @@ pub use header::{
 };
 pub use hello::{
     ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_IN_USE, ACK_STATUS_UNSUPPORTED,
-    HELLO_ACK_UPLINK_OFFSET, Hello, HelloAck, SESSION_NONCE_LEN, codec_mask_from_hello, hello_ack,
-    hello_ack_in_use, hello_ack_with_nonce,
+    HELLO_ACK_UPLINK_OFFSET, Hello, HelloAck, MAX_HELLO_NAME_LEN, SESSION_NONCE_LEN,
+    codec_mask_from_hello, hello_ack, hello_ack_in_use, hello_ack_with_nonce, hello_device_name,
 };
 pub use input::{
     GamepadEvent, KeyEvent, MouseAction, MouseEvent, PEN_BUTTON_BARREL, PEN_BUTTON_ERASER,

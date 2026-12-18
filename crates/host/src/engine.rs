@@ -595,15 +595,19 @@ async fn handle_connection(
                 // read with `AUTH_TIMEOUT` so a silent unauthenticated peer
                 // cannot hold the task open indefinitely.
                 let mut one = one;
-                let hello = match tokio::time::timeout(
+                // `visitor_name` is what the visitor calls itself, if its
+                // hello says. It is only shown as its own claim; nothing here
+                // trusts it.
+                let (hello, visitor_name) = match tokio::time::timeout(
                     AUTH_TIMEOUT,
                     crate::session::read_packet(&mut one.stream),
                 )
                 .await
                 {
-                    Ok(Ok((kind, payload))) if kind == oyna_protocol::TYPE_HELLO => {
-                        oyna_protocol::Hello::parse(&payload)
-                    }
+                    Ok(Ok((kind, payload))) if kind == oyna_protocol::TYPE_HELLO => (
+                        oyna_protocol::Hello::parse(&payload),
+                        oyna_protocol::hello_device_name(&payload),
+                    ),
                     Ok(Ok((kind, _))) => {
                         return Err(format!("expected hello, got packet type {kind}"));
                     }
@@ -618,6 +622,9 @@ async fn handle_connection(
                             "a headless host needs a device store to request approval".to_string()
                         );
                     };
+                    // The visitor's own name stays out of this request: an
+                    // approval's name must pass the pairing name rule, and the
+                    // approving phone shows it as a device name.
                     let description = if controller_only {
                         "An unpaired device that wants to join with a controller"
                     } else {
@@ -630,11 +637,10 @@ async fn handle_connection(
                     );
                     hub.wait(&request).await
                 } else {
-                    let decision = if controller_only {
-                        backends.prompter.ask_controller_guest(peer).await
-                    } else {
-                        backends.prompter.ask_one_off(peer).await
-                    };
+                    let decision = backends
+                        .prompter
+                        .ask_visitor(peer, visitor_name.clone(), controller_only)
+                        .await;
                     match decision {
                         OneOffDecision::Deny => false,
                         OneOffDecision::ViewOnly => true,
@@ -692,8 +698,18 @@ async fn handle_connection(
                 // has then seen what the visitor did, and a "no" costs nothing.
                 // The visitor is stored with view and control only, never
                 // clipboard or files (see `remember_one_off`).
-                if !config.headless && backends.prompter.ask_remember(peer).await {
-                    let name = format!("Guest at {}", peer.ip());
+                if !config.headless
+                    && backends
+                        .prompter
+                        .ask_remember_visitor(peer, visitor_name.clone())
+                        .await
+                {
+                    // The host person saw this name in both prompts and chose
+                    // to keep the device, so it is saved under it; they can
+                    // rename it like any other device.
+                    let name = visitor_name
+                        .clone()
+                        .unwrap_or_else(|| format!("Guest at {}", peer.ip()));
                     if let Some(device) = config.device.as_ref() {
                         match device
                             .runtime()
@@ -887,6 +903,9 @@ pub async fn dial_and_serve_with_shutdown(
     }
     if !permissions.contains(Permissions::CLIPBOARD) {
         access.deny_clipboard();
+    }
+    if !is_mine {
+        access.deny_thumbnails();
     }
 
     tokio::select! {

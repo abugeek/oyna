@@ -116,7 +116,7 @@ public sealed partial class MainWindow
         }
         if (_host == IntPtr.Zero)
         {
-            ShowDevicesInfo("Couldn't turn on sharing to create a QR code. Try again from This PC.", InfoBarSeverity.Warning);
+            ShowDevicesInfo(Strings.Get("qr.sharing_failed"), InfoBarSeverity.Warning);
             return;
         }
         _ = Native.oyna_host_allow_pairing(_host);
@@ -124,7 +124,7 @@ public sealed partial class MainWindow
         var qr = QrCodeRenderer.RenderQrFromHost(_host);
         if (qr is null)
         {
-            ShowDevicesInfo("Couldn't create a pairing QR code right now. Try again in a moment.", InfoBarSeverity.Warning);
+            ShowDevicesInfo(Strings.Get("qr.create_failed"), InfoBarSeverity.Warning);
             return;
         }
 
@@ -135,7 +135,7 @@ public sealed partial class MainWindow
             Height = 200,
             Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, "Pairing QR code");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, Strings.Get("main.host_qr_a11y"));
 
         var qrBorder = new Border
         {
@@ -166,7 +166,7 @@ public sealed partial class MainWindow
         {
             Title = Strings.Get("devices.qr_pair_title"),
             Content = panel,
-            CloseButtonText = "Done",
+            CloseButtonText = Strings.Get("common.done"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
@@ -326,7 +326,8 @@ public sealed partial class MainWindow
             switch (kind)
             {
                 case Native.PromptConsent:
-                    await ShowConsentAsync(id, peer);
+                    // ABI 19: `digits` carries the name the visitor gave itself.
+                    await ShowConsentAsync(id, peer, digits);
                     break;
                 case Native.PromptPairing:
                     await ShowHostPairingAsync(id, peer, digits, shapes, colors);
@@ -335,7 +336,7 @@ public sealed partial class MainWindow
                     await ShowYesNoPromptAsync(
                         id,
                         Strings.Get("prompt.remember_title"),
-                        Strings.Format("prompt.remember_body", peer),
+                        Strings.Format("prompt.remember_body", DevicePresence.VisitorLabel(peer, digits)),
                         list: null,
                         Strings.Get("prompt.remember_yes"),
                         Strings.Get("prompt.remember_no"));
@@ -363,7 +364,7 @@ public sealed partial class MainWindow
     }
 
     /// F5: a full sheet in front of everything. The engine waits 25 s.
-    private async Task ShowConsentAsync(uint id, string address)
+    private async Task ShowConsentAsync(uint id, string address, string claimedName)
     {
         var wasVisible = AppWindow.IsVisible;
         var root = await EnsureShownAsync(toFront: true);
@@ -372,9 +373,10 @@ public sealed partial class MainWindow
             AnswerHostPrompt(id, Native.PromptDeny);
             return;
         }
-        // The engine passes no name: consent is only asked of devices this PC
-        // has not added (one-off access).
-        var sheet = new ConsentSheet(string.Empty, address, _memory.ShowDetails) { XamlRoot = root };
+        // Consent is only asked of devices this PC has not added (one-off
+        // access). Since ABI 19 a visitor may say what it is called; the sheet
+        // shows that as its own claim, never as one of this PC's devices.
+        var sheet = new ConsentSheet(claimedName, address, _memory.ShowDetails) { XamlRoot = root };
         _openPrompts[id] = sheet.Cancel;
         SetTopmost(true);
         try
@@ -406,7 +408,7 @@ public sealed partial class MainWindow
             AnswerHostPrompt(id, Native.PromptNo);
             return;
         }
-        var sheet = new PairingSheet(peer.Length > 0 ? peer : "a new device")
+        var sheet = new PairingSheet(peer.Length > 0 ? peer : Strings.Get("qr.a_new_device"))
         {
             XamlRoot = root,
             StaysOpenAfterAnswer = false,

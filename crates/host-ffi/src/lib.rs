@@ -188,8 +188,16 @@ impl From<oyna_host_engine::SessionKind> for ViewerKind {
 pub trait HostEvents: Send + Sync {
     fn session_started(&self, peer: String, can_control: bool);
     /// Who the viewer just reported by `session_started` is: its trust
-    /// record's name (`None` for a visitor) and how it was let in.
-    fn session_identified(&self, peer: String, name: Option<String>, kind: ViewerKind);
+    /// record's name (`None` for a visitor), how it was let in, and its
+    /// 32-byte device key (`None` for a visitor), so the device list can show
+    /// that paired phone as connected now.
+    fn session_identified(
+        &self,
+        peer: String,
+        name: Option<String>,
+        kind: ViewerKind,
+        public_key: Option<Vec<u8>>,
+    );
     fn session_ended(&self, peer: String);
     fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
     /// Files this Mac sent with [`HostEngine::send_files`] arrived, or why
@@ -310,18 +318,7 @@ impl HostPrompter for PromptBridge {
     }
 
     fn ask_one_off(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision> {
-        let foreign = Arc::clone(&self.foreign);
-        let peer = peer.to_string();
-        Box::pin(async move {
-            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(peer))
-                .await
-                .unwrap_or(PromptDecision::Deny);
-            match answer {
-                PromptDecision::Control => OneOffDecision::Control,
-                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
-                PromptDecision::Deny => OneOffDecision::Deny,
-            }
-        })
+        self.ask_visitor(peer, None, false)
     }
 
     fn confirm_files(&self, peer: SocketAddr, files: &[FilePrompt]) -> PromptFuture<'_, bool> {
@@ -343,10 +340,41 @@ impl HostPrompter for PromptBridge {
     }
 
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool> {
+        self.ask_remember_visitor(peer, None)
+    }
+
+    // The app shows `peer` as the asker's name in its windows, so a visitor
+    // that gave a name gets "“Abu's iPhone” (192.168.1.20)" there: the
+    // quotes mark it as the device's own claim, and the address stays.
+    fn ask_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+        _controller_only: bool,
+    ) -> PromptFuture<'_, OneOffDecision> {
         let foreign = Arc::clone(&self.foreign);
-        let peer = peer.to_string();
+        let label = oyna_host_engine::visitor_label(peer, name.as_deref());
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || foreign.ask_remember(peer))
+            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(label))
+                .await
+                .unwrap_or(PromptDecision::Deny);
+            match answer {
+                PromptDecision::Control => OneOffDecision::Control,
+                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
+                PromptDecision::Deny => OneOffDecision::Deny,
+            }
+        })
+    }
+
+    fn ask_remember_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+    ) -> PromptFuture<'_, bool> {
+        let foreign = Arc::clone(&self.foreign);
+        let label = oyna_host_engine::visitor_label(peer, name.as_deref());
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || foreign.ask_remember(label))
                 .await
                 .unwrap_or(false)
         })
@@ -393,8 +421,12 @@ impl HostObserver for EventBridge {
     }
 
     fn session_identified(&self, peer: SocketAddr, viewer: &oyna_host_engine::ViewerLabel) {
-        self.foreign
-            .session_identified(peer.to_string(), viewer.name.clone(), viewer.kind.into());
+        self.foreign.session_identified(
+            peer.to_string(),
+            viewer.name.clone(),
+            viewer.kind.into(),
+            viewer.public_key.map(|key| key.to_vec()),
+        );
     }
 
     fn session_ended(&self, peer: SocketAddr) {

@@ -354,6 +354,38 @@ impl HostPrompter for WindowsPrompter {
         })
     }
 
+    fn ask_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+        _controller_only: bool,
+    ) -> PromptFuture<'_, OneOffDecision> {
+        Box::pin(async move {
+            match ask_named(peer, name).await {
+                crate::consent::Decision::Deny => OneOffDecision::Deny,
+                crate::consent::Decision::ViewOnly => OneOffDecision::ViewOnly,
+                crate::consent::Decision::Control => OneOffDecision::Control,
+            }
+        })
+    }
+
+    fn ask_remember_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+    ) -> PromptFuture<'_, bool> {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                crate::consent::ask_remember_named(peer, name.as_deref())
+            })
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "remember prompt task failed; not remembering");
+                false
+            })
+        })
+    }
+
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool> {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || crate::consent::ask_remember(peer))
@@ -367,7 +399,11 @@ impl HostPrompter for WindowsPrompter {
 }
 
 async fn ask(peer: SocketAddr) -> crate::consent::Decision {
-    tokio::task::spawn_blocking(move || crate::consent::ask(peer))
+    ask_named(peer, None).await
+}
+
+async fn ask_named(peer: SocketAddr, name: Option<String>) -> crate::consent::Decision {
+    tokio::task::spawn_blocking(move || crate::consent::ask_named(peer, name.as_deref()))
         .await
         .unwrap_or_else(|error| {
             tracing::error!(%error, "consent prompt task failed; refusing viewer");

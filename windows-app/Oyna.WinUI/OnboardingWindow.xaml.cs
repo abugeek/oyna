@@ -258,7 +258,7 @@ public sealed partial class OnboardingWindow : Window
                 var profiles = NetworkInformation.GetConnectionProfiles();
                 if (profiles.Count == 0)
                 {
-                    return (false, "No active network detected.", false);
+                    return (false, Strings.Get("network.none"), false);
                 }
                 profile = profiles[0];
             }
@@ -268,12 +268,12 @@ public sealed partial class OnboardingWindow : Window
                 or NetworkConnectivityLevel.InternetAccess;
             if (!isLocalOrInternet)
             {
-                return (false, "Local network access is currently limited.", false);
+                return (false, Strings.Get("network.limited"), false);
             }
             var firewall = WindowsFirewall.ProbeCurrentExe();
             if (!firewall.Probed)
             {
-                return (true, $"Connected ({profile.ProfileName}). Check Windows Firewall if nearby devices do not appear.", true);
+                return (true, Strings.Format("network.connected", profile.ProfileName), true);
             }
             if (!firewall.IsActiveNetworkAllowed)
             {
@@ -283,15 +283,15 @@ public sealed partial class OnboardingWindow : Window
             {
                 return (
                     true,
-                    $"Allowed on {profile.ProfileName}. Click Allow in Firewall so Oyna also works automatically if you switch to a Public network.",
+                    Strings.Format("network.allowed_private", profile.ProfileName),
                     true);
             }
-            return (true, $"Allowed in Windows Firewall on Private and Public networks ({profile.ProfileName}).", false);
+            return (true, Strings.Format("network.allowed_all", profile.ProfileName), false);
         }
         catch (Exception ex)
         {
             Log.Write("onboarding", $"network status probe failed: {ex.Message}");
-            return (true, "Check Windows Firewall if nearby devices do not appear.", true);
+            return (true, Strings.Get("network.check_firewall"), true);
         }
     }
 

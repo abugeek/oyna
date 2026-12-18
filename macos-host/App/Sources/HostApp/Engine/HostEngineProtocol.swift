@@ -13,6 +13,9 @@ public struct ViewerSession: Equatable, Identifiable {
     public var kind: String = "guest"
     /// Set once `name` and `kind` are known.
     public var identified = false
+    /// The paired device's 32-byte key, once identified; nil for a visitor.
+    /// The device list matches it to a card to say "Connected now".
+    public var publicKey: Data?
 
     /// What the banner and the list call this viewer.
     public var displayName: String {
