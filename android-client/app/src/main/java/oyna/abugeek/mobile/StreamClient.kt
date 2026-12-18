@@ -82,6 +82,12 @@ class StreamClient(
     private val deviceCore: Core? = null,
     /** Request one-off access to an untrusted host; nothing is stored. */
     private val oneOff: Boolean = false,
+    /**
+     * What this phone calls itself, sent in a one-off `hello` so the host's
+     * prompt can name the visitor. Never sent to a paired host, which already
+     * knows the name.
+     */
+    private val visitorName: String? = null,
     /** Initial audio output routing (client, host, or both). */
     initialAudioRoute: AudioOutputRoute = AudioOutputRoute.THIS_DEVICE,
 ) {
@@ -2123,6 +2129,8 @@ class StreamClient(
                 // Optional final byte understood by AV1-aware hosts. Older
                 // hosts ignore it and keep honoring the desired-codec byte.
                 writeByte(requestedCodec.mask)
+                // A one-off visitor says who it is, right after the mask.
+                if (oneOff) HelloName.trailer(visitorName)?.let { write(it) }
                 flush()
             }
         }.toByteArray()

@@ -238,11 +238,12 @@ public final class RustEngine: HostEngine {
         setViewers(next)
     }
 
-    fileprivate func sessionIdentified(peer: String, name: String?, kind: String) {
+    fileprivate func sessionIdentified(peer: String, name: String?, kind: String, publicKey: Data?) {
         var next = viewers
         guard let index = next.firstIndex(where: { $0.peer == peer }) else { return }
         next[index].name = name
         next[index].kind = kind
+        next[index].publicKey = publicKey
         next[index].identified = true
         setViewers(next)
     }
@@ -351,7 +352,7 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
         }
     }
 
-    func sessionIdentified(peer: String, name: String?, kind: ViewerKind) {
+    func sessionIdentified(peer: String, name: String?, kind: ViewerKind, publicKey: Data?) {
         let word: String
         switch kind {
         case .mine: word = "mine"
@@ -360,7 +361,7 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
         case .guest: word = "guest"
         }
         DispatchQueue.main.async { [weak self] in
-            self?.owner?.sessionIdentified(peer: peer, name: name, kind: word)
+            self?.owner?.sessionIdentified(peer: peer, name: name, kind: word, publicKey: publicKey)
         }
     }
 

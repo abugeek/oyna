@@ -188,8 +188,16 @@ impl From<oyna_host_engine::SessionKind> for ViewerKind {
 pub trait HostEvents: Send + Sync {
     fn session_started(&self, peer: String, can_control: bool);
     /// Who the viewer just reported by `session_started` is: its trust
-    /// record's name (`None` for a visitor) and how it was let in.
-    fn session_identified(&self, peer: String, name: Option<String>, kind: ViewerKind);
+    /// record's name (`None` for a visitor), how it was let in, and its
+    /// 32-byte device key (`None` for a visitor), so the device list can show
+    /// that paired phone as connected now.
+    fn session_identified(
+        &self,
+        peer: String,
+        name: Option<String>,
+        kind: ViewerKind,
+        public_key: Option<Vec<u8>>,
+    );
     fn session_ended(&self, peer: String);
     fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
     /// Files this Mac sent with [`HostEngine::send_files`] arrived, or why
@@ -413,8 +421,12 @@ impl HostObserver for EventBridge {
     }
 
     fn session_identified(&self, peer: SocketAddr, viewer: &oyna_host_engine::ViewerLabel) {
-        self.foreign
-            .session_identified(peer.to_string(), viewer.name.clone(), viewer.kind.into());
+        self.foreign.session_identified(
+            peer.to_string(),
+            viewer.name.clone(),
+            viewer.kind.into(),
+            viewer.public_key.map(|key| key.to_vec()),
+        );
     }
 
     fn session_ended(&self, peer: SocketAddr) {
