@@ -16,6 +16,10 @@ pub struct ViewerLabel {
     pub name: Option<String>,
     /// How the viewer was let in.
     pub kind: SessionKind,
+    /// The device's public key when it has a trust record or a "Just this
+    /// once" pairing, so a shell can mark that device as connected now in its
+    /// list. `None` for a visitor.
+    pub public_key: Option<[u8; 32]>,
 }
 
 /// Receives host events. Implementations must not block.

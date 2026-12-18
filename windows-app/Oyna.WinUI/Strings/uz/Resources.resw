@@ -1266,4 +1266,25 @@
   <data name="main.driver_dialog_body" xml:space="preserve">
     <value>Oyna kontrollerlaringizni o'yinlarga ViGEmBus orqali ko'rsatadi, bu bepul va ochiq kodli drayver. Hozir o'rnatilsinmi? Windows bir marta ruxsat so'raydi, shundan keyin kontrollerlar ishlaydi.</value>
   </data>
+  <data name="consent.claimed_wants_to_see" xml:space="preserve">
+    <value>O'zini “{0}” deb atagan qurilma ekraningizni ko'rmoqchi</value>
+  </data>
+  <data name="devices.connected_now" xml:space="preserve">
+    <value>Hozir ulangan</value>
+  </data>
+  <data name="devices.used_recently" xml:space="preserve">
+    <value>So'nggi bir soatda ishlatilgan</value>
+  </data>
+  <data name="devices.used_hours" xml:space="preserve">
+    <value>{0} soat oldin ishlatilgan</value>
+  </data>
+  <data name="devices.used_yesterday" xml:space="preserve">
+    <value>Kecha ishlatilgan</value>
+  </data>
+  <data name="devices.used_days" xml:space="preserve">
+    <value>{0} kun oldin ishlatilgan</value>
+  </data>
+  <data name="devices.never_used" xml:space="preserve">
+    <value>Hali ishlatilmagan</value>
+  </data>
 </root>

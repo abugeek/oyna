@@ -87,5 +87,7 @@ pub use observer::{HostObserver, NoopObserver, SessionKind, ViewerLabel};
 pub use outgoing_files::{SendFilesOutcome, SendRefusal};
 pub use permissions::{HostAction, PERMISSIONS, PermissionRow, PermissionTable};
 pub use power::{CountingPower, PowerAssertion, PowerHold, PowerScope, SessionPower};
-pub use prompter::{FilePrompt, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
+pub use prompter::{
+    FilePrompt, HostPrompter, OneOffDecision, PromptFuture, ViewerDecision, visitor_label,
+};
 pub use takeover::{SendFilesError, SessionCoordinator};

@@ -381,6 +381,7 @@ pub(super) fn viewer_label(
     let guest = ViewerLabel {
         name: None,
         kind: SessionKind::Guest,
+        public_key: None,
     };
     if access.one_off() {
         return guest;
@@ -399,6 +400,7 @@ pub(super) fn viewer_label(
             } else {
                 SessionKind::Saved
             },
+            public_key: Some(trust.peer_key),
         };
     }
     let once = store
@@ -408,5 +410,6 @@ pub(super) fn viewer_label(
     ViewerLabel {
         name: once.as_ref().map(|device| device.display_name().to_owned()),
         kind: SessionKind::Once,
+        public_key: Some(trust.peer_key),
     }
 }

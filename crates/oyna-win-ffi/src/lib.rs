@@ -63,9 +63,9 @@ pub use host::{
     OYNA_SEND_DELIVERED, OYNA_SEND_NONE, OYNA_SEND_NOT_DELIVERED, OynaHost, OynaHostConfig,
     OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
     oyna_host_clear_history, oyna_host_close_pairing, oyna_host_controller_driver_detail,
-    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
-    oyna_host_send_files, oyna_host_send_result, oyna_host_set_paused, oyna_host_start,
-    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_host_viewer_name,
+    oyna_host_device_connected, oyna_host_error, oyna_host_free, oyna_host_is_paused,
+    oyna_host_scan_offer_qr, oyna_host_send_files, oyna_host_send_result, oyna_host_set_paused,
+    oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_host_viewer_name,
     oyna_virtual_display_available,
 };
 pub use identity::{
@@ -161,7 +161,10 @@ pub use session::{
 /// Version 18 added `oyna_host_send_files` and `oyna_host_send_result`:
 /// files from this PC to the device connected now (a phone that said it can
 /// receive), with `OYNA_SEND_*` for how the transfer ended.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 18;
+/// Version 19 added `oyna_host_device_connected` (which trusted device is on
+/// this PC now, for the device list) and the name a one-off visitor gives for
+/// itself in the consent and remember prompts' `digits`.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 19;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

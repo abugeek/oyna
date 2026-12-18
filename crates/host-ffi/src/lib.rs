@@ -310,18 +310,7 @@ impl HostPrompter for PromptBridge {
     }
 
     fn ask_one_off(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision> {
-        let foreign = Arc::clone(&self.foreign);
-        let peer = peer.to_string();
-        Box::pin(async move {
-            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(peer))
-                .await
-                .unwrap_or(PromptDecision::Deny);
-            match answer {
-                PromptDecision::Control => OneOffDecision::Control,
-                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
-                PromptDecision::Deny => OneOffDecision::Deny,
-            }
-        })
+        self.ask_visitor(peer, None, false)
     }
 
     fn confirm_files(&self, peer: SocketAddr, files: &[FilePrompt]) -> PromptFuture<'_, bool> {
@@ -343,10 +332,41 @@ impl HostPrompter for PromptBridge {
     }
 
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool> {
+        self.ask_remember_visitor(peer, None)
+    }
+
+    // The app shows `peer` as the asker's name in its windows, so a visitor
+    // that gave a name gets "“Abu's iPhone” (192.168.1.20)" there: the
+    // quotes mark it as the device's own claim, and the address stays.
+    fn ask_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+        _controller_only: bool,
+    ) -> PromptFuture<'_, OneOffDecision> {
         let foreign = Arc::clone(&self.foreign);
-        let peer = peer.to_string();
+        let label = oyna_host_engine::visitor_label(peer, name.as_deref());
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || foreign.ask_remember(peer))
+            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(label))
+                .await
+                .unwrap_or(PromptDecision::Deny);
+            match answer {
+                PromptDecision::Control => OneOffDecision::Control,
+                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
+                PromptDecision::Deny => OneOffDecision::Deny,
+            }
+        })
+    }
+
+    fn ask_remember_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+    ) -> PromptFuture<'_, bool> {
+        let foreign = Arc::clone(&self.foreign);
+        let label = oyna_host_engine::visitor_label(peer, name.as_deref());
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || foreign.ask_remember(label))
                 .await
                 .unwrap_or(false)
         })

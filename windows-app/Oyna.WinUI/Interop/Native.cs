@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 18;
+    internal const uint AbiVersionExpected = 19;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -182,6 +182,10 @@ internal static unsafe class Native
     /// <summary>ABI 16: empties the list of past sessions (sessions.json).</summary>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_clear_history(IntPtr host);
+
+    /// <summary>ABI 19: whether the trusted device with this 32-byte key is on this PC now.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_device_connected(IntPtr host, byte* publicKey, out byte connected);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_set_paused(IntPtr host, int paused);

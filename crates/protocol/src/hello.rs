@@ -154,6 +154,29 @@ impl Hello {
         packet(PacketType::Hello.wire_id(), 0, &self.encode_payload())
     }
 
+    /// Encode a complete `hello` frame that also carries the asking device's
+    /// name, for a one-off visitor the host has no record of.
+    ///
+    /// The name goes after the codec mask as one length byte and up to
+    /// [`MAX_HELLO_NAME_LEN`] bytes of UTF-8. Older hosts ignore the trailing
+    /// bytes. Without a codec mask there is no fixed place for it, so the
+    /// name is left out; an empty or unusable name is left out too.
+    #[must_use]
+    pub fn packet_with_name(&self, name: Option<&str>) -> Vec<u8> {
+        let mut payload = self.encode_payload();
+        if self.codec_mask.is_some()
+            && let Some(name) = name.and_then(clean_hello_name)
+        {
+            // `clean_hello_name` caps the length, so it always fits a byte.
+            let length = u8::try_from(name.len()).unwrap_or(0);
+            if length > 0 {
+                payload.push(length);
+                payload.extend_from_slice(name.as_bytes());
+            }
+        }
+        packet(PacketType::Hello.wire_id(), 0, &payload)
+    }
+
     /// The client asked for per-session media keys.
     #[must_use]
     pub fn wants_session_keys(self) -> bool {
@@ -445,6 +468,70 @@ pub fn codec_mask_from_hello(payload: &[u8], udp: bool) -> Option<u8> {
     payload.get(if udp { 21 } else { 15 }).copied()
 }
 
+/// Longest device name a `hello` may carry, in bytes. The same bound as a
+/// pairing name, so a name that pairs also fits here.
+pub const MAX_HELLO_NAME_LEN: usize = 64;
+
+/// The name a one-off visitor put in its `hello`, if any.
+///
+/// It is the visitor's own claim: nothing checks it, so a prompt shows it as
+/// what the device calls itself, never as a device the host knows. Returns
+/// `None` when there is no name, the length byte is out of bounds, the bytes
+/// are not UTF-8, or nothing printable is left after cleaning.
+#[must_use]
+pub fn hello_device_name(payload: &[u8]) -> Option<alloc::string::String> {
+    let flags = *payload.get(3)?;
+    let udp = flags & HELLO_FLAG_UDP != 0;
+    let mask_offset = if udp { 21 } else { 15 };
+    // The name needs the codec mask in front of it.
+    payload.get(mask_offset)?;
+    let length_offset = mask_offset + 1;
+    let length = usize::from(*payload.get(length_offset)?);
+    if length == 0 || length > MAX_HELLO_NAME_LEN {
+        return None;
+    }
+    let bytes = payload.get(length_offset + 1..length_offset + 1 + length)?;
+    clean_hello_name(core::str::from_utf8(bytes).ok()?)
+}
+
+/// Trims a device name and drops characters that could disguise it in a
+/// prompt: control characters and the invisible marks that reorder or hide
+/// text (bidirectional overrides, zero-width characters). Cut at
+/// [`MAX_HELLO_NAME_LEN`] bytes on a character boundary.
+fn clean_hello_name(name: &str) -> Option<alloc::string::String> {
+    let mut cleaned = alloc::string::String::new();
+    for character in name.chars() {
+        if character.is_control() || is_invisible_mark(character) {
+            continue;
+        }
+        if cleaned.len() + character.len_utf8() > MAX_HELLO_NAME_LEN {
+            break;
+        }
+        cleaned.push(character);
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(alloc::string::ToString::to_string(trimmed))
+    }
+}
+
+/// Unicode format characters that change how a name reads without showing.
+const fn is_invisible_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 fn no_room(kind: &'static str, needed: usize, payload: &[u8]) -> ProtocolError {
     ProtocolError::PayloadTooShort {
         kind,
@@ -623,6 +710,81 @@ mod tests {
                 actual: 9
             })
         );
+    }
+
+    fn named_hello(udp: bool, mask: Option<u8>) -> Hello {
+        Hello {
+            version: 1,
+            codec: 1,
+            flags: if udp { HELLO_FLAG_UDP } else { 0 },
+            width: 1280,
+            height: 720,
+            fps: 60,
+            bitrate_kbps: 8_000,
+            quality: 0,
+            codec_mask: mask,
+            udp_port: udp.then_some(5_000),
+            udp_session: udp.then_some(7),
+        }
+    }
+
+    fn payload_of(frame: &[u8]) -> &[u8] {
+        &frame[HEADER_SIZE..]
+    }
+
+    #[test]
+    fn a_hello_carries_the_visitors_name_with_and_without_udp() {
+        for udp in [false, true] {
+            let hello = named_hello(udp, Some(0b11));
+            let frame = hello.packet_with_name(Some("Abu's iPhone"));
+            let payload = payload_of(&frame);
+            assert_eq!(hello_device_name(payload).as_deref(), Some("Abu's iPhone"));
+            // The rest of the hello reads exactly as before.
+            assert_eq!(Hello::decode(payload).unwrap(), hello);
+        }
+    }
+
+    #[test]
+    fn a_hello_without_a_name_or_codec_mask_has_none() {
+        let plain = named_hello(false, Some(1)).packet();
+        assert_eq!(hello_device_name(payload_of(&plain)), None);
+        let no_mask = named_hello(false, None).packet_with_name(Some("Phone"));
+        assert_eq!(no_mask, named_hello(false, None).packet());
+        assert_eq!(hello_device_name(payload_of(&no_mask)), None);
+        let blank = named_hello(false, Some(1)).packet_with_name(Some("  \u{202E} "));
+        assert_eq!(blank, named_hello(false, Some(1)).packet());
+    }
+
+    #[test]
+    fn a_hello_name_is_cleaned_and_bounded() {
+        let frame =
+            named_hello(false, Some(1)).packet_with_name(Some("  Ev\u{202E}il\u{200B}\nPad  "));
+        assert_eq!(
+            hello_device_name(payload_of(&frame)).as_deref(),
+            Some("EvilPad")
+        );
+        let long = "\u{e9}".repeat(40); // 80 bytes
+        let frame = named_hello(false, Some(1)).packet_with_name(Some(&long));
+        let name = hello_device_name(payload_of(&frame)).unwrap();
+        assert_eq!(name.len(), 64);
+        assert!(name.chars().all(|c| c == '\u{e9}'));
+    }
+
+    #[test]
+    fn a_hostile_name_length_is_refused() {
+        let mut payload = named_hello(false, Some(1)).encode_payload();
+        payload.push(200);
+        payload.extend_from_slice(&[b'a'; 10]);
+        assert_eq!(hello_device_name(&payload), None, "length over the cap");
+        let mut payload = named_hello(false, Some(1)).encode_payload();
+        payload.push(20);
+        payload.extend_from_slice(b"short");
+        assert_eq!(hello_device_name(&payload), None, "length past the end");
+        let mut payload = named_hello(false, Some(1)).encode_payload();
+        payload.push(2);
+        payload.extend_from_slice(&[0xff, 0xfe]);
+        assert_eq!(hello_device_name(&payload), None, "not UTF-8");
+        assert_eq!(hello_device_name(&[]), None);
     }
 
     fn decode_hex_payload(hex: &str) -> Vec<u8> {

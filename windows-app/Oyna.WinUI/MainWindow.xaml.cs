@@ -50,6 +50,8 @@ public sealed partial class MainWindow : Window
     private uint _lastFilesPending;
     private int _lastHostState = -1;
     private int _lastTrustedCount = -1;
+    // Viewer count at the last device-list refresh, so "Connected now" follows people coming and going.
+    private long _lastViewerCount = -1;
     private bool _hostPairingOpen;
     private bool _updatingTrustedLists;
     private bool _updatingSettingsCombos;
@@ -1548,6 +1550,9 @@ public sealed partial class MainWindow : Window
         var handle = _host;
         _host = IntPtr.Zero;
         ShowSharingOff();
+        // Nobody can be connected once sharing is off; drop "Connected now".
+        _lastViewerCount = -1;
+        RefreshTrustedDevices();
         if (handle == IntPtr.Zero)
         {
             return;
@@ -1899,8 +1904,9 @@ public sealed partial class MainWindow : Window
                 UpdateSharingBeacon(beaconLabel, beaconColor, status.Paused != 0);
                 UpdateWatchingBanner(status);
                 _hostPairingOpen = status.PairingOpen != 0;
-                if ((int)status.Trusted != _lastTrustedCount)
+                if ((int)status.Trusted != _lastTrustedCount || status.Viewers != _lastViewerCount)
                 {
+                    _lastViewerCount = status.Viewers;
                     RefreshTrustedDevices(_hostPairingOpen);
                     Rebuild();
                 }
@@ -2214,7 +2220,14 @@ public sealed partial class MainWindow : Window
             var keyBytes = new byte[32];
             new ReadOnlySpan<byte>(keyBuf, 32).CopyTo(keyBytes);
             var displayName = string.IsNullOrWhiteSpace(nickname) ? canonicalName : nickname;
-            var subtitle = BuildDeviceSubtitle(canonicalName, nickname, kind, permissionsBits);
+            var connected = false;
+            if (_host != IntPtr.Zero &&
+                Native.oyna_host_device_connected(_host, keyBuf, out var connectedByte) == Native.Ok)
+            {
+                connected = connectedByte != 0;
+            }
+            var subtitle = BuildDeviceSubtitle(canonicalName, nickname, kind, permissionsBits) +
+                " · " + DevicePresence.Describe(connected, lastSeen, (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             items.Add(new TrustedDeviceItem(
                 canonicalName,
                 nickname,

@@ -1266,4 +1266,25 @@
   <data name="main.driver_dialog_body" xml:space="preserve">
     <value>Oyna shows your controllers to games through ViGEmBus, a free open-source driver. Install it now? Windows will ask for permission once, and controllers work from then on.</value>
   </data>
+  <data name="consent.claimed_wants_to_see" xml:space="preserve">
+    <value>A device that calls itself “{0}” wants to see your screen</value>
+  </data>
+  <data name="devices.connected_now" xml:space="preserve">
+    <value>Connected now</value>
+  </data>
+  <data name="devices.used_recently" xml:space="preserve">
+    <value>Used in the last hour</value>
+  </data>
+  <data name="devices.used_hours" xml:space="preserve">
+    <value>Used {0} h ago</value>
+  </data>
+  <data name="devices.used_yesterday" xml:space="preserve">
+    <value>Used yesterday</value>
+  </data>
+  <data name="devices.used_days" xml:space="preserve">
+    <value>Used {0} days ago</value>
+  </data>
+  <data name="devices.never_used" xml:space="preserve">
+    <value>Not used yet</value>
+  </data>
 </root>
