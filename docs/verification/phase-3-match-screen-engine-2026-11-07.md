@@ -115,7 +115,7 @@ matched session's, now against an owned config.
 
 ## Verification
 
-| Check | Mac | Rig (`abupc`) |
+| Check | Mac | Rig (`win-pc`) |
 |---|---|---|
 | `cargo fmt --all -- --check` | clean | — |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean | clean (`--exclude oyna-tauri`) |

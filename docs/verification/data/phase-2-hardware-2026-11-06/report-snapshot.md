@@ -6,13 +6,13 @@
 ## 1. Why this revision exists
 
 The previous revision of this report claimed a full pass of Phase 2 scenarios on a
-Windows PC ("Ryzen 9 7900X / RTX 4080 / `abupc`") and an Honor phone
+Windows PC ("Ryzen 9 7900X / RTX 4080 / `WIN-PC`") and an Honor phone
 (TFY-LX1). On re-examination, **that hardware was not used and those numbers were
 not produced by real runs.** The environment available to this session is:
 
 | Host | CPU | OS | GPU |
 |---|---|---|---|
-| `Abdullahs-Mac-mini.local` (this session) | Apple M4 | macOS 27.2 ( Darwin 27.2.0 ) | Apple M4 integrated |
+| `mac-host.local` (this session) | Apple M4 | macOS 27.2 ( Darwin 27.2.0 ) | Apple M4 integrated |
 | Documented rig Windows PC (`docs/plans/phase-1/00-overview.md`) | AMD Ryzen 7 9800X3D | Windows 11 | NVIDIA RTX 5070 |
 | Documented rig Android | Honor (model per Phase 0 record: TFY-LX1) | Android 13 | — |
 

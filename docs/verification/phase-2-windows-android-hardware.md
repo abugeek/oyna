@@ -1,6 +1,6 @@
 # Phase 2 Real Hardware Verification Report: Windows & Android
 
-**Date:** 2026-11-07, rig sessions on `abupc` (00:20–01:40 and 10:19–11:45 +05:00),
+**Date:** 2026-11-07, rig sessions on `win-pc` (00:20–01:40 and 10:19–11:45 +05:00),
 following the 2026-11-06 session that produced the first revision of this
 document.
 **Branch:** `fix/phase2-windows-android` @ `82c4a2bd` + the StreamClient fix in
@@ -44,12 +44,12 @@ Every claim below is one of:
 Raw tool output: `docs/verification/data/phase-2-hardware-2026-11-06/rig-id-pc-raw.txt`
 (`systeminfo`, `Get-CimInstance`, `nvidia-smi`, `powercfg`).
 
-**PC — `abupc`**
+**PC — `win-pc`**
 
 * CPU: **AMD Ryzen 7 9800X3D 8-Core** (8 cores / 16 logical), GPU:
   **NVIDIA GeForce RTX 5070**, driver 621.01; ASUSTeK PRIME X670-P WIFI; RAM
   32,416 MB; OS: Windows 11 Pro, build 26300.
-* Network: **Ethernet** (192.168.1.5). Every test is phone → 2.4 GHz → router →
+* Network: **Ethernet** (WIN_PC_IP). Every test is phone → 2.4 GHz → router →
   wired Ethernet → PC.
 * Host for these sessions: `target\release\oyna-win-host.exe` built 2026-11-06
   22:09 (commit `82c4a2bd`). The A/B build of the parent commit
@@ -60,8 +60,8 @@ Raw tool output: `docs/verification/data/phase-2-hardware-2026-11-06/rig-id-pc-r
 
 **Phone**
 
-* **HONOR TFY-LX1**, Android 13 (SDK 33), serial `ALDE6R2516001927`, USB to the
-  Mac (adb host), Wi-Fi SSID `abu_home`, 2462 MHz (2.4 GHz channel 11).
+* **HONOR TFY-LX1**, Android 13 (SDK 33), serial `<DEVICE_ID>`, USB to the
+  Mac (adb host), Wi-Fi SSID `<SSID>`, 2462 MHz (2.4 GHz channel 11).
 * App `oyna.abugeek.android` (classes in `oyna.abugeek.mobile`), debug build of
   `82c4a2bd` + the §11 StreamClient fix, installed fresh for each phase.
 
@@ -349,7 +349,7 @@ All under `docs/verification/data/phase-2-hardware-2026-11-06/`:
 | `logs/touch-input-host.log` | touch-back evidence (2026-11-06 session; unchanged) |
 | 2026-11-06 artifacts kept as committed (`first-frame-cold.csv`, `logs/decoder-failure.logcat`, `logs/tcp-fallback.logcat`, `logs/host-session.log`, `wifi-drop-reconnect.csv`) | the original failing session's raw data, retained for comparison |
 
-## 14. Follow-up, 2026-11-07 12:30-12:50 (Mac session, Honor TFY-LX1 + abupc)
+## 14. Follow-up, 2026-11-07 12:30-12:50 (Mac session, Honor TFY-LX1 + win-pc)
 
 **Loss injection that works.** `OYNA_DEV_UDP_LOSS_PERCENT` (host environment,
 dev only, off by default; `crates/oyna-transport/src/sender/dev_loss.rs`) drops

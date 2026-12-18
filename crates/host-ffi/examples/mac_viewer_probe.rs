@@ -77,7 +77,11 @@ mod probe {
 
     pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut args = std::env::args().skip(1).peekable();
-        let mut target = "192.168.1.5:5901".to_string();
+        // Defaults to the rig PC from `OYNA_WIN_HOST` (scripts/RIG.md), else loopback.
+        let mut target = format!(
+            "{}:5901",
+            std::env::var("OYNA_WIN_HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
+        );
         let mut auth = ViewerAuth::Device;
         let mut codec = 2; // HEVC
         let mut udp = true;

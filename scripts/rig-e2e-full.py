@@ -14,6 +14,11 @@ Exercises real hardware back-to-back across Windows (host/generator), Mac Mini
 
 Saves full host/client logs, parsed per-second telemetry, and summary.json to
 `rig/e2e-reports/<timestamp>/`.
+
+The rig's own addresses and device ids come from the environment (see
+`scripts/RIG.md`): OYNA_MAC_HOST, OYNA_ANDROID_SERIAL, OYNA_IPAD_UDID and
+OYNA_IPHONE_UDID are required; OYNA_WIN_HOST is used when the Windows LAN
+address cannot be detected, and OYNA_MAC_SSH names the Mac's ssh alias.
 """
 
 from __future__ import annotations
@@ -34,14 +39,14 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 ADB = "/Users/abugeek/Library/Android/sdk/platform-tools/adb"
-ANDROID_SERIAL = "ALDE6R2516001927"
+ANDROID_SERIAL = os.environ.get("OYNA_ANDROID_SERIAL", "")
 ANDROID_PKG = "oyna.abugeek.android"
 ANDROID_COMPONENT = "oyna.abugeek.android/oyna.abugeek.mobile.MainActivity"
 IOS_BUNDLE_ID = "oyna.abugeek.ios"
-IPAD_UDID = "00008122-000148A62161801C"
-IPHONE_UDID = "00008130-001210260C04001C"
-SSH_TARGET = "macmini-lan"
-MAC_IP = "192.168.1.3"
+IPAD_UDID = os.environ.get("OYNA_IPAD_UDID", "")
+IPHONE_UDID = os.environ.get("OYNA_IPHONE_UDID", "")
+SSH_TARGET = os.environ.get("OYNA_MAC_SSH", "macmini-lan")
+MAC_IP = os.environ.get("OYNA_MAC_HOST", "")
 MAC_HOST_BIN = "/Applications/Oyna.app/Contents/MacOS/oyna-host"
 MAC_TEST_PORT = 5912
 
@@ -62,7 +67,10 @@ def detect_win_lan_ip() -> str:
         s.connect((MAC_IP, 80))
         return s.getsockname()[0]
     except OSError:
-        return "192.168.1.5"
+        fallback = os.environ.get("OYNA_WIN_HOST", "")
+        if not fallback:
+            raise SystemExit("Could not detect this PC's LAN address; set OYNA_WIN_HOST.")
+        return fallback
     finally:
         s.close()
 
@@ -1079,6 +1087,14 @@ def main() -> int:
     parser.add_argument("--skip-ios", action="store_true", help="Skip iPad/iPhone scenarios")
     parser.add_argument("--win-host-port", type=int, default=0, help="Port for temporary Windows host")
     args = parser.parse_args()
+
+    required = {"OYNA_MAC_HOST": MAC_IP, "OYNA_ANDROID_SERIAL": ANDROID_SERIAL}
+    if not args.skip_ios:
+        required.update({"OYNA_IPAD_UDID": IPAD_UDID, "OYNA_IPHONE_UDID": IPHONE_UDID})
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        print(f"Set {', '.join(missing)} first (see scripts/RIG.md).", file=sys.stderr)
+        return 2
 
     win_ip = detect_win_lan_ip()
     win_port = args.win_host_port or free_port()

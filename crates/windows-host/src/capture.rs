@@ -448,8 +448,7 @@ fn sync_sessions(hub: &CaptureHub, pipelines: &mut Vec<SessionPipeline>) -> bool
     let late = hub
         .pending
         .lock()
-        .map(|mut pending| std::mem::take(&mut *pending))
-        .unwrap_or_default();
+        .map_or_default(|mut pending| std::mem::take(&mut *pending));
     if late.is_empty() {
         *registry = None;
         return true;

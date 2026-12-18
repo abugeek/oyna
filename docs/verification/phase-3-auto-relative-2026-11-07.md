@@ -152,7 +152,7 @@ version define and new declarations with the crate.
 
 ## Verification
 
-| Check | Mac | Rig (`abupc`) |
+| Check | Mac | Rig (`win-pc`) |
 |---|---|---|
 | `cargo fmt --all -- --check` | clean | — |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean | clean (`--exclude oyna-tauri`) |

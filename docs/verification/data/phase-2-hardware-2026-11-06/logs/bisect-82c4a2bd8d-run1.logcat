@@ -499,7 +499,7 @@
 11-07 10:24:16.591 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:24:16.591 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:24:16.591 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 10:24:16.591 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:24:16.591 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:24:16.592 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:24:16.592 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 10:24:16.592 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -1844,7 +1844,7 @@
 11-07 10:24:17.049 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:24:17.049 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:24:17.050 E/HwResourcesImpl( 1529): processName is null
-11-07 10:24:17.050 D/nativeloader(27856): Configuring clns-4 for other apk /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/lib/arm64:/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:24:17.050 D/nativeloader(27856): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:24:17.051 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:24:17.051 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:24:17.052 E/HwResourcesImpl( 1529): processName is null
@@ -3297,7 +3297,7 @@
 11-07 10:24:17.585 E/AppSearchAppIndxrHlp( 1529): Ran into error while indexing apps: [FAILURE(6)]: Schema type config 'android$apps-db/builtin:MobileApplication-com.abugeek.octana' not found
 11-07 10:24:17.585 E/AppSearchAppIndxrHlp( 1529): Ran into error while indexing apps: [FAILURE(6)]: Schema type config 'android$apps-db/builtin:MobileApplication-dev.flutterpilot.flutter_pilot_example' not found
 11-07 10:24:17.585 E/AppSearchAppIndxrHlp( 1529): Ran into error while indexing apps: [FAILURE(6)]: Schema type config 'android$apps-db/builtin:MobileApplication-oyna.abugeek.android' not found
-11-07 10:24:17.613 D/nativeloader(27856): Load /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk): ok
+11-07 10:24:17.613 D/nativeloader(27856): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:24:17.705 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:24:17.710 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:24:17.712 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
@@ -3316,8 +3316,8 @@
 11-07 10:24:17.778 W/VideoCapabilities(27856): Unsupported mime image/vnd.android.heic
 11-07 10:24:17.832 W/VideoCapabilities(27856): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:24:17.833 W/VideoCapabilities(27856): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:24:17.856 D/nativeloader(27856): Load /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!classes4.dex): ok
-11-07 10:24:17.887 I/Oyna    (27856): start 192.168.1.5:5901
+11-07 10:24:17.856 D/nativeloader(27856): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 10:24:17.887 I/Oyna    (27856): start WIN_PC_IP:5901
 11-07 10:24:17.892 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:24:17.892 I/HwForceDarkManager(27856): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:24:17.892 I/WifiHAL (24974): send gennl msg of len : 140 to apps
@@ -3332,7 +3332,7 @@
 11-07 10:24:17.927 I/Oyna    (27856): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-07 10:24:17.942 I/Oyna    (27856): ack kind=2 size=41
 11-07 10:24:17.943 I/Oyna    (27856): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:24:17.945 I/Oyna    (27856): OYN2 UDP punch sent to 192.168.1.5:19285 from 49774
+11-07 10:24:17.945 I/Oyna    (27856): OYN2 UDP punch sent to WIN_PC_IP:19285 from 49774
 11-07 10:24:17.947 I/Oyna    (27856): no trust records to send
 11-07 10:24:17.953 I/AGPService(27856): AGPServiceClient ConnectLocked
 11-07 10:24:17.953 I/SurfaceControl( 1387): SurfaceControl 0xb400007ac2a5f580
@@ -3754,7 +3754,7 @@
 11-07 10:24:18.467 I/Layer   ( 1387): ~Layer layername: Splash Screen oyna.abugeek.android#2631 address = 0xb400007bb0b990c0
 11-07 10:24:18.467 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Splash Screen oyna.abugeek.android#2631] address:0xb400007bb0b990c0 has destroyed
 11-07 10:24:18.467 I/HwBrightnessPgSceneDetection( 1529): isHealthEyeWhenFlod() sIsContainsFoldPkgfalse
-11-07 10:24:18.467 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:24:18.467 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:24:18.468 I/AMLog[8889652293](26594): UpdateSDKUtils total thread size=31
 11-07 10:24:18.469 I/AMLog[8889652293](26594): UpdateSDKUtils blocked binder thread size=0
 11-07 10:24:18.469 W/AMLog[8889652293](26594): QueryUpdateHandler param error: packageName is null or empty
@@ -3782,7 +3782,7 @@
 11-07 10:24:18.491 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:103 HnIDProvider.java:111] current network available:true
 11-07 10:24:18.491 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:103 HnIDProvider.java:6] Enter hasLogin
 11-07 10:24:18.492 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 10:24:18.495 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:24:18.495 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:24:18.495 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:103 HnIDProvider.java:34] Out hasLogin false
 11-07 10:24:18.495 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:103 HnIDProvider.java:35] hasAccount:false Build.VERSION.SDK_INT:33
 11-07 10:24:18.495 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:103 HnIDProvider.java:162] hasLogin:0 ,loginLevel:-1
@@ -3805,7 +3805,7 @@
 11-07 10:24:18.511 I/GAST_18.0.29.312_GameListService(26478): getCurGameList= [and.dinlygo.tripletile3d, and.lihuhu.MTBall, and.lihuhu.findmatch, and.lihuhu.mahjongtriple3d, and.matchgames.zenblossom, teskin.jewels.planet]
 11-07 10:24:18.513 I/Finsky:background(23136): [66] RECEIVER_PACKAGE_MONITOR_BACKGROUND#logWorkEndAndFinishGoAsync: SUCCESS
 11-07 10:24:18.516 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 10:24:18.525 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk
+11-07 10:24:18.525 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:24:18.528 E/GAST_18.0.29.312_CloneAppUtil(26478): getUserInfoExByIsCloned null
 11-07 10:24:18.528 E/GAST_18.0.29.312_CloneAppUtil(26478): getAppStartInfo failed
 11-07 10:24:18.529 I/HonorID_SDK_Oversea_log[8.0.1.380]SDKAccountManager(26478): isLogin await
@@ -3979,14 +3979,14 @@
 11-07 10:24:18.665 I/HSC_SEC_AI_PLUGIN_AvastAntiVirusEngine(25210): scanInstalledPackage
 11-07 10:24:18.668 W/ginbase:service(25241): ApkAssets1 has N = 0
 11-07 10:24:18.668 W/ginbase:service(25241): ApkAssets1 has N = 0
-11-07 10:24:18.676 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:24:18.676 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:24:18.681 E/avast-partner-antiviru*(25241): Sending reputation data failed, response is null
 11-07 10:24:18.681 E/avast-partner-antiviru*(25241): Reputation requests failed.
 11-07 10:24:18.682 I/Finsky  (22290): [2] anup - Deduping intent android.intent.action.PACKAGE_ADDED
 11-07 10:24:18.683 I/Finsky  (22290): [50] RECEIVER_PACKAGE_MONITOR#logWorkEndAndFinishGoAsync: SUCCESS
 11-07 10:24:18.683 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:10097,returnCode:7, latencyMs:2, netId:144,DnsCount:41, FailCount:1, wifiNetId:144, StatEnum:0
 11-07 10:24:18.686 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 10:24:18.687 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:24:18.687 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:24:18.692 I/ms-receiver(27577): [I/Mms_Host_Lib[10.1.20.301]/ms-receiver 27577:2] 代理 Receiver 收到 action: android.intent.action.PACKAGE_ADDED 
 11-07 10:24:18.692 I/ms-receiver(27577): [I/Mms_Host_Lib[10.1.20.301]/ms-receiver 27577:2] 代理 Receiver plugincom.hihonor.mms.datacollector
 11-07 10:24:18.693 I/ms-receiver(27577): [I/Mms_Host_Lib[10.1.20.301]/ms-receiver 27577:2] getProcessOfReceiver plugin-receiver com.hihonor.mms.datacollector-com.hihonor.mms.datacollector.usagedatacollect.MyAppDataCollectReceiver
@@ -4019,7 +4019,7 @@
 11-07 10:24:18.714 I/GAST_18.0.29.312_LanguageHelper(26478): getLanguageCountryCode:ru
 11-07 10:24:18.726 E/aku     (26478): provider: AndroidOpenSSL
 11-07 10:24:18.728 W/BlackListService( 2976): settings app is pulled up, onCreate is called
-11-07 10:24:18.733 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk
+11-07 10:24:18.733 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:24:18.747 W/BlackListService( 2976): settings app is pulled up, onDestroy is called
 11-07 10:24:18.750 I/ActivityManager( 1529): App 10063/com.hihonor.id targets O+, restricted
 11-07 10:24:18.751 W/BroadcastQueue( 1529): Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_REPLACED dat=package: flg=0x4000010 (has extras) } to com.hihonor.id/com.hihonor.mms.MMSStaticPitReceiver
@@ -4388,9 +4388,9 @@
 11-07 10:24:20.134 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:24:20.135 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:24:20.287 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:24:20.293 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:24:20.293 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:24:20.293 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:24:20.352 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:24:20.352 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:24:20.352 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:24:20.387 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -62, txBitrate: 96, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 2226731, currentTxPackets: 14272, currentTxFailed: 0, currentRxBytes: 71676065, currentRxPackets: 55330
 11-07 10:24:20.389 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
@@ -4428,7 +4428,7 @@
 11-07 10:24:22.043 I/Oyna    (27856): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-07 10:24:22.066 I/Oyna    (27856): ack kind=2 size=41
 11-07 10:24:22.067 I/Oyna    (27856): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:24:22.068 I/Oyna    (27856): OYN2 UDP punch sent to 192.168.1.5:19287 from 49182
+11-07 10:24:22.068 I/Oyna    (27856): OYN2 UDP punch sent to WIN_PC_IP:19287 from 49182
 11-07 10:24:22.070 I/Oyna    (27856): no trust records to send
 11-07 10:24:22.093 I/AwareBitmapCacher(27856): init lrucache size: 2097152 pid=27856
 11-07 10:24:22.093 V/Resource(27856): printErrorResource, maybe not an error because module has entative action to load resource.
@@ -4546,7 +4546,7 @@
 11-07 10:24:26.175 I/Oyna    (27856): ack kind=2 size=41
 11-07 10:24:26.175 I/Oyna    (27856): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 10:24:26.176 I/HnAlarmManagerService( 1529): SHB_ELAPSED, alarm: 4091a5, pkg=com.google.android.gms, whenElapsed=315405221654, shbElapsed= 0
-11-07 10:24:26.177 I/Oyna    (27856): OYN2 UDP punch sent to 192.168.1.5:19289 from 42421
+11-07 10:24:26.177 I/Oyna    (27856): OYN2 UDP punch sent to WIN_PC_IP:19289 from 42421
 11-07 10:24:26.178 I/Oyna    (27856): no trust records to send
 11-07 10:24:26.182 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:5
 11-07 10:24:26.182 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
@@ -4593,7 +4593,7 @@
 11-07 10:24:26.380 I/NetworkScheduler.Stats( 2949): (REDACTED) Task %s/%s finished executing. cause:%s result: %s elapsed_millis: %s uptime_millis: %s exec_start_elapsed_seconds: %s
 11-07 10:24:26.381 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:24:26.381 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:24:26.387 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:24:26.387 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:24:26.387 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:24:26.391 D/BoundBrokerSvc( 2949): onRebind: Intent { act=com.google.android.gms.presencemanager.service.START dat=chimera-action:/... cmp=com.google.android.gms/.chimera.PersistentApiService }
 11-07 10:24:26.392 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered

@@ -2219,8 +2219,7 @@ pub unsafe extern "C" fn oyna_session_display_at(
         .inner
         .lock_handle()
         .as_ref()
-        .map(oyna_viewer::SessionHandle::displays)
-        .unwrap_or_default();
+        .map_or_default(oyna_viewer::SessionHandle::displays);
     let Some(display) = usize::try_from(index)
         .ok()
         .and_then(|index| displays.get(index))

@@ -11,7 +11,7 @@ import Testing
         "state": "noaccess",
         "ver": "1",
         // An old host's leftover keys must not make this record personal.
-        "name": "abdullahs-mac-mini",
+        "name": "jordans-mac-mini",
         "uuid": "8E1F",
         "codec": "h264,hevc",
     ])

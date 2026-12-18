@@ -510,7 +510,7 @@ fn probe_oyna_ports(
         }
     });
 
-    let mut hosts = found.lock().map(|guard| guard.clone()).unwrap_or_default();
+    let mut hosts = found.lock().map_or_default(|guard| guard.clone());
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }
@@ -570,14 +570,11 @@ mod tests {
         // The instance name is ignored when the rid is present: a stranger
         // cannot know the platform, so the label is "Computer", not "Mac".
         assert_eq!(
-            scanned_name(Some(&rid), "abdullahs-mac-mini"),
+            scanned_name(Some(&rid), "jordans-mac-mini"),
             "Computer \u{b7} NB1Z"
         );
         // An old host has no rid; its instance name is all there is.
-        assert_eq!(
-            scanned_name(None, "abdullahs-mac-mini"),
-            "abdullahs-mac-mini"
-        );
+        assert_eq!(scanned_name(None, "jordans-mac-mini"), "jordans-mac-mini");
     }
 
     #[test]

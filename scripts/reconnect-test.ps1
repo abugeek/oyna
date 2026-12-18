@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+$oyna_mac_host = $env:OYNA_MAC_HOST
+if (-not $oyna_mac_host) { throw 'Set OYNA_MAC_HOST to the Mac''s LAN address (see scripts/RIG.md).' }
 $log = 'C:\Windows\Temp\oyna-reconnect.log'
 function Write-Log([string]$text) {
     $msg = "{0:HH:mm:ss} {1}" -f (Get-Date), $text
@@ -83,7 +85,7 @@ try {
             break
         }
         $valPattern = $hostBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $valPattern.SetValue('192.168.1.3:5901')
+        $valPattern.SetValue("${oyna_mac_host}:5901")
         Start-Sleep -Milliseconds 200
 
         # 3. Click Connect

@@ -23,9 +23,9 @@ already installed on the rig, so the "missing" path cannot be exercised there.
 | `cargo fmt --all -- --check` | Mac mini (macOS 27.2, arm64) | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 67 test binaries, 1050 tests, 0 failures |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 67 test binaries, 0 failures |
-| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj -c Debug -p:Platform=x64` | rig `abupc` | Build succeeded, 0 errors |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 67 test binaries, 0 failures |
+| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj -c Debug -p:Platform=x64` | rig `win-pc` | Build succeeded, 0 errors |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
 
 The rig's `master` stayed at `c4d5038a`; the runs used a detached worktree at

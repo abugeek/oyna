@@ -1007,8 +1007,7 @@ impl SessionHandle {
     pub fn displays(&self) -> Vec<HostDisplay> {
         self.shared
             .features()
-            .map(|features| features.displays)
-            .unwrap_or_default()
+            .map_or_default(|features| features.displays)
     }
 
     /// Whether the host offers game mode at all.

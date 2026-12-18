@@ -349,7 +349,7 @@ refuses at the `--require-consent` prompt gets the same busy status.
 | Field | Value |
 | --- | --- |
 | Service type | `_oyna._tcp` |
-| Instance name | the Mac's localized name (for example `Abdullah's Mac mini`) |
+| Instance name | the Mac's localized name (for example `Owner's Mac mini`) |
 | Port | the host's TCP port (default `5901`) |
 | TXT `name` | instance name, for clients that do not resolve the full name |
 | TXT `codec` | encoders offered, best first (`h264,hevc` on a Mac; `av1,hevc,h264` on a Windows host with AV1) |

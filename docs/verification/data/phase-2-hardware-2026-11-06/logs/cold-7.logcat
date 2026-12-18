@@ -148,7 +148,7 @@
 11-07 11:01:59.450 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:01:59.450 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:01:59.451 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 11:01:59.452 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:01:59.452 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:01:59.452 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:01:59.452 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:01:59.452 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -582,7 +582,7 @@
 11-07 11:01:59.672 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 11:01:59.672 I/AGPService( 1607): GpuPolicyManager: m_currentPkgName - oyna.abugeek.android
 11-07 11:01:59.672 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 11:01:59.739 D/nativeloader( 6903): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:01:59.739 D/nativeloader( 6903): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:01:59.744 W/abugeek.android( 6903): ApkAssets1 has N = 0
 11-07 11:01:59.744 W/abugeek.android( 6903): ApkAssets1 has N = 0
 11-07 11:01:59.753 W/HwCust  ( 6903): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1056,7 +1056,7 @@
 11-07 11:02:00.169 E/WifiCHRStateManager( 3599): cannot handle the message1001
 11-07 11:02:00.169 D/WifiHAL (24974): wifi_set_latency_mode: 1
 11-07 11:02:00.170 I/Oyna    ( 6903): low-latency Wi-Fi lock acquired
-11-07 11:02:00.242 D/nativeloader( 6903): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:02:00.242 D/nativeloader( 6903): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:02:00.331 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:02:00.332 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:02:00.334 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
@@ -1076,8 +1076,8 @@
 11-07 11:02:00.401 W/VideoCapabilities( 6903): Unsupported mime image/vnd.android.heic
 11-07 11:02:00.455 W/VideoCapabilities( 6903): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:02:00.456 W/VideoCapabilities( 6903): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:02:00.478 D/nativeloader( 6903): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:02:00.508 I/Oyna    ( 6903): start 192.168.1.5:5901
+11-07 11:02:00.478 D/nativeloader( 6903): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:02:00.508 I/Oyna    ( 6903): start WIN_PC_IP:5901
 11-07 11:02:00.514 I/HwForceDarkManager( 6903): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:02:00.515 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:02:00.526 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1115,7 +1115,7 @@
 11-07 11:02:00.573 I/Oyna    ( 6903): ack kind=2 size=41
 11-07 11:02:00.574 I/Oyna    ( 6903): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 11:02:00.575 W/ScreemCommon( 1800): ProcessEntry, not beta version or commercial log off
-11-07 11:02:00.575 I/Oyna    ( 6903): OYN2 UDP punch sent to 192.168.1.5:39786 from 43938
+11-07 11:02:00.575 I/Oyna    ( 6903): OYN2 UDP punch sent to WIN_PC_IP:39786 from 43938
 11-07 11:02:00.577 I/HwViewRootImpl( 6903): removeInvalidNode jank list is null
 11-07 11:02:00.578 I/Oyna    ( 6903): no trust records to send
 11-07 11:02:00.579 I/AwareLog( 1682): IsSplashThread threadName[6903][abugeek.android]
@@ -1632,13 +1632,13 @@
 11-07 11:02:02.235 D/PgedBinderAdapter( 3189): unF_Z ok, pid: [26870, 27054, 4263, 10915]
 11-07 11:02:02.519 I/OynaStats( 6903): UDP media arr=32 key=0 src=31 vkbps=2209 akbps=0 gap=32.9/50.9/56.3 ptsgap=33.1/42.1/50.4 hskip=27 qdelay=2.4/10.3/11.5 fed=32 dec=32 drop=0/0/0/0 late=1:3.9/3.9/3.9 a2r=167.9/174.9/178.1 dlat=13.8/34.9/35.5 pres=29 pgap=31.7/50.2/66.9 stutter=0 jb=29 aq=0 at=0 dq=0 udp dgram=366 nack=0 unack=0 rrtt=0 kreq=0
 11-07 11:02:02.548 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:02:02.558 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:02:02.558 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:02:02.558 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:02:02.574 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -60, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 4289560, currentTxPackets: 33749, currentTxFailed: 4, currentRxBytes: 654120891, currentRxPackets: 569106
 11-07 11:02:02.575 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:02:02.577 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:02:02.577 I/WifiScoreReport( 1529):  rawScore = 73, score = 60, wifiInfo.score = 60
-11-07 11:02:02.719 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:02:02.719 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:02:02.719 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:02:02.875 I/TrafficMonitor( 1529): update:rxPkts:692,txPkts:16,rxBytes:719059,txBytes:1251
 11-07 11:02:02.875 I/TrafficMonitor( 1529): gettimer:interval=2000
@@ -1803,9 +1803,9 @@
 11-07 11:02:08.685 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:02:08.685 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:02:08.733 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:02:08.760 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:02:08.760 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:02:08.761 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:02:08.767 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:02:08.767 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:02:08.767 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:02:08.906 I/TrafficMonitor( 1529): update:rxPkts:813,txPkts:10,rxBytes:910362,txBytes:684
 11-07 11:02:08.906 I/TrafficMonitor( 1529): gettimer:interval=2000

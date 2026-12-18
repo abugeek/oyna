@@ -57,7 +57,7 @@
 11-07 10:35:07.181 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.181 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.182 E/HwResourcesImpl( 1529): processName is null
-11-07 10:35:07.182 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:35:07.182 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:35:07.182 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.183 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.183 E/HwResourcesImpl( 1529): processName is null
@@ -119,7 +119,7 @@
 11-07 10:35:07.199 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.199 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.199 E/HwResourcesImpl( 1529): processName is null
-11-07 10:35:07.200 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:35:07.200 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:35:07.200 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.200 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.200 E/HwResourcesImpl( 1529): processName is null
@@ -185,7 +185,7 @@
 11-07 10:35:07.224 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.224 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.224 E/HwResourcesImpl( 1529): processName is null
-11-07 10:35:07.225 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk
+11-07 10:35:07.225 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:35:07.225 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.225 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.226 E/HwResourcesImpl( 1529): processName is null
@@ -500,7 +500,7 @@
 11-07 10:35:07.303 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
 11-07 10:35:07.303 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.303 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 10:35:07.304 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:35:07.304 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:35:07.304 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:103 HnIDProvider.java:34] Out hasLogin false
 11-07 10:35:07.304 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:35:07.304 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -999,7 +999,7 @@
 11-07 10:35:07.404 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.404 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.404 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(19)
-11-07 10:35:07.405 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:35:07.405 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:35:07.405 I/HSC_SEC_AI_PLUGIN_AvastAntiVirusEngine(25210): install
 11-07 10:35:07.405 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(19)
 11-07 10:35:07.405 E/HwResourcesImpl( 1529): processName is null
@@ -1145,7 +1145,7 @@
 11-07 10:35:07.473 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.475 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:07.476 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 10:35:07.476 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:35:07.476 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:35:07.477 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.477 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.478 D/AudioPolicyService( 1366): getUidState(10035) cacheIter->second.first, return cacheIter->second.second(10)
@@ -1434,7 +1434,7 @@
 11-07 10:35:07.570 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.570 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.570 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 10:35:07.570 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk
+11-07 10:35:07.570 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:35:07.572 W/ContextImpl( 3189): Calling a method in the system process without a qualified user: android.app.ContextImpl.sendBroadcast:1333 android.content.ContextWrapper.sendBroadcast:505 com.hihonor.iaware.userhabit.recog.NRTAppTypeRecogManager.reportAppTypeUpdate:909 com.hihonor.iaware.userhabit.recog.NRTAppTypeRecogManager.addAppType:523 com.hihonor.iaware.userhabit.recog.NRTAppTypeRecogManager.recoAppType:207 
 11-07 10:35:07.572 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:07.572 I/GAST_18.0.29.312_GameDataRepository(26478): filterGameList success
@@ -2077,7 +2077,7 @@
 11-07 10:35:07.767 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.767 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.767 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 10:35:07.767 D/nativeloader(29885): Configuring clns-4 for other apk /data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/lib/arm64:/data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:35:07.767 D/nativeloader(29885): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:35:07.768 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:07.769 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:07.769 W/system_server( 1529): ApkAssets1 has N = 0
@@ -3780,7 +3780,7 @@
 11-07 10:35:08.361 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.361 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.362 E/HwResourcesImpl( 1529): processName is null
-11-07 10:35:08.362 D/nativeloader(29885): Load /data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk): ok
+11-07 10:35:08.362 D/nativeloader(29885): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:35:08.362 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.362 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.362 W/system_server( 1529): ApkAssets1 has N = 0
@@ -4557,7 +4557,7 @@
 11-07 10:35:08.637 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:08.638 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.638 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 10:35:08.638 D/nativeloader(29885): Load /data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~OQupYt3KSJaOQOfNfc0PLg==/oyna.abugeek.android-vuaoJ1KhKmaKhMx-BQDOqA==/base.apk!classes4.dex): ok
+11-07 10:35:08.638 D/nativeloader(29885): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:35:08.639 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:08.639 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.639 W/system_server( 1529): ApkAssets1 has N = 0
@@ -4650,7 +4650,7 @@
 11-07 10:35:08.671 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.671 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.671 E/HwResourcesImpl( 1529): processName is null
-11-07 10:35:08.672 I/Oyna    (29885): start 192.168.1.5:5901
+11-07 10:35:08.672 I/Oyna    (29885): start WIN_PC_IP:5901
 11-07 10:35:08.672 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.672 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.673 E/HwResourcesImpl( 1529): processName is null
@@ -4792,7 +4792,7 @@
 11-07 10:35:08.736 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:08.737 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.737 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 10:35:08.738 I/Oyna    (29885): OYN2 UDP punch sent to 192.168.1.5:28906 from 46990
+11-07 10:35:08.738 I/Oyna    (29885): OYN2 UDP punch sent to WIN_PC_IP:28906 from 46990
 11-07 10:35:08.738 E/HwResourcesImpl( 1529): processName is null
 11-07 10:35:08.739 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:35:08.739 W/system_server( 1529): ApkAssets1 has N = 0
@@ -6009,11 +6009,11 @@
 11-07 10:35:14.607 I/DownloadState( 3189): @@@@@@@@@@@@ uid :10248 download :true
 11-07 10:35:14.607 I/PGServer( 3189): report state:5 event type:1 pid:0 uid:10248 pkg:null to pid: 1529
 11-07 10:35:14.616 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:35:14.622 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:35:14.622 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:35:14.623 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:35:14.667 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:35:14.668 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 10:35:14.701 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:35:14.701 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:35:14.701 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:35:14.704 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{44d2162 type 3 origWhen 315405862120 whenElapsed 315405862120 PendingIntent{5fcbb42: PendingIntentRecord{4b60753 com.google.android.gms/com.google.android.gms.container startService}} com.google.android.gms procName com.google.android.gms}]
 11-07 10:35:14.717 I/OynaStats(29885): UDP media arr=27 key=0 src=27 vkbps=2259 akbps=0 gap=34.0/53.1/55.5 ptsgap=33.5/50.1/51.3 hskip=27 qdelay=8.1/15.1/21.5 fed=27 dec=27 drop=0/0/0/0 late=0:- a2r=37.4/47.1/47.3 dlat=12.9/14.6/17.5 pres=27 pgap=33.8/54.0/68.3 stutter=0 jb=33 aq=0 at=0 dq=1 udp dgram=442 nack=0 unack=0 rrtt=0 kreq=0
@@ -6224,12 +6224,12 @@
 11-07 10:35:20.166 W/rot_commitq_0_0(  423): type=1400 audit(0.0:177522): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:35:20.214 W/rot_commitq_0_0(  423): type=1400 audit(0.0:177523): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:35:20.723 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:35:20.731 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:35:20.731 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:35:20.731 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:35:20.760 I/WindowManager( 1529): removeWindowToken: displayid:0 binder:android.os.Binder@3ef8e94 token:null
 11-07 10:35:20.760 W/WindowManager( 1529): removeWindowToken: Attempted to remove non-existing token: android.os.Binder@3ef8e94
 11-07 10:35:20.763 I/OynaStats(29885): UDP media arr=23 key=0 src=22 vkbps=2281 akbps=0 gap=44.4/54.1/58.0 ptsgap=46.6/49.1/50.4 hskip=23 qdelay=9.5/15.0/15.1 fed=23 dec=23 drop=0/0/0/0 late=0:- a2r=31.1/39.6/41.1 dlat=13.1/15.3/16.0 pres=23 pgap=47.4/51.3/67.0 stutter=0 jb=29 aq=0 at=0 dq=1 udp dgram=433 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:35:20.843 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:35:20.843 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:35:20.844 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:35:20.899 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:35:20.900 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -6375,9 +6375,9 @@
 11-07 10:35:26.430 W/rot_commitq_0_0(  423): type=1400 audit(0.0:177672): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:35:26.828 I/OynaStats(29885): UDP media arr=21 key=0 src=21 vkbps=2045 akbps=0 gap=46.8/55.6/55.7 ptsgap=46.8/50.5/51.0 hskip=21 qdelay=9.7/15.7/15.8 fed=21 dec=21 drop=0/0/0/0 late=0:- a2r=29.9/38.8/39.4 dlat=12.8/13.8/16.4 pres=22 pgap=49.5/54.0/66.2 stutter=0 jb=28 aq=0 at=0 dq=0 udp dgram=402 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:35:26.888 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:35:26.894 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:35:26.894 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:35:26.894 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:35:26.894 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:35:26.894 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:35:26.895 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:35:26.903 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 10:35:27.104 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1

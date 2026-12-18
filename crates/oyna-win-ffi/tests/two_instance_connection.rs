@@ -18,23 +18,33 @@ mod windows_e2e {
     use std::time::{Duration, Instant};
 
     use oyna_win_ffi::{
-        OYNA_AUTH_DEVICE, OYNA_CODEC_HEVC, OYNA_CODEC_MASK_ALL, OYNA_HOST_FAILED,
-        OYNA_HOST_RUNNING, OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE, OYNA_MOUSE_UP, OYNA_OK,
-        OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_REJECT, OYNA_PAIRING_DECLINED, OYNA_PAIRING_PAIRED_ONCE,
-        OYNA_PROMPT_NO, OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING, OYNA_STATE_CLOSED,
-        OYNA_STATE_FAILED, OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP, OynaConnectRequest, OynaHost,
-        OynaHostConfig, OynaHostStatus, OynaIdentity, OynaMetrics, OynaPairing, OynaSession,
-        OynaSessionCallbacks, OynaStreamInfo, oyna_host_answer_prompt, oyna_host_free,
-        oyna_host_set_prompt_callbacks, oyna_host_start, oyna_host_status, oyna_host_stop,
-        oyna_host_trusted, oyna_identity_free, oyna_identity_open, oyna_identity_trusted_count,
-        oyna_pairing_answer, oyna_pairing_free, oyna_pairing_start, oyna_session_connect,
-        oyna_session_disconnect, oyna_session_free, oyna_session_metrics,
+        OYNA_AUTH_DEVICE, OYNA_CODEC_HEVC, OYNA_CODEC_MASK_ALL, OYNA_ERROR_NOT_CONNECTED,
+        OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE, OYNA_MOUSE_UP,
+        OYNA_OK, OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_REJECT, OYNA_PAIRING_DECLINED,
+        OYNA_PAIRING_PAIRED_ONCE, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING,
+        OYNA_STATE_CLOSED, OYNA_STATE_FAILED, OYNA_STATE_STREAMING, OYNA_TRANSPORT_UDP,
+        OynaConnectRequest, OynaHost, OynaHostConfig, OynaHostStatus, OynaIdentity, OynaMetrics,
+        OynaPairing, OynaSession, OynaSessionCallbacks, OynaStreamInfo, oyna_host_answer_prompt,
+        oyna_host_free, oyna_host_set_prompt_callbacks, oyna_host_start, oyna_host_status,
+        oyna_host_stop, oyna_host_trusted, oyna_identity_free, oyna_identity_open,
+        oyna_identity_trusted_count, oyna_pairing_answer, oyna_pairing_free, oyna_pairing_start,
+        oyna_session_connect, oyna_session_disconnect, oyna_session_free, oyna_session_metrics,
         oyna_session_send_clipboard, oyna_session_send_key, oyna_session_send_pointer,
         oyna_session_state, oyna_win_ffi_init,
     };
 
     const WAIT_TIMEOUT: Duration = Duration::from_secs(20);
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// This test binary cannot be the host's `--wgc-worker` child: libtest
+    /// rejects the flag, so every session would wait 5 s for a worker that
+    /// never attaches and then fall back to DXGI. Force DXGI from the start so
+    /// sessions stream at once and the test does not depend on that wait.
+    fn use_dxgi_capture() {
+        // SAFETY: called while holding TEST_LOCK and before this test starts a
+        // host, so no host thread of this binary reads the variable meanwhile.
+        unsafe { std::env::set_var("OYNA_DXGI_CAPTURE", "1") };
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct ComparisonPrompt {
@@ -239,6 +249,7 @@ mod windows_e2e {
         let _guard = TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        use_dxgi_capture();
         let port = reserve_loopback_port();
         let host_dir = tempfile::tempdir().expect("host temp dir");
         let viewer_dir = tempfile::tempdir().expect("viewer temp dir");
@@ -603,7 +614,32 @@ mod windows_e2e {
             "oyna_session_connect failed with {connect_err}"
         );
         let info = harness.wait_streaming();
+        wait_metrics_ready(session);
         (session, harness, info)
+    }
+
+    /// `on_state` can report streaming a moment before the connect task stores
+    /// the session handle, and until then `oyna_session_metrics` answers
+    /// `OYNA_ERROR_NOT_CONNECTED`. Wait for the handle so the checks below
+    /// read real metrics.
+    fn wait_metrics_ready(session: *const OynaSession) {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            let mut metrics: OynaMetrics = unsafe { MaybeUninit::zeroed().assume_init() };
+            let status = unsafe { oyna_session_metrics(session, &raw mut metrics) };
+            if status == OYNA_OK {
+                return;
+            }
+            assert_eq!(
+                status, OYNA_ERROR_NOT_CONNECTED,
+                "oyna_session_metrics failed with {status}"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the session handle"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn read_metrics(session: *const OynaSession) -> OynaMetrics {
@@ -653,6 +689,7 @@ mod windows_e2e {
         let _guard = TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        use_dxgi_capture();
         let log_dir = tempfile::tempdir().expect("log temp dir");
         let log_dir_cstr = CString::new(log_dir.path().to_str().unwrap()).unwrap();
         assert_eq!(unsafe { oyna_win_ffi_init(log_dir_cstr.as_ptr()) }, OYNA_OK);

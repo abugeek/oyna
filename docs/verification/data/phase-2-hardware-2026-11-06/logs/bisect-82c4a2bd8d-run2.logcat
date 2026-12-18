@@ -142,7 +142,7 @@
 11-07 10:24:31.363 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:24:31.363 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:24:31.363 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 10:24:31.365 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:24:31.365 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:24:31.365 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:24:31.365 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 10:24:31.365 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -578,7 +578,7 @@
 11-07 10:24:31.606 I/AGPService( 1607): GetActionInProgress mSubVotePool.size: 1 priority 1 filterType 1 
 11-07 10:24:31.606 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 10:24:31.607 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 10:24:31.679 D/nativeloader(28036): Configuring clns-4 for other apk /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/lib/arm64:/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:24:31.679 D/nativeloader(28036): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:24:31.685 W/abugeek.android(28036): ApkAssets1 has N = 0
 11-07 10:24:31.685 W/abugeek.android(28036): ApkAssets1 has N = 0
 11-07 10:24:31.687 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.mainline.primary.libs' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
@@ -1019,7 +1019,7 @@
 11-07 10:24:32.133 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#2655] address:0xb400007bb0b6b7c0 has destroyed
 11-07 10:24:32.133 D/WifiHAL (24974): wifi_set_latency_mode: 1
 11-07 10:24:32.135 I/Oyna    (28036): low-latency Wi-Fi lock acquired
-11-07 10:24:32.208 D/nativeloader(28036): Load /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk): ok
+11-07 10:24:32.208 D/nativeloader(28036): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:24:32.276 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
 11-07 10:24:32.305 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:24:32.302 W/binder:623_4(  623): type=1400 audit(0.0:161382): avc: denied { getattr } for path="/proc/28036/cmdline" dev="proc" ino=1776870 scontext=u:r:keystore:s0 tcontext=u:r:untrusted_app:s0:c248,c256,c512,c768 tclass=file permissive=0
@@ -1046,7 +1046,7 @@
 11-07 10:24:32.418 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.art' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:24:32.437 W/VideoCapabilities(28036): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:24:32.438 W/VideoCapabilities(28036): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:24:32.463 D/nativeloader(28036): Load /data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~x0Ip9WKdC8td5ge8NDmKjg==/oyna.abugeek.android-K6OuXYPxoufDdyGxmFcYvQ==/base.apk!classes4.dex): ok
+11-07 10:24:32.463 D/nativeloader(28036): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:24:32.473 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:24:32.473 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:24:32.475 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.mediaprovider' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
@@ -1054,7 +1054,7 @@
 11-07 10:24:32.490 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:24:32.491 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:24:32.491 I/WifiScoreReport( 1529):  rawScore = 72, score = 60, wifiInfo.score = 60
-11-07 10:24:32.494 I/Oyna    (28036): start 192.168.1.5:5901
+11-07 10:24:32.494 I/Oyna    (28036): start WIN_PC_IP:5901
 11-07 10:24:32.498 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:24:32.500 I/HwForceDarkManager(28036): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:24:32.512 I/TrafficMonitor( 1529): update:rxPkts:65,txPkts:59,rxBytes:84085,txBytes:2380
@@ -1112,7 +1112,7 @@
 11-07 10:24:32.577 D/DecorView(28036): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
 11-07 10:24:32.577 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.adbd' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:24:32.578 I/HwBrightnessPgSceneDetection( 1529): isHealthEyeWhenFlod() sIsContainsFoldPkgfalse
-11-07 10:24:32.579 I/Oyna    (28036): OYN2 UDP punch sent to 192.168.1.5:37955 from 47323
+11-07 10:24:32.579 I/Oyna    (28036): OYN2 UDP punch sent to WIN_PC_IP:37955 from 47323
 11-07 10:24:32.580 I/Oyna    (28036): no trust records to send
 11-07 10:24:32.580 I/FontLog ( 2949): (REDACTED) Received query %s, URI %s
 11-07 10:24:32.581 I/FontLog ( 2949): (REDACTED) Query [%s] resolved to %s
@@ -1415,9 +1415,9 @@
 11-07 10:24:35.395 I/SmartChgBase/Event( 3259): to dispatch event:2026-11-07 10:24:35/BattTemp=211
 11-07 10:24:35.396 I/NfcManager( 3259): mTryTurnoffNfc is run
 11-07 10:24:35.430 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:24:35.442 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:24:35.442 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:24:35.443 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:24:35.444 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:24:35.444 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:24:35.444 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:24:35.501 I/OynaStats(28036): UDP media arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 udp dgram=0 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:24:35.511 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -61, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 2240889, currentTxPackets: 14411, currentTxFailed: 0, currentRxBytes: 71774667, currentRxPackets: 55486
@@ -1443,7 +1443,7 @@
 11-07 10:24:36.656 I/Oyna    (28036): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-07 10:24:36.671 I/Oyna    (28036): ack kind=2 size=41
 11-07 10:24:36.672 I/Oyna    (28036): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:24:36.673 I/Oyna    (28036): OYN2 UDP punch sent to 192.168.1.5:37957 from 37722
+11-07 10:24:36.673 I/Oyna    (28036): OYN2 UDP punch sent to WIN_PC_IP:37957 from 37722
 11-07 10:24:36.675 I/Oyna    (28036): no trust records to send
 11-07 10:24:36.731 I/AwareBitmapCacher(28036): init lrucache size: 2097152 pid=28036
 11-07 10:24:36.732 V/Resource(28036): printErrorResource, maybe not an error because module has entative action to load resource.
@@ -1517,7 +1517,7 @@
 11-07 10:24:40.734 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:24:40.827 I/Oyna    (28036): ack kind=2 size=41
 11-07 10:24:40.828 I/Oyna    (28036): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:24:40.830 I/Oyna    (28036): OYN2 UDP punch sent to 192.168.1.5:37959 from 37914
+11-07 10:24:40.830 I/Oyna    (28036): OYN2 UDP punch sent to WIN_PC_IP:37959 from 37914
 11-07 10:24:40.832 I/Oyna    (28036): no trust records to send
 11-07 10:24:40.900 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 10:24:40.994 I/Oyna    (28036): capabilities audio=true clipboard=true displays=1 heartbeat=true audioCodecs=[pcm, opus] opusDecoder=true
@@ -1526,7 +1526,7 @@
 11-07 10:24:41.430 D/BoundBrokerSvc( 2949): onUnbind: Intent { act=com.google.android.gms.presencemanager.service.INTERNAL_IDENTITY dat=chimera-action:/... cmp=com.google.android.gms/.chimera.PersistentApiService }
 11-07 10:24:41.444 D/BoundBrokerSvc( 2949): onUnbind: Intent { act=com.google.android.gms.auth.aang.events.services.START dat=chimera-action:/... cmp=com.google.android.gms/.chimera.PersistentApiService }
 11-07 10:24:41.488 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:24:41.519 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:24:41.519 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:24:41.520 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:24:41.523 I/OynaStats(28036): UDP media arr=0 key=0 src=0 vkbps=0 akbps=0 gap=- ptsgap=- hskip=0 qdelay=- fed=0 dec=0 drop=0/0/0/0 late=0:- a2r=- dlat=- pres=0 pgap=- stutter=0 jb=35 aq=0 at=0 dq=0 udp dgram=0 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:24:41.544 W/Watchdog( 1529): waitState=[0] waitedHalf=[false]
@@ -1535,7 +1535,7 @@
 11-07 10:24:41.545 I/InputReader( 1529): monitor lock
 11-07 10:24:41.545 I/EventHub( 1529): wake() called
 11-07 10:24:41.546 I/EventHub( 1529): monitor lock
-11-07 10:24:41.550 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:24:41.550 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:24:41.550 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:24:41.563 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -59, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 2245993, currentTxPackets: 14461, currentTxFailed: 0, currentRxBytes: 71781801, currentRxPackets: 55533
 11-07 10:24:41.565 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827

@@ -142,53 +142,53 @@
 11-07 11:18:15.636 I/Layer   ( 1387): [reparent] [Surface(name=fd3f338 InputMethod)/@0xdcb4b4d - animation-leash of insets_animation#3621] newParent is null [0xb400007bb0c410f0]
 11-07 11:18:15.636 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
 11-07 11:18:15.636 I/SurfaceControl( 1387): ~SurfaceControl 0xb400007ac2a48a80
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
 11-07 11:18:15.636 I/Layer   ( 1387): ~Layer layername: Surface(name=fd3f338 InputMethod)/@0xdcb4b4d - animation-leash of insets_animation#3597 address = 0xb400007bb0c05420
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
 11-07 11:18:15.636 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=fd3f338 InputMethod)/@0xdcb4b4d - animation-leash of insets_animation#3597] address:0xb400007bb0c05420 has destroyed
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
 11-07 11:18:15.636 I/Layer   ( 1387): ~Layer layername: 9a4ad21 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity#3612 address = 0xb400007bb0ab2630
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
 11-07 11:18:15.636 I/SurfaceFlinger( 1387): [onLayerDestroyed] [9a4ad21 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity#3612] address:0xb400007bb0ab2630 has destroyed
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
-11-07 11:18:15.636 D/HnAppRec_13.0.1.120ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
+11-07 11:18:15.636 D/HnAppRec_LAN_IP_1ICheckerImpl( 3498): checkCurrentPkgIsYOYOApp shortcutInfo
 11-07 11:18:15.637 D/HwGameAssistantController( 1529): UPDATE: mCurFgPkg=com.hihonor.android.launcher, mCurFgPid=3498, mIsCurGame=false
 11-07 11:18:15.637 I/Hicom_Monitor( 3145): mAppSwitchNotifierEx, uid = 10095, packageName = com.hihonor.android.launcher, classNamecom.hihonor.android.launcher.unihome.UniHomeLauncher
 11-07 11:18:15.637 I/Hicom_Monitor( 3145): notifyForegroundAppChanged: pkg:com.hihonor.android.launcher
@@ -359,13 +359,13 @@
 11-07 11:18:15.658 I/PGServer( 3189): report state:10000 event type:2 pid:0 uid:0 pkg:oyna.abugeek.android to pid: 3145
 11-07 11:18:15.658 W/HnLauncher( 3498): CardManager register, mPlaceholderRefreshHandler is null
 11-07 11:18:15.658 I/PGServer( 3189): report state:10000 event type:2 pid:0 uid:0 pkg:oyna.abugeek.android to pid: 3189
-11-07 11:18:15.658 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onStart
+11-07 11:18:15.658 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onStart
 11-07 11:18:15.658 I/PGServer( 3189): report state:10000 event type:2 pid:0 uid:0 pkg:oyna.abugeek.android to pid: 1529
 11-07 11:18:15.658 I/PGServer( 3189): report state:10010 event type:1 pid:0 uid:0 pkg:com.hihonor.android.launcher to pid: 3145
 11-07 11:18:15.658 I/PGServer( 3189): report state:10010 event type:1 pid:0 uid:0 pkg:com.hihonor.android.launcher to pid: 3189
 11-07 11:18:15.659 I/DecorView[UniHomeLauncher]( 3498): set decor visibility 0
 11-07 11:18:15.659 I/AlarmManager( 1529): UninstallReceiver onReceive action:android.intent.action.PACKAGE_RESTARTED
-11-07 11:18:15.660 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityResumed UniHomeLauncher
+11-07 11:18:15.660 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityResumed UniHomeLauncher
 11-07 11:18:15.660 W/HnLauncher( 3498): CardManager widgetInfos is empty
 11-07 11:18:15.660 D/ITouchService( 1607): itouch get tp service.
 11-07 11:18:15.660 D/ITouchService( 1607): itouch has already get tp service.
@@ -373,11 +373,11 @@
 11-07 11:18:15.660 W/HnLauncher( 3498): WisdomCardSetManager widgetInfos is empty
 11-07 11:18:15.660 E/TS_HAL  ( 1303): honor_tp_run_command: call
 11-07 11:18:15.661 W/HnLauncher( 3498): YOYOCardExpoTimeMgr onCardShow no yoyo card
-11-07 11:18:15.661 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onResume mIsWorkspaceLoaded:true
-11-07 11:18:15.661 E/HnAppRec_13.0.1.120YOYOCardManager( 3498): getRecommendApps no card
-11-07 11:18:15.661 W/HnAppRec_13.0.1.120YOYOCardExpoTimeMgr( 3498): not yoyo card
-11-07 11:18:15.661 I/HnAppRec_13.0.1.120YOYOCardClient( 3498): onResume
-11-07 11:18:15.661 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): reset all card state
+11-07 11:18:15.661 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onResume mIsWorkspaceLoaded:true
+11-07 11:18:15.661 E/HnAppRec_LAN_IP_1YOYOCardManager( 3498): getRecommendApps no card
+11-07 11:18:15.661 W/HnAppRec_LAN_IP_1YOYOCardExpoTimeMgr( 3498): not yoyo card
+11-07 11:18:15.661 I/HnAppRec_LAN_IP_1YOYOCardClient( 3498): onResume
+11-07 11:18:15.661 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): reset all card state
 11-07 11:18:15.661 D/MediaNetCtrl( 3189): handleAppFgchanged, type is: 28 pkg is: com.hihonor.android.launcher policy is: 0
 11-07 11:18:15.662 I/HnLauncher( 3498): Model loadWidgetsAfterUserUnlockIfNeeded, sLoadWidgetOnResume is false!
 11-07 11:18:15.662 I/DecorView[UniHomeLauncher]( 3498): set decor visibility 0
@@ -965,7 +965,7 @@
 11-07 11:18:15.806 D/HwWindowManagerServiceEx( 1529): recompute display mode
 11-07 11:18:15.806 D/HwWindowManagerServiceEx( 1529): recompute display mode
 11-07 11:18:15.806 V/InputMethodManagerService( 1529): Enabling: SessionState{uid 10095 pid 3498 method 849035a session 3e2eae9 channel ClientState{371a049 uid=10095 pid=3498 displayId=0} (server)}
-11-07 11:18:15.807 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:18:15.807 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:18:15.807 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:18:15.807 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:18:15.807 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -1502,7 +1502,7 @@
 11-07 11:18:16.027 I/AGPService( 1607): GetActionInProgress mSubVotePool.size: 1 priority 1 filterType 1 
 11-07 11:18:16.028 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 11:18:16.028 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 11:18:16.091 D/nativeloader(10716): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:18:16.091 D/nativeloader(10716): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:18:16.092 I/HwAudioServiceEx( 1529): HwAudioHandlerEx receive unknown msg
 11-07 11:18:16.096 W/abugeek.android(10716): ApkAssets1 has N = 0
 11-07 11:18:16.096 W/abugeek.android(10716): ApkAssets1 has N = 0
@@ -2048,7 +2048,7 @@
 11-07 11:18:16.505 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=da96bbd StatusBar)/@0x479a6f9 - animation-leash of insets_animation#3614] address:0xb400007bb0b5d3f0 has destroyed
 11-07 11:18:16.505 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3640 address = 0xb400007bb0bf42c0
 11-07 11:18:16.505 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3640] address:0xb400007bb0bf42c0 has destroyed
-11-07 11:18:16.575 D/nativeloader(10716): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:18:16.575 D/nativeloader(10716): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:18:16.666 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:18:16.668 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:18:16.670 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
@@ -2113,8 +2113,8 @@
 11-07 11:18:16.777 I/TrafficMonitor( 1529): gettimer:interval=2000
 11-07 11:18:16.792 W/VideoCapabilities(10716): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:18:16.793 W/VideoCapabilities(10716): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:18:16.816 D/nativeloader(10716): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:18:16.845 I/Oyna    (10716): start 192.168.1.5:5901
+11-07 11:18:16.816 D/nativeloader(10716): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:18:16.845 I/Oyna    (10716): start WIN_PC_IP:5901
 11-07 11:18:16.851 I/HwForceDarkManager(10716): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:18:16.855 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:18:16.856 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
@@ -2190,7 +2190,7 @@
 11-07 11:18:16.931 V/InputMethodManagerService( 1529): Enabling: SessionState{uid 10248 pid 10716 method 849035a session ae91c81 channel ClientState{ec53505 uid=10248 pid=10716 displayId=0} (server)}
 11-07 11:18:16.931 V/InputMethod( 5032): bindInput(): binding=InputBinding{android.os.BinderProxy@3dfdf0f / uid 10248 / pid 10716} ic=RemoteInputConnection{idHash=#e2bb9c}
 11-07 11:18:16.932 V/InputMethod( 5032): startInput(): editor=android.view.inputmethod.EditorInfo@c5b99a5
-11-07 11:18:16.932 I/Oyna    (10716): OYN2 UDP punch sent to 192.168.1.5:10152 from 41919
+11-07 11:18:16.932 I/Oyna    (10716): OYN2 UDP punch sent to WIN_PC_IP:10152 from 41919
 11-07 11:18:16.932 V/InputMethodService( 5032): CALL: doFinishInput
 11-07 11:18:16.932 D/InlineSuggestionSessionController( 5032): notifyOnFinishInput
 11-07 11:18:16.932 V/InputMethodService( 5032): CALL: onFinishInput
@@ -2882,10 +2882,10 @@
 11-07 11:18:23.438 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223233): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:23.470 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223234): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:23.477 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:18:23.487 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:18:23.487 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:18:23.487 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:23.522 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223235): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 11:18:23.543 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:18:23.543 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:18:23.544 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:23.554 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223236): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:23.785 I/TrafficMonitor( 1529): expired arrive. level:-1
@@ -3078,10 +3078,10 @@
 11-07 11:18:29.602 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223401): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:29.615 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 11:18:29.621 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed
-11-07 11:18:29.623 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:18:29.623 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:18:29.623 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:29.638 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223402): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 11:18:29.643 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:18:29.643 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:18:29.644 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:29.686 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223403): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:29.722 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223404): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -3256,9 +3256,9 @@
 11-07 11:18:35.303 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:18:35.304 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:18:35.700 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:18:35.711 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:18:35.711 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:18:35.711 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:18:35.734 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:18:35.734 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:18:35.735 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:35.754 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223563): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:35.786 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223564): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -3566,7 +3566,7 @@
 11-07 11:18:41.691 I/EventHub( 1529): wake() called
 11-07 11:18:41.692 I/EventHub( 1529): monitor lock
 11-07 11:18:41.851 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:18:41.857 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:18:41.857 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:18:41.858 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:41.889 I/TrafficMonitor( 1529): expired arrive. level:-1
 11-07 11:18:41.889 I/TrafficMonitor( 1529): during_ms:2015,period_ms:2000
@@ -3574,7 +3574,7 @@
 11-07 11:18:41.889 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 1695466 ,tx_speed = 756 ,isSpeedOk = true ,mBestSpeedInPeriod = 1695466
 11-07 11:18:41.890 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223727): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:41.918 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223728): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 11:18:41.925 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:18:41.925 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:18:41.925 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:18:41.938 W/rot_commitq_0_0(  423): type=1400 audit(0.0:223729): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:18:41.977 I/UseSceneManager( 1529): Call getCurrentScene
