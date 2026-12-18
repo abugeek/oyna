@@ -13,8 +13,8 @@ on:
       - "crates/**"
       - "Cargo.lock"
       - ".github/workflows/android.yml"
+  # No branch filter, so stacked pull requests get this build too.
   pull_request:
-    branches: ["main", "master"]
     paths:
       - "android-client/**"
       - "crates/**"
