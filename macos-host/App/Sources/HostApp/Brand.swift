@@ -62,6 +62,14 @@ struct OynaMark: View {
     }
 }
 
+/// Corner radii shared with every Oyna app (assets/brand/oyna/tokens/oyna-ui.tokens.json).
+enum OynaRadius {
+    /// Device cards and the pairing code panel.
+    static let card: CGFloat = 20
+    /// Panels inside a card or a sheet, banners.
+    static let panel: CGFloat = 12
+}
+
 /// The three brand springs. Reduce Motion turns them into short crossfades.
 enum OynaMotion {
     static let snap = Animation.spring(response: 0.22, dampingFraction: 0.9)

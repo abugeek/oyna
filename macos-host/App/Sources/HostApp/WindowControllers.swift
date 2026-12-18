@@ -24,7 +24,7 @@ final class PairingWindowController: NSObject, NSWindowDelegate {
         close()
         let view = PairingWindow(expiresAt: expiresAt, initialQr: qr, currentQr: currentQr)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Pair a device"
+        window.title = L("pairing_window.window_title", "Pair a device")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -105,7 +105,7 @@ final class StoredDataWindowController {
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: StoredDataView()))
-        window.title = "What Oyna stores"
+        window.title = L("stored.title", "What Oyna stores")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()

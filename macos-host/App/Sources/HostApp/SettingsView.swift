@@ -51,7 +51,8 @@ struct SettingsView: View {
                                 nameStatus = L("settings.device_name_saved", "Saved")
                             } catch {
                                 nameIsError = true
-                                nameStatus = "\(error)"
+                                print("settings: set device name failed: \(error)")
+                                nameStatus = L("onboarding.name_failed", "Couldn't save that name. Try a shorter one with letters and numbers.")
                             }
                         }
                         .disabled(!canSaveName)

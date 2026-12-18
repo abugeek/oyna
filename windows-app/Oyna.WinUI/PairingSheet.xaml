@@ -15,7 +15,7 @@
     local:Loc.Title="pairsheet.add_this_device_title"
     local:Loc.PrimaryButtonText="pairing.yes_mine"
     local:Loc.SecondaryButtonText="pairing.no_save"
-    local:Loc.CloseButtonText="pairing.codes_differ"
+    local:Loc.CloseButtonText="common.cancel"
     DefaultButton="Primary"
     IsPrimaryButtonEnabled="False"
     IsSecondaryButtonEnabled="False"
@@ -32,7 +32,7 @@
         <Border
             HorizontalAlignment="Center"
             Padding="32,20"
-            CornerRadius="16"
+            CornerRadius="12"
             BorderThickness="1"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
@@ -66,7 +66,7 @@
             Visibility="Collapsed">
             <Border
                 Background="White"
-                CornerRadius="8"
+                CornerRadius="12"
                 Padding="6"
                 HorizontalAlignment="Center"
                 BorderThickness="1"

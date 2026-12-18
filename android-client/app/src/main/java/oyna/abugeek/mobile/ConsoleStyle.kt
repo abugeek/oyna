@@ -21,6 +21,12 @@ object ConsoleStyle {
     fun error(context: Context) = context.getColor(R.color.m3_error)
     /** Ganch ivory: onboarding and empty screens only. */
     fun ivory(context: Context) = context.getColor(R.color.brand_ivory)
+    /** Corner radius of device cards and sheets, in dp (radius.card in the shared tokens). */
+    const val CARD_RADIUS_DP = 20f
+    /** Corner radius of smaller panels inside a screen, in dp (radius.panel in the shared tokens). */
+    const val PANEL_RADIUS_DP = 12f
+    fun cardRadius(context: Context) = CARD_RADIUS_DP * context.resources.displayMetrics.density
+    fun panelRadius(context: Context) = PANEL_RADIUS_DP * context.resources.displayMetrics.density
     fun button(button: Button, primary: Boolean = false) {
         button.isAllCaps = false
         button.minHeight = (48 * button.resources.displayMetrics.density).toInt()

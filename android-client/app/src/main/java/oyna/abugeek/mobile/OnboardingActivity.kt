@@ -106,6 +106,10 @@ class OnboardingActivity : ComponentActivity() {
                     renderStep()
                 } else if (isReplay) {
                     finish()
+                } else {
+                    // First run, first step: Back leaves the app as everywhere
+                    // else, and setup picks up here next time.
+                    moveTaskToBack(true)
                 }
             }
         })
@@ -187,7 +191,7 @@ class OnboardingActivity : ComponentActivity() {
             setTextColor(ConsoleStyle.text(context))
         }
         val previewCard = MaterialCardView(this).apply {
-            radius = 16f * resources.displayMetrics.density
+            radius = ConsoleStyle.panelRadius(context)
             cardElevation = 0f
             strokeWidth = 0
             setCardBackgroundColor(ConsoleStyle.surface(context))
@@ -254,7 +258,7 @@ class OnboardingActivity : ComponentActivity() {
                     renderStep()
                 } else {
                     Log.w(TAG, "invalid device name", saveResult.exceptionOrNull())
-                    inputLayout.error = getString(R.string.onboarding_name_error)
+                    inputLayout.error = getString(R.string.onboarding_name_failed)
                 }
             }
         }
@@ -275,13 +279,17 @@ class OnboardingActivity : ComponentActivity() {
         for ((roleKey, titleRes, bodyRes) in options) {
             val selected = selectedRole == roleKey
             stepContent.addView(MaterialCardView(this).apply {
-                radius = 16f * resources.displayMetrics.density
+                radius = ConsoleStyle.panelRadius(context)
                 cardElevation = 0f
                 setCardBackgroundColor(ConsoleStyle.surface(context))
                 strokeWidth = if (selected) 2.dp else 1.dp
                 strokeColor = if (selected) ConsoleStyle.accent(context) else (ConsoleStyle.muted(context) and 0x40FFFFFF)
                 isClickable = true
                 isFocusable = true
+                // Checkable, so the chosen card shows a tick and TalkBack reads "selected".
+                isCheckable = true
+                isChecked = selected
+                checkedIconTint = ColorStateList.valueOf(ConsoleStyle.accent(context))
                 setOnClickListener {
                     selectedRole = roleKey
                     OnboardingPrefs.setRole(this@OnboardingActivity, roleKey)
@@ -395,18 +403,27 @@ class OnboardingActivity : ComponentActivity() {
             getString(R.string.onboarding_pair_first_hint),
         ), wide(8.dp))
         stepContent.addView(spacer())
+        // Devices already looks nearby on its own, so this opens it; the
+        // second way in is the camera, for a computer that shows a code.
         stepContent.addView(primaryButton(R.string.onboarding_pair_find_nearby) {
             finishOnboarding()
         }, wide(24.dp))
-        stepContent.addView(borderlessButton(R.string.onboarding_skip) {
-            finishOnboarding()
+        stepContent.addView(borderlessButton(R.string.onboarding_pair_scan) {
+            finishOnboarding(scan = true)
         }, wide(4.dp))
         stepContent.addView(backButton(), wide(4.dp))
     }
 
-    private fun finishOnboarding() {
+    private fun finishOnboarding(scan: Boolean = false) {
         OnboardingPrefs.markDone(this)
         setResult(RESULT_OK)
+        if (scan) {
+            startActivity(
+                Intent(this, ConnectActivity::class.java)
+                    .setAction(ConnectActivity.ACTION_SCAN_QR)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
         finish()
     }
 
@@ -432,7 +449,7 @@ class OnboardingActivity : ComponentActivity() {
     }
 
     private fun infoCard(title: String, body: String): View = MaterialCardView(this).apply {
-        radius = 16f * resources.displayMetrics.density
+        radius = ConsoleStyle.panelRadius(context)
         cardElevation = 0f
         strokeWidth = 0
         setCardBackgroundColor(ConsoleStyle.surface(context))
@@ -460,7 +477,7 @@ class OnboardingActivity : ComponentActivity() {
         actionLabel: String?,
         onAction: () -> Unit,
     ): View = MaterialCardView(this).apply {
-        radius = 16f * resources.displayMetrics.density
+        radius = ConsoleStyle.panelRadius(context)
         cardElevation = 0f
         strokeWidth = 0
         setCardBackgroundColor(ConsoleStyle.surface(context))
@@ -468,10 +485,24 @@ class OnboardingActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(16.dp, 14.dp, 16.dp, 14.dp)
             addView(TextView(context).apply {
-                text = if (granted) "$title ✓" else title
+                text = title
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleMedium)
-                setTextColor(if (granted) ConsoleStyle.accent(context) else ConsoleStyle.text(context))
+                setTextColor(ConsoleStyle.text(context))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            if (granted) {
+                // A word, not a bare tick, so it reads the same to everyone.
+                addView(TextView(context).apply {
+                    text = getString(R.string.onboarding_perm_done)
+                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_LabelLarge)
+                    setTextColor(ConsoleStyle.accent(context))
+                    val tick = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_sym_check)?.mutate()
+                    tick?.setBounds(0, 0, 18.dp, 18.dp)
+                    setCompoundDrawablesRelative(tick, null, null, null)
+                    compoundDrawablePadding = 4.dp
+                    TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(ConsoleStyle.accent(context)))
+                    setPadding(0, 2.dp, 0, 0)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
             addView(TextView(context).apply {
                 text = reason
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)

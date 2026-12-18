@@ -115,10 +115,19 @@ struct TrustedDevicesView: View {
             }
 
             if myDevices.isEmpty && savedDevices.isEmpty {
-                Text(L("devices_manage.empty", "No devices yet. Use “Add a device…” or click a nearby device to pair."))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-                Spacer()
+                // Same empty look as the Devices window, so it reads as "not
+                // yet", not as something broken.
+                VStack(spacing: 12) {
+                    OynaMark(size: 44)
+                    Text(L("devices_manage.empty_title", "No devices yet"))
+                        .font(.headline)
+                    Text(L("devices_manage.empty_body", "Devices you add show up here. Open Devices and choose Add a device…, or click a device that appears nearby."))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement(children: .combine)
             } else {
                 List {
                     if !myDevices.isEmpty {

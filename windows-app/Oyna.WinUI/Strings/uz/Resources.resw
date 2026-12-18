@@ -253,7 +253,7 @@
     <value>Birinchi qurilmangizni bog'lang</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Bir xil Wi-Fi tarmog'idagi boshqa qurilmada Oyna'ni oching, so'ng Yaqinidan qidirish tugmasini bosing.</value>
+    <value>Xuddi shu Wi-Fi’dagi boshqa qurilmada Oyna’ni oching va «Yaqinidan qidirish» tugmasini bosing. «Qurilmalar» sahifasidan QR kod orqali ham ulash mumkin.</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Yaqinidan qidirish</value>
@@ -631,7 +631,7 @@
     <value>Qisqa hisobotni buferga nusxalaydi: versiya va so'nggi muammolar, ekraningizdan hech narsa olinmaydi. Yuborish uchun uni xat yoki chatga qo'ying.</value>
   </data>
   <data name="main.diagnostics" xml:space="preserve">
-    <value>Hisobot yuborish…</value>
+    <value>Hisobotdan nusxa olish</value>
   </data>
   <data name="main.about" xml:space="preserve">
     <value>Dastur haqida</value>
@@ -796,7 +796,7 @@
     <value>Sichqonchani qulflash</value>
   </data>
   <data name="sessionwin.fallback_tcp" xml:space="preserve">
-    <value>TCP ishlatish</value>
+    <value>Barqarorroq ulanishni sinash</value>
   </data>
   <data name="sessionwin.video_a11y" xml:space="preserve">
     <value>Masofaviy ekran</value>
@@ -1286,5 +1286,37 @@
   </data>
   <data name="devices.never_used" xml:space="preserve">
     <value>Hali ishlatilmagan</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>Hali hech narsa ko‘rinmayaptimi?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Boshqa qurilmada Oyna’ni oching va «Qurilmalar» sahifasida qoldiring.
+• Ikkala qurilmani bitta Wi-Fi tarmog‘iga ulang.
+• Windows sozlamalarida bu Wi-Fi’ni xususiy tarmoq qilib belgilang.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Oyna’ga brandmauerdan o‘tishga ruxsat berish</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Keyinroq</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>Bu nom saqlanmadi. Harf va raqamlardan iborat qisqaroq nom kiriting.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Birozdan so‘ng qayta urinib ko‘ring.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>{0} nomini o‘zgartirish</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>{0} ni olib tashlash</value>
+  </data>
+  <data name="qr.sharing_turned_on" xml:space="preserve">
+    <value>Boshqa qurilma bu kompyuterga ulana olishi uchun ulashish yoqildi. Uni «Bu kompyuter» bo‘limida o‘chirish mumkin.</value>
+  </data>
+  <data name="qr.new_code" xml:space="preserve">
+    <value>Yangi kod</value>
   </data>
 </root>

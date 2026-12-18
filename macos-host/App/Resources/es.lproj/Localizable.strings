@@ -47,8 +47,8 @@
 "pairing_window.scan" = "Escanea esto con la app Oyna de tu otro dispositivo, o elige este Mac y compara el código que muestra.";
 "pairing_window.qr" = "Código de emparejamiento";
 "pairing_window.qr_hint" = "Escanea esto con la app Oyna del otro dispositivo.";
-"pairing_window.closes_in" = "La oferta se cierra en %@";
-"pairing_window.closed" = "Oferta cerrada";
+"pairing_window.closes_in" = "El código caduca en %@";
+"pairing_window.closed" = "Este código ha caducado. Cierra esta ventana y elige Añadir un dispositivo… para obtener otro.";
 "drag.help" = "Arrastra Oyna hasta la lista";
 "drag.icon_label" = "Icono de la app Oyna. Arrástralo a la lista de arriba.";
 "drag.title" = "Arrastra Oyna hasta “%@”";
@@ -147,7 +147,7 @@
 "onboarding.local_network_reason" = "Encuentra y conecta dispositivos en tu Wi-Fi.";
 "onboarding.pair_first_body" = "Abre Oyna en otro dispositivo en la misma Wi-Fi y elígelo en Cerca, o muestra el código de emparejamiento de este Mac.";
 "onboarding.find_nearby" = "Buscar dispositivos cercanos";
-"onboarding.show_pairing_code" = "Mostrar el código de emparejamiento / QR de este Mac";
+"onboarding.show_pairing_code" = "Mostrar un código para un teléfono o tableta";
 "onboarding.sleep_title" = "¿Vas a dejar este Mac solo?";
 "onboarding.sleep_body" = "En Configuración, activa “Accesible en la ventana de inicio de sesión” para que este Mac se pueda abrir después de reiniciarse o cuando nadie haya iniciado sesión.";
 "onboarding.filevault_body" = "FileVault pide la contraseña en el propio Mac tras un corte de luz o un reinicio, antes de que Oyna pueda arrancar. Eso no se puede hacer a distancia. Para un reinicio planificado se puede escribir una vez con “sudo fdesetup authrestart”.";
@@ -306,3 +306,28 @@
 "history.no_end" = "Fin no registrado";
 "history.files" = "%d archivos recibidos";
 "viewer.guest" = "Un invitado";
+
+/* UI pass, Dec 2026 */
+"hint.got_it" = "Entendido";
+"devices_manage.empty_title" = "Aún no hay dispositivos";
+"devices_manage.empty_body" = "Los dispositivos que añadas aparecen aquí. Abre Dispositivos y elige Añadir un dispositivo…, o haz clic en uno que aparezca cerca.";
+"onboarding.name_failed" = "No se pudo guardar ese nombre. Prueba uno más corto con letras y números.";
+"card.opens_this_mac" = "Emparejado · Abre este Mac desde allí";
+"card.open_from_there" = "Abre Oyna en %@ para usar este Mac.";
+"send_files.button" = "Enviar archivos…";
+"settings.needs_signed_build" = "Necesita una copia de Oyna firmada con un certificado de desarrollador de Apple. Esta copia no está firmada.";
+"settings.wake_manual" = "Puedes activar «Activar para acceso a la red» en Ajustes del Sistema > Batería o Energía.";
+"stored.forgotten_restart" = "Oyna se abre de nuevo ahora para que puedas configurarlo desde cero.";
+"onboarding.local_network_denied" = "Desactivado, así que Oyna no puede encontrar ni llegar a tus dispositivos. Activa Oyna en Red local.";
+"send_files.prompt" = "Enviar";
+"send_files.message" = "Elige los archivos que quieres enviar al dispositivo conectado.";
+"send_files.sending_one" = "Enviando 1 archivo a %@…";
+"send_files.sending_many" = "Enviando %d archivos a %@…";
+"send_files.busy" = "Ya hay archivos en camino. Inténtalo de nuevo cuando lleguen.";
+"send_files.no_device" = "Conéctate primero desde uno de tus dispositivos y luego envíale archivos.";
+"card.connected_now" = "Conectado ahora";
+"devices.empty_body_add" = "Los ordenadores de la misma Wi-Fi aparecen aquí solos. Para añadir un teléfono o una tableta, muéstrale un código desde este Mac.";
+"devices.local_network_off" = "La red local está desactivada para Oyna, así que aquí no puede aparecer nada cercano.";
+
+/* UI pass, Dec 2026 */
+"pairing_window.window_title" = "Emparejar un dispositivo";

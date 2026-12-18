@@ -237,7 +237,7 @@ struct DevicesGrid: View {
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button(L("devices.dismiss", "Got it")) {
+                Button(L("hint.got_it", "Got it")) {
                     probe.markHintSeen("first_drop")
                 }
                 .oynaGlassButton()
@@ -425,25 +425,28 @@ struct DeviceCardView: View {
     var body: some View {
         Button(action: onOpen) {
             ZStack(alignment: .bottomLeading) {
+                // Only the picture fades for one of your devices that isn't
+                // around; the name plate keeps full contrast so it stays
+                // readable, and a new device nearby is never faded.
                 thumbnail
+                    .opacity(card.isKnown && !card.isNearby ? 0.6 : 1)
                 plate
             }
             .aspectRatio(16 / 10, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous)
                     .strokeBorder(card.isKnown ? Color.primary.opacity(0.08) : Color.secondary.opacity(0.5),
                                   style: StrokeStyle(lineWidth: 1, dash: card.isKnown ? [] : [5, 4]))
             }
             .shadow(color: .black.opacity(hovering ? 0.18 : 0.08), radius: hovering ? 14 : 6, y: hovering ? 6 : 2)
             .scaleEffect(hovering ? 1.02 : 1)
             .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous)
                     .strokeBorder(Color.oynaAccent, lineWidth: 3)
                     .opacity(bloomRing)
             }
             .scaleEffect(bloomScale)
-            .opacity(card.isKnown && card.isNearby ? 1 : 0.72)
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -605,7 +608,8 @@ struct EmptyDevicesView: View {
                 .frame(maxWidth: 380)
             if let onAddDevice {
                 Button(L("this_mac.add_device", "Add a device…"), action: onAddDevice)
-                    .buttonStyle(.borderedProminent)
+                    .oynaProminentButton()
+                    .controlSize(.large)
             }
             if localNetwork.access == .denied {
                 // A refused grant is not "nothing nearby": say so, and where.
@@ -627,7 +631,9 @@ struct EmptyDevicesView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
+        // .contain, not .combine: the Add and Open Settings buttons must stay
+        // reachable as buttons with VoiceOver.
+        .accessibilityElement(children: .contain)
         .onAppear { localNetwork.check() }
     }
 }
@@ -743,7 +749,7 @@ struct PairingSheet: View {
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 14) {
-                Text(grouped(prompt.digits))
+                Text(groupedPairingDigits(prompt.digits))
                     .font(OynaFont.digits(size: 52))
                     .tracking(4)
                     .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", prompt.digits))
@@ -752,12 +758,20 @@ struct PairingSheet: View {
             }
             .padding(.vertical, 20)
             .padding(.horizontal, 32)
-            .oynaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .oynaGlass(in: RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
 
             if typing {
                 TextField(L("pair_sheet.type_placeholder", "The six digits on the other screen"), text: $typed)
                     .textFieldStyle(.roundedBorder)
+                    .font(OynaFont.digits(size: 20))
+                    .multilineTextAlignment(.center)
                     .frame(width: 280)
+                    // Six digits, nothing else: spaces and letters drop out as
+                    // they're typed so the button only lights up when it can work.
+                    .onChange(of: typed) { value in
+                        let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                        if digits != value { typed = digits }
+                    }
             }
 
             if typing {
@@ -769,7 +783,7 @@ struct PairingSheet: View {
                         onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
                     .oynaProminentButton()
-                    .disabled(typed.count < 4)
+                    .disabled(typed.count != 6)
                     .keyboardShortcut(.defaultAction)
                 }
                 .controlSize(.large)
@@ -798,7 +812,7 @@ struct PairingSheet: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: OynaRadius.panel, style: .continuous))
                 }
 
                 HStack(spacing: 12) {
@@ -827,10 +841,12 @@ struct PairingSheet: View {
         .frame(width: 540)
     }
 
-    private func grouped(_ digits: String) -> String {
-        guard digits.count == 6 else { return digits }
-        return "\(digits.prefix(3)) \(digits.suffix(3))"
-    }
+}
+
+/// "123 456": the six pairing digits in two groups of three, the same on every screen.
+func groupedPairingDigits(_ digits: String) -> String {
+    guard digits.count == 6 else { return digits }
+    return "\(digits.prefix(3)) \(digits.suffix(3))"
 }
 
 /// Developer path (N6): open a device discovery cannot see.

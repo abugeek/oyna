@@ -174,7 +174,7 @@ struct HostPairingPrompt: View {
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 14) {
-                Text(digits)
+                Text(groupedPairingDigits(digits))
                     .font(OynaFont.digits(size: 52))
                     .tracking(4)
                     .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", digits))
@@ -184,7 +184,7 @@ struct HostPairingPrompt: View {
             }
             .padding(.vertical, 20)
             .padding(.horizontal, 32)
-            .oynaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .oynaGlass(in: RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
 
             // One question decides the trust level: mine, saved, or this visit only.
             VStack(spacing: 4) {
