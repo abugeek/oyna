@@ -187,7 +187,9 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
-        dialog.PrimaryButtonClick += (_, args) =>
+        // Not "(_, args)": a lone _ is a named parameter there, so the
+        // discard below would assign to it.
+        dialog.PrimaryButtonClick += (sender, args) =>
         {
             args.Cancel = true;
             if (_host == IntPtr.Zero)
