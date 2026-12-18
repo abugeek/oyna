@@ -450,4 +450,28 @@
   <data name="history.close" xml:space="preserve">
     <value>Cerrar</value>
   </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>¿Recordar este dispositivo?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} podrá volver a conectarse sin preguntar. No se guarda nada a menos que elijas Recordar.</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Recordar</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Solo esta vez</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>¿Recibir archivos?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} quiere enviar estos archivos. Se guardan en Descargas y nunca se abren.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Recibir</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Rechazar</value>
+  </data>
 </root>

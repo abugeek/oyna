@@ -20,8 +20,8 @@ mouse-look game — and rumble reaching the phone's own vibrator. The iOS half o
 | `./gradlew connectedDebugAndroidTest` | TFY-LX1, Android 13 | 12 tests, 0 failures |
 | `./gradlew lintDebug` | Mac mini | 9 errors, all pre-existing; none in the new code |
 | `adb install` + launch | TFY-LX1 | installs, starts, no crash |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 971 tests, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 971 tests, 0 failures |
 
 The rig's `master` stayed at `c4d5038a`; the run used a detached worktree at
 `9c40f632`.

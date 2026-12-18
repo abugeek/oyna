@@ -319,8 +319,7 @@ impl RecordingObserver {
     fn permission_problems(&self) -> Vec<String> {
         self.permission_problems
             .lock()
-            .map(|problems| problems.clone())
-            .unwrap_or_default()
+            .map_or_default(|problems| problems.clone())
     }
 }
 
@@ -1942,8 +1941,7 @@ impl PipelineState {
     fn opened_displays(&self) -> Vec<usize> {
         self.opened
             .lock()
-            .map(|opened| opened.iter().map(|(display, _, _)| *display).collect())
-            .unwrap_or_default()
+            .map_or_default(|opened| opened.iter().map(|(display, _, _)| *display).collect())
     }
 
     fn last_fps(&self, display: usize) -> Option<u32> {
@@ -2191,10 +2189,7 @@ struct FakeSelector {
 
 impl FakeSelector {
     fn asked(&self) -> Vec<ViewerScreen> {
-        self.asked
-            .lock()
-            .map(|asked| asked.clone())
-            .unwrap_or_default()
+        self.asked.lock().map_or_default(|asked| asked.clone())
     }
 }
 
@@ -3444,7 +3439,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
     let coordinator = Arc::new(crate::takeover::SessionCoordinator::new());
     let resume_tokens = Arc::new(crate::resume::ResumeTokenStore::new());
 
-    // 1. First viewer connects (ABUPC)
+    // 1. First viewer connects (STUDIO-PC)
     let (mut client1, host_side1) = tokio::io::duplex(8_192);
     let slot1 = crate::admission::ViewerSlot::acquire(&active_viewers, 1).expect("slot");
 
@@ -3457,7 +3452,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
         let _slot = slot1;
         let c_backends = test_backends(&c_state, FakePrompter::control());
         let info = crate::takeover::ActiveSessionInfo {
-            peer_name: "ABUPC".to_string(),
+            peer_name: "STUDIO-PC".to_string(),
             peer_key: [1u8; 32],
             is_owner: true,
         };
@@ -3493,12 +3488,12 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
         oyna_protocol::header::PacketType::Capabilities.wire_id()
     );
 
-    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "ABUPC"
+    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "STUDIO-PC"
     let (mut client2, host_side2) = tokio::io::duplex(8_192);
     let slot2_attempt = crate::admission::ViewerSlot::acquire(&active_viewers, 1);
     assert!(
         slot2_attempt.is_none(),
-        "no slot available while ABUPC is streaming"
+        "no slot available while STUDIO-PC is streaming"
     );
 
     let c_coord = Arc::clone(&coordinator);
@@ -3539,10 +3534,10 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
     assert_eq!(ack2_type, oyna_protocol::TYPE_ACK);
     let ack2 = oyna_protocol::HelloAck::decode(&ack2_payload).expect("decode ack2");
     assert_eq!(ack2.status, oyna_protocol::ACK_STATUS_IN_USE);
-    assert_eq!(ack2.holder_name.as_deref(), Some("ABUPC"));
+    assert_eq!(ack2.holder_name.as_deref(), Some("STUDIO-PC"));
     let _ = server2.await;
 
-    // 3. Second viewer reconnects WITH takeover flag: takes over from ABUPC
+    // 3. Second viewer reconnects WITH takeover flag: takes over from STUDIO-PC
     let (mut client3, host_side3) = tokio::io::duplex(8_192);
     let c_coord = Arc::clone(&coordinator);
     let c_tokens = Arc::clone(&resume_tokens);
@@ -4399,9 +4394,9 @@ async fn saved_device_ask_each_time_prompts_before_serving_and_respects_deny_or_
 }
 
 #[tokio::test]
-async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrade_tier() {
+async fn saved_peer_does_not_receive_approval_requests_can_rename_and_cannot_upgrade_tier() {
     use oyna_core::testing::MemoryKeyStore;
-    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeAccept, TierUpgradeRequest};
+    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeRequest};
 
     struct TempDir(std::path::PathBuf);
     impl TempDir {
@@ -4520,7 +4515,8 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .await
         .unwrap();
 
-    // Send a TierUpgradeRequest from peer and wait for TYPE_TIER_UPGRADE_ACCEPT.
+    // A Saved peer asks to be moved into My Devices. The host must refuse:
+    // only the host's own person promotes a device (security invariant).
     let req = TierUpgradeRequest { nonce: [0x11; 16] };
     client
         .write_all(&oyna_protocol::packet(
@@ -4531,22 +4527,18 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .await
         .unwrap();
 
-    let mut accept_payload = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut saw_accept = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok((pkt_type, payload))) =
+        if let Ok(Ok((pkt_type, _))) =
             tokio::time::timeout(Duration::from_millis(200), read_packet(&mut client)).await
             && pkt_type == oyna_protocol::TYPE_TIER_UPGRADE_ACCEPT
         {
-            accept_payload = Some(payload);
+            saw_accept = true;
             break;
         }
     }
-    let accept = TierUpgradeAccept::decode(&accept_payload.expect("expected TierUpgradeAccept"))
-        .expect("decode accept");
-    let mut host_key = [0u8; 32];
-    host_key.copy_from_slice(host_runtime.identity().public_key());
-    assert!(accept.verify(&host_key, &peer_key));
+    assert!(!saw_accept, "a peer's own request must not be accepted");
 
     let device = host_runtime
         .trust()
@@ -4556,7 +4548,7 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .unwrap()
         .clone();
     assert_eq!(device.name, "Ali's Linux");
-    assert_eq!(device.kind, DeviceKind::Personal);
+    assert_eq!(device.kind, DeviceKind::Saved);
 
     drop(client);
     let _ = server.await;

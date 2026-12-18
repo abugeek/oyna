@@ -1,4 +1,3 @@
-import ActivityKit
 import SwiftUI
 import WidgetKit
 
@@ -6,7 +5,6 @@ import WidgetKit
 struct OynaWidgets: WidgetBundle {
     var body: some Widget {
         DevicesWidget()
-        SessionLiveActivity()
     }
 }
 
@@ -104,66 +102,5 @@ struct DevicesWidgetView: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - The open session, live
-
-struct SessionLiveActivity: Widget {
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: SessionActivityAttributes.self) { context in
-            HStack(spacing: 12) {
-                Image(systemName: "desktopcomputer")
-                    .font(.title2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.deviceName)
-                        .font(.headline)
-                    Text(status(context.state))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(context.attributes.startedAt, style: .timer)
-                    .font(.body.monospacedDigit())
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 70)
-            }
-            .padding()
-            .widgetURL(SharedDevices.openURL(for: context.attributes.deviceID))
-        } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "desktopcomputer")
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.deviceName)
-                        .font(.headline)
-                        .lineLimit(1)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.attributes.startedAt, style: .timer)
-                        .monospacedDigit()
-                        .frame(maxWidth: 60)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    Text(status(context.state))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } compactLeading: {
-                Image(systemName: context.state.isLive ? "desktopcomputer" : "arrow.triangle.2.circlepath")
-            } compactTrailing: {
-                Text(context.attributes.startedAt, style: .timer)
-                    .monospacedDigit()
-                    .frame(maxWidth: 44)
-            } minimal: {
-                Image(systemName: "desktopcomputer")
-            }
-            .widgetURL(SharedDevices.openURL(for: context.attributes.deviceID))
-        }
-    }
-
-    private func status(_ state: SessionActivityAttributes.ContentState) -> String {
-        state.isLive ? String(localized: "Connected") : String(localized: "Reconnecting…")
     }
 }

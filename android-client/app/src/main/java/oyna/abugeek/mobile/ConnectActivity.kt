@@ -253,6 +253,9 @@ class ConnectActivity : ComponentActivity() {
     private fun openFromLink(data: android.net.Uri?) {
         if (data == null || data.scheme != "oyna") return
         if (data.host == "labs" && data.path == "/compose") {
+            // A test switch: any web page can open an oyna:// link, so only a
+            // debug build listens to it.
+            if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
             ComposeFlag.set(this, data.getQueryParameter("on") == "1")
             renderDevices()
             return
@@ -261,15 +264,22 @@ class ConnectActivity : ComponentActivity() {
         var host = ""
         var port = RememberedDevices.DEFAULT_PORT
         var pairing: String? = null
-        if (raw.startsWith("oyna://p#") || raw.contains("/p#")) {
+        var scanUrl: String? = null
+        if (ScanLink.isScanLink(raw)) {
+            // A scanned QR code: the link's secret pairs this device, then the
+            // session opens over device TLS. It is not an old long code, so it
+            // must not go in "pairing" (that looped on "invalid pairing code").
             try {
-                val address = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses.firstOrNull() ?: return
-                val parts = address.split(':')
-                host = parts[0]
-                if (parts.size > 1) port = parts[1].toIntOrNull() ?: RememberedDevices.DEFAULT_PORT
-                pairing = raw
+                val addresses = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses
+                val target = addresses.firstNotNullOfOrNull {
+                    ScanLink.splitAddress(it, RememberedDevices.DEFAULT_PORT)
+                } ?: return
+                host = target.first
+                port = target.second
+                scanUrl = raw
             } catch (e: Exception) {
                 Log.w(TAG, "Could not parse the scanned link: $e")
+                Toast.makeText(this, R.string.scan_link_invalid, Toast.LENGTH_LONG).show()
                 return
             }
         } else {
@@ -281,9 +291,17 @@ class ConnectActivity : ComponentActivity() {
         val launch = Intent(this, MainActivity::class.java)
             .putExtra("host", host)
             .putExtra("port", port)
-            .putExtra("add", pairing == null)
+            .putExtra("add", pairing == null && scanUrl == null)
         if (pairing != null) launch.putExtra("pairing", pairing)
-        startActivity(launch)
+        if (scanUrl != null) launch.putExtra("scanUrl", scanUrl)
+        // Any app or web page can open an oyna:// link, so a link never
+        // connects or pairs on its own: the person says yes first.
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.link_open_title, host))
+            .setMessage(if (scanUrl != null) R.string.link_open_pair_body else R.string.link_open_body)
+            .setPositiveButton(R.string.link_open_connect) { _, _ -> startActivity(launch) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

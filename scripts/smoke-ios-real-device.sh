@@ -4,7 +4,7 @@
 # Requires: Xcode, an unlocked iPhone with Developer Mode and Local Network
 # permission, and (for paired hosts) PAIRING_FILE pointing at the host key.
 #
-#   DEVICE_ID=... HOST=192.168.1.4 PORT=5901 bash scripts/smoke-ios-real-device.sh
+#   DEVICE_ID=... HOST=<HOST_IP> PORT=5901 bash scripts/smoke-ios-real-device.sh
 #   UDP=0 ...   # force TCP (default requests UDP)
 #
 # The script builds/installs through ios-client/run-device.sh, waits for the app
@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEVICE_ID="${DEVICE_ID:?Set DEVICE_ID to the iPhone UDID}"
-HOST="${HOST:-192.168.1.4}"
+HOST="${HOST:?Set HOST to the host address the iPhone connects to}"
 PORT="${PORT:-5901}"
 CODEC="${CODEC:-hevc}"
 DURATION="${DURATION:-20}"

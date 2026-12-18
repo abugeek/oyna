@@ -679,12 +679,92 @@ impl HostEngine {
         Ok(())
     }
 
+    /// Removes a device while the host runs: a Saved one is dropped, one of
+    /// My Devices is revoked, and a session it has open ends within a second.
+    /// Returns `false` when the running host did not trust it.
+    ///
+    /// Use this, not a second store handle, while the engine runs: the engine
+    /// keeps its own copy of the trust store, so a change made beside it was
+    /// ignored and later written over.
+    pub fn forget_device(&self, public_key: Vec<u8>) -> Result<bool, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let key: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| HostError::Device("a device key is 32 bytes".to_owned()))?;
+        running
+            .runtime
+            .forget(&key)
+            .map_err(|error| HostError::Device(error.to_string()))
+    }
+
+    /// Changes what a trusted device may do while the host runs: `bits` is
+    /// view 1, control 2, clipboard 4, files 8. Applies from the device's next
+    /// session. Returns `false` when the running host does not trust it.
+    ///
+    /// Like [`Self::forget_device`], use this rather than a second store
+    /// handle while the engine runs, or the engine never sees the change and
+    /// later writes over it.
+    pub fn set_device_permissions(&self, public_key: Vec<u8>, bits: u8) -> Result<bool, HostError> {
+        let permissions = oyna_core::Permissions::from_bits(bits)
+            .ok_or_else(|| HostError::Device("unknown permission bits".to_owned()))?;
+        self.edit_trusted(public_key, |trust, key| {
+            trust.set_permissions(key, permissions)
+        })
+    }
+
+    /// Sets whether the host asks each time this device connects. Returns
+    /// `false` when the running host does not trust it.
+    pub fn set_device_ask_each_time(
+        &self,
+        public_key: Vec<u8>,
+        ask: bool,
+    ) -> Result<bool, HostError> {
+        self.edit_trusted(public_key, |trust, key| trust.set_ask_each_time(key, ask))
+    }
+
+    /// Sets or clears the local nickname for a device. Returns `false` when
+    /// the running host does not trust it.
+    pub fn set_device_nickname(
+        &self,
+        public_key: Vec<u8>,
+        nickname: Option<String>,
+    ) -> Result<bool, HostError> {
+        self.edit_trusted(public_key, |trust, key| trust.set_nickname(key, nickname))
+    }
+
     /// Revokes a trusted device by name.
     pub fn revoke_device(&self, name: String) -> Result<(), HostError> {
         let inner = lock(&self.inner);
         let running = inner.as_ref().ok_or(HostError::NotRunning)?;
         keystore::revoke_device(&running.runtime, &name).map_err(HostError::Device)?;
         Ok(())
+    }
+}
+
+impl HostEngine {
+    /// Runs `edit` on the running host's own trust store. `Ok(false)` when
+    /// the device is not trusted there.
+    fn edit_trusted(
+        &self,
+        public_key: Vec<u8>,
+        edit: impl FnOnce(&mut oyna_core::TrustStore, &[u8; 32]) -> Result<(), oyna_core::TrustError>,
+    ) -> Result<bool, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let key: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| HostError::Device("a device key is 32 bytes".to_owned()))?;
+        let mut trust = running
+            .runtime
+            .trust()
+            .lock()
+            .map_err(|_| HostError::Device("the trust store lock is poisoned".to_owned()))?;
+        match edit(&mut trust, &key) {
+            Ok(()) => Ok(true),
+            Err(oyna_core::TrustError::UnknownDevice) => Ok(false),
+            Err(error) => Err(HostError::Device(error.to_string())),
+        }
     }
 }
 

@@ -41,7 +41,7 @@
 11-07 11:46:38.333 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.333 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.333 W/system_server( 1529): ApkAssets1 has N = 0
-11-07 11:46:38.334 D/nativeloader(13896): Load /data/app/~~unUMrE9nA_EG-npOQ3lGZA==/com.hihonor.id-NVJdSFh4rwBFWC6j75wPig==/base.apk!/lib/arm64-v8a/libods.so using class loader ns clns-5 (caller=/data/app/~~unUMrE9nA_EG-npOQ3lGZA==/com.hihonor.id-NVJdSFh4rwBFWC6j75wPig==/base.apk!classes7.dex): ok
+11-07 11:46:38.334 D/nativeloader(13896): Load /data/app/~~<APK_DIR>/com.hihonor.id-<APK_DIR>/base.apk!/lib/arm64-v8a/libods.so using class loader ns clns-5 (caller=/data/app/~~<APK_DIR>/com.hihonor.id-<APK_DIR>/base.apk!classes7.dex): ok
 11-07 11:46:38.334 E/HwResourcesImpl( 1529): processName is null
 11-07 11:46:38.334 I/TrafficMonitor( 1529): update:rxPkts:2962,txPkts:22,rxBytes:3213534,txBytes:3641
 11-07 11:46:38.334 I/TrafficMonitor( 1529): gettimer:interval=2000
@@ -325,7 +325,7 @@
 11-07 11:46:38.441 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.441 I/HwTypeface(15217): update default font
 11-07 11:46:38.443 E/HwResourcesImpl( 1529): processName is null
-11-07 11:46:38.443 D/nativeloader(15314): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/lib/arm64:/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.appmarket
+11-07 11:46:38.443 D/nativeloader(15314): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.appmarket
 11-07 11:46:38.443 D/nativeloader(15314): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 11:46:38.443 W/ndroid.systemui( 4450): ApkAssets1 has N = 0
 11-07 11:46:38.443 W/ndroid.systemui( 4450): ApkAssets1 has N = 0
@@ -348,7 +348,7 @@
 11-07 11:46:38.449 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.449 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.449 D/nativeloader(15343): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
-11-07 11:46:38.449 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:46:38.449 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:46:38.450 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:46:38.450 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:46:38.450 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -457,7 +457,7 @@
 11-07 11:46:38.495 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.495 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.496 E/HwResourcesImpl( 1529): processName is null
-11-07 11:46:38.497 D/nativeloader(15314): Configuring clns-5 for other apk /data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/lib/arm64:/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.appmarket
+11-07 11:46:38.497 D/nativeloader(15314): Configuring clns-5 for other apk /data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.hihonor.appmarket
 11-07 11:46:38.497 D/StubTelephonyRegistry( 1529): uid:10042 pid:15217 PhoneStateListener.LISTEN_CELL_LOCATION:16 events:[1]
 11-07 11:46:38.497 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:38.497 W/system_server( 1529): ApkAssets1 has N = 0
@@ -1778,7 +1778,7 @@
 11-07 11:46:38.945 W/ihonor.contacts(15217): ApkAssets1 has N = 0
 11-07 11:46:38.945 W/ihonor.contacts(15217): ApkAssets1 has N = 0
 11-07 11:46:38.947 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 11:46:38.948 D/nativeloader(15380): Configuring clns-4 for other apk /data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/lib/arm64:/data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:46:38.948 D/nativeloader(15380): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:46:38.948 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:46:38.948 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:46:38.948 I/UseSceneManager( 1529): Call getCurrentScene
@@ -2547,7 +2547,7 @@
 11-07 11:46:39.256 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:39.256 I/AMLog[8889652293](15314): InstallListInitializer start = false
 11-07 11:46:39.256 E/HwResourcesImpl( 1529): processName is null
-11-07 11:46:39.257 D/nativeloader(15314): Load /data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a/libmmkv.so using class loader ns clns-5 (caller=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!classes4.dex): ok
+11-07 11:46:39.257 D/nativeloader(15314): Load /data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a/libmmkv.so using class loader ns clns-5 (caller=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:46:39.257 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:39.257 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 11:46:39.257 I/MMKV    (15314): current API level = 33, libc++_shared=0
@@ -2587,7 +2587,7 @@
 11-07 11:46:39.266 I/MMKV    (15314): <MMKV_IO.cpp:84::loadFromFile> loading [uuidData] with 51 actual size, file size 4096, InterProcess 1, meta info version:4
 11-07 11:46:39.266 I/MMKV    (15314): <MMKV_IO.cpp:89::loadFromFile> loading [uuidData] with crc 1043800467 sequence 1 version 4
 11-07 11:46:39.266 I/MMKV    (15314): <MMKV_IO.cpp:133::loadFromFile> loaded [uuidData] with 1 key-values
-11-07 11:46:39.269 D/nativeloader(15314): Load /data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a/libhonordetect.so using class loader ns clns-5 (caller=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!classes4.dex): ok
+11-07 11:46:39.269 D/nativeloader(15314): Load /data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a/libhonordetect.so using class loader ns clns-5 (caller=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:46:39.273 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 11:46:39.275 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:10036,returnCode:0, latencyMs:99, netId:154,DnsCount:68, FailCount:0, wifiNetId:154, StatEnum:0
 11-07 11:46:39.275 I/AMLog[8889652293](15314): AgreementRepositoryImpl dataMigration
@@ -3199,7 +3199,7 @@
 11-07 11:46:39.454 I/WindowManager( 1529): removeLeash, the window position need update Window{91b03c6 u0 NavigationBar0}
 11-07 11:46:39.454 I/SurfaceControl( 1529): nativeRelease 0xb400007d0e569dc0 count: 3
 11-07 11:46:39.455 I/SurfaceFlinger( 1387): createLayer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation type: EffectLayer address = 0xb400007bb0ba4700
-11-07 11:46:39.455 D/nativeloader(15314): Load /data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a/libc++_shared.so using class loader ns clns-5 (caller=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!classes4.dex): ok
+11-07 11:46:39.455 D/nativeloader(15314): Load /data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a/libc++_shared.so using class loader ns clns-5 (caller=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:46:39.455 I/SurfaceControl( 1529): SurfaceControl 0xb400007d0e45c300
 11-07 11:46:39.455 E/HwResourcesImpl( 1529): processName is null
 11-07 11:46:39.455 I/HwDisplayContentEx( 1529): currentFocus windowstate not null
@@ -3334,7 +3334,7 @@
 11-07 11:46:39.488 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=da96bbd StatusBar)/@0x479a6f9 - animation-leash of insets_animation#4030] address:0xb400007bb0b578d0 has destroyed
 11-07 11:46:39.488 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#4031 address = 0xb400007bb0b990c0
 11-07 11:46:39.488 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#4031] address:0xb400007bb0b990c0 has destroyed
-11-07 11:46:39.488 D/nativeloader(15314): Load /data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a/libmarsxlog.so using class loader ns clns-5 (caller=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!classes4.dex): ok
+11-07 11:46:39.488 D/nativeloader(15314): Load /data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a/libmarsxlog.so using class loader ns clns-5 (caller=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:46:39.489 I/WifiService( 1529): acquireWifiLock uid=10248 lockMode=4
 11-07 11:46:39.489 D/WifiService( 1529): acquireWifiLock, pid:15380, uid:10248, binder:android.os.BinderProxy@3cd4e40, lockMode:4, tag:oyna:stream, ws:null
 11-07 11:46:39.489 D/WifiService( 1529): Upload apk action event: acquire wifi lock
@@ -3488,7 +3488,7 @@
 11-07 11:46:39.567 E/HwResourcesImpl( 1529): processName is null
 11-07 11:46:39.567 I/HwApiCacheMangerEx(15314): apicache path=/storage/emulated/0 state=mounted key=com.hihonor.appmarket#0#0
 11-07 11:46:39.567 I/HwApiCacheMangerEx(15314): need clear apicache,because volumes changed,oldCnt=1 newCnt=1
-11-07 11:46:39.569 D/nativeloader(15380): Load /data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk): ok
+11-07 11:46:39.569 D/nativeloader(15380): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:46:39.572 I/HwApiCacheMangerEx(15314): apicache path=/storage/emulated/0 state=mounted key=com.hihonor.appmarket#0#256
 11-07 11:46:39.573 I/HwApiCacheMangerEx(15314): need clear apicache,because volumes changed,oldCnt=1 newCnt=1
 11-07 11:46:39.585 W/SQLiteLog(15314): (28) double-quoted string literal: "com.hihonor.appmarket"
@@ -3691,7 +3691,7 @@
 11-07 11:46:39.744 I/AMLog[8889652293](15314): NetworkKitHelper pickBackUpIpMapFromConfig: local cache config is null
 11-07 11:46:39.746 W/VideoCapabilities(15380): Unsupported mime image/vnd.android.heic
 11-07 11:46:39.756 I/AppKeyUtilV2(15314): initLib
-11-07 11:46:39.760 D/nativeloader(15314): Load /data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk!/lib/arm64-v8a/libencrypt_toolV2.so using class loader ns clns-5 (caller=/data/app/~~2X3rH2_i_UVO2dexhSdgPA==/com.hihonor.appmarket-2ffH_d9W2obPN51mpbATJA==/base.apk): ok
+11-07 11:46:39.760 D/nativeloader(15314): Load /data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk!/lib/arm64-v8a/libencrypt_toolV2.so using class loader ns clns-5 (caller=/data/app/~~<APK_DIR>/com.hihonor.appmarket-<APK_DIR>/base.apk): ok
 11-07 11:46:39.771 I/AMLog[8889652293](15314): RemoteConfig ConfigLocalDataSource getConfigValue: cache is null or empty, DownloadConfig
 11-07 11:46:39.772 I/AMLog[8889652293](15314): RemoteConfigRepository getConfig: cache config is null
 11-07 11:46:39.773 I/AMLog[8889652293](15314): DlInst:DlTaskWorkerConfig init: downloadConfig=null
@@ -3699,14 +3699,14 @@
 11-07 11:46:39.802 W/VideoCapabilities(15380): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:46:39.803 W/VideoCapabilities(15380): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:46:39.825 W/d.process.acore(15343): ApkAssets1 has N = 0
-11-07 11:46:39.825 D/nativeloader(15380): Load /data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk!classes4.dex): ok
+11-07 11:46:39.825 D/nativeloader(15380): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:46:39.825 W/d.process.acore(15343): ApkAssets1 has N = 0
 11-07 11:46:39.831 I/AMLog[8889652293](15314): [AMNKLogger] [NetworkKit][PreConnectManager]:start pre connect
 11-07 11:46:39.832 I/AMLog[8889652293](15314): [AMNKLogger] [NetworkKit][PreConnectManager]:pre connect urls is empty, skip
 11-07 11:46:39.837 I/AMLog[8889652293](15314): ABTestManage getABConfigFromLocal: client_to_cloud_home-is_to_cloud, value:null
 11-07 11:46:39.847 W/ihonor.contacts(15217): ApkAssets1 has N = 0
 11-07 11:46:39.847 W/ihonor.contacts(15217): ApkAssets1 has N = 0
-11-07 11:46:39.856 I/Oyna    (15380): start 192.168.1.5:5901
+11-07 11:46:39.856 I/Oyna    (15380): start WIN_PC_IP:5901
 11-07 11:46:39.862 I/HwForceDarkManager(15380): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:46:39.870 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:46:39.872 D/nativeloader(15343): Configuring clns-shared-5 for other apk /system/priv-app/UserDictionaryProvider/UserDictionaryProvider.apk. target_sdk_version=33, uses_libraries=, library_path=/system/priv-app/UserDictionaryProvider/lib/arm64:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.android.providers.userdictionary:/system/priv-app/UserDictionaryProvider:/system/lib64:/product_h/lib64:/system_ext/lib64
@@ -3740,7 +3740,7 @@
 11-07 11:46:39.902 I/Oyna    (15380): ack kind=2 size=41
 11-07 11:46:39.903 I/Oyna    (15380): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 11:46:39.894 D/OpenGLRenderer(15217): --- Failed to create image decoder with message 'unimplemented'
-11-07 11:46:39.905 I/Oyna    (15380): OYN2 UDP punch sent to 192.168.1.5:6057 from 43261
+11-07 11:46:39.905 I/Oyna    (15380): OYN2 UDP punch sent to WIN_PC_IP:6057 from 43261
 11-07 11:46:39.907 I/Oyna    (15380): no trust records to send
 11-07 11:46:39.911 I/AMLog[8889652293](15314): DataHolder :  inner init, mDownStorage is hashCode : 164050745 
 11-07 11:46:39.919 I/AMLog[8889652293](15314): OOBERepository init: enter
@@ -4908,7 +4908,7 @@
 11-07 11:46:40.973 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:40.975 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 11:46:40.977 E/ActivityThread(15343): Failed to find provider info for 
-11-07 11:46:40.981 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:46:40.981 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:46:40.981 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:46:40.983 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:46:40.983 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -4921,7 +4921,7 @@
 11-07 11:46:41.023 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:41.039 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:41.039 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 11:46:41.046 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:46:41.046 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:46:41.046 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:46:41.056 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:41.056 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -5341,7 +5341,7 @@
 11-07 11:46:42.046 I/GAST_18.0.29.312_BootConfigDBUtil(13838): getBootBroadcastSwitch --- bootConfig=BootConfigEntity(id=1, isFirstSync=false, lastSyncWhitelistTime=1794028690153, localWhitelistVersion=1776823513742, localWhitelistCountry='UZ', lastSyncUnionWhitelistTime=1794028689906, localUnionWhitelistVersion=1702000941092, localUnionWhitelistCountry='UZ', bootBroadcastSwitch=true, bootBroadcastState=0, lastGetBootBroadcastStateTime=1794028799246)
 11-07 11:46:42.046 I/GAST_18.0.29.312_GameListManager(13838): syncGameListToSystem newGameList= [and.dinlygo.tripletile3d, and.lihuhu.MTBall, and.lihuhu.findmatch, and.lihuhu.mahjongtriple3d, and.matchgames.zenblossom, teskin.jewels.planet] syncDataSuccess:true
 11-07 11:46:42.047 I/GAST_18.0.29.312_GameListManager(13838): syncData end
-11-07 11:46:42.053 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 11:46:42.053 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 11:46:42.064 W/BlackListService( 2976): settings app is pulled up, onCreate is called
 11-07 11:46:42.067 I/Finsky  (22290): [362] [ContentSync] finished, scheduled=false
 11-07 11:46:42.068 I/NotificationManager(22290): com.android.vending: cancel(559472514)
@@ -5352,12 +5352,12 @@
 11-07 11:46:42.088 I/Finsky  (22290): [2] DTU: Received onPackageAdded, replacing: true
 11-07 11:46:42.098 I/Finsky  (22290): [48] RECEIVER_PACKAGE_MONITOR#logWorkEndAndFinishGoAsync: SUCCESS
 11-07 11:46:42.101 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 11:46:42.103 I/Finsky:background(10318): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 11:46:42.103 I/Finsky:background(10318): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 11:46:42.107 I/Finsky:background(10318): [320] Wrote row to frosting DB: 77495
 11-07 11:46:42.113 I/Finsky:background(10318): [320] Wrote row to frosting DB: 77496
 11-07 11:46:42.115 I/Finsky:background(10318): [66] RECEIVER_PACKAGE_MONITOR_BACKGROUND#logWorkEndAndFinishGoAsync: SUCCESS
 11-07 11:46:42.118 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 11:46:42.131 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk
+11-07 11:46:42.131 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 11:46:42.141 I/ProximityAuth( 2949): [RecentAppsMediator] Package added: (user=UserHandle{0}) oyna.abugeek.android
 11-07 11:46:42.145 I/Auth    ( 2949): (REDACTED) [SupervisedAccountIntentOperation] onHandleIntent: %s
 11-07 11:46:42.147 W/AppInstallOperation( 2949): FDL Migration::InstallIntentOperation by FDL Module [CONTEXT service_id=77 ]
@@ -5507,7 +5507,7 @@
 11-07 11:46:42.285 I/system_server( 1529): Background young concurrent copying GC freed 17MB AllocSpace bytes, 48(1228KB) LOS objects, 26% free, 62MB/84MB, paused 1.730ms,327us total 105.009ms
 11-07 11:46:42.289 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(19)
 11-07 11:46:42.290 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(19)
-11-07 11:46:42.292 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 11:46:42.292 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 11:46:42.293 I/Layer   ( 1387): ~Layer layername: Surface(name=Task=905)/@0xd7c69f - animation-leash of app_transition#4036 address = 0xb400007bb0c137f0
 11-07 11:46:42.293 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=Task=905)/@0xd7c69f - animation-leash of app_transition#4036] address:0xb400007bb0c137f0 has destroyed
 11-07 11:46:42.293 I/Layer   ( 1387): ~Layer layername: Surface(name=ActivityRecord{8d2e901 u0 com.hihonor.android.launcher/.unihome.UniHomeLauncher} mVisible=false mOccludesParent=true t6 mode=fullscreen boundsRect(0, 0 - 1080, 2388)})/@0xd0883d9 - animation-leash of app_transition#4037 address = 0xb400007bb0c43e80
@@ -5518,7 +5518,7 @@
 11-07 11:46:42.297 I/Finsky  (22290): [2] anup - Deduping intent android.intent.action.PACKAGE_ADDED
 11-07 11:46:42.299 I/Finsky  (22290): [48] RECEIVER_PACKAGE_MONITOR#logWorkEndAndFinishGoAsync: SUCCESS
 11-07 11:46:42.301 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
-11-07 11:46:42.305 I/Finsky:background(10318): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 11:46:42.305 I/Finsky:background(10318): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 11:46:42.311 I/Finsky:background(10318): [2] anue - Deduping intent android.intent.action.PACKAGE_ADDED
 11-07 11:46:42.310 I/r:security_scan(15652): Using CollectorTypeCC GC.
 11-07 11:46:42.312 I/Finsky:background(10318): [72] RECEIVER_PACKAGE_MONITOR_BACKGROUND#logWorkEndAndFinishGoAsync: SUCCESS
@@ -5540,7 +5540,7 @@
 11-07 11:46:42.331 I/Typeface(15652): setSystemFontMap Typaface
 11-07 11:46:42.332 I/HwFrameworkSecurityPartsFactory(15652): add HwFrameworkSecurityPartsFactory to memory.
 11-07 11:46:42.333 I/ResourcesManager(15652): applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
-11-07 11:46:42.335 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~YxYI-kPncc51h2KjgDJ0nw==/oyna.abugeek.android-pegP4PajRFvKNcUaryk7Kw==/base.apk
+11-07 11:46:42.335 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 11:46:42.346 W/BlackListService( 2976): settings app is pulled up, onCreate is called
 11-07 11:46:42.349 D/nativeloader(15652): Configuring clns-shared-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=33, uses_libraries=ALL, library_path=/system/priv-app/HnSystemManager/lib/arm64:/system/priv-app/HnSystemManager/HnSystemManager.apk!/lib/arm64-v8a:/system/priv-app/HnSystemManager/AiSecurityPlugin.apk!/lib/arm64-v8a:/system/lib64:/product_h/lib64:/system_ext/lib64, permitted_path=/data:/mnt/expand:/data/user_de/0/com.hihonor.systemmanager:/system/priv-app/HnSystemManager:/system/lib64:/product_h/lib64:/system_ext/lib64
 11-07 11:46:42.349 D/nativeloader(15652): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
@@ -6037,7 +6037,7 @@
 11-07 11:46:47.071 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:47.071 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:47.072 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:46:47.083 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:46:47.083 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:46:47.083 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:46:47.088 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:47.088 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -6055,7 +6055,7 @@
 11-07 11:46:47.255 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:47.255 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:47.255 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:46:47.288 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:46:47.288 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:46:47.288 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:46:47.288 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:46:47.288 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -7840,7 +7840,7 @@
 11-07 11:46:49.384 W/HwcComposer( 1387): command 0x4080000 generated error 4
 11-07 11:46:49.384 W/HwcComposer( 1387): command 0x4080000 generated error 4
 11-07 11:46:49.384 W/HwcComposer( 1387): command 0x4080000 generated error 4
-11-07 11:46:49.384 D/nativeloader(13964): Configuring clns-6 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
+11-07 11:46:49.384 D/nativeloader(13964): Configuring clns-6 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
 11-07 11:46:49.384 D/nativeloader(13964): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 11:46:49.391 I/AlarmManager( 1529): remove alarm reason:1 alarms:[Alarm{712f337 type 3 origWhen 315410152984 whenElapsed 315410152984 PendingIntent{16bc62c: PendingIntentRecord{e1ed68a com.google.android.gms/com.google.android.gms.container startService}} com.google.android.gms procName com.google.android.gms}]
 11-07 11:46:49.393 I/HwAudioServiceEx( 1529): restart dms isMusicActive : true, isRingActive : false, isAlarmActive : false
@@ -7849,7 +7849,7 @@
 11-07 11:46:49.394 I/Layer   ( 1387): [setLayer] [WindowToken{cce7ac1 type=2024 android.view.ViewRootImpl$W@8163fa8}#46] setlayer z = 1
 11-07 11:46:49.394 I/Layer   ( 1387): [reparent] [Surface(name=WindowToken{cce7ac1 type=2024 android.view.ViewRootImpl$W@8163fa8})/@0x2033be2 - animation-leash of token_transform#4063] newParent is null [0xb400007bb0bd2000]
 11-07 11:46:49.394 I/SurfaceControl( 1387): ~SurfaceControl 0xb400007ac2a41ff0
-11-07 11:46:49.395 D/nativeloader(13964): Configuring clns-7 for other apk /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/lib/arm64:/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
+11-07 11:46:49.395 D/nativeloader(13964): Configuring clns-7 for other apk /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand
 11-07 11:46:49.395 I/Layer   ( 1387): ~Layer layername: Surface(name=WindowToken{cce7ac1 type=2024 android.view.ViewRootImpl$W@8163fa8})/@0x2033be2 - animation-leash of token_transform#4063 address = 0xb400007bb0bd2000
 11-07 11:46:49.395 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=WindowToken{cce7ac1 type=2024 android.view.ViewRootImpl$W@8163fa8})/@0x2033be2 - animation-leash of token_transform#4063] address:0xb400007bb0bd2000 has destroyed
 11-07 11:46:49.400 W/HwcComposer( 1387): command 0x4080000 generated error 4
@@ -7938,7 +7938,7 @@
 11-07 11:46:49.515 W/HwcComposer( 1387): command 0x4080000 generated error 4
 11-07 11:46:49.524 I/PGAudioState( 3189): stop from audioTrack sessionId: 721
 11-07 11:46:49.524 V/AudioManager( 3189): isWiredHeadsetOn...
-11-07 11:46:49.525 D/nativeloader(13964): Load /data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk!/lib/arm64-v8a/libwebviewchromium.so using class loader ns clns-7 (caller=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk): ok
+11-07 11:46:49.525 D/nativeloader(13964): Load /data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk!/lib/arm64-v8a/libwebviewchromium.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk): ok
 11-07 11:46:49.525 E/AidlConversion( 3189): legacy2aidl_audio_devices_t_AudioDeviceDescription: no AudioDeviceDescription found for legacy audio_devices_t value 0x20000004
 11-07 11:46:49.526 V/AudioManager( 3189): isBluetoothScoOn...
 11-07 11:46:49.526 V/AudioManager( 3189): isBluetoothA2dpOn...
@@ -7959,7 +7959,7 @@
 11-07 11:46:49.533 I/SP      ( 5032): Sync for emoticon_content_description succeeded in 110 ms: no changes
 11-07 11:46:49.534 I/SP      ( 5032): GC for 'emoticon_content_description' (10) with ttl of 0 ms took 1 ms (0/1/0)
 11-07 11:46:49.534 I/SuperpacksManagerImpl( 5032): SuperpacksManagerImpl$19.onSyncSuccess():931 emoticon_content_description.sync() succeeded
-11-07 11:46:49.535 D/nativeloader(13964): Load /system/lib64/libwebviewchromium_plat_support.so using class loader ns clns-7 (caller=/data/app/~~YMjceYqgAhc_QcEKQwP7Cw==/com.google.android.webview-fAo1yyVqPjtk9BA1OENH9w==/base.apk): ok
+11-07 11:46:49.535 D/nativeloader(13964): Load /system/lib64/libwebviewchromium_plat_support.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.webview-<APK_DIR>/base.apk): ok
 11-07 11:46:49.548 W/HwcComposer( 1387): command 0x4080000 generated error 4
 11-07 11:46:49.548 W/HwcComposer( 1387): command 0x4080000 generated error 4
 11-07 11:46:49.548 W/HwcComposer( 1387): command 0x4080000 generated error 4

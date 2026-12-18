@@ -12,7 +12,6 @@
  <string name="console_share_intro">Choose access before starting. Android will ask for permission to capture your screen.</string>
  <string name="console_start">Start sharing</string>
  <string name="console_stop">Stop sharing</string>
- <string name="console_copy">Copy pairing code</string>
  <string name="console_new_code">New pairing code</string>
  <string name="console_require_code">Require a pairing code</string>
  <string name="console_consent">Ask before each viewer connects</string>
@@ -163,4 +162,5 @@
  <string name="card_action_open">Open</string>
  <string name="card_action_more">More options</string>
  <string name="card_state_busy">Opening</string>
+    <string name="console_pairing_off_no_offer">Pairing is off, so there is no code or offer: the owner is asked about every connection instead.</string>
 </resources>

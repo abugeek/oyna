@@ -178,14 +178,14 @@ controls are hidden/disabled and the client stays on OYN1.
 
 ```bash
 adb shell am start -n dev.oyna.mobile/.MainActivity \
-  --es host 192.168.1.5 --ei port 5901
+  --es host <HOST_IP> --ei port 5901
 ```
 
-The host defaults to `192.168.1.5:5901`. Optional extras:
+Pass the host's address in `host`; without it the app tries `127.0.0.1:5901`. Optional extras:
 
 | Extra | Type | Default | Meaning |
 |---|---|---|---|
-| `host` | string | `192.168.1.5` | Host address |
+| `host` | string | `127.0.0.1` | Host address |
 | `port` | int | `5901` | Host TCP port |
 | `udp` | boolean | `true` on devices, `false` on emulators | Request OYN2/UDP |
 | `codec` | string | persisted, `h264` | Manual codec: `h264`, `hevc`, or `av1` |
@@ -298,7 +298,7 @@ For a paired session, pass the code without saving it to the device:
 
 ```bash
 adb shell am start -n dev.oyna.mobile/.MainActivity \
-  --es host 192.168.1.5 --ei port 5901 --es pairing "$PAIRING_CODE"
+  --es host <HOST_IP> --ei port 5901 --es pairing "$PAIRING_CODE"
 ```
 
 The code stays in memory. The `TLS` button opens a paste/apply/clear dialog;

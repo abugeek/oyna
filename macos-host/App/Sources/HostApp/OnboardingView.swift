@@ -21,6 +21,7 @@ struct OnboardingView: View {
     var onFindNearby: () -> Void
     var onDone: () -> Void
 
+    @ObservedObject private var localNetwork = LocalNetworkProbe.shared
     @State private var step: OnboardingStep = .welcome
     @State private var deviceNameInput: String = ""
     @State private var nameError: String?
@@ -41,6 +42,7 @@ struct OnboardingView: View {
             probe.refresh()
             probe.startPolling()
             loginItem.refresh()
+            localNetwork.check()
             deviceNameInput = model.deviceName
             if let startStep {
                 step = startStep
@@ -249,18 +251,7 @@ struct OnboardingView: View {
                 )
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "wifi")
-                    .font(.title3)
-                    .foregroundStyle(Color.oynaAccent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("onboarding.local_network", "Local Network")).font(.headline)
-                    Text(L("onboarding.local_network_reason", "Finds and connects to devices on your Wi-Fi."))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
+            localNetworkRow
 
             if probe.role.needsHostPermissions && probe.requested && !probe.state.isReady {
                 notListedHelp
@@ -309,6 +300,37 @@ struct OnboardingView: View {
             .controlSize(.large)
         }
         .padding(28)
+    }
+
+    /// Local Network: the real state of the grant, with the way to fix it.
+    private var localNetworkRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: localNetwork.access == .allowed ? "checkmark.circle.fill"
+                  : localNetwork.access == .denied ? "exclamationmark.triangle.fill" : "circle.dashed")
+                .font(.title3)
+                .foregroundStyle(localNetwork.access == .denied ? Color.orange
+                                 : localNetwork.access == .allowed ? Color.oynaAccent : Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("onboarding.local_network", "Local Network")).font(.headline)
+                Text(localNetwork.access == .denied
+                     ? L("onboarding.local_network_denied",
+                         "Turned off, so Oyna can't find or reach your devices. Switch Oyna on under Local Network.")
+                     : L("onboarding.local_network_reason", "Finds and connects to devices on your Wi-Fi."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if localNetwork.access == .denied {
+                Button(L("onboarding.open_settings", "Open Settings")) { localNetwork.openSettings() }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(localNetwork.access == .allowed
+                            ? L("onboarding.granted", "Granted")
+                            : localNetwork.access == .denied
+                            ? L("onboarding.not_granted", "Not granted") : "")
     }
 
     // MARK: - Step 5: pair_first (skippable)

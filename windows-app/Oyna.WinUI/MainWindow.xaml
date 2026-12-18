@@ -853,8 +853,13 @@
                         </StackPanel>
                     </Border>
 
+                    <ToggleSwitch
+                        x:Name="ShareAtSignInToggle"
+                        Header="Share this PC again when I sign in"
+                        Toggled="ShareAtSignInToggle_Toggled"
+                        AutomationProperties.AutomationId="ShareAtSignInToggle" />
                     <TextBlock
-                        Text="This PC asks you before anyone sees it. While sharing is on, Oyna shares this PC again when you sign in."
+                        Text="This PC asks you before anyone sees it. With this on and sharing on, Oyna starts in the tray when you sign in to Windows and keeps sharing. Turning sharing off stops that too."
                         TextWrapping="Wrap"
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

@@ -110,13 +110,13 @@ struct DevicesGrid: View {
     var body: some View {
         Group {
             if model.cards.isEmpty && !showsBanners {
-                EmptyDevicesView(looking: !model.hasScannedOnce)
+                EmptyDevicesView(looking: !model.hasScannedOnce, onAddDevice: { host.pairDevice() })
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         banners
                         if model.cards.isEmpty {
-                            EmptyDevicesView(looking: !model.hasScannedOnce)
+                            EmptyDevicesView(looking: !model.hasScannedOnce, onAddDevice: { host.pairDevice() })
                                 .frame(minHeight: 260)
                         } else {
                             section(L("devices.section_mine", "My Devices"), cards: model.cards.filter(\.isMine))
@@ -473,7 +473,8 @@ struct DeviceCardView: View {
                     .transition(.opacity)
                     .accessibilityHidden(true)
             } else {
-                Image(systemName: deviceSymbol(name: card.displayName, isLoginWindow: card.isLoginWindow))
+                Image(systemName: deviceSymbol(name: card.displayName, platform: card.stored?.platformRaw,
+                                               isLoginWindow: card.isLoginWindow))
                     .font(.system(size: 42, weight: .light))
                     .foregroundStyle(.white.opacity(0.85))
                     .offset(y: -14)
@@ -538,9 +539,12 @@ struct DeviceCardView: View {
         return card.isNearby ? .green : .secondary
     }
 
-    private func deviceSymbol(name: String, isLoginWindow: Bool) -> String {
+    private func deviceSymbol(name: String, platform: Platform?, isLoginWindow: Bool) -> String {
         if isLoginWindow { return "lock.display" }
         let lower = name.lowercased()
+        if platform == .ios || platform == .android {
+            return lower.contains("ipad") || lower.contains("tab") ? "ipad" : "iphone"
+        }
         if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
             return "ipad"
         }
@@ -559,27 +563,45 @@ struct DeviceCardView: View {
 /// No devices yet: say what to do and keep watching (F1 step 2).
 struct EmptyDevicesView: View {
     let looking: Bool
+    var onAddDevice: (() -> Void)? = nil
+    @ObservedObject private var localNetwork = LocalNetworkProbe.shared
 
     var body: some View {
         VStack(spacing: 16) {
             OynaMark(size: 64)
             Text(L("devices.empty_title", "Open Oyna on your other device"))
                 .font(OynaFont.title2)
-            Text(L("devices.empty_body",
-                   "Both devices need to be on the same Wi-Fi. It will appear here by itself."))
+            Text(L("devices.empty_body_add",
+                   "Computers on the same Wi-Fi appear here by themselves. To add a phone or tablet, show it a code from this Mac."))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            if let onAddDevice {
+                Button(L("this_mac.add_device", "Add a device…"), action: onAddDevice)
+                    .buttonStyle(.borderedProminent)
+            }
+            if localNetwork.access == .denied {
+                // A refused grant is not "nothing nearby": say so, and where.
+                VStack(spacing: 8) {
+                    Label(L("devices.local_network_off", "Local Network is off for Oyna, so nothing nearby can show here."),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                    Button(L("onboarding.open_settings", "Open Settings")) { localNetwork.openSettings() }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
+        .onAppear { localNetwork.check() }
     }
 }
 

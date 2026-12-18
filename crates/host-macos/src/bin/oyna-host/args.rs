@@ -536,7 +536,7 @@ mod tests {
     fn revoking_with_the_pinned_code_is_refused() {
         let args = parse(&[
             "--revoke-device",
-            "ABUPC",
+            "STUDIO-PC",
             "--pairing-key-file",
             "/tmp/oyna.key",
         ]);

@@ -293,6 +293,15 @@ unsigned int KeysymForEvent(UINT vk, UINT scan) {
     }
     BYTE state[256] = {};
     GetKeyboardState(state);
+    // With Ctrl held, ToUnicode turns C into the control character 0x03, which
+    // no host can map back to a key, so Ctrl+C (and Command+C on a Mac) never
+    // reached it. Read the character without Ctrl, unless Alt is down too:
+    // Ctrl+Alt is AltGr on many layouts and types characters such as @.
+    if ((state[VK_MENU] & 0x80) == 0) {
+        state[VK_CONTROL] = 0;
+        state[VK_LCONTROL] = 0;
+        state[VK_RCONTROL] = 0;
+    }
     WCHAR buffer[4] = {};
     const int count = ToUnicode(vk, scan, state, buffer, 4, 0);
     if (count > 0) {

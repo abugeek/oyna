@@ -27,6 +27,8 @@ public final class RustEngine: HostEngine {
     private lazy var events = RustEvents(owner: self)
     private var configuration: EngineConfiguration?
     private var running = false
+    /// True once the FFI host has finished starting (it starts off-main).
+    private var started = false
     private var generation = 0
     private var pollTimer: DispatchSourceTimer?
 
@@ -107,6 +109,7 @@ public final class RustEngine: HostEngine {
                 // The Rust engine publishes `_oyna._tcp` itself through
                 // DNSServiceRegister (plan 09-M4); the app must not publish a
                 // second, differently named record for the same port.
+                self.started = true
                 self.startPolling()
                 self.setStatus(.running(port: configuration.port))
                 // Lengths only: the advertising key is a secret.
@@ -121,6 +124,7 @@ public final class RustEngine: HostEngine {
     public func stop() {
         guard running else { return }
         running = false
+        started = false
         generation += 1
         pollTimer?.cancel()
         pollTimer = nil
@@ -140,6 +144,8 @@ public final class RustEngine: HostEngine {
 
     public func openPairingOffer() throws -> Date {
         guard running else { throw EngineError.notRunning }
+        // `start()` returns before the FFI host is up; asking now would fail.
+        guard started else { throw EngineError.starting }
         try control.openPairingOffer()
         return Date().addingTimeInterval(120)
     }
@@ -150,18 +156,65 @@ public final class RustEngine: HostEngine {
     /// digits instead.
     public func scanOfferQr() -> QrModules? {
         guard running, let code = try? control.scanOfferQr() else { return nil }
-        return QrModules(
-            width: Int(code.width),
-            modules: code.modules.map { $0 != 0 }
-        )
+        return Self.modules(code)
+    }
+
+    /// Opens the scan offer the QR code stands for. Without an open offer the
+    /// host has no secret to check a phone's proof against, so there is
+    /// nothing to draw (`scanOfferQr()` alone always returned `nil`).
+    public func openScanOffer() -> QrModules? {
+        guard running, started else { return nil }
+        do {
+            return Self.modules(try control.openScanOffer())
+        } catch {
+            log("rust engine: scan offer failed: \(error)")
+            return nil
+        }
+    }
+
+    public func forgetDevice(publicKey: Data) throws -> Bool? {
+        guard running, started else { return nil }
+        do {
+            return try control.forgetDevice(publicKey: publicKey)
+        } catch OynaHostFfi.HostError.NotRunning {
+            return nil
+        }
+    }
+
+    public func editDevice(publicKey: Data, _ edit: TrustedDeviceStore.RunningEdit) throws -> Bool? {
+        guard running, started else { return nil }
+        do {
+            switch edit {
+            case .permissions(let bits):
+                return try control.setDevicePermissions(publicKey: publicKey, bits: bits)
+            case .askEachTime(let ask):
+                return try control.setDeviceAskEachTime(publicKey: publicKey, ask: ask)
+            case .nickname(let nickname):
+                return try control.setDeviceNickname(publicKey: publicKey, nickname: nickname)
+            }
+        } catch OynaHostFfi.HostError.NotRunning {
+            return nil
+        }
+    }
+
+    public func closeScanOffer() {
+        guard running, started else { return }
+        control.closeScanOffer()
+    }
+
+    private static func modules(_ code: OynaHostFfi.QrCode) -> QrModules {
+        QrModules(width: Int(code.width), modules: code.modules.map { $0 != 0 })
     }
 
     public enum EngineError: Error, CustomStringConvertible {
         case notRunning
+        /// The host is still starting; try again in a moment.
+        case starting
 
         public var description: String {
             switch self {
             case .notRunning: return "the host is not running"
+            case .starting: return "the host is still starting"
             }
         }
     }
@@ -197,6 +250,7 @@ public final class RustEngine: HostEngine {
                 guard self.running else { return }
                 if let error = status.error {
                     self.running = false
+                    self.started = false
                     self.setStatus(.failed(error))
                 } else if status.running {
                     self.isPaused = status.paused

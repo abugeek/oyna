@@ -21,8 +21,16 @@ android {
     }
 
     buildTypes {
+        // The session and sharing screens take a host, port and settings as
+        // extras, so only debug builds open them to other apps (the rig
+        // scripts start them with adb). Release builds open them only from
+        // inside the app.
+        debug {
+            manifestPlaceholders["rigExported"] = "true"
+        }
         release {
             isMinifyEnabled = false
+            manifestPlaceholders["rigExported"] = "false"
         }
     }
 

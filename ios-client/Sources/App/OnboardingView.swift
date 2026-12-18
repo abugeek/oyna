@@ -1,7 +1,6 @@
 import OynaStreamCore
 import SwiftUI
 import UIKit
-import UserNotifications
 
 /// Native SwiftUI onboarding flow driven by `steps.json` for iOS/iPadOS
 /// (`welcome`, `name`, `permissions`, `pair_first` — skipping `role`).
@@ -11,14 +10,12 @@ struct OnboardingView: View {
     var onOpenByAddress: () -> Void = {}
 
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var stepIndex = 0
     @State private var deviceNameDraft = ""
     @State private var nameError: String?
-    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var localNetworkTriggered = false
 
     private var steps: [OnboardingStepSpec] { store.iosSteps }
@@ -85,12 +82,6 @@ struct OnboardingView: View {
         .onAppear {
             deviceNameDraft = session.myDeviceName
             session.discovery.start()
-            Task { await refreshNotificationStatus() }
-        }
-        .onChange(of: scenePhase) {
-            if scenePhase == .active {
-                Task { await refreshNotificationStatus() }
-            }
         }
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: stepIndex)
     }
@@ -239,24 +230,6 @@ struct OnboardingView: View {
                     session.discovery.start()
                 }
             }
-
-            permissionCard(
-                icon: "bell.badge",
-                title: "Notifications",
-                reason: "Show alerts when a connection or pairing request arrives.",
-                granted: notificationStatus == .authorized || notificationStatus == .provisional,
-                denied: notificationStatus == .denied,
-                buttonTitle: notificationStatus == .denied ? "Open Settings" : "Allow"
-            ) {
-                if notificationStatus == .denied {
-                    openAppSettings()
-                } else {
-                    Task {
-                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-                        await refreshNotificationStatus()
-                    }
-                }
-            }
         }
     }
 
@@ -398,11 +371,6 @@ struct OnboardingView: View {
         } else {
             store.completeOnboarding()
         }
-    }
-
-    private func refreshNotificationStatus() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationStatus = settings.authorizationStatus
     }
 
     private func openAppSettings() {

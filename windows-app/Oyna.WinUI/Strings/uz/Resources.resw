@@ -450,4 +450,28 @@
   <data name="history.close" xml:space="preserve">
     <value>Yopish</value>
   </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>Bu qurilma eslab qolinsinmi?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} keyingi safar so'ramasdan ulana oladi. Eslab qolishni tanlamasangiz, hech narsa saqlanmaydi.</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Eslab qolish</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Faqat shu safar</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>Fayllar qabul qilinsinmi?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} bu fayllarni yubormoqchi. Ular Yuklanmalar jildiga saqlanadi va hech qachon ochilmaydi.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Qabul qilish</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Rad etish</value>
+  </data>
 </root>

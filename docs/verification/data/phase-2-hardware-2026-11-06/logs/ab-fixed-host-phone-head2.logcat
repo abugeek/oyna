@@ -1,5 +1,5 @@
 --------- beginning of main
-11-07 10:52:49.024 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libexecutorch.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.024 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libexecutorch.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.026 I/ProcessNameUtil( 3898): isSecondaryProcess/process name: com.whatsapp/processing time: 0 ms
 11-07 10:52:49.026 I/SystemFonts( 3898): loadHwSystemFonts, isNightMode false, fontWeightScale is 123
 11-07 10:52:49.027 I/InputDispatcher( 1529): Focus entered window: 90524a0 com.hihonor.android.launcher/com.hihonor.android.launcher.unihome.UniHomeLauncher (server) in display 0
@@ -55,22 +55,22 @@
 11-07 10:52:49.045 V/InputMethodService( 5032): removeImeSurface: window begin to be hidden.
 11-07 10:52:49.045 I/DecorView[InputMethod]( 5032): set decor visibility 8
 11-07 10:52:49.045 I/Module  ( 5032): DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatusInternal():119 repeatCheckTimes = 1, locked = false
-11-07 10:52:49.047 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libar-bundle3.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.047 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libar-bundle3.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.048 I/Layer   ( 1387): [setRelativeLayer] [ImeContainer#13] setRelativeLayer z = 1, relativeZ = 1
 11-07 10:52:49.048 I/Layer   ( 1387): [reparent] [Surface(name=fd3f338 InputMethod)/@0xdcb4b4d - animation-leash of insets_animation#3155] newParent is null [0xb400007bb0c02690]
 11-07 10:52:49.048 I/SurfaceControl( 1387): ~SurfaceControl 0xb400007ac2a553f0
 11-07 10:52:49.048 I/SurfaceControl( 1387): ~SurfaceControl 0xb400007ac2a6d4f0
 11-07 10:52:49.048 I/SurfaceControl( 1387): ~SurfaceControl 0xb400007ac2a68ed0
 11-07 10:52:49.050 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libfortify.so, this can be slow
-11-07 10:52:49.053 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libfortify.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
-11-07 10:52:49.063 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libpyspeech.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.053 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libfortify.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
+11-07 10:52:49.063 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libpyspeech.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.064 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libwhatsappmerged.so, this can be slow
 11-07 10:52:49.072 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libqpl.so, this can be slow
-11-07 10:52:49.079 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libqpl.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.079 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libqpl.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.080 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libgraphutil.so, this can be slow
-11-07 10:52:49.083 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libgraphutil.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.083 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libgraphutil.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.085 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libsimplejni.so, this can be slow
-11-07 10:52:49.091 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libsimplejni.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.091 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libsimplejni.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.091 V/BroadcastQueue( 1529): Finished with ordered broadcast BroadcastRecord{3e08c48 u0 com.whatsapp.action.HOURLY_CRON}
 11-07 10:52:49.092 D/CompatibilityChangeReporter( 3898): Compat change id reported: 194532703; UID 10238; state: ENABLED
 11-07 10:52:49.093 D/CompatibilityChangeReporter( 1529): Compat change id reported: 194532703; UID 10238; state: ENABLED
@@ -86,7 +86,7 @@
 11-07 10:52:49.097 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 10:52:49.097 W/ProcBatteryStats( 1529): timer is running , not start, name: com.whatsapp, uid: 10238, tag: *job*/com.whatsapp/.alarmservice.AlarmService
 11-07 10:52:49.099 D/AudioPolicyService( 1366): getUidState(10238) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
-11-07 10:52:49.102 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libgraphstorecerealutil.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.102 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libgraphstorecerealutil.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.108 D/CompatibilityChangeReporter( 1529): Compat change id reported: 161252188; UID 10248; state: DISABLED
 11-07 10:52:49.108 I/ActivityTaskManager( 1529): START u0 {flg=0x10000000 hwFlg=0x10 cmp=oyna.abugeek.android/oyna.abugeek.mobile.MainActivity (has extras)} from uid 2000
 11-07 10:52:49.109 D/HwGameAssistantController( 1529): isGameForeground? false
@@ -179,7 +179,7 @@
 11-07 10:52:49.137 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:52:49.137 I/Layer   ( 1387): [setLayer] [Task=875#3162] setlayer z = 3
 11-07 10:52:49.137 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
-11-07 10:52:49.137 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:52:49.137 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:52:49.138 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:52:49.138 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 10:52:49.138 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -322,7 +322,7 @@
 11-07 10:52:49.183 V/WindowManager( 1529): Loading animations: layout params pkg=oyna.abugeek.android resId=0x1030301
 11-07 10:52:49.183 V/WindowManager( 1529): Loading animations: picked package=android
 11-07 10:52:49.184 I/CSM_YOYORecommend( 3498): handleBusiness resultCode:100 action:widgetExpose
-11-07 10:52:49.185 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libwhatsappmerged.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.185 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libwhatsappmerged.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:49.186 D/HwWindowManagerServiceEx( 1529): is app exit to launcher info: transit = 12, app = ActivityRecord{8d2e901 u0 com.hihonor.android.launcher/.unihome.UniHomeLauncher} mVisible=false mOccludesParent=true t6 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}, window = Window{90524a0 u0 com.hihonor.android.launcher/com.hihonor.android.launcher.unihome.UniHomeLauncher}, mClosingApps = {ActivityRecord{8d2e901 u0 com.hihonor.android.launcher/.unihome.UniHomeLauncher} mVisible=false mOccludesParent=true t6 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}}, topOpeningApp = ActivityRecord{8b87d u0 oyna.abugeek.android/oyna.abugeek.mobile.MainActivity} mVisible=false mOccludesParent=true t875 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}, mExitIconBitmap = null, mExitIconHeight = -1, mExitIconWidth = -1
 11-07 10:52:49.186 I/BrainClient(27265): BrainClient: connected.
 11-07 10:52:49.186 I/HwWindowSurfaceControllerEx( 1529): cancel icon, icon is null
@@ -637,7 +637,7 @@
 11-07 10:52:49.398 I/AGPService( 1607): GpuPolicyManager: m_currentPkgName - oyna.abugeek.android
 11-07 10:52:49.398 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 10:52:49.398 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 10:52:49.462 D/nativeloader( 4018): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:52:49.462 D/nativeloader( 4018): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:52:49.467 W/abugeek.android( 4018): ApkAssets1 has N = 0
 11-07 10:52:49.467 W/abugeek.android( 4018): ApkAssets1 has N = 0
 11-07 10:52:49.471 I/AGPService( 1607): ExternalEventCode 80008 value 0
@@ -1054,12 +1054,12 @@
 11-07 10:52:49.885 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3147] address:0xb400007bb0b990c0 has destroyed
 11-07 10:52:49.950 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:52:49.951 I/WifiHAL (24974): send gennl msg of len : 140 to apps
-11-07 10:52:49.957 D/nativeloader( 4018): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
-11-07 10:52:49.990 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libwzav1.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
-11-07 10:52:49.992 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libopus_mlow.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
-11-07 10:52:50.009 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libar-bundle2.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:49.957 D/nativeloader( 4018): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
+11-07 10:52:49.990 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libwzav1.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
+11-07 10:52:49.992 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libopus_mlow.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
+11-07 10:52:50.009 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libar-bundle2.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:50.048 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
-11-07 10:52:50.049 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libwhatsapp.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:50.049 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libwhatsapp.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:50.050 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:52:50.052 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
 11-07 10:52:50.053 D/WM-PackageManagerHelper( 3898): Skipping component enablement for androidx.work.impl.background.systemjob.SystemJobService
@@ -1111,8 +1111,8 @@
 11-07 10:52:50.177 I/NotificationManager( 3898): com.whatsapp: cancel(2)
 11-07 10:52:50.183 W/VideoCapabilities( 4018): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:52:50.184 W/VideoCapabilities( 4018): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 10:52:50.206 D/nativeloader( 4018): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 10:52:50.238 I/Oyna    ( 4018): start 192.168.1.5:5901
+11-07 10:52:50.206 D/nativeloader( 4018): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 10:52:50.238 I/Oyna    ( 4018): start WIN_PC_IP:5901
 11-07 10:52:50.243 I/HwForceDarkManager( 4018): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:52:50.251 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:52:50.257 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1175,7 +1175,7 @@
 11-07 10:52:50.320 V/InputMethod( 5032): unbindInput(): binding=InputBinding{android.os.BinderProxy@9be0175 / uid 10095 / pid 3498} ic=RemoteInputConnection{idHash=#edfbf93}
 11-07 10:52:50.320 I/DecorView[]( 5032): set decor visibility 8
 11-07 10:52:50.322 I/Oyna    ( 4018): no trust records to send
-11-07 10:52:50.322 I/Oyna    ( 4018): OYN2 UDP punch sent to 192.168.1.5:24777 from 41962
+11-07 10:52:50.322 I/Oyna    ( 4018): OYN2 UDP punch sent to WIN_PC_IP:24777 from 41962
 11-07 10:52:50.325 D/InputEventReceiver( 5032): dispatchInputInterval 0
 11-07 10:52:50.326 V/InputMethodManagerService( 1529): Enabling: SessionState{uid 10248 pid 4018 method 849035a session b402b03 channel ClientState{4ecff67 uid=10248 pid=4018 displayId=0} (server)}
 11-07 10:52:50.327 V/InputMethod( 5032): bindInput(): binding=InputBinding{android.os.BinderProxy@e97c9da / uid 10248 / pid 4018} ic=RemoteInputConnection{idHash=#ebd8e0b}
@@ -1326,11 +1326,11 @@
 11-07 10:52:50.577 E/BehaviorCollectManager( 4164): Fail to acquire dataAnalyzerService...
 11-07 10:52:50.578 I/Typeface( 4164): setSystemFontMap Typaface
 11-07 10:52:50.580 I/ResourcesManager( 4164): applyConfigurationToResources: smallestScreenWidthDp = 320mMaxBounds = Rect(0, 0 - 1080, 2388)
-11-07 10:52:50.606 D/nativeloader( 4164): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/lib/arm64:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/base.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_arservicesoptional.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_i
+11-07 10:52:50.606 D/nativeloader( 4164): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_arservicesoptional.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_i
 11-07 10:52:50.606 D/nativeloader( 4164): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:52:50.615 D/nativeloader( 4164): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/lib/arm64:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/base.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_arservicesoptional.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==
+11-07 10:52:50.615 D/nativeloader( 4164): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_arservicesoptional.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==
 11-07 10:52:50.615 D/nativeloader( 4164): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:52:50.622 D/nativeloader( 4164): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/lib/arm64:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/base.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_arservicesoptional.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/sp
+11-07 10:52:50.622 D/nativeloader( 4164): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=36, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_arservicesoptional.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/sp
 11-07 10:52:50.622 D/nativeloader( 4164): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:50.654 I/BufferQueueProducer( 4450): [VRI[android]#131(BLAST Consumer)131](id:116200000083,api:1,p:4450,c:4450) disconnect: api 1
 11-07 10:52:50.659 I/SurfaceFlinger( 1387): createLayer layername: Surface(name=3b9091f Splash Screen oyna.abugeek.android)/@0x9a5e974 - animation-leash of window_animation type: EffectLayer address = 0xb400007bb0c2a470
@@ -1515,7 +1515,7 @@
 11-07 10:52:50.796 W/katana:fdidsync( 4164): Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:50.798 W/katana:fdidsync( 4164): Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:50.800 W/katana:fdidsync( 4164): Failed to find entry 'classes.dex': Entry not found
-11-07 10:52:50.803 D/nativeloader( 4164): Configuring clns-7 for other apk /data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/base.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_arservicesoptional.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_config.xxxhdpi.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_executorch.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumcore.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_heliumiab.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_i18n_ru_RU.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_instantgames.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-AhoUDcoGA5PkuN-stIpQ-A==/split_instantgamesads.apk:/data/app/~~FwiwTfAYpQXiSGaT6RumTg==/com.facebook.katana-
+11-07 10:52:50.803 D/nativeloader( 4164): Configuring clns-7 for other apk /data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/base.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_arservicesoptional.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_config.xxxhdpi.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_executorch.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumcore.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_heliumiab.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_i18n_ru_RU.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_instantgames.apk:/data/app/~~<APK_DIR>/com.facebook.katana-<APK_DIR>/split_instantgamesads.apk:/data/app/~~<APK_DIR>/com.facebook.katana-
 11-07 10:52:50.803 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:52:50.808 I/ACodec  ( 4018): [OMX.qcom.video.decoder.hevc] got color aspects (R:2(Limited), P:1(BT709_5), M:1(BT709_5), T:3(SMPTE170M)) err=0(NO_ERROR)
 11-07 10:52:50.808 E/OMXNodeInstance( 1648): getConfig(0xf04c0014:qcom.decoder.hevc, ??(0x7f000062)) ERROR: UnsupportedSetting(0x80001019)
@@ -1574,7 +1574,7 @@
 11-07 10:52:50.878 W/InitStatus( 4164): Providers blocked (179034186)
 11-07 10:52:50.878 W/InitStatus( 4164): Services blocked (172872635)
 11-07 10:52:50.878 W/InitStatus( 4164): BroadcastReceivers blocked (122179800)
-11-07 10:52:50.879 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libtigon-ue-reporter.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:50.879 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libtigon-ue-reporter.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:50.881 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libffsingletonmerged.so, this can be slow
 11-07 10:52:50.886 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:50.886 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -1694,13 +1694,13 @@
 11-07 10:52:51.036 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.036 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.036 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 2. reason:!mustComposite
-11-07 10:52:51.049 D/nativeloader( 4232): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/lib/arm64:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arsegmentation.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_i18n_ru_RU.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.facebook.orca
+11-07 10:52:51.049 D/nativeloader( 4232): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arsegmentation.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.facebook.orca
 11-07 10:52:51.049 D/nativeloader( 4232): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:51.053 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.053 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:52:51.057 D/nativeloader( 4232): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/lib/arm64:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arsegmentation.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_i18n_ru_RU.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.facebook.or
+11-07 10:52:51.057 D/nativeloader( 4232): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arsegmentation.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.facebook.or
 11-07 10:52:51.057 D/nativeloader( 4232): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:52:51.062 D/nativeloader( 4232): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/lib/arm64:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arsegmentation.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_i18n_ru_RU.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.facebook.orca
+11-07 10:52:51.062 D/nativeloader( 4232): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arsegmentation.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforexpressionfitting.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforruntimerigmapping.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.facebook.orca
 11-07 10:52:51.062 D/nativeloader( 4232): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:51.066 D/HwActivityManagerServiceEx( 1529): getPackageNameForPid callingAppId: 1000
 11-07 10:52:51.070 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -1748,7 +1748,7 @@
 11-07 10:52:51.226 W/k.orca:fdidsync( 4232): Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:51.227 W/k.orca:fdidsync( 4232): Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:51.228 W/k.orca:fdidsync( 4232): Failed to find entry 'classes.dex': Entry not found
-11-07 10:52:51.229 D/nativeloader( 4232): Configuring clns-7 for other apk /data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arsegmentation.apk:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforexpressionfitting.apk:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arservicesforruntimerigmapping.apk:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_executorch.apk:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_i18n_ru_RU.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/lib/arm64:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/base.apk!/lib/arm64-v8a:/data/app/~~bPPkHoI5L-LZApzcK05Cyg==/com.facebook.orca-jC7notqOYg_nSkTLfpGwwg==/split_arseg
+11-07 10:52:51.229 D/nativeloader( 4232): Configuring clns-7 for other apk /data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arsegmentation.apk:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforexpressionfitting.apk:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arservicesforruntimerigmapping.apk:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_executorch.apk:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_i18n_ru_RU.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.facebook.orca-<APK_DIR>/split_arseg
 11-07 10:52:51.237 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.237 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.239 I/OynaStats( 4018): UDP media arr=14 key=1 src=22 vkbps=293 akbps=0 gap=44.8/50.0/50.0 ptsgap=46.3/53.9/53.9 hskip=13 qdelay=0.5/1.9/1.9 fed=14 dec=13 drop=0/0/0/0 late=0:- a2r=174.6/176.3/176.3 dlat=7.7/60.1/60.1 pres=8 pgap=48.7/51.9/51.9 stutter=7 jb=15 aq=0 at=0 dq=1 udp dgram=92 nack=0 unack=0 rrtt=0 kreq=0
@@ -1981,13 +1981,13 @@
 11-07 10:52:51.552 W/AppInitScheduler/fdidsync|Run( 4232):   Finished ReliabilityInitConfigureErrorReportingOnProcess in 185ms
 11-07 10:52:51.552 W/AppInitScheduler/fdidsync|Schedule( 4232): Pending tasks reached zero, maybe shutting down…
 11-07 10:52:51.552 W/AppInitScheduler/fdidsync|Run( 4232): All work finished.
-11-07 10:52:51.552 D/nativeloader( 4263): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==
+11-07 10:52:51.552 D/nativeloader( 4263): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==
 11-07 10:52:51.552 D/nativeloader( 4263): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:51.554 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.554 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:52:51.559 D/nativeloader( 4263): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4
+11-07 10:52:51.559 D/nativeloader( 4263): Configuring clns-5 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-9GwpUnAQ_Wd7jmt4
 11-07 10:52:51.560 D/nativeloader( 4263): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:52:51.565 D/nativeloader( 4263): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk!/lib/arm64-v8a:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p
+11-07 10:52:51.565 D/nativeloader( 4263): Configuring clns-6 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p
 11-07 10:52:51.565 D/nativeloader( 4263): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:51.571 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.571 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2020,7 +2020,7 @@
 11-07 10:52:51.637 D/keystore2(  623): keystore2::operation: name="com.whatsapp" in abort().
 11-07 10:52:51.638 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.638 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:52:51.644 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libfbsocketthreadlocalscope.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:51.644 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libfbsocketthreadlocalscope.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:51.648 W/SoLoader[NativeDeps]( 3898): Falling back to custom ELF parsing when loading libfb_sqlite_3530200.so, this can be slow
 11-07 10:52:51.654 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.655 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2032,11 +2032,11 @@
 11-07 10:52:51.671 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.671 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.688 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 10:52:51.688 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libfb_sqlite_3530200.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:51.688 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libfb_sqlite_3530200.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:51.688 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.690 E/com.whatsapp( 3898): hiddenapi: Accessing hidden method Lcom/android/org/conscrypt/OpenSSLSocketImpl;->setUseSessionTickets(Z)V (runtime_flags=CorePlatformApi, domain=core-platform, api=max-target-q,core-platform-api) from LX/Jpi; (domain=app, TargetSdkVersion=36) using reflection: denied
 11-07 10:52:51.691 E/com.whatsapp( 3898): hiddenapi: Accessing hidden method Lcom/android/org/conscrypt/AbstractConscryptSocket;->setUseSessionTickets(Z)V (runtime_flags=0, domain=core-platform, api=max-target-q) from LX/Jpi; (domain=app, TargetSdkVersion=36) using reflection: denied
-11-07 10:52:51.699 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libffsingletonmerged.so using class loader ns clns-7 (caller=/data/app/~~VxnpzLPWaA0LzMySlqJtqg==/com.whatsapp-WjODYmYnW07QvkYHND37RA==/base.apk): ok
+11-07 10:52:51.699 D/nativeloader( 3898): Load /data/data/com.whatsapp/files/decompressed/libs.spo/libffsingletonmerged.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.whatsapp-<APK_DIR>/base.apk): ok
 11-07 10:52:51.704 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.704 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:52:51.712 W/SoLoader( 3898): SoLoader already initialized
@@ -2101,7 +2101,7 @@
 11-07 10:52:51.943 W/AppInitScheduler/fdidsync|Run( 4164): DeadlockMonitor exiting.
 11-07 10:52:51.943 W/stagram.android( 4263): Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:51.946 W/stagram.android( 4263): Failed to find entry 'classes.dex': Entry not found
-11-07 10:52:51.947 D/nativeloader( 4263): Configuring clns-7 for other apk /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_pytorch.apk:/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_spm.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64:/data/ap
+11-07 10:52:51.947 D/nativeloader( 4263): Configuring clns-7 for other apk /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_pytorch.apk:/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_spm.apk. target_sdk_version=37, uses_libraries=libcdsprpc.so, library_path=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64:/data/ap
 11-07 10:52:51.954 W/rot_commitq_0_0(  423): type=1400 audit(0.0:182791): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:52:51.968 I/Pged-IPgedBinderService( 1682): ****action is 2, pid num is 4***
 11-07 10:52:51.968 I/Pged-Freezer( 1682): thawPids
@@ -2139,7 +2139,7 @@
 11-07 10:52:52.113 I/HwApiCacheMangerEx( 4263): need clear apicache,because volumes changed,oldCnt=1 newCnt=1
 11-07 10:52:52.127 D/NetworkSecurityConfig( 4263): Using Network Security Config from resource fb_network_security_config debugBuild: false
 11-07 10:52:52.163 W/SoLoader( 4263): Initializing SoLoader: 2
-11-07 10:52:52.164 W/SoLoader( 4263): context.getApplicationContext returned null, holding reference to original context.ApplicationSoSource fallbacks to: /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64
+11-07 10:52:52.164 W/SoLoader( 4263): context.getApplicationContext returned null, holding reference to original context.ApplicationSoSource fallbacks to: /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64
 11-07 10:52:52.215 W/CrashLoopRemedyLog( 4263): unable to delete remedy log, instaCrash: false
 11-07 10:52:52.215 W/CrashLoopRemedyLog( 4263): unable to delete remedy log, instaCrash: true
 11-07 10:52:52.228 W/lacrima ( 4263): LacrimaConfigBuilder.setUserIdActorId not called, using 0
@@ -2148,8 +2148,8 @@
 11-07 10:52:52.263 W/MemProcWatermarkReader( 4263): [AI] Failed to open zoneinfo file
 11-07 10:52:52.264 W/lacrima ( 4263): Start JavaAppDeathCrashDetector... X.00ct
 11-07 10:52:52.271 W/lacrima ( 4263): Sending pending reports
-11-07 10:52:52.298 W/BackupSoSource( 4263): adding backup source from split: ExtractFromZipSoSource[/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk]
-11-07 10:52:52.299 W/BackupSoSource( 4263): adding backup source from split: ExtractFromZipSoSource[/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk]
+11-07 10:52:52.298 W/BackupSoSource( 4263): adding backup source from split: ExtractFromZipSoSource[/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk]
+11-07 10:52:52.299 W/BackupSoSource( 4263): adding backup source from split: ExtractFromZipSoSource[/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk]
 11-07 10:52:52.301 W/SoLoader( 4263): SoLoader initialized: 2
 11-07 10:52:52.301 W/FbSoLoader( 4263): Setting up native deps, useAssetManager=true
 11-07 10:52:52.307 I/PackageManager( 1529): getInstalledPackages cost 9 ms, flags: 1074528256, userId: 0, callingUid: 10192, callingPid: 4263
@@ -2184,14 +2184,14 @@
 11-07 10:52:52.383 W/MultiDexInstaller( 4263): No multidex solution installed — relying on ART native multidex
 11-07 10:52:52.384 W/SoLoader( 4263): Loading fbjni on the main thread
 11-07 10:52:52.390 E/AwareLog( 4263): AtomicFileUtils: readFileLines file not exist: AtomicFile[/data/user/0/com.instagram.android/files/hw_cached_resid.list]
-11-07 10:52:52.405 D/nativeloader( 4263): Load /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64/libbreakpad.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:52.405 D/nativeloader( 4263): Load /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64/libbreakpad.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:52.407 D/HwActivityManagerServiceEx( 1529): getPackageNameForPid callingAppId: 1000
 11-07 10:52:52.407 W/AppInitScheduler/fdidsync|Run( 4232): DeadlockMonitor exiting.
 11-07 10:52:52.412 I/BufferQueueConsumer( 4263): [](id:10a700000000,api:0,p:-1,c:4263) connect: controlledByApp=true
 11-07 10:52:52.412 I/BufferQueueProducer( 4263): [SurfaceTexture-0-4263-0](id:10a700000000,api:0,p:-1,c:4263) connect: api=1 producerControlledByApp=true
 11-07 10:52:52.413 I/BufferQueueProducer( 4263): [SurfaceTexture-0-4263-0](id:10a700000000,api:1,p:4263,c:4263) disconnect: api 1
 11-07 10:52:52.413 I/BufferQueueConsumer( 4263): [SurfaceTexture-0-4263-0](id:10a700000000,api:0,p:-1,c:4263) disconnect
-11-07 10:52:52.414 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libearlystartup.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:52.414 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libearlystartup.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:52.415 W/SoLoader( 4263): Loading profilo_apiimpl on the main thread
 11-07 10:52:52.416 W/SoLoader( 4263): Loading fb on the main thread
 11-07 10:52:52.416 W/SoLoader( 4263): Loading fb on the main thread
@@ -2223,7 +2223,7 @@
 11-07 10:52:52.520 E/MQD     ( 4263): Failed to resolve MessageQueue(boolean) constructor: java.lang.NoSuchMethodException: android.os.MessageQueue.<init> [boolean]
 11-07 10:52:52.520 E/stagram.android( 4263): hiddenapi: Accessing hidden field Landroid/os/Handler;->mQueue:Landroid/os/MessageQueue; (runtime_flags=0, domain=platform, api=max-target-o) from LX/01aH; (domain=app, TargetSdkVersion=37) using reflection: denied
 11-07 10:52:52.520 E/MQD     ( 4263): Failed to resolve field Handler.mQueue: java.lang.NoSuchFieldException: No field mQueue in class Landroid/os/Handler; (declaration of 'android.os.Handler' appears in /system/framework/framework.jar!classes2.dex)
-11-07 10:52:52.523 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libstartup.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:52.523 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libstartup.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:52.525 I/HwApiCacheMangerEx( 4263): apicache path=/storage/emulated/0 state=mounted key=com.instagram.android#0#256
 11-07 10:52:52.525 I/HwApiCacheMangerEx( 4263): need clear apicache,because volumes changed,oldCnt=1 newCnt=1
 11-07 10:52:52.526 I/AGPService( 1607): AGP-EXTINFO: code 90001
@@ -2419,7 +2419,7 @@
 11-07 10:52:52.583 W/MincoreProfilerConfigurator( 4263): No mincore scenarios parsed; nothing to profile
 11-07 10:52:52.583 W/ExperimentConfigurator( 4263): Initializing experiment with config: [{"matcher":".odex","op":1,"bg_undo":true,"redo_bg":true},{"matcher":".vdex","op":2,"bg_undo":true,"redo_bg":true},{"matcher":"layouts.bin","op":2,"bg_undo":true,"redo_bg":true}]
 11-07 10:52:52.585 W/ExperimentConfigurator( 4263): Experiment initialized: 3 configs ready
-11-07 10:52:52.599 D/nativeloader( 4263): Load /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64/libbreakpad_cpp_helper.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:52.599 D/nativeloader( 4263): Load /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64/libbreakpad_cpp_helper.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:52.611 W/AppInitScheduler|Run( 4263):   Finished EarlyCpuBoostInitializer in 59ms
 11-07 10:52:52.611 W/AppInitScheduler|Schedule( 4263):   Executing 2:DnsInitializer
 11-07 10:52:52.611 W/lacrima ( 4263): Start AnrDetector... com.facebook.acra.anr.multisignal.MultiSignalANRDetector
@@ -2565,7 +2565,7 @@
 11-07 10:52:52.712 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:52:52.713 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 10:52:52.713 I/WifiScoreReport( 1529):  rawScore = 68, score = 60, wifiInfo.score = 60
-11-07 10:52:52.719 D/nativeloader( 4263): Load /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64/libfbunwindstack.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:52.719 D/nativeloader( 4263): Load /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64/libfbunwindstack.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:52.721 W/AppInitScheduler|Run( 4263):   Finished MCSharedInitializer in 18ms
 11-07 10:52:52.721 W/AppInitScheduler|Schedule( 4263):   Executing 168:MCSessionlessInitializer
 11-07 10:52:52.721 W/AppInitScheduler|Schedule( 4263):   Executing 169:MCSessionedInitializer
@@ -2596,7 +2596,7 @@
 11-07 10:52:52.726 W/IgMetaConfig( 4263): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:652)
 11-07 10:52:52.726 W/IgMetaConfig( 4263): 	at X.01og.run(:21)
 11-07 10:52:52.726 W/IgMetaConfig( 4263): 	at java.lang.Thread.run(Thread.java:1564)
-11-07 10:52:52.746 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libmozjpegturbo.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:52.746 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libmozjpegturbo.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:52.749 W/AppInitScheduler|Run( 4263):   Finished MCSessionlessInitializer in 27ms
 11-07 10:52:52.749 W/AppInitScheduler|Schedule( 4263):   Executing 11:QEInitializer
 11-07 10:52:52.749 W/AppInitScheduler|Run( 4263): Running QEInitializer, order=17, priorityHint=null, schedulingHint=0 
@@ -2695,7 +2695,7 @@
 11-07 10:52:52.987 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
 11-07 10:52:52.989 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
 11-07 10:52:52.991 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
-11-07 10:52:53.001 W/MlockOptimization( 4263): mlock 0x7c1dd20000 5373952 successful for 7c1dd20000-7c1e240000 r--p 00000000 fd:32 855211                         /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/oat/arm64/base.odex
+11-07 10:52:53.001 W/MlockOptimization( 4263): mlock 0x7c1dd20000 5373952 successful for 7c1dd20000-7c1e240000 r--p 00000000 fd:32 855211                         /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/oat/arm64/base.odex
 11-07 10:52:53.034 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
 11-07 10:52:53.058 W/QPLConfig( 4263): failed to load config
 11-07 10:52:53.058 W/QPLConfig( 4263): java.io.FileNotFoundException: /data/user/0/com.instagram.android/app_qpl/qpl_sampling_config_v2.null: open failed: ENOENT (No such file or directory)
@@ -2722,7 +2722,7 @@
 11-07 10:52:53.058 W/QPLConfig( 4263): 	at android.app.ActivityThread$AndroidOs.open(ActivityThread.java:8995)
 11-07 10:52:53.058 W/QPLConfig( 4263): 	at libcore.io.IoBridge.open(IoBridge.java:560)
 11-07 10:52:53.058 W/QPLConfig( 4263): 	... 14 more
-11-07 10:52:53.062 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libscrollmerged.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:53.062 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libscrollmerged.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:53.063 E/stagram.android( 4263): No implementation found for void com.facebook.quicklog.QuickPerformanceLoggerNativeProvider.nativeUpdateQPLInstance() (tried Java_com_facebook_quicklog_QuickPerformanceLoggerNativeProvider_nativeUpdateQPLInstance and Java_com_facebook_quicklog_QuickPerformanceLoggerNativeProvider_nativeUpdateQPLInstance__) - is the library loaded, e.g. System.loadLibrary?
 11-07 10:52:53.063 W/QPLProvider( 4263): QuickPerformanceLoggerProvider failed to update native QPL instance, native library. This is expected during early app initialization
 11-07 10:52:53.072 W/AppInitScheduler|Run( 4263):   Finished QPLInitializer in 124ms
@@ -2776,12 +2776,12 @@
 11-07 10:52:53.139 W/FrscLanguagePackLoader( 4263): Loading FRSC strings for locale (ru)
 11-07 10:52:53.139 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
 11-07 10:52:53.155 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
-11-07 10:52:53.157 W/MlockOptimization( 4263): mlock 0x7c1e240000 13762560 successful for 7c1e240000-7c1ef60000 r-xp 00520000 fd:32 855211                         /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/oat/arm64/base.odex
-11-07 10:52:53.163 W/MlockOptimization( 4263): mlock 0x7c1ef60000 122880 successful for 7c1ef60000-7c1ef7e000 r--p 01240000 fd:32 855211                         /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/oat/arm64/base.odex
+11-07 10:52:53.157 W/MlockOptimization( 4263): mlock 0x7c1e240000 13762560 successful for 7c1e240000-7c1ef60000 r-xp 00520000 fd:32 855211                         /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/oat/arm64/base.odex
+11-07 10:52:53.163 W/MlockOptimization( 4263): mlock 0x7c1ef60000 122880 successful for 7c1ef60000-7c1ef7e000 r--p 01240000 fd:32 855211                         /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/oat/arm64/base.odex
 11-07 10:52:53.165 D/CACHE_HINTS( 4263): Entering madvise file
 11-07 10:52:53.166 D/CACHE_HINTS( 4263): MADVISE_RAND file 0x7bc6ed0000 10014719 /data/data/com.instagram.android/app_restricks/layouts.bin
 11-07 10:52:53.174 D/keystore2(  623): keystore2::service: name="com.instagram.android" in getKeyEntry().
-11-07 10:52:53.186 W/MlockOptimization( 4263): mlock2 0x7c1efa4000 5820416 successful for 7c1efa4000-7c1f531000 rw-p 00000000 fd:32 860395                         /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/oat/arm64/base.vdex
+11-07 10:52:53.186 W/MlockOptimization( 4263): mlock2 0x7c1efa4000 5820416 successful for 7c1efa4000-7c1f531000 rw-p 00000000 fd:32 860395                         /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/oat/arm64/base.vdex
 11-07 10:52:53.186 W/OptimizationRunner( 4263): Optimization plan executed but processed 0 bytes
 11-07 10:52:53.186 W/ExperimentConfigurator( 4263): onAppInit completed: 2 configs executed
 11-07 10:52:53.190 I/NotificationService( 1529): pag com.instagram.android dosen't have notification permission
@@ -4300,14 +4300,14 @@
 11-07 10:52:54.248 D/MediaCodec( 4263): flushMediametrics
 11-07 10:52:54.251 D/MediaCodec( 4263): MediaCodec looper is gone, skip reclaim
 11-07 10:52:54.251 I/MediaCodec( 4263): MediaCodec::~MediaCodec()
-11-07 10:52:54.251 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:52:54.251 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:52:54.251 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:52:54.252 I/IHnMediaCodecService( 4263): removeClient, clientId: 0xb400007dc42c4550, pid: 4263, client: 0xb400007cd63b9ba0
 11-07 10:52:54.252 D/MediaCodec( 4263): flushMediametrics
 11-07 10:52:54.252 I/MediaCodec( 4263): MediaCodec::~MediaCodec(0xb400007dc42c4550) OMX.qcom.video.decoder.vp9 exit
 11-07 10:52:54.254 I/ActivityManager( 1529): App 10192/com.instagram.android targets O+, restricted
 11-07 10:52:54.254 W/ActivityManager( 1529): Background start not allowed: service Intent { act=Orca.START cmp=com.instagram.android/com.facebook.rti.pushv2.inapp.InappFbnsService (has extras) } to com.instagram.android/com.facebook.rti.pushv2.inapp.InappFbnsService from pid=4263 uid=10192 pkg=com.instagram.android startFg?=false
-11-07 10:52:54.255 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:52:54.255 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:52:54.255 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:52:54.255 I/OynaStats( 4018): UDP media arr=24 key=0 src=23 vkbps=606 akbps=0 gap=45.2/49.5/49.7 ptsgap=43.9/50.3/50.9 hskip=23 qdelay=2.1/4.1/7.3 fed=24 dec=24 drop=0/0/0/0 late=0:- a2r=30.2/32.9/32.9 dlat=12.2/19.1/21.7 pres=24 pgap=49.7/51.9/52.0 stutter=0 jb=25 aq=0 at=0 dq=1 udp dgram=174 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:52:54.264 D/CompatibilityChangeReporter( 4263): Compat change id reported: 194532703; UID 10192; state: ENABLED
@@ -4608,9 +4608,9 @@
 11-07 10:52:54.731 W/ProcBatteryStats( 1529): timer is not running , not stop, name: com.instagram.android, uid: 10192, tag: *job*/com.instagram.android/androidx.work.impl.background.systemjob.SystemJobService
 11-07 10:52:54.732 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:52:54.733 W/JobScheduler( 1529): Job didn't exist in JobStore: 420c5e7 #u0a192/34430 com.instagram.android/androidx.work.impl.background.systemjob.SystemJobService
-11-07 10:52:54.738 D/nativeloader( 4727): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/lib/arm64:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
+11-07 10:52:54.738 D/nativeloader( 4727): Configuring clns-4 for other apk /system/framework/org.apache.http.legacy.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
 11-07 10:52:54.738 D/nativeloader( 4727): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:52:54.749 D/nativeloader( 4727): Configuring clns-5 for other apk /system/framework/com.android.location.provider.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/lib/arm64:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
+11-07 10:52:54.749 D/nativeloader( 4727): Configuring clns-5 for other apk /system/framework/com.android.location.provider.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
 11-07 10:52:54.749 D/nativeloader( 4727): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:54.762 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 10:52:54.763 D/keystore2(  623): keystore2::database: caller_name:"com.android.vending" in with_transaction
@@ -4618,7 +4618,7 @@
 11-07 10:52:54.763 W/ProcBatteryStats( 1529): timer is running , not start, name: com.instagram.android, uid: 10192, tag: *job*/com.instagram.android/androidx.work.impl.background.systemjob.SystemJobService
 11-07 10:52:54.764 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:52:54.764 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 10:52:54.766 D/nativeloader( 4727): Configuring clns-6 for other apk /system/framework/com.android.media.remotedisplay.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/lib/arm64:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
+11-07 10:52:54.766 D/nativeloader( 4727): Configuring clns-6 for other apk /system/framework/com.android.media.remotedisplay.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
 11-07 10:52:54.766 D/nativeloader( 4727): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:54.766 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:52:54.770 I/AppManager( 3189): dependence has been existed:1529 -> 4263
@@ -4627,9 +4627,9 @@
 11-07 10:52:54.784 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 10:52:54.786 W/JobScheduler( 1529): Job didn't exist in JobStore: 1cdc7ef #u0a192/34431 com.instagram.android/androidx.work.impl.background.systemjob.SystemJobService
 11-07 10:52:54.787 W/MultiSignalANRDetectorLacrima( 4263): Pausing error state checks
-11-07 10:52:54.794 D/nativeloader( 4727): Configuring clns-7 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/lib/arm64:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
+11-07 10:52:54.794 D/nativeloader( 4727): Configuring clns-7 for other apk /system_ext/framework/androidx.window.extensions.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
 11-07 10:52:54.794 D/nativeloader( 4727): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
-11-07 10:52:54.809 D/nativeloader( 4727): Configuring clns-8 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/lib/arm64:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
+11-07 10:52:54.809 D/nativeloader( 4727): Configuring clns-8 for other apk /system_ext/framework/androidx.window.sidecar.jar. target_sdk_version=37, uses_libraries=ALL, library_path=/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
 11-07 10:52:54.809 D/nativeloader( 4727): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
 11-07 10:52:54.810 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 10:52:54.811 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
@@ -4649,7 +4649,7 @@
 11-07 10:52:54.839 D/Zygote  ( 1041): Forked child process 4745
 11-07 10:52:54.839 I/ActivityManager( 1529): Start proc 4745:com.android.remoteprovisioner/u0a62 for service {com.android.remoteprovisioner/com.android.remoteprovisioner.service.GenerateRkpKeyService}
 11-07 10:52:54.840 E/ProcessInfoCollector( 1529): getProcessInfo: failed to find this proc.
-11-07 10:52:54.846 D/nativeloader( 4727): Configuring clns-9 for other apk /data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk. target_sdk_version=37, uses_libraries=, library_path=/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/lib/arm64:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/base.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~ULb-dos3gsdlprAlr46QAA==/com.google.android.gms-eLsYpJu7hYR_Rzy_ClPwqg==/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
+11-07 10:52:54.846 D/nativeloader( 4727): Configuring clns-9 for other apk /data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk. target_sdk_version=37, uses_libraries=, library_path=/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/base.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.ru.apk!/lib/arm64-v8a:/data/app/~~<APK_DIR>/com.google.android.gms-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms
 11-07 10:52:54.847 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:52:54.847 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:52:54.862 D/ZrHung.AppEyeTransparentWindow( 1529): handleMessage CHECK_TRANS_WINDOW_ERROR_MSG
@@ -4987,7 +4987,7 @@
 11-07 10:52:55.767 I/DisplayManagerService( 1529): state: 2, currentState: 2
 11-07 10:52:55.768 I/Settings( 1529): putIntForUser:name=screen_auto_brightness，value=19,callers=com.hihonor.android.provider.SettingsEx$System.putIntForUser:316 com.android.server.lights.HwLightsService$4.handleMessage:274 android.os.Handler.dispatchMessage:114 android.os.Looper.loopOnce:206 android.os.Looper.loop:296 
 11-07 10:52:55.768 I/SurfaceControl( 1529): setDisplayBrightness. {0.059980195, -1.0, 0.059980195, -1.0}
-11-07 10:52:55.782 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libfb_mboost.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:55.782 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libfb_mboost.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:55.784 I/DisplayManagerService( 1529): state: 2, currentState: 2
 11-07 10:52:55.785 I/Settings( 1529): putIntForUser:name=screen_auto_brightness，value=19,callers=com.hihonor.android.provider.SettingsEx$System.putIntForUser:316 com.android.server.lights.HwLightsService$4.handleMessage:274 android.os.Handler.dispatchMessage:114 android.os.Looper.loopOnce:206 android.os.Looper.loop:296 
 11-07 10:52:55.785 I/SurfaceControl( 1529): setDisplayBrightness. {0.06068751, -1.0, 0.06068751, -1.0}
@@ -5060,7 +5060,7 @@
 11-07 10:52:55.965 I/DisplayManagerService( 1529): state: 2, currentState: 2
 11-07 10:52:55.967 I/Settings( 1529): putIntForUser:name=screen_auto_brightness，value=21,callers=com.hihonor.android.provider.SettingsEx$System.putIntForUser:316 com.android.server.lights.HwLightsService$4.handleMessage:274 android.os.Handler.dispatchMessage:114 android.os.Looper.loopOnce:206 android.os.Looper.loop:296 
 11-07 10:52:55.968 I/SurfaceControl( 1529): setDisplayBrightness. {0.06846796, -1.0, 0.06846796, -1.0}
-11-07 10:52:55.970 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/librtc.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:55.970 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/librtc.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:55.982 W/rot_commitq_0_0(  423): type=1400 audit(0.0:182957): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:52:55.985 I/DisplayManagerService( 1529): state: 2, currentState: 2
 11-07 10:52:55.986 I/Settings( 1529): putIntForUser:name=screen_auto_brightness，value=21,callers=com.hihonor.android.provider.SettingsEx$System.putIntForUser:316 com.android.server.lights.HwLightsService$4.handleMessage:274 android.os.Handler.dispatchMessage:114 android.os.Looper.loopOnce:206 android.os.Looper.loop:296 
@@ -5461,7 +5461,7 @@
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): 7 suppressed exceptions were found in BaseDexClassLoader.
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): Dex file: /data/data/com.instagram.android/modules/pytorch_7fca18f98ae940411f69e9aec9b44453698d7be1f0cad05fb5a57c0874732291/dex/prog-9c37b64887fca54bcd5cba284300eec51ab73289.dex
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5492,7 +5492,7 @@
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.556 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5523,7 +5523,7 @@
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5554,7 +5554,7 @@
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.557 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5585,7 +5585,7 @@
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5616,7 +5616,7 @@
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.558 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_pytorch.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_pytorch.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5647,7 +5647,7 @@
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): Suppressed exception:
-11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_spm.apk because: Failed to find entry 'classes.dex': Entry not found
+11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): java.io.IOException: Failed to open dex files from /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_spm.apk because: Failed to find entry 'classes.dex': Entry not found
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFileNative(Native Method)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.openDexFile(DexFile.java:406)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at dalvik.system.DexFile.<init>(DexFile.java:128)
@@ -5677,17 +5677,17 @@
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at java.lang.reflect.Method.invoke(Native Method)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:591)
 11-07 10:52:57.559 W/ClassLoaderConfiguration( 4263): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1018)
-11-07 10:52:57.560 W/DexLibLoader( 4263): DexStore loads dex files into dalvik.system.PathClassLoader[DexPathList[[zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_pytorch.apk", zip file "/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_spm.apk", dex file "/data/data/com.instagram.android/modules/pytorch_7fca18f98ae940411f69e9aec9b44453698d7be1f0cad05fb5a57c0874732291/dex/prog-9c37b64887fca54bcd5cba284300eec51ab73289.dex"],nativeLibraryDirectories=[/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_pytorch.apk!/lib/arm64-v8a, /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_spm.apk!/lib/arm64-v8a, /system/lib64, /product_h/lib64, /system_ext/lib64]]], using vanilla class loader=true
+11-07 10:52:57.560 W/DexLibLoader( 4263): DexStore loads dex files into dalvik.system.PathClassLoader[DexPathList[[zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_pytorch.apk", zip file "/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_spm.apk", dex file "/data/data/com.instagram.android/modules/pytorch_7fca18f98ae940411f69e9aec9b44453698d7be1f0cad05fb5a57c0874732291/dex/prog-9c37b64887fca54bcd5cba284300eec51ab73289.dex"],nativeLibraryDirectories=[/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_pytorch.apk!/lib/arm64-v8a, /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_spm.apk!/lib/arm64-v8a, /system/lib64, /product_h/lib64, /system_ext/lib64]]], using vanilla class loader=true
 11-07 10:52:57.568 E/id.gms.unstable( 4727): Attempt to load writable dex file: /data/user/0/com.google.android.gms/app_dg_cache/8766F79F473FC241DBEBF844C31741CD635957A7/the.apk
 11-07 10:52:57.572 W/FbVoltronModuleLoader( 4263): loadSplitWithRetry: main split=pytorch
 11-07 10:52:57.572 W/SoLoader( 4263): Registering application split pytorch split_pytorch.apk
 11-07 10:52:57.575 W/SoLoader( 4263): No asset libraries in pytorch split_pytorch.apk
-11-07 10:52:57.582 W/FbVoltronModuleLoader( 4263): Split registration failed even though file exists: pytorch -> /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_pytorch.apk
+11-07 10:52:57.582 W/FbVoltronModuleLoader( 4263): Split registration failed even though file exists: pytorch -> /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_pytorch.apk
 11-07 10:52:57.583 W/FbVoltronModuleLoader( 4263): Split loaded without native lib: pytorch
 11-07 10:52:57.583 E/ActionQueryTaskListener( 4263): 0 onLoadBatchComplete exception: null BACKGROUND modules: [pytorch] actions: [LOAD=[pytorch],COMPLETE_SUCCESS=[pytorch]]
 11-07 10:52:57.589 E/ActionQueryTaskListener( 4263): 0 onTaskComplete [true,false,] BACKGROUND modules: [pytorch] actions: [LOAD=[pytorch],COMPLETE_SUCCESS=[pytorch]]
-11-07 10:52:57.599 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libarfxmerged.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
-11-07 10:52:57.612 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libardmerged.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:57.599 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libarfxmerged.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
+11-07 10:52:57.612 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libardmerged.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:57.621 W/soft_error.cpp( 4263): [pando::graphql::PandoGraphQLRequestHybrid::assertValid] : Using a PandoGraphQLRequest after it has been consumed. Query name is ITAS4AScreenTimeSyncMutation
 11-07 10:52:57.662 D/nativeloader( 4727): Configuring clns-10 for other apk . target_sdk_version=37, uses_libraries=ALL, library_path=, permitted_path=/data:/mnt/expand
 11-07 10:52:57.662 D/nativeloader( 4727): Extending system_exposed_libraries: libautotune.honor.so:libteec.honor.so:libiGraphicsCore.honor.so:libautotune.honor.so:libmediaalgoclient.honor.so:libIsfClient.honor.so:libteec_system.honor.so
@@ -5712,7 +5712,7 @@
 11-07 10:52:57.732 I/sensors-hal( 1236): ssc_conn_resp_cb:682, resp_value = 0
 11-07 10:52:57.752 W/libc    ( 4727): Access denied finding property "persist.adb.tls_server.enable"
 11-07 10:52:57.753 W/libc    ( 4727): Access denied finding property "service.adb.tls.port"
-11-07 10:52:57.757 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libtorchmerged.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:57.757 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libtorchmerged.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:57.759 E/ActionQueryTaskListener( 4263): 1 onTaskStart BACKGROUND modules: [executorch] actions: [LOAD=[executorch],COMPLETE_SUCCESS=[executorch]]
 11-07 10:52:57.761 E/ActionQueryTaskListener( 4263): 1 onLoadBatchStart BACKGROUND modules: [executorch] actions: [LOAD=[executorch],COMPLETE_SUCCESS=[executorch]]
 11-07 10:52:57.765 W/FbVoltronModuleLoader( 4263): loadSplitWithRetry: main split=executorch
@@ -5767,16 +5767,16 @@
 11-07 10:52:58.282 D/AwareLog( 1682): iawared: WorkingsetProcessCommand subCmd = 352, userId=10248, pid=4018, oyna.abugeek.android
 11-07 10:52:58.282 D/AwareLog( 1682): iawared: WorkingsetStop oyna.abugeek.android
 11-07 10:52:58.288 I/SurfaceFlinger( 1387): reportLayerInfo: mLayersWithBufferCount:7, mNumLayers:132
-11-07 10:52:58.295 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libbloks_gpu_query.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
-11-07 10:52:58.373 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64'
-11-07 10:52:58.380 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!/lib/arm64-v8a'
-11-07 10:52:58.394 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_config.xxxhdpi.apk!/lib/arm64-v8a'
-11-07 10:52:58.395 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_executorch.apk!/lib/arm64-v8a'
-11-07 10:52:58.395 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumcore.apk!/lib/arm64-v8a'
-11-07 10:52:58.396 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_heliumiab.apk!/lib/arm64-v8a'
-11-07 10:52:58.397 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_i18n_ru_RU.apk!/lib/arm64-v8a'
-11-07 10:52:58.397 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_pytorch.apk!/lib/arm64-v8a'
-11-07 10:52:58.397 D/vulkan  ( 4263): searching for layers in '/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/split_spm.apk!/lib/arm64-v8a'
+11-07 10:52:58.295 D/nativeloader( 4263): Load /data/data/com.instagram.android/lib-compressed/libbloks_gpu_query.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
+11-07 10:52:58.373 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64'
+11-07 10:52:58.380 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!/lib/arm64-v8a'
+11-07 10:52:58.394 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_config.xxxhdpi.apk!/lib/arm64-v8a'
+11-07 10:52:58.395 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_executorch.apk!/lib/arm64-v8a'
+11-07 10:52:58.395 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumcore.apk!/lib/arm64-v8a'
+11-07 10:52:58.396 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_heliumiab.apk!/lib/arm64-v8a'
+11-07 10:52:58.397 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_i18n_ru_RU.apk!/lib/arm64-v8a'
+11-07 10:52:58.397 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_pytorch.apk!/lib/arm64-v8a'
+11-07 10:52:58.397 D/vulkan  ( 4263): searching for layers in '/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/split_spm.apk!/lib/arm64-v8a'
 11-07 10:52:58.399 I/iGraphics( 4263): [GetTotalMemory] total memory =5845204KB
 11-07 10:52:58.399 I/iGraphics( 4263): [0020080c] pn: com.instagram.android, p: 4263
 11-07 10:52:58.399 I/stagram.android( 4263): HwCustType is 0
@@ -5800,7 +5800,7 @@
 11-07 10:52:58.446 E/ActionQueryTaskListener( 4263): 1 onTaskComplete [true,false,] BACKGROUND modules: [executorch] actions: [LOAD=[executorch],COMPLETE_SUCCESS=[executorch]]
 11-07 10:52:58.447 W/SoLoader[NativeDeps]( 4263): Couldn't find libdynamic_executorch.so in native deps file
 11-07 10:52:58.447 W/SoLoader[NativeDeps]( 4263): Falling back to custom ELF parsing when loading libdynamic_executorch.so, this can be slow
-11-07 10:52:58.464 D/nativeloader( 4263): Load /data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/lib/arm64/libc++_shared.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:58.464 D/nativeloader( 4263): Load /data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/lib/arm64/libc++_shared.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:58.476 W/libc    ( 4263): Access denied finding property "ro.hardware.chipname"
 11-07 10:52:58.508 I/sensors-hal( 1236): activate:211, android.sensor.rotation_vector/111 en=0
 11-07 10:52:58.508 E/QMI_FW  ( 1236): qmi_cci_get_ref: ref count increased 2
@@ -5814,7 +5814,7 @@
 11-07 10:52:58.519 E/AwareLog( 1529): HwMtmBroadcastResourceManager: iawareNeedSkipBroadcastSend param error!
 11-07 10:52:58.520 V/BroadcastQueue( 1529): Finished with ordered broadcast BroadcastRecord{b47beff u0 null}
 11-07 10:52:58.520 I/ActivityManager( 1529): App 10192/com.instagram.android targets O+, restricted
-11-07 10:52:58.523 D/nativeloader( 4263): Load /data/data/com.instagram.android/modules/executorch_a04d5c31f94dfb146e45f2e4746b58a4f04be08c0559cb285df2a4f42705c6d5/lib-compressed/arm64-v8a/1105698258/asset-libs/libdynamic_executorch.so using class loader ns clns-7 (caller=/data/app/~~Oz7hB5pskbc0QboUYYD85Q==/com.instagram.android-9GwpUnAQ_Wd7jmt4X_p1QQ==/base.apk!classes3.dex): ok
+11-07 10:52:58.523 D/nativeloader( 4263): Load /data/data/com.instagram.android/modules/executorch_a04d5c31f94dfb146e45f2e4746b58a4f04be08c0559cb285df2a4f42705c6d5/lib-compressed/arm64-v8a/1105698258/asset-libs/libdynamic_executorch.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.instagram.android-<APK_DIR>/base.apk!classes3.dex): ok
 11-07 10:52:58.676 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 10:52:58.680 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:10125,returnCode:0, latencyMs:102, netId:144,DnsCount:28, FailCount:1, wifiNetId:144, StatEnum:0
 11-07 10:52:58.702 W/ProcBatteryStats( 1529): timer is not running , not stop, name: com.instagram.android, uid: 10192, tag: *job*/com.instagram.android/androidx.work.impl.background.systemjob.SystemJobService
@@ -6178,7 +6178,7 @@
 11-07 10:53:00.270 W/IgMetaConfig( 4263): 	at X.01sA.run(:133)
 11-07 10:53:00.293 I/OynaStats( 4018): UDP media arr=30 key=1 src=29 vkbps=807 akbps=0 gap=33.6/48.6/52.6 ptsgap=33.4/37.6/49.2 hskip=29 qdelay=2.8/6.6/20.0 fed=31 dec=30 drop=0/0/0/0 late=1:13.8/13.8/13.8 a2r=29.6/31.3/31.7 dlat=12.8/15.5/15.8 pres=29 pgap=33.4/55.0/66.3 stutter=0 jb=21 aq=0 at=0 dq=1 udp dgram=230 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:53:00.301 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:53:00.398 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:53:00.398 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:53:00.398 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:53:00.557 D/keystore2(  623): keystore2::security_level: name="com.instagram.android" in createOperation().
 11-07 10:53:00.564 D/keystore2(  623): keystore2::operation: name="com.instagram.android" in finish().
@@ -6547,7 +6547,7 @@
 11-07 10:53:06.421 V/AudioManager(25544): getStreamVolume streamType: 1 volume: 3
 11-07 10:53:06.423 V/AudioManager( 4263): getStreamVolume streamType: 3 volume: 1
 11-07 10:53:06.423 V/AudioManager( 4263): getStreamMaxVolume  treamType: 3
-11-07 10:53:06.439 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:53:06.439 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:53:06.439 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:53:06.473 V/AudioManager(26300): getStreamVolume streamType: 1 volume: 3
 11-07 10:53:06.474 V/AudioManager(25544): getStreamVolume streamType: 1 volume: 3

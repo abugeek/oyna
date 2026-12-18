@@ -42,6 +42,24 @@ internal sealed class DeviceMemory
         }
     }
 
+    /// <summary>
+    /// While sharing is on, share this PC again when this person signs in to
+    /// Windows. On unless they turned it off.
+    /// </summary>
+    internal bool ShareAtSignIn
+    {
+        get => _stored.ShareAtSignIn;
+        set
+        {
+            if (_stored.ShareAtSignIn == value)
+            {
+                return;
+            }
+            _stored.ShareAtSignIn = value;
+            Save();
+        }
+    }
+
     internal static DeviceMemory Load(string? dataDirectory = null)
     {
         var dir = string.IsNullOrWhiteSpace(dataDirectory) ? App.DataDirectory : dataDirectory;
@@ -184,6 +202,9 @@ internal sealed class DeviceMemory
 
         [JsonPropertyName("showDetails")]
         public bool ShowDetails { get; set; }
+
+        [JsonPropertyName("shareAtSignIn")]
+        public bool ShareAtSignIn { get; set; } = true;
     }
 }
 

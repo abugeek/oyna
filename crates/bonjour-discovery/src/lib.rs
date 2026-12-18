@@ -311,85 +311,92 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
         .name("oyna-broadcast-probe".into())
         .spawn(move || probe_broadcast(Duration::from_millis(timeout_ms), &broadcast_local_ips));
 
-    if let Ok(mdns) = ServiceDaemon::new() {
-        if let Ok(receiver) = mdns.browse(OYNA_MDNS_SERVICE) {
-            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-            while Instant::now() < deadline {
-                if let Ok(ServiceEvent::ServiceResolved(info)) =
-                    receiver.recv_timeout(Duration::from_millis(80))
-                {
-                    let remote_addrs: Vec<IpAddr> = info
-                        .get_addresses()
-                        .iter()
-                        .copied()
-                        .filter(|ip| allow_localhost || !local_ips.contains(ip))
-                        .collect();
-                    let Some(ip) = pick_primary_ip(&remote_addrs) else {
-                        continue;
-                    };
-                    let port = info.get_port();
-                    if allow_localhost && is_self_host(ip, port, &local_ips, self_port) {
-                        continue;
-                    }
-                    let ip = ip.to_string();
-                    if hosts.iter().any(|host| host.ip == ip && host.port == port) {
-                        continue;
-                    }
-
-                    // Plan 14 A: `rid` is the only identity an advertisement carries.
-                    // The label is derived from it, so a stranger and the host agree
-                    // on the code without a second TXT key.
-                    let rid = info.get_property_val_str("rid").and_then(rid_from_hex);
-                    let advertised_name = info
-                        .get_property_val_str("name")
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    let instance = clean_service_fullname(info.get_fullname());
-                    let name = advertised_name.unwrap_or_else(|| {
-                        if instance.is_empty() {
-                            scanned_name(rid.as_ref(), "Oyna")
-                        } else {
-                            instance
-                        }
-                    });
-                    // An old host may still advertise `security`; a plan 14 host does
-                    // not, and the scan must not pretend to know. The handshake decides.
-                    let security = info
-                        .get_property_val_str("security")
-                        .unwrap_or("unknown")
-                        .to_string();
-                    let role = info
-                        .get_property_val_str("role")
-                        .filter(|role| !role.is_empty())
-                        .unwrap_or("host")
-                        .to_string();
-                    let state = info
-                        .get_property_val_str("state")
-                        .filter(|state| !state.is_empty())
-                        .map(str::to_string);
-
-                    hosts.push(OynaHost {
-                        name,
-                        ip,
-                        port,
-                        // Codecs and features are learned after the handshake; the
-                        // advertisement no longer carries them.
-                        codecs: Vec::new(),
-                        paired: security == "pinned-tls13",
-                        security,
-                        role,
-                        features: Vec::new(),
-                        rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
-                        state,
-                        device_id: None,
-                    });
-                }
+    // A failure here (no Local Network permission, no multicast interface)
+    // used to vanish, leaving an empty list and no clue why.
+    match ServiceDaemon::new() {
+        Err(error) => tracing::warn!(?error, "mdns: could not start the browser"),
+        Ok(mdns) => match mdns.browse(OYNA_MDNS_SERVICE) {
+            Err(error) => {
+                tracing::warn!(?error, "mdns: could not browse for oyna hosts");
+                shutdown_mdns(&mdns);
             }
-            shutdown_mdns(&mdns);
-        } else {
-            shutdown_mdns(&mdns);
-        }
+            Ok(receiver) => {
+                let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+                while Instant::now() < deadline {
+                    if let Ok(ServiceEvent::ServiceResolved(info)) =
+                        receiver.recv_timeout(Duration::from_millis(80))
+                    {
+                        let remote_addrs: Vec<IpAddr> = info
+                            .get_addresses()
+                            .iter()
+                            .copied()
+                            .filter(|ip| allow_localhost || !local_ips.contains(ip))
+                            .collect();
+                        let Some(ip) = pick_primary_ip(&remote_addrs) else {
+                            continue;
+                        };
+                        let port = info.get_port();
+                        if allow_localhost && is_self_host(ip, port, &local_ips, self_port) {
+                            continue;
+                        }
+                        let ip = ip.to_string();
+                        if hosts.iter().any(|host| host.ip == ip && host.port == port) {
+                            continue;
+                        }
+
+                        // Plan 14 A: `rid` is the only identity an advertisement carries.
+                        // The label is derived from it, so a stranger and the host agree
+                        // on the code without a second TXT key.
+                        let rid = info.get_property_val_str("rid").and_then(rid_from_hex);
+                        let advertised_name = info
+                            .get_property_val_str("name")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                        let instance = clean_service_fullname(info.get_fullname());
+                        let name = advertised_name.unwrap_or_else(|| {
+                            if instance.is_empty() {
+                                scanned_name(rid.as_ref(), "Oyna")
+                            } else {
+                                instance
+                            }
+                        });
+                        // An old host may still advertise `security`; a plan 14 host does
+                        // not, and the scan must not pretend to know. The handshake decides.
+                        let security = info
+                            .get_property_val_str("security")
+                            .unwrap_or("unknown")
+                            .to_string();
+                        let role = info
+                            .get_property_val_str("role")
+                            .filter(|role| !role.is_empty())
+                            .unwrap_or("host")
+                            .to_string();
+                        let state = info
+                            .get_property_val_str("state")
+                            .filter(|state| !state.is_empty())
+                            .map(str::to_string);
+
+                        hosts.push(OynaHost {
+                            name,
+                            ip,
+                            port,
+                            // Codecs and features are learned after the handshake; the
+                            // advertisement no longer carries them.
+                            codecs: Vec::new(),
+                            paired: security == "pinned-tls13",
+                            security,
+                            role,
+                            features: Vec::new(),
+                            rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
+                            state,
+                            device_id: None,
+                        });
+                    }
+                }
+                shutdown_mdns(&mdns);
+            }
+        },
     }
 
     if let Ok(handle) = broadcast_handle
@@ -510,7 +517,7 @@ fn probe_oyna_ports(
         }
     });
 
-    let mut hosts = found.lock().map(|guard| guard.clone()).unwrap_or_default();
+    let mut hosts = found.lock().map_or_default(|guard| guard.clone());
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }
@@ -570,14 +577,11 @@ mod tests {
         // The instance name is ignored when the rid is present: a stranger
         // cannot know the platform, so the label is "Computer", not "Mac".
         assert_eq!(
-            scanned_name(Some(&rid), "abdullahs-mac-mini"),
+            scanned_name(Some(&rid), "jordans-mac-mini"),
             "Computer \u{b7} NB1Z"
         );
         // An old host has no rid; its instance name is all there is.
-        assert_eq!(
-            scanned_name(None, "abdullahs-mac-mini"),
-            "abdullahs-mac-mini"
-        );
+        assert_eq!(scanned_name(None, "jordans-mac-mini"), "jordans-mac-mini");
     }
 
     #[test]

@@ -62,8 +62,9 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent, SCStream,
-    SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput, SCWindow,
+    SCCaptureResolutionType, SCContentFilter, SCRunningApplication, SCScreenshotManager,
+    SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus,
+    SCStreamOutput, SCWindow,
 };
 
 // Types that cross the `sys` boundary in shared signatures.
@@ -217,6 +218,18 @@ pub(crate) fn set_user_interactive_qos() {
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
     }
+}
+
+/// This process as ScreenCaptureKit sees it, when it owns any window.
+fn own_application(content: &SCShareableContent) -> Option<Retained<SCRunningApplication>> {
+    let pid = libc::pid_t::try_from(std::process::id()).ok()?;
+    // SAFETY: The content object is alive for this call, and the array and
+    // its elements are retained objects.
+    let applications = unsafe { content.applications() };
+    (0..applications.count())
+        .map(|index| applications.objectAtIndex(index))
+        // SAFETY: Each element is a live SCRunningApplication.
+        .find(|app| unsafe { app.processID() } == pid)
 }
 
 /// Blocks until ScreenCaptureKit returns the shareable content.
@@ -473,15 +486,29 @@ impl CaptureStream {
             unsafe { configuration.setCaptureResolution(SCCaptureResolutionType::Best) };
         }
 
+        // Oyna's own windows (the "who is watching" notice, consent and
+        // pairing prompts) are for the person at this Mac, so the stream
+        // leaves out every window of this process, now and later ones too.
+        let own = own_application(&content);
         let windows: Retained<NSArray<SCWindow>> = NSArray::new();
         // SAFETY: Both objects are live, and the initializer retains its
         // arguments for the lifetime of the filter.
         let filter = unsafe {
-            SCContentFilter::initWithDisplay_excludingWindows(
-                SCContentFilter::alloc(),
-                &display,
-                &windows,
-            )
+            match own {
+                Some(app) => {
+                    SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                        SCContentFilter::alloc(),
+                        &display,
+                        &NSArray::from_retained_slice(&[app]),
+                        &windows,
+                    )
+                }
+                None => SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    &display,
+                    &windows,
+                ),
+            }
         };
 
         let output = CaptureOutput::new(Arc::clone(delegate));

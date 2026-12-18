@@ -100,7 +100,7 @@ final class Listener: NSObject, NSXPCListenerDelegate {
         }
         // Applies to every message on this connection, using the peer's audit
         // token; a mismatch invalidates the connection.
-        connection.setCodeSigningRequirement(CallerCheck.requirement)
+        connection.setCodeSigningRequirement(CallerCheck.pinnedRequirement)
         connection.exportedInterface = NSXPCInterface(with: OynaPrivilegedService.self)
         connection.exportedObject = Service(binary: binary)
         connection.resume()
@@ -120,7 +120,7 @@ private func selftest() -> Int32 {
         if !condition { failures += 1 }
     }
     check("root", isRoot)
-    check("caller requirement compiles", CallerCheck.requirement(CallerCheck.requirement) != nil)
+    check("caller requirement compiles", CallerCheck.requirement(CallerCheck.pinnedRequirement) != nil)
     check("helper binary exists", FileManager.default.isExecutableFile(atPath: helperBinary.path))
     let request = PrivilegedRequest.installLoginWindow(
         hostPublicKey: Data(repeating: 7, count: 32),

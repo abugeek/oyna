@@ -1,3 +1,4 @@
+import Foundation
 import OynaStreamCore
 
 struct StreamCallbacks: Sendable {
@@ -24,4 +25,7 @@ struct StreamCallbacks: Sendable {
     let onFilesLimits: @MainActor @Sendable (PhoneFilesLimits?) -> Void
     /// A file-transfer answer from the host (types 21, 23, 24, 25).
     let onFilePacket: @MainActor @Sendable (UInt8, Data) -> Void
+    /// Another device asks to use one of this person's devices. Answers only
+    /// after the person saw who is asking and said yes.
+    let onApprovalRequest: @MainActor @Sendable (_ requester: String, _ host: String) async -> Bool
 }

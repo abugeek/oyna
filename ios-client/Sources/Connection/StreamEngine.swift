@@ -340,16 +340,35 @@ actor StreamEngine {
                 await callbacks.onNotice("Trust updated.")
             }
         case 18:
+            // A one-off access request: name the device asking and the device
+            // it wants before anything is signed. Never approve unseen. The
+            // answer waits on a person, so it runs beside the stream instead
+            // of holding up the packets behind it.
+            let requester: String
+            let host: String
             do {
-                let approval = try CoreDevice.shared.core.approve(
-                    request: packet.payload,
-                    permissions: Permissions(
-                        view: true, control: true, clipboard: true, files: true
-                    )
-                )
-                try await transport.send([OYN1Packet(kind: 19, payload: approval)])
+                let info = try CoreDevice.shared.core.describeApprovalRequest(request: packet.payload)
+                requester = info.requesterName
+                host = info.hostName
             } catch {
-                await callbacks.onNotice("Could not approve one-off access.")
+                await callbacks.onNotice("Could not read an access request.")
+                break
+            }
+            let request = packet.payload
+            let transport = self.transport
+            Task {
+                guard await callbacks.onApprovalRequest(requester, host) else { return }
+                do {
+                    let approval = try CoreDevice.shared.core.approve(
+                        request: request,
+                        permissions: Permissions(
+                            view: true, control: true, clipboard: true, files: true
+                        )
+                    )
+                    try await transport.send([OYN1Packet(kind: 19, payload: approval)])
+                } catch {
+                    await callbacks.onNotice("Could not approve one-off access.")
+                }
             }
         case 6:
             // A control command. `SET_MODE` is the only one the viewer acts on

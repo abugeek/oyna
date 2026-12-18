@@ -49,6 +49,8 @@ public sealed partial class SessionWindow : Window
     private bool _started;
     private bool _closeWhenClosed;
     private int _stopped;
+    /// Set once the window has closed; queued callback work is dropped then.
+    private int _windowClosed;
     private ulong _lastPresented;
     private bool _composition;
     /// Full screen, which is what lets a VRR panel follow our frames
@@ -71,6 +73,8 @@ public sealed partial class SessionWindow : Window
     /// `RawMouseInput`; this window only decides when to lock and how to send.
     private readonly DispatcherTimer _rawMouseTimer;
     private RawMouseInput? _rawMouseInput;
+    private SystemKeyHook? _systemKeys;
+    private readonly HostKeyTranslator _keys = new();
     private bool _mouseLocked;
     private bool _showTechnicalDetails;
     // The bar hides itself by default once the picture is up; More can keep it.
@@ -121,6 +125,7 @@ public sealed partial class SessionWindow : Window
     internal SessionWindow(SessionOptions options)
     {
         _options = options;
+        _keys.HostIsMac = options.HostIsMac;
         try
         {
             InitializeComponent();
@@ -304,6 +309,11 @@ public sealed partial class SessionWindow : Window
                 WinRT.Interop.WindowNative.GetWindowHandle(this),
                 ScheduleRawFlush,
                 OnMouseLockLost);
+            // Win+V, Alt+Tab and the Windows key go to the computer on screen
+            // while this window is in front, not to this PC.
+            _systemKeys = new SystemKeyHook(
+                () => _windowActive && _session != IntPtr.Zero && Volatile.Read(ref _windowClosed) == 0,
+                SendKeysym);
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -748,6 +758,11 @@ public sealed partial class SessionWindow : Window
         _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         if (!_windowActive)
         {
+            // An app switcher opened on a Mac by Alt+Tab is let go with the window.
+            foreach (var (keysym, down) in _keys.Reset())
+            {
+                SendRawKeysym(keysym, down);
+            }
             // Leaving the session is when a person pastes what they copied over
             // there; ask for it now so it is waiting here.
             if (_options.IsMine && _isStreaming && _session != IntPtr.Zero)
@@ -1514,8 +1529,26 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
+        SendKeysym(keysym, down);
         e.Handled = true;
+    }
+
+    /// <summary>Sends a key as this PC's keyboard pressed it, mapped for the host.</summary>
+    private void SendKeysym(uint keysym, bool down)
+    {
+        foreach (var (mapped, mappedDown) in _keys.Translate(keysym, down))
+        {
+            SendRawKeysym(mapped, mappedDown);
+        }
+    }
+
+    private void SendRawKeysym(uint keysym, bool down)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
     }
 
     // ---- File drop (plan 06 M5) -------------------------------------------
@@ -1697,6 +1730,20 @@ public sealed partial class SessionWindow : Window
         FileStatusText.Text = text;
     }
 
+    /// Runs work from a session callback on the UI thread, unless the window
+    /// has closed by then: a state or notice that was already queued must not
+    /// touch a closed window.
+    private void Post(Action action)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Volatile.Read(ref _windowClosed) == 0)
+            {
+                action();
+            }
+        });
+    }
+
     private void Cleanup()
     {
         Interlocked.Exchange(ref _stopped, 1);
@@ -1719,8 +1766,16 @@ public sealed partial class SessionWindow : Window
         _manualRelativeOverride = null;
         _rawMouseInput?.Dispose();
         _rawMouseInput = null;
+        _systemKeys?.Dispose();
+        _systemKeys = null;
+        // The pads detach through the session and their polling thread reads
+        // it, so they stop before the session is freed.
+        _controllers?.Dispose();
+        _controllers = null;
         if (_session != IntPtr.Zero)
         {
+            // Returns once no callback is running and starts none after it,
+            // so the presenter and the handle below can go.
             Native.oyna_session_free(_session);
             _session = IntPtr.Zero;
         }
@@ -1739,8 +1794,6 @@ public sealed partial class SessionWindow : Window
             _composition = false;
         }
         _audio.Dispose();
-        _controllers?.Dispose();
-        _controllers = null;
         FreeHandle();
     }
 
@@ -1788,6 +1841,7 @@ public sealed partial class SessionWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        Interlocked.Exchange(ref _windowClosed, 1);
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
         _fileTimer.Stop();
@@ -2437,7 +2491,7 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var text = detail is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)detail) ?? string.Empty;
-        window.DispatcherQueue.TryEnqueue(() => window.HandleState(state, text));
+        window.Post(() => window.HandleState(state, text));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2453,7 +2507,7 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var copy = *info;
-        window.DispatcherQueue.TryEnqueue(() => window.HandleInfo(copy));
+        window.Post(() => window.HandleInfo(copy));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2485,7 +2539,7 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
-        window.DispatcherQueue.TryEnqueue(() => window.ShowClipboard(copy));
+        window.Post(() => window.ShowClipboard(copy));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2496,7 +2550,7 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        window.DispatcherQueue.TryEnqueue(() => window.ShowModeChange(mode, source));
+        window.Post(() => window.ShowModeChange(mode, source));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2507,7 +2561,7 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        window.DispatcherQueue.TryEnqueue(() => window.HandleCursorCaptured(captured != 0));
+        window.Post(() => window.HandleCursorCaptured(captured != 0));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2528,6 +2582,6 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
-        window.DispatcherQueue.TryEnqueue(() => window.ShowNotice(copy));
+        window.Post(() => window.ShowNotice(copy));
     }
 }

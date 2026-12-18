@@ -23,8 +23,8 @@ keyframe, switch ≤ 1 s — is **owed**: it needs a live session with a viewer.
 | `cargo fmt --all -- --check` | Mac mini (macOS 27.2, arm64) | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 67 test binaries, 1058 tests, 0 failures |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 67 test binaries, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 67 test binaries, 0 failures |
 
 The rig's `master` stayed at `c4d5038a`; the runs used a detached worktree at
 `fa375b5d`.

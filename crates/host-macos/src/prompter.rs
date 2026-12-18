@@ -294,7 +294,7 @@ mod tests {
             accept_one_off: false,
         });
         let request = PairingRequest {
-            peer_name: "ABUPC".to_owned(),
+            peer_name: "STUDIO-PC".to_owned(),
             digits: "123456".to_owned(),
             emblem_seed: [1u8; oyna_core::EMBLEM_SEED_LEN],
         };

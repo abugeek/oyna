@@ -42,7 +42,7 @@ pub use approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
 pub use once::{ONCE_LIFETIME, ONCE_RECONNECT_GRACE, ONCE_START_WINDOW};
 pub(crate) use record::Reader;
 pub use record::{RecordBody, SignedRecord};
-pub use store::TrustStore;
+pub use store::{ApprovalSummary, TrustStore};
 
 /// Soft cap warning threshold for the number of devices in My Devices.
 pub const MY_DEVICES_SOFT_CAP: usize = 8;

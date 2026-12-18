@@ -40,7 +40,13 @@ final class ClientSession {
     @ObservationIgnored private var linkHealth = LinkHealthHandle()
     @ObservationIgnored private var gradedReconnects = 0
     private(set) var clipboardText: String?
+    /// Set while a Fetch the person asked for is on its way.
+    @ObservationIgnored private var clipboardFetchPending = false
     var errorMessage: String?
+    /// Another device asks to use one of this person's devices; shown as an
+    /// alert that names both, answered by `answerApproval`.
+    private(set) var approvalAsk: ApprovalAsk?
+    @ObservationIgnored private var approvalAnswer: CheckedContinuation<Bool, Never>?
     var notice = ""
     var trackpadMode = false
     /// The file transfer this session runs, if any.
@@ -262,7 +268,7 @@ final class ClientSession {
                     let errLower = error.localizedDescription.lowercased()
                     let portClosed = errLower.contains("refused") || errLower.contains("econnrefused")
                     status = portClosed
-                        ? "\(hostName) isn't sharing right now. Turn on sharing there to connect."
+                        ? "\(activityName) isn't sharing right now. Turn on sharing there to connect."
                         : "Reconnecting…"
                     notice = error.localizedDescription
                     let delay = RetryPolicy.delay(attempt: retries)
@@ -316,7 +322,6 @@ final class ClientSession {
             self.stream = stream
             self.library.markUsed(self.settings.id)
             self.isConnected = true
-            SessionActivityController.shared.live(deviceID: self.settings.id, name: self.activityName)
             self.isConnecting = false
             self.hasShownPicture = true
             self.decodedFrames = 0
@@ -389,7 +394,15 @@ final class ClientSession {
         }, onClipboard: { [weak self] text in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.clipboardText = text
-            self.notice = "Host clipboard received. Use Copy to put it on this device."
+            // The person asked for it with Fetch, so it goes straight onto
+            // this device's clipboard (writing needs no paste prompt).
+            if self.clipboardFetchPending {
+                self.clipboardFetchPending = false
+                UIPasteboard.general.string = text
+                self.notice = "Copied the computer's clipboard to this device."
+            } else {
+                self.notice = "Computer clipboard received. Use Copy to put it on this device."
+            }
         }, onNotice: { [weak self] text in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.notice = text
@@ -414,7 +427,26 @@ final class ClientSession {
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
+        }, onApprovalRequest: { [weak self] requester, host in
+            guard let self, self.generation == id, self.attemptID == attempt else { return false }
+            return await self.askApproval(requester: requester, host: host)
         })
+    }
+
+    /// Shows who asks for which device and waits for the person's answer.
+    private func askApproval(requester: String, host: String) async -> Bool {
+        answerApproval(false)
+        return await withCheckedContinuation { continuation in
+            approvalAnswer = continuation
+            approvalAsk = ApprovalAsk(requester: requester, host: host)
+        }
+    }
+
+    func answerApproval(_ allow: Bool) {
+        let continuation = approvalAnswer
+        approvalAnswer = nil
+        approvalAsk = nil
+        continuation?.resume(returning: allow)
     }
 
     /// Sends the picked files to the connected host.
@@ -698,7 +730,6 @@ final class ClientSession {
         let oldEngine = engine
         engine = nil
         if let oldEngine { Task { @concurrent in await oldEngine.close() } }
-        if isConnected { SessionActivityController.shared.reconnecting() }
         isConnected = false
         stream = nil
         features = HostFeatures()
@@ -744,6 +775,15 @@ final class ClientSession {
                 if outcome.downgradedFromMine {
                     tierMismatchNotice = String(localized: "Saved. The other person did not add it to My Devices.")
                 }
+                if isScanMode {
+                    // The link's secret has done its job. Left in place it
+                    // reads as an old long code, and the connect below tried
+                    // the legacy upgrade with it and failed.
+                    pairingCode = ""
+                    if let name = outcome.peerName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                        profileName = name
+                    }
+                }
                 if resolvedTier == .once {
                     // One-time access stays ephemeral and is not saved to SavedHosts.
                 } else {
@@ -757,13 +797,20 @@ final class ClientSession {
             } catch {
                 isConnecting = false
                 status = "Disconnected"
-                errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
+                if isScanMode {
+                    // The code rotates every 30 s and works once; a stale one
+                    // must not linger as a "long code" for the next connect.
+                    pairingCode = ""
+                    errorMessage = String(localized: "Couldn't add it with the QR code. On the other device, choose Add a device again and scan the new code.")
+                } else {
+                    errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
+                }
             }
         }
     }
 
     /// Handles an incoming oyna:// deep link, e.g. from a camera scan of a QR code (Phase 2 N8).
-    /// The name the Live Activity shows: the saved name, else the address.
+    /// The device's name for messages: the saved name, else the address.
     private var activityName: String {
         library.hosts.first(where: { $0.id == settings.id })?.name ?? settings.host
     }
@@ -774,22 +821,26 @@ final class ClientSession {
             return
         }
         let raw = url.absoluteString
-        if raw.hasPrefix("oyna://p#") || raw.contains("/p#") {
+        if ScanAddress.isScanLink(raw) {
             do {
                 let parsed = try parseScanPayload(url: raw)
-                if let first = parsed.addresses.first {
-                    let parts = first.split(separator: ":")
-                    if let host = parts.first {
-                        settings.host = String(host)
-                        if parts.count > 1, let port = Int(parts[1]) {
-                            settings.port = port
-                        }
-                    }
+                guard let target = parsed.addresses.lazy.compactMap({
+                    ScanAddress.split($0, defaultPort: ConnectionSettings.defaultPort)
+                }).first else {
+                    errorMessage = String(localized: "This QR code has no address to connect to. Show the code again on the other device and scan it.")
+                    return
                 }
+                // A new device starts from fresh settings. Writing the scanned
+                // address into the settings on screen gave it the id (and the
+                // Bonjour name) of whichever device was selected, so saving
+                // the new one replaced that saved device.
+                newHost()
+                settings.host = target.host
+                settings.port = target.port
                 pairingCode = raw
                 pair()
             } catch {
-                errorMessage = "Invalid pairing QR code: \(error.localizedDescription)"
+                errorMessage = String(localized: "This QR code isn't an Oyna pairing code. Show the code again on the other device and scan it.")
             }
         }
     }
@@ -831,7 +882,7 @@ final class ClientSession {
     }
 
     func disconnect() {
-        SessionActivityController.shared.end()
+        answerApproval(false)
         hasShownPicture = false
         wantsConnection = false
         resumeRequested = false
@@ -1021,7 +1072,13 @@ final class ClientSession {
         notice = "Clipboard sent to host."
     }
 
-    func fetchClipboard() { if features.clipboard { enqueue([.control(23)]) } }
+    /// Asks the computer for its clipboard; the answer is copied onto this
+    /// device as soon as it arrives.
+    func fetchClipboard() {
+        guard features.clipboard else { return }
+        clipboardFetchPending = true
+        enqueue([.control(23)])
+    }
     func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; notice = "Copied host clipboard." } }
 
     /// Maps a point in the remote view to the host's advertised input space.
@@ -1122,14 +1179,51 @@ final class ClientSession {
         logger.info("switched session to TCP fallback")
     }
 
-    /// Multi-touch contact injection to host (Phase 2 D5).
-    func sendTouch(id: UInt32, x: UInt16, y: UInt16, action: UInt8, pressure: UInt16 = 512) {
-        enqueue([.touch(id: id, x: x, y: y, action: action, pressure: pressure)])
+    // MARK: Mouse, trackpad and Apple Pencil on iPad
+
+    /// A mouse or trackpad pointer resting over the picture: the remote
+    /// pointer follows it with no button held, so hover menus and tooltips
+    /// work as on a computer.
+    func pointerHover(location: CGPoint, bounds: CGSize) {
+        guard buttons == 0, !trackpadMode,
+              let point = remotePoint(location, in: bounds) else { return }
+        pointer = point
+        cursor = CGPoint(x: Int(point.0), y: Int(point.1))
+        enqueue([.mouse(x: point.0, y: point.1, buttons: 0, action: 0)])
     }
 
-    /// Stylus pen contact injection to host (Phase 2 D5).
-    func sendPen(x: UInt16, y: UInt16, pressure: UInt16 = 512, action: UInt8 = 0) {
-        enqueue([.pen(x: x, y: y, pressure: pressure, action: action)])
+    /// A mouse or trackpad button went down: pressed at once, like a real
+    /// mouse, with no tap-or-drag guess. `button` uses the wire bits
+    /// (1 left, 2 right, 4 middle).
+    func pointerPressed(_ button: UInt8, location: CGPoint, bounds: CGSize) {
+        guard let point = remotePoint(location, in: bounds) else { return }
+        if buttons != 0 { pointerEnded() }
+        pointer = point
+        cursor = CGPoint(x: Int(point.0), y: Int(point.1))
+        buttons = button
+        enqueue([.mouse(x: point.0, y: point.1, buttons: button, action: 1)])
+    }
+
+    /// The pointer moved with a button held.
+    func pointerDragged(location: CGPoint, bounds: CGSize) {
+        guard buttons != 0, let point = remotePoint(location, in: bounds, clamp: true) else { return }
+        pointer = point
+        cursor = CGPoint(x: Int(point.0), y: Int(point.1))
+        enqueue([.mouse(x: point.0, y: point.1, buttons: buttons, action: 0)])
+    }
+
+    /// Apple Pencil on the picture, sent as a pen: a Windows PC gets real pen
+    /// input with pressure and tilt; other hosts treat it as the pointer.
+    /// `action` is the wire value (0 down, 1 move, 2 up, 3 hover).
+    func pencil(location: CGPoint, bounds: CGSize, action: UInt8,
+                pressure: Double = 0.5, tilt: (Double, Double) = (0, 0)) {
+        guard let point = remotePoint(location, in: bounds, clamp: true) else { return }
+        cursor = CGPoint(x: Int(point.0), y: Int(point.1))
+        let level = UInt16(min(1024, max(0, (pressure * 1024).rounded())))
+        let tiltX = Int8(clamping: Int(tilt.0.rounded()))
+        let tiltY = Int8(clamping: Int(tilt.1.rounded()))
+        enqueue([.pen(x: point.0, y: point.1, pressure: action == 2 || action == 3 ? 0 : level,
+                      tiltX: tiltX, tiltY: tiltY, action: action)])
     }
 
     private func saveErrorDiagnostics(_ error: Error) {
@@ -1242,4 +1336,11 @@ extension ClientSession {
             notice = String(localized: "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help.")
         }
     }
+}
+
+/// A one-off access request, as the person sees it.
+struct ApprovalAsk: Identifiable, Equatable {
+    let id = UUID()
+    let requester: String
+    let host: String
 }

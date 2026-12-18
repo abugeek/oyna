@@ -236,7 +236,7 @@ This pass closed the Windows-only gaps that did not need physical hardware:
 ### Round 3: real Android hardware and weak Wi-Fi
 
 The real phone is an Honor 9X (`TFY-LX1`, Android 13) on the 2.4 GHz
-`abu_home` network. It has **no usable 5 GHz or USB path**, so the stream has to
+`<SSID>` network. It has **no usable 5 GHz or USB path**, so the stream has to
 work over 802.11n: negotiated link speed 96 Mbps, RSSI about −48 dBm, and a
 measured **~55% transmit retry rate**.
 
@@ -276,7 +276,7 @@ host over pinned TLS 1.3 + AES-GCM OYN2 UDP at 1280x720@60 H.264. The Mac
 paired listener proxies TLS through loopback, so the backend originally saw
 127.0.0.1 as the UDP peer and sent datagrams to itself. The proxy now forwards
 the real client IPv4 address in an `OPIP` preamble, the backend consumes it
-only when present, and the host reports `UDP peer 192.168.1.8`. The iPhone
+only when present, and the host reports `UDP peer IPHONE_IP`. The iPhone
 showed `TLS 1.3 + AES-GCM UDP`, RTT 7 ms, 60 decoded frames, and audio 1834
 played / 1 dropped. The iOS connection form now exposes UDP for paired
 sessions, and tapping or dragging the remote view dismisses the keyboard.
@@ -391,7 +391,7 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 
 ### iOS simulator ↔ Windows host
 
-- iOS simulator launched with `--host 192.168.1.5 --port 5901 --legacy
+- iOS simulator launched with `--host WIN_PC_IP --port 5901 --legacy
   --autoconnect --diagnostics`.
 - Stream: **HEVC 2560×1440 @ 60 fps**, TCP.
 - Latest metrics: **825 frames**, ~22 fps, 2.7 Mb/s, RTT ~3.8 ms,
@@ -498,7 +498,7 @@ $env:OYNA_WGC_CAPTURE="1"
 # Objective camera probe and device smoke:
 .\scripts\latency-flash.ps1 -IntervalMs 500 -Beep
 python scripts\measure-latency.py capture.mp4 --fps 240
-.\scripts\smoke-real-device.ps1 -HostAddress 192.168.1.5 -AndroidSerial TFY-LX1
+.\scripts\smoke-real-device.ps1 -HostAddress WIN_PC_IP -AndroidSerial TFY-LX1
 
 # OYN2 parser/crypto fuzzing (nightly + cargo-fuzz):
 cargo +nightly fuzz run packet

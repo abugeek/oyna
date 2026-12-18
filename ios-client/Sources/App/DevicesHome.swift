@@ -1,7 +1,6 @@
 import OynaStreamCore
 import SwiftUI
 import UIKit
-import UserNotifications
 
 /// The home of the app (§4): Devices, This device and Settings, the same
 /// three places on every platform. The tab bar on iPhone becomes a glass
@@ -100,7 +99,6 @@ struct DevicesPage: View {
     @State private var wakingID: String?
     @State private var wakeMessage: String?
     @State private var staleDevices: [TrustedDevice] = []
-    @State private var notificationsDenied = false
     @State private var actionError: String?
     /// Live pictures of the person's own nearby devices (wire command 30).
     @State private var previews = CardPreviews()
@@ -159,7 +157,7 @@ struct DevicesPage: View {
 
         Group {
             if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
-                && session.discovery.localNetworkPermission != .denied && !notificationsDenied {
+                && session.discovery.localNetworkPermission != .denied {
                 EmptyDevicesView(status: session.discovery.status)
             } else {
                 ScrollView {
@@ -230,12 +228,10 @@ struct DevicesPage: View {
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 reloadCoreState()
-                Task { await refreshPermissions() }
             }
         }
         .task {
             reloadCoreState()
-            await refreshPermissions()
         }
         .task {
             // Each card is asked at most every 30 s; this only looks for cards that are due.
@@ -258,11 +254,11 @@ struct DevicesPage: View {
             )
         }
 
-        if session.discovery.localNetworkPermission == .denied || notificationsDenied {
+        if session.discovery.localNetworkPermission == .denied {
             NoticeBanner(
                 icon: "exclamationmark.triangle.fill",
                 tint: .orange,
-                message: String(localized: "Some permissions are off. Oyna needs Local Network and Notifications to find and connect to your devices."),
+                message: String(localized: "Local Network is off for Oyna, so it can't find or connect to your devices. Turn it on in Settings."),
                 primaryTitle: "Open Settings",
                 primaryAction: {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -372,7 +368,10 @@ struct DevicesPage: View {
             let sent = await Task.detached { (try? CoreDevice.shared.wake(publicKey: key)) != nil }.value
             guard sent else {
                 wakingID = nil
-                wakeMessage = String(localized: "Couldn't wake \(card.name).")
+                // iOS lets an app send the network-wide wake signal only once
+                // Apple grants it the multicast networking permission. Until
+                // the app is signed with it, sending fails here: say so plainly.
+                wakeMessage = String(localized: "This iPhone couldn't send the wake signal to \(card.name). iOS only lets Oyna do that once Apple grants it a network permission. For now, wake it from another of your devices or with its power button.")
                 return
             }
             for _ in 0..<30 {
@@ -395,11 +394,6 @@ struct DevicesPage: View {
         let my = (try? CoreDevice.shared.myDevices()) ?? []
         myDeviceKeys = Set(my.map(\.publicKey))
         staleDevices = (try? CoreDevice.shared.staleMyDevices()) ?? []
-    }
-
-    private func refreshPermissions() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationsDenied = settings.authorizationStatus == .denied
     }
 
     private func removeStaleDevices(_ devices: [TrustedDevice]) {
@@ -784,9 +778,6 @@ struct ThisDevicePage: View {
                     SavedDeviceRow(
                         device: device,
                         subtitle: deviceSubtitle(device),
-                        onSetAskEachTime: { ask in setAskEachTime(device, ask: ask) },
-                        onToggleClipboard: { enabled in setPermissions(device, clipboard: enabled, files: device.permissions.files) },
-                        onToggleFiles: { enabled in setPermissions(device, clipboard: device.permissions.clipboard, files: enabled) },
                         onPromoteToMine: { promoteToMine(device) },
                         onRename: {
                             editingDevice = device
@@ -866,32 +857,6 @@ struct ThisDevicePage: View {
         }
     }
 
-    private func setAskEachTime(_ device: TrustedDevice, ask: Bool) {
-        do {
-            try CoreDevice.shared.setAskEachTime(device.publicKey, ask: ask)
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That setting couldn't be saved. Try again.")
-        }
-        load()
-    }
-
-    private func setPermissions(_ device: TrustedDevice, clipboard: Bool, files: Bool) {
-        let updated = Permissions(
-            view: device.permissions.view,
-            control: device.permissions.control,
-            clipboard: clipboard,
-            files: files
-        )
-        do {
-            try CoreDevice.shared.setPermissions(device.publicKey, permissions: updated)
-            loadError = nil
-        } catch {
-            loadError = String(localized: "Permissions couldn't be updated. Try again.")
-        }
-        load()
-    }
-
     private func promoteToMine(_ device: TrustedDevice) {
         let key = device.publicKey
         Task {
@@ -969,9 +934,6 @@ struct ThisDevicePage: View {
 private struct SavedDeviceRow: View {
     let device: TrustedDevice
     let subtitle: String
-    let onSetAskEachTime: (Bool) -> Void
-    let onToggleClipboard: (Bool) -> Void
-    let onToggleFiles: (Bool) -> Void
     let onPromoteToMine: () -> Void
     let onRename: () -> Void
     let onRemove: () -> Void
@@ -986,18 +948,6 @@ private struct SavedDeviceRow: View {
                     .foregroundStyle(.secondary)
             }
 
-            Toggle("Ask me each time", isOn: Binding(
-                get: { device.askEachTime },
-                set: { onSetAskEachTime($0) }
-            ))
-            Toggle("Clipboard", isOn: Binding(
-                get: { device.permissions.clipboard },
-                set: { onToggleClipboard($0) }
-            ))
-            Toggle("Files", isOn: Binding(
-                get: { device.permissions.files },
-                set: { onToggleFiles($0) }
-            ))
 
             VStack(alignment: .leading, spacing: 8) {
                 Button("Make it my device", action: onPromoteToMine)

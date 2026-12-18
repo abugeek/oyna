@@ -158,7 +158,7 @@
 11-07 11:26:56.707 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:26:56.707 W/HwAudioServiceEx( 1529): SoundEffectState bundle get reserved is invalid
 11-07 11:26:56.707 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 11:26:56.708 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:26:56.708 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:26:56.709 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:26:56.709 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:26:56.709 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -626,7 +626,7 @@
 11-07 11:26:56.942 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 11:26:56.942 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
 11-07 11:26:56.965 I/HwAudioServiceEx( 1529): HwAudioHandlerEx receive unknown msg
-11-07 11:26:56.992 D/nativeloader(13522): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:26:56.992 D/nativeloader(13522): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:26:56.997 W/abugeek.android(13522): ApkAssets1 has N = 0
 11-07 11:26:56.997 W/abugeek.android(13522): ApkAssets1 has N = 0
 11-07 11:26:57.004 W/HwCust  (13522): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1048,7 +1048,7 @@
 11-07 11:26:57.409 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=da96bbd StatusBar)/@0x479a6f9 - animation-leash of insets_animation#3959] address:0xb400007bb0b8acf0 has destroyed
 11-07 11:26:57.409 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3960 address = 0xb400007bb0bee7a0
 11-07 11:26:57.409 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3960] address:0xb400007bb0bee7a0 has destroyed
-11-07 11:26:57.479 D/nativeloader(13522): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:26:57.479 D/nativeloader(13522): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:26:57.509 I/TrafficMonitor( 1529): update:rxPkts:2692,txPkts:45,rxBytes:3177009,txBytes:2884
 11-07 11:26:57.509 I/TrafficMonitor( 1529): no expired. level:5
 11-07 11:26:57.509 I/TrafficMonitor( 1529): gettimer:interval=2000
@@ -1074,8 +1074,8 @@
 11-07 11:26:57.693 W/VideoCapabilities(13522): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:26:57.694 W/VideoCapabilities(13522): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:26:57.709 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
-11-07 11:26:57.716 D/nativeloader(13522): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:26:57.747 I/Oyna    (13522): start 192.168.1.5:5901
+11-07 11:26:57.716 D/nativeloader(13522): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:26:57.747 I/Oyna    (13522): start WIN_PC_IP:5901
 11-07 11:26:57.753 I/HwForceDarkManager(13522): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:26:57.758 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:26:57.759 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -1174,7 +1174,7 @@
 11-07 11:26:57.838 I/Surface (13522): setFrameRate frameRate=60.0 compatibility=1 changeFrameRateStrategy=0
 11-07 11:26:57.838 V/InputMethodService( 5032): removeImeSurface: window begin to be hidden.
 11-07 11:26:57.838 I/DecorView[InputMethod]( 5032): set decor visibility 8
-11-07 11:26:57.838 I/Oyna    (13522): OYN2 UDP punch sent to 192.168.1.5:28263 from 41753
+11-07 11:26:57.838 I/Oyna    (13522): OYN2 UDP punch sent to WIN_PC_IP:28263 from 41753
 11-07 11:26:57.840 I/Oyna    (13522): no trust records to send
 11-07 11:26:57.843 I/Layer   ( 1387): [setRelativeLayer] [ImeContainer#13] setRelativeLayer z = 1, relativeZ = 1
 11-07 11:26:57.843 I/Layer   ( 1387): [reparent] [Surface(name=fd3f338 InputMethod)/@0xdcb4b4d - animation-leash of insets_animation#3974] newParent is null [0xb400007bb0c137f0]
@@ -1665,9 +1665,9 @@
 11-07 11:27:02.019 I/AwareBitmapCacher(13522): init lrucache size: 2097152 pid=13522
 11-07 11:27:02.020 V/Resource(13522): printErrorResource, maybe not an error because module has entative action to load resource.
 11-07 11:27:02.024 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:27:02.044 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:27:02.044 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:27:02.044 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:27:02.094 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:27:02.094 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:27:02.094 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -64, txBitrate: 72, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 3922543, currentTxPackets: 40495, currentTxFailed: 0, currentRxBytes: 1936432790, currentRxPackets: 1646365
 11-07 11:27:02.094 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:27:02.095 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
@@ -1875,9 +1875,9 @@
 11-07 11:27:08.068 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:27:08.108 I/keystore2(  623): keystore2::watchdog: Watchdog thread idle -> terminating. Have a great day.
 11-07 11:27:08.112 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:27:08.120 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:27:08.120 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:27:08.121 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:27:08.122 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:27:08.122 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:27:08.123 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:27:08.136 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -63, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 3928447, currentTxPackets: 40531, currentTxFailed: 0, currentRxBytes: 1947412548, currentRxPackets: 1655944
 11-07 11:27:08.137 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
@@ -2203,7 +2203,7 @@
 11-07 11:27:09.574 I/TrafficMonitor( 1529): during_ms:2009,period_ms:2000
 11-07 11:27:09.574 I/TrafficMonitor( 1529): count:598,rx_sum:3061,tx_sum:12,rxBytes:3464450,during_ms:2009,rx_speed:1724464.9079143854,tx_speed:913.8875062220011,rto:255.08333333333334
 11-07 11:27:09.574 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 1724464 ,tx_speed = 913 ,isSpeedOk = true ,mBestSpeedInPeriod = 1911069
-11-07 11:27:09.575 I/Finsky:background(10318): [67] IQ: Requesting install request=package_name=com.android.vending, pm_package_name=com.android.vending, version=85392330, priority=3, reason=su_auto_update, account_name=[6BBtfWLjLkryW_gLVyMAzKuca04NPIizIeLHZhLOvLg], type=0, isid=9Ociq20bT-e9V3bTwfjcPg, install_tier_type=INSTALL_TIER_TYPE_UNSPECIFIED, constraints=((IGNORE_HOLDOFF=true, NETWORK=UNMETERED, PROVISIONING_STATE=PROVISIONED, BACKUP_MANAGER_STATE=BACKUP_READY, PROCESS_IMPORTANCE_THRESHOLD=100),), install_primary_identifier=UNKNOWN_ACTION_SURFACE using installer.
+11-07 11:27:09.575 I/Finsky:background(10318): [67] IQ: Requesting install request=package_name=com.android.vending, pm_package_name=com.android.vending, version=85392330, priority=3, reason=su_auto_update, account_name=[<DEVICE_ID>], type=0, isid=9Ociq20bT-e9V3bTwfjcPg, install_tier_type=INSTALL_TIER_TYPE_UNSPECIFIED, constraints=((IGNORE_HOLDOFF=true, NETWORK=UNMETERED, PROVISIONING_STATE=PROVISIONED, BACKUP_MANAGER_STATE=BACKUP_READY, PROCESS_IMPORTANCE_THRESHOLD=100),), install_primary_identifier=UNKNOWN_ACTION_SURFACE using installer.
 11-07 11:27:09.577 I/Finsky:background(10318): [71] IV2::EIU: Existing install found for update [Package:com.android.vending, isid:9Ociq20bT-e9V3bTwfjcPg].
 11-07 11:27:09.580 I/Finsky:background(10318): [71] IV2::FGCV: Foreground check passed for com.android.vending
 11-07 11:27:09.581 I/Finsky:background(10318): [64] IV2::DRV: install for [Package:com.android.vending, isid:9Ociq20bT-e9V3bTwfjcPg] not tracked by installer.
