@@ -614,7 +614,32 @@ mod windows_e2e {
             "oyna_session_connect failed with {connect_err}"
         );
         let info = harness.wait_streaming();
+        wait_metrics_ready(session);
         (session, harness, info)
+    }
+
+    /// `on_state` can report streaming a moment before the connect task stores
+    /// the session handle, and until then `oyna_session_metrics` answers
+    /// `OYNA_ERROR_NOT_CONNECTED`. Wait for the handle so the checks below
+    /// read real metrics.
+    fn wait_metrics_ready(session: *const OynaSession) {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            let mut metrics: OynaMetrics = unsafe { MaybeUninit::zeroed().assume_init() };
+            let status = unsafe { oyna_session_metrics(session, &raw mut metrics) };
+            if status == OYNA_OK {
+                return;
+            }
+            assert_eq!(
+                status, OYNA_ERROR_NOT_CONNECTED,
+                "oyna_session_metrics failed with {status}"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the session handle"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn read_metrics(session: *const OynaSession) -> OynaMetrics {
