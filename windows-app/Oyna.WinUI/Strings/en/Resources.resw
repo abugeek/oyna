@@ -22,10 +22,10 @@
     <value>Same on both screens?</value>
   </data>
   <data name="pairing.just_once" xml:space="preserve">
-    <value>Just This Once</value>
+    <value>Just this visit</value>
   </data>
   <data name="pairing.save_device" xml:space="preserve">
-    <value>Save Device</value>
+    <value>Save device</value>
   </data>
   <data name="pairing.add_my_devices" xml:space="preserve">
     <value>Add to My Devices</value>
@@ -37,7 +37,7 @@
     <value>Adds it to My Devices: your devices share clipboard, files and more, and learn about each other.</value>
   </data>
   <data name="pairing.once_hint" xml:space="preserve">
-    <value>Just This Once lets it in for this visit only. Nothing is saved.</value>
+    <value>Just this visit lets it in this time only. Nothing is saved.</value>
   </data>
   <data name="pairing.soft_cap_warning" xml:space="preserve">
     <value>You already have {0} devices in My Devices. Are all of them yours?</value>
@@ -253,7 +253,7 @@
     <value>Pair your first device</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Open Oyna on another device on the same Wi-Fi, then click Find nearby or scan a code.</value>
+    <value>Open Oyna on another device on the same Wi-Fi, then click Find nearby. You can also pair with a QR code from the Devices page.</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Find nearby</value>
@@ -277,7 +277,7 @@
     <value>Connection types</value>
   </data>
   <data name="know.connections_body" xml:space="preserve">
-    <value>Just This Once lets someone in for one session without saving anything. Saved remembers a friend's or work device one-to-one with per-device switches. My Devices links only your own devices so they share clipboard, files, and introductions.</value>
+    <value>Just this visit lets someone in for one session without saving anything. Saved remembers a friend's or work device one-to-one with per-device switches. My Devices links only your own devices so they share clipboard, files, and introductions.</value>
   </data>
   <data name="know.drop_title" xml:space="preserve">
     <value>File sharing (Drop)</value>
@@ -478,7 +478,7 @@
     <value>Someone wants to see your screen</value>
   </data>
   <data name="consent.allow_viewing_primary" xml:space="preserve">
-    <value>Allow Viewing</value>
+    <value>Allow viewing</value>
   </data>
   <data name="consent.don_t_allow_close" xml:space="preserve">
     <value>Don't Allow</value>
@@ -574,7 +574,7 @@
     <value>Controller driver status</value>
   </data>
   <data name="main.install_controller_driver" xml:space="preserve">
-    <value>Install Controller Driver</value>
+    <value>Install controller driver</value>
   </data>
   <data name="main.controller_driver_title" xml:space="preserve">
     <value>Controller connected, but ViGEmBus driver is not installed on the host.</value>
@@ -631,7 +631,7 @@
     <value>Copies a short report to the clipboard: the version and recent problems, nothing from your screen. Paste it into an email or chat to send it.</value>
   </data>
   <data name="main.diagnostics" xml:space="preserve">
-    <value>Send a report…</value>
+    <value>Copy report</value>
   </data>
   <data name="main.about" xml:space="preserve">
     <value>About</value>
@@ -691,10 +691,10 @@
     <value>Use a display shaped like the other screen?</value>
   </data>
   <data name="match.use_it_primary" xml:space="preserve">
-    <value>Use It</value>
+    <value>Use it</value>
   </data>
   <data name="match.keep_this_pc_s_close" xml:space="preserve">
-    <value>Keep This PC's Screen</value>
+    <value>Keep this PC's screen</value>
   </data>
   <data name="match.detail" xml:space="preserve">
     <value>The other device's screen is faster than this PC's, so Oyna can add a display shaped like theirs and use only that one.</value>
@@ -796,7 +796,7 @@
     <value>Lock mouse</value>
   </data>
   <data name="sessionwin.fallback_tcp" xml:space="preserve">
-    <value>Use TCP</value>
+    <value>Try a steadier connection</value>
   </data>
   <data name="sessionwin.video_a11y" xml:space="preserve">
     <value>Remote screen</value>
@@ -844,7 +844,7 @@
     <value>A device you haven't added wants to see your screen</value>
   </data>
   <data name="consent.allow_control_too" xml:space="preserve">
-    <value>Allow Control Too</value>
+    <value>Allow control too</value>
   </data>
   <data name="consent.control_ready" xml:space="preserve">
     <value>Control lets it move the pointer and type on this PC.</value>
@@ -916,7 +916,7 @@
     <value>Waiting for {0}. Windows may ask you to confirm with Windows Hello…</value>
   </data>
   <data name="pairsheet.use_code" xml:space="preserve">
-    <value>Use This Code</value>
+    <value>Use this code</value>
   </data>
   <data name="sharebanner.title" xml:space="preserve">
     <value>Oyna is sharing this PC</value>
@@ -1286,5 +1286,37 @@
   </data>
   <data name="devices.never_used" xml:space="preserve">
     <value>Not used yet</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>Nothing showing up yet?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Open Oyna on the other device and leave it on the Devices page.
+• Put both devices on the same Wi-Fi.
+• In Windows Settings, set this Wi-Fi to a Private network.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Let Oyna through the firewall</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Later</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>Couldn't save that name. Try a shorter one with letters and numbers.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Try again in a moment.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>Rename {0}</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>Remove {0}</value>
+  </data>
+  <data name="qr.sharing_turned_on" xml:space="preserve">
+    <value>Sharing is now on so the other device can reach this PC. You can turn it off on This PC.</value>
+  </data>
+  <data name="qr.new_code" xml:space="preserve">
+    <value>New code</value>
   </data>
 </root>

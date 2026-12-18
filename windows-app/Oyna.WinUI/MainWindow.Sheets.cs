@@ -100,8 +100,10 @@ public sealed partial class MainWindow
         {
             return;
         }
+        var turnedSharingOn = false;
         if (_host == IntPtr.Zero)
         {
+            turnedSharingOn = true;
             ShareToggle.IsOn = true;
             if (_host == IntPtr.Zero && !_shareBusy)
             {
@@ -161,14 +163,43 @@ public sealed partial class MainWindow
             TextAlignment = TextAlignment.Center,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });
+        // A code needs this PC to be reachable. When showing it turned
+        // sharing on, say so instead of changing a setting quietly.
+        if (turnedSharingOn)
+        {
+            panel.Children.Add(new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Severity = InfoBarSeverity.Informational,
+                Message = Strings.Get("qr.sharing_turned_on"),
+            });
+        }
 
         var dialog = new ContentDialog
         {
             Title = Strings.Get("devices.qr_pair_title"),
             Content = panel,
             CloseButtonText = Strings.Get("common.done"),
+            // The code lasts two minutes; a fresh one is a click away instead
+            // of a dead picture that still looks scannable.
+            PrimaryButtonText = Strings.Get("qr.new_code"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
+        };
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            args.Cancel = true;
+            if (_host == IntPtr.Zero)
+            {
+                return;
+            }
+            _ = Native.oyna_host_allow_pairing(_host);
+            var fresh = QrCodeRenderer.RenderQrFromHost(_host);
+            if (fresh is not null)
+            {
+                qrImage.Source = fresh;
+            }
         };
         await _dialogs.ShowAsync(dialog);
     }

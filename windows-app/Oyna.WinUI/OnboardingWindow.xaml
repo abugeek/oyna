@@ -93,7 +93,7 @@
                         Visibility="Collapsed" />
                     <Border
                         Padding="16"
-                        CornerRadius="8"
+                        CornerRadius="12"
                         BorderThickness="1"
                         Background="{ThemeResource OynaSurfaceBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
@@ -163,19 +163,19 @@
                         x:Name="ConnectionsBodyText"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap" />
-                    <Border Padding="14" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <Border Padding="14" CornerRadius="12" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="ConnOnceTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="ConnOnceDesc" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
-                    <Border Padding="14" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <Border Padding="14" CornerRadius="12" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="ConnSavedTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="ConnSavedDesc" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
-                    <Border Padding="14" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <Border Padding="14" CornerRadius="12" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="ConnMineTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="ConnMineDesc" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
@@ -193,7 +193,7 @@
                         x:Name="PermissionsBodyText"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap" />
-                    <Border Padding="16" CornerRadius="8" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <Border Padding="16" CornerRadius="12" BorderThickness="1" Background="{ThemeResource OynaSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -215,7 +215,7 @@
                     <Border
                         x:Name="PermHostCard"
                         Padding="16"
-                        CornerRadius="8"
+                        CornerRadius="12"
                         BorderThickness="1"
                         Background="{ThemeResource OynaSurfaceBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">

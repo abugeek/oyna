@@ -59,20 +59,21 @@
                 <Grid
                     Width="248"
                     Height="164"
-                    CornerRadius="12"
-                    Opacity="{x:Bind CardOpacity}"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="20"
+                    Background="{ThemeResource OynaSurfaceBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
+                    <!-- Only the picture area fades for devices that aren't here right now; the name and status below stay at full strength so they remain readable. -->
+                    <Grid Opacity="{x:Bind PictureOpacity}">
                     <Border
                         Background="{ThemeResource OynaAccentBrush}"
                         Opacity="{x:Bind ThumbnailOpacity}" />
                     <!-- A live picture of one of your own devices, refreshed every 30 s while this page is open. -->
-                    <Border CornerRadius="12,12,0,0" Visibility="{x:Bind Preview.ImageVisibility, Mode=OneWay}">
+                    <Border CornerRadius="20,20,0,0" Visibility="{x:Bind Preview.ImageVisibility, Mode=OneWay}">
                         <Image
                             Source="{x:Bind Preview.Image, Mode=OneWay}"
                             Stretch="UniformToFill"
@@ -93,12 +94,13 @@
                         Visibility="{x:Bind Preview.PlaceholderVisibility, Mode=OneWay}"
                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                         AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
                     <Border
                         Visibility="{x:Bind TierBadgeVisibility}"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
                         Margin="10,10,10,0"
-                        CornerRadius="10"
+                        CornerRadius="12"
                         Padding="8,2"
                         Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -142,8 +144,8 @@
                         </StackPanel>
                         <Button
                             Grid.Column="2"
-                            Width="32"
-                            Height="32"
+                            Width="40"
+                            Height="40"
                             Padding="0"
                             VerticalAlignment="Center"
                             Background="Transparent"
@@ -160,7 +162,7 @@
 
             <Style x:Key="PlaceCardStyle" TargetType="Border">
                 <Setter Property="Padding" Value="16" />
-                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="CornerRadius" Value="12" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -171,6 +173,8 @@
             <StackPanel Orientation="Horizontal" Spacing="10" Padding="16,4,12,4" VerticalAlignment="Center">
                 <Button
                     x:Name="SharingPaneBeacon"
+                    MinWidth="40"
+                    MinHeight="40"
                     Padding="5"
                     CornerRadius="12"
                     Background="Transparent"
@@ -185,7 +189,7 @@
                         x:Name="SharingPaneDot"
                         Width="8"
                         Height="8"
-                        Fill="#22C55E"
+                        Fill="{ThemeResource SystemFillColorSuccessBrush}"
                         VerticalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw" />
                 </Button>
@@ -360,7 +364,7 @@
                         MaxWidth="460"
                         Margin="0,24,0,0"
                         Padding="40,36"
-                        CornerRadius="16"
+                        CornerRadius="20"
                         Background="{ThemeResource OynaCanvasBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1">
@@ -414,7 +418,7 @@
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <ProgressRing IsActive="True" Width="15" Height="15" />
+                                    <ProgressRing x:Name="LookingRing" IsActive="True" Width="15" Height="15" />
                                     <TextBlock
                                         x:Name="LookingText"
                                         local:Loc.Text="main.looking"
@@ -423,6 +427,31 @@
                                         AutomationProperties.LiveSetting="Polite" />
                                 </StackPanel>
                             </Border>
+                            <!-- Shown when looking fails, or after 20 s with nothing found: what usually fixes it, and a way to let Oyna through the firewall. -->
+                            <StackPanel
+                                x:Name="EmptyHelpPanel"
+                                Spacing="10"
+                                Visibility="Collapsed"
+                                HorizontalAlignment="Center">
+                                <TextBlock
+                                    local:Loc.Text="devices.empty_help_title"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    HorizontalAlignment="Center"
+                                    TextAlignment="Center"
+                                    AutomationProperties.HeadingLevel="Level3" />
+                                <TextBlock
+                                    local:Loc.Text="devices.empty_help_body"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    HorizontalAlignment="Center"
+                                    TextAlignment="Left"
+                                    TextWrapping="Wrap" />
+                                <Button
+                                    x:Name="EmptyFirewallButton"
+                                    HorizontalAlignment="Center"
+                                    Click="EmptyFirewallButton_Click"
+                                    local:Loc.Content="devices.empty_allow_firewall"
+                                    AutomationProperties.AutomationId="EmptyFirewallButton" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -711,7 +740,7 @@
                                             <Border
                                                 Margin="0,3"
                                                 Padding="12,10"
-                                                CornerRadius="6"
+                                                CornerRadius="12"
                                                 BorderThickness="1"
                                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                 Background="{ThemeResource LayerFillColorDefaultBrush}">
@@ -736,12 +765,14 @@
                                                         local:Loc.Content="devices.rename"
                                                         Tag="{x:Bind PublicKeyHex}"
                                                         Click="RenameTrustedDevice_Click"
+                                                        AutomationProperties.Name="{x:Bind RenameAccessibleName}"
                                                         VerticalAlignment="Center" />
                                                     <Button
                                                         Grid.Column="2"
                                                         local:Loc.Content="devices.remove"
                                                         Tag="{x:Bind PublicKeyHex}"
                                                         Click="RemoveTrustedDevice_Click"
+                                                        AutomationProperties.Name="{x:Bind RemoveAccessibleName}"
                                                         local:Loc.ToolTip="devices.remove_mine_hint"
                                                         local:Loc.HelpText="devices.remove_mine_hint"
                                                         VerticalAlignment="Center" />
@@ -765,7 +796,7 @@
                                             <Border
                                                 Margin="0,3"
                                                 Padding="12,10"
-                                                CornerRadius="6"
+                                                CornerRadius="12"
                                                 BorderThickness="1"
                                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                 Background="{ThemeResource LayerFillColorDefaultBrush}">
@@ -791,12 +822,14 @@
                                                             local:Loc.Content="devices.rename"
                                                             Tag="{x:Bind PublicKeyHex}"
                                                             Click="RenameTrustedDevice_Click"
+                                                            AutomationProperties.Name="{x:Bind RenameAccessibleName}"
                                                             VerticalAlignment="Center" />
                                                         <Button
                                                             Grid.Column="2"
                                                             local:Loc.Content="devices.remove"
                                                             Tag="{x:Bind PublicKeyHex}"
                                                             Click="RemoveTrustedDevice_Click"
+                                                            AutomationProperties.Name="{x:Bind RemoveAccessibleName}"
                                                             VerticalAlignment="Center" />
                                                     </Grid>
                                                     <StackPanel Spacing="12">
@@ -869,7 +902,7 @@
                                 Visibility="Collapsed">
                                 <Border
                                     Background="White"
-                                    CornerRadius="8"
+                                    CornerRadius="12"
                                     Padding="6"
                                     HorizontalAlignment="Center"
                                     BorderThickness="1"
@@ -979,6 +1012,7 @@
                                 <ComboBoxItem Content="English" Tag="en" />
                                 <ComboBoxItem Content="O'zbekcha" Tag="uz" />
                                 <ComboBoxItem Content="Русский" Tag="ru" />
+                                <ComboBoxItem Content="Español" Tag="es" />
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -1128,7 +1162,7 @@
                             <ComboBox
                                 x:Name="CodecBox"
                                 local:Loc.Header="main.codec"
-                                SelectedIndex="2"
+                                SelectedIndex="0"
                                 Margin="0,12,0,0"
                                 local:Loc.AutomationName="main.codec"
                                 AutomationProperties.AutomationId="CodecBox">

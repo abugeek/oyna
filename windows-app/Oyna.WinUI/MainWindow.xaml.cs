@@ -755,6 +755,57 @@ public sealed partial class MainWindow : Window
         _ = ScanAsync();
     }
 
+    private bool _lookingFailed;
+    private DateTime? _emptySince;
+
+    /// <summary>
+    /// The spinner only spins while Oyna is really looking. When looking
+    /// fails it stops, the line says so, and the help below it opens.
+    /// </summary>
+    private void SetLookingFailed(bool failed)
+    {
+        _lookingFailed = failed;
+        LookingRing.IsActive = !failed;
+        LookingRing.Visibility = failed ? Visibility.Collapsed : Visibility.Visible;
+        LookingText.Text = Strings.Get(failed ? "main.cant_look" : "main.watching");
+        UpdateEmptyHelp(EmptyPanel.Visibility == Visibility.Visible);
+    }
+
+    /// <summary>
+    /// After 20 seconds with no device in sight, or as soon as looking
+    /// fails, the empty page shows what usually fixes it.
+    /// </summary>
+    private void UpdateEmptyHelp(bool empty)
+    {
+        if (!empty)
+        {
+            _emptySince = null;
+            EmptyHelpPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _emptySince ??= DateTime.UtcNow;
+        var waitedLongEnough = DateTime.UtcNow - _emptySince.Value >= TimeSpan.FromSeconds(20);
+        EmptyHelpPanel.Visibility = _lookingFailed || waitedLongEnough ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void EmptyFirewallButton_Click(object sender, RoutedEventArgs e)
+    {
+        EmptyFirewallButton.IsEnabled = false;
+        try
+        {
+            await FixFirewallInAppAsync();
+        }
+        catch (Exception error)
+        {
+            Log.Write("firewall", error.ToString());
+        }
+        finally
+        {
+            EmptyFirewallButton.IsEnabled = true;
+        }
+        _ = ScanAsync();
+    }
+
     private void StopWatching()
     {
         _scanTimer.Stop();
@@ -780,7 +831,7 @@ public sealed partial class MainWindow : Window
             var handle = StartDiscovery(out var error);
             if (handle == IntPtr.Zero)
             {
-                LookingText.Text = Strings.Get("main.cant_look");
+                SetLookingFailed(true);
                 Log.Write("discovery", $"start failed ({error}): {Native.LastError()}");
                 return;
             }
@@ -805,12 +856,12 @@ public sealed partial class MainWindow : Window
                     _missedScans[name] = missed;
                 }
             }
-            LookingText.Text = Strings.Get("main.watching");
+            SetLookingFailed(false);
             Rebuild();
         }
         catch (Exception error)
         {
-            LookingText.Text = Strings.Get("main.cant_look");
+            SetLookingFailed(true);
             Log.Write("discovery", error.ToString());
         }
         finally
@@ -1110,6 +1161,7 @@ public sealed partial class MainWindow : Window
         NearbySection.Visibility = _nearby.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var allFilteredOut = _yours.Count == 0 && _saved.Count == 0 && _nearby.Count == 0;
         EmptyPanel.Visibility = totalBeforeFilter == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateEmptyHelp(totalBeforeFilter == 0);
         FilterEmptyPanel.Visibility = totalBeforeFilter > 0 && allFilteredOut
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -2515,7 +2567,7 @@ public sealed partial class MainWindow : Window
         if (status != Native.Ok)
         {
             Log.Write("trust", $"promote_to_mine failed ({status}): {Native.LastError()}");
-            var err = Strings.Format("main.make_mine_failed", item.DisplayName, Native.LastError()).Trim();
+            var err = Strings.Format("main.make_mine_failed", item.DisplayName, Strings.Get("common.try_again")).Trim();
             TrustedText.Text = err;
             ShowDevicesInfo(err, InfoBarSeverity.Warning);
             return;
@@ -2775,10 +2827,8 @@ public sealed partial class MainWindow : Window
         var res = Native.oyna_identity_set_device_name(App.Identity, candidate);
         if (res != Native.Ok)
         {
-            var err = Native.LastError();
-            DeviceNameStatusText.Text = string.IsNullOrWhiteSpace(err)
-                ? Strings.Get("onboarding.step.name.required")
-                : err;
+            Log.Write("settings", $"set device name failed: {Native.LastError()}");
+            DeviceNameStatusText.Text = Strings.Get("onboarding.step.name.failed");
             DeviceNameStatusText.Visibility = Visibility.Visible;
             return;
         }
@@ -3148,4 +3198,10 @@ public sealed record TrustedDeviceItem(
     public bool ClipboardEnabled => (PermissionsBits & Native.PermClipboard) != 0;
 
     public bool FilesEnabled => (PermissionsBits & Native.PermFiles) != 0;
+
+    /// <summary>"Rename Kitchen PC", so a screen reader tells the rows apart.</summary>
+    public string RenameAccessibleName => Strings.Format("devices.rename_named", DisplayName);
+
+    /// <summary>"Remove Kitchen PC", so a screen reader tells the rows apart.</summary>
+    public string RemoveAccessibleName => Strings.Format("devices.remove_named", DisplayName);
 }
