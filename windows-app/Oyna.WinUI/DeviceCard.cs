@@ -131,6 +131,13 @@ public sealed class DeviceCard
 
     public double ThumbnailOpacity => IsKnown ? 0.85 : 0.3;
 
+    /// <summary>
+    /// The live picture for cards in "My devices"; every other card keeps
+    /// <see cref="PreviewSlot.None"/> and its silhouette. Set by the page
+    /// before the card is shown, and not part of <see cref="SameAs"/>.
+    /// </summary>
+    public PreviewSlot Preview { get; set; } = PreviewSlot.None;
+
     /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
     public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
 

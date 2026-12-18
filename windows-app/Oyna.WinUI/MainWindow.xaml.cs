@@ -1092,10 +1092,18 @@ public sealed partial class MainWindow : Window
         };
         yours.Sort(recentFirst);
         saved.Sort(recentFirst);
+        foreach (var card in yours)
+        {
+            card.Preview = _previews.SlotFor(card.CardKey);
+        }
         nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
         Sync(_yours, yours);
         Sync(_saved, saved);
         Sync(_nearby, nearby);
+        if (DevicesPlace.Visibility == Visibility.Visible && AppWindow.IsVisible)
+        {
+            _previews.Refresh(_yours, card => _openSessions.ContainsKey($"{card.Host}:{card.Port}"));
+        }
 
         YoursSection.Visibility = _yours.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SavedSection.Visibility = _saved.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1406,6 +1414,7 @@ public sealed partial class MainWindow : Window
     private const byte PlatformMacOs = 2;
 
     private readonly Dictionary<string, SessionWindow> _openSessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CardPreviews _previews = new(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
 
     private void OpenDevice(
         string name,

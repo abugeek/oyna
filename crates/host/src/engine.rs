@@ -904,6 +904,9 @@ pub async fn dial_and_serve_with_shutdown(
     if !permissions.contains(Permissions::CLIPBOARD) {
         access.deny_clipboard();
     }
+    if !is_mine {
+        access.deny_thumbnails();
+    }
 
     tokio::select! {
         res = session::serve_client(tls, target, &config, &backends, access, keys, Some(&trust)) => {

@@ -77,6 +77,8 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "oyna_host_viewer_name",
         "oyna_host_clear_history",
         "oyna_host_device_connected",
+        "oyna_thumbnail_fetch",
+        "#define OYNA_THUMBNAIL_MAX_SIDE 1920u",
         "oyna_host_send_files",
         "oyna_host_send_result",
         "#define OYNA_SEND_NONE 0",

@@ -71,6 +71,13 @@
                     <Border
                         Background="{ThemeResource OynaAccentBrush}"
                         Opacity="{x:Bind ThumbnailOpacity}" />
+                    <!-- A live picture of one of your own devices, refreshed every 30 s while this page is open. -->
+                    <Border CornerRadius="12,12,0,0" Visibility="{x:Bind Preview.ImageVisibility, Mode=OneWay}">
+                        <Image
+                            Source="{x:Bind Preview.Image, Mode=OneWay}"
+                            Stretch="UniformToFill"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
                     <Border>
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -83,6 +90,7 @@
                     <FontIcon
                         Glyph="{x:Bind Glyph}"
                         FontSize="36"
+                        Visibility="{x:Bind Preview.PlaceholderVisibility, Mode=OneWay}"
                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                         AutomationProperties.AccessibilityView="Raw" />
                     <Border

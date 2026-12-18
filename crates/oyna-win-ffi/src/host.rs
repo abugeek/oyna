@@ -828,12 +828,10 @@ mod engine {
             peer: std::net::SocketAddr,
             outcome: &oyna_host_engine::SendFilesOutcome,
         ) {
-            let device = self
-                .0
-                .send_target
-                .lock()
-                .map(|name| name.clone())
-                .unwrap_or_default();
+            let device = match self.0.send_target.lock() {
+                Ok(name) => name.clone(),
+                Err(_) => String::new(),
+            };
             let device = if device.is_empty() {
                 "The device".to_owned()
             } else {

@@ -52,6 +52,7 @@ mod presenter;
 mod prompts;
 mod session;
 mod strings;
+mod thumbnail;
 
 use std::ffi::c_char;
 
@@ -115,6 +116,7 @@ pub use session::{
     oyna_session_set_paused, oyna_session_set_pointer_sensitivity, oyna_session_state,
     oyna_session_trigger_tcp_fallback, oyna_session_update_pad, oyna_session_update_pad_raw,
 };
+pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch};
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
 /// version differs, so a stale copy beside the executable is caught at launch
@@ -163,7 +165,9 @@ pub use session::{
 /// receive), with `OYNA_SEND_*` for how the transfer ended.
 /// Version 19 added `oyna_host_device_connected` (which trusted device is on
 /// this PC now, for the device list) and the name a one-off visitor gives for
-/// itself in the consent and remember prompts' `digits`.
+/// itself in the consent and remember prompts' `digits`, and
+/// `oyna_thumbnail_fetch` (a live picture for the card of one of your own
+/// devices, decoded with Windows' H.264 decoder).
 pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 19;
 
 /// No error.

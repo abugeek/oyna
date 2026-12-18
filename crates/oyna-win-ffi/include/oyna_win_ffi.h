@@ -301,6 +301,20 @@ void *oyna_session_connect(const OynaConnectRequest *request,
 
 int32_t oyna_session_disconnect(void *session);
 void oyna_session_free(void *session);
+
+/* ABI 19: one still picture of a paired device for its card, as BGRA
+ * (top-down, opaque). Blocks up to a few seconds; call off the UI thread.
+ * request must use OYNA_AUTH_DEVICE; codec, size and transport are replaced
+ * (H.264 at 480x270 over TCP). Writes the size to out_width/out_height and
+ * width*height*4 bytes to out_bgra. Returns OYNA_ERROR_INVALID_ARGUMENT
+ * (size written) when capacity is too small, OYNA_ERROR_NOT_CONNECTED when
+ * no picture came, OYNA_ERROR_NOT_AVAILABLE off Windows. Sides are at most
+ * OYNA_THUMBNAIL_MAX_SIDE. */
+#define OYNA_THUMBNAIL_MAX_SIDE 1920u
+int32_t oyna_thumbnail_fetch(const OynaConnectRequest *request,
+                             const void *identity, uint8_t *out_bgra,
+                             uintptr_t capacity, uint32_t *out_width,
+                             uint32_t *out_height);
 int32_t oyna_session_state(const void *session);
 int32_t oyna_session_metrics(const void *session, OynaMetrics *out_metrics);
 int32_t oyna_session_media_path_stats(const void *session, OynaMediaPathStats *out_stats);

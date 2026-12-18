@@ -187,6 +187,17 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_device_connected(IntPtr host, byte* publicKey, out byte connected);
 
+    /// ABI 19: one live picture for the card of one of your own devices, as BGRA.
+    /// Blocks up to a few seconds; never call it on the UI thread.
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_thumbnail_fetch(
+        ConnectRequest* request,
+        IntPtr identity,
+        byte* outBgra,
+        nuint capacity,
+        out uint width,
+        out uint height);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_set_paused(IntPtr host, int paused);
 
