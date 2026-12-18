@@ -15,6 +15,14 @@ public extension Color {
     static let oynaObsidian = Color(uiColor: .systemBackground)
     static let oynaSurface = Color(uiColor: .secondarySystemBackground)
 }
+/// Corner radii shared with every Oyna app (assets/brand/oyna/tokens/oyna-ui.tokens.json).
+public enum OynaRadius {
+    /// Device cards and the pairing code panel.
+    public static let card: CGFloat = 20
+    /// Panels, banners and grouped rows inside a card or sheet.
+    public static let panel: CGFloat = 12
+}
+
 /// Oyna "Twin Shutters" mark, small-size cut (assets/brand/oyna/oyna-symbol-small.svg):
 /// two mirror-image halves of a square window frame, each holding half of a centre O.
 /// Drawn in a 256-unit square with a 16-unit inset on every side.
