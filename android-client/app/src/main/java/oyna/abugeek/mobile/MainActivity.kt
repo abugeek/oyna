@@ -777,7 +777,8 @@ class MainActivity : ComponentActivity() {
             )
             addView(
                 controlsHandle,
-                FrameLayout.LayoutParams(88.dp, 28.dp, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+                // 48 dp tall so it's easy to hit; the visible bar stays small.
+                FrameLayout.LayoutParams(96.dp, 48.dp, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
             )
         }
         root.addView(
@@ -2568,7 +2569,7 @@ class MainActivity : ComponentActivity() {
         addRow(automatic)
         val respectBattery = CheckBox(this).apply {
             isChecked = quality.respectBatterySaver
-            text = "Respect Battery Saver"
+            text = getString(R.string.quality_respect_battery_saver)
         }
         addRow(respectBattery)
         addLabel(getString(R.string.quality_profile))
@@ -2994,7 +2995,13 @@ class MainActivity : ComponentActivity() {
     private suspend fun askPairingComparison(comparison: PairingComparison): PairingChoice =
         withContext(Dispatchers.Main) {
             val answer = CompletableDeferred<PairingChoice>()
-            pairingSheet = PairingSheet(this@MainActivity, comparison, deviceName) { answer.complete(it) }.also { it.show() }
+            pairingSheet = PairingSheet(
+                this@MainActivity,
+                comparison,
+                deviceName,
+                // Cancel while it waits: leave, which ends the connection and the pairing.
+                onCancel = { finish() },
+            ) { answer.complete(it) }.also { it.show() }
             answer.await()
         }
 

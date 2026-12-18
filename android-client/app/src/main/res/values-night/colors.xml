@@ -1,4 +1,6 @@
 <resources>
  <!-- Dark: night ivory is the brand night. Roles come from colors_m3.xml. -->
  <color name="brand_ivory">#0C141D</color>
+ <color name="status_ready">#6CCB5F</color>
+ <color name="status_caution">#FCE100</color>
 </resources>

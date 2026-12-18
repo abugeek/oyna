@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -81,6 +82,8 @@ class ConnectActivity : ComponentActivity() {
     }
     private lateinit var thisDevice: ThisDevicePage
     private var nearby: List<NearbyHost> = emptyList()
+    /** When the Devices page first showed nothing, for the help line after a while. */
+    private var emptySinceMs = 0L
     private var discoveryFailed = false
     private var trusted: List<TrustedDevice> = emptyList()
     /** Opened off the main thread by [loadTrusted]; null until then. */
@@ -181,6 +184,8 @@ class ConnectActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             if (intent?.action == ACTION_OPEN_DEVICE) {
                 takeShortcut(intent)
+            } else if (intent?.action == ACTION_SCAN_QR) {
+                startQrScan()
             } else if (intent?.data != null) {
                 openFromLink(intent?.data)
             } else if (!OnboardingPrefs.isDone(this)) {
@@ -192,7 +197,15 @@ class ConnectActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == ACTION_OPEN_DEVICE) takeShortcut(intent) else openFromLink(intent.data)
+        when (intent.action) {
+            ACTION_OPEN_DEVICE -> takeShortcut(intent)
+            // From the last step of first-run setup: show Devices and open the camera.
+            ACTION_SCAN_QR -> {
+                navigation.selectedItemId = R.id.place_devices
+                startQrScan()
+            }
+            else -> openFromLink(intent.data)
+        }
     }
 
     /** A device picked from the launcher's long-press menu. */
@@ -464,9 +477,13 @@ class ConnectActivity : ComponentActivity() {
         val all = cards()
         refreshPreviews(all)
         if (all.isEmpty()) {
-            page.addView(emptyState(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            if (emptySinceMs == 0L) emptySinceMs = System.currentTimeMillis()
+            page.addView(emptyState(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                setMargins(16.dp, 8.dp, 16.dp, 16.dp)
+            })
             return
         }
+        emptySinceMs = 0L
         if (ComposeFlag.isOn(this)) {
             page.addView(composeDevices(all), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             return
@@ -504,7 +521,7 @@ class ConnectActivity : ComponentActivity() {
                 addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
                     text = getString(R.string.home_permissions_dismiss)
                     isAllCaps = false
-                    minHeight = 40.dp
+                    minHeight = 48.dp
                     setOnClickListener {
                         OnboardingPrefs.setPermissionsBannerDismissed(this@ConnectActivity, true)
                         renderDevices()
@@ -513,7 +530,7 @@ class ConnectActivity : ComponentActivity() {
                 addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                     text = getString(R.string.home_permissions_review)
                     isAllCaps = false
-                    minHeight = 40.dp
+                    minHeight = 48.dp
                     setOnClickListener {
                         startActivity(
                             Intent(this@ConnectActivity, OnboardingActivity::class.java)
@@ -684,6 +701,16 @@ class ConnectActivity : ComponentActivity() {
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_TitleMedium)
                 setTextColor(ConsoleStyle.text(context))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // Actions were long-press only; this button shows the same menu.
+            if (card.remembered != null || (card.known && card.nearby == null && card.device?.canWake == true)) {
+                addView(ImageButton(context).apply {
+                    setImageResource(R.drawable.ic_sym_more_horiz)
+                    imageTintList = android.content.res.ColorStateList.valueOf(ConsoleStyle.muted(context))
+                    background = null
+                    contentDescription = getString(R.string.card_more_named, card.name)
+                    setOnClickListener { view -> showCardMenu(view, card) }
+                }, LinearLayout.LayoutParams(48.dp, 48.dp).apply { marginStart = 4.dp })
+            }
             if (!card.known) addView(TextView(context).apply {
                 text = getString(R.string.devices_nearby_tag)
                 TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_LabelSmall)
@@ -692,11 +719,12 @@ class ConnectActivity : ComponentActivity() {
                 background = GradientDrawable().apply { cornerRadius = 50f.dp(); setColor(ConsoleStyle.surface(context)) }
             })
         }
+        // Theme colours, so the dots keep their contrast in light and dark mode.
         val dotColor = when {
-            card.nearby?.isLoginWindow == true -> 0xFFF59E0B.toInt()
-            !card.known -> 0xFF55C6BE.toInt()
-            card.nearby != null -> 0xFF22C55E.toInt()
-            else -> 0xFF8A949E.toInt()
+            card.nearby?.isLoginWindow == true -> getColor(R.color.status_caution)
+            !card.known -> ConsoleStyle.accent(this)
+            card.nearby != null -> getColor(R.color.status_ready)
+            else -> getColor(R.color.m3_outline)
         }
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -719,7 +747,7 @@ class ConnectActivity : ComponentActivity() {
         }
         val label = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(14.dp, 12.dp, 14.dp, 14.dp)
+            setPadding(14.dp, 12.dp, 6.dp, 14.dp)
             addView(nameRow)
             addView(statusRow)
         }
@@ -729,7 +757,6 @@ class ConnectActivity : ComponentActivity() {
                 cardElevation = 2f.dp()
                 setCardBackgroundColor(ConsoleStyle.surface(context))
                 strokeWidth = 0
-                alpha = if (card.nearby == null) 0.75f else 1f
             } else {
                 cardElevation = 0f
                 setCardBackgroundColor(ConsoleStyle.canvas(context))
@@ -738,6 +765,9 @@ class ConnectActivity : ComponentActivity() {
             }
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
+                // Only the picture fades for one of your devices that's away;
+                // the name and status keep full contrast.
+                if (card.known && card.nearby == null) picture.alpha = 0.6f
                 addView(picture, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 92.dp))
                 addView(label)
             })
@@ -888,7 +918,7 @@ class ConnectActivity : ComponentActivity() {
         gravity = Gravity.CENTER
         setPadding(32.dp, 0, 32.dp, 48.dp)
         // Ivory belongs to first-run and empty screens (native-experience.md).
-        background = GradientDrawable().apply { cornerRadius = 28f.dp(); setColor(ConsoleStyle.ivory(context)) }
+        background = GradientDrawable().apply { cornerRadius = ConsoleStyle.cardRadius(context); setColor(ConsoleStyle.ivory(context)) }
         addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_console_mark)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -929,6 +959,22 @@ class ConnectActivity : ComponentActivity() {
                 setPadding(8.dp, 0, 0, 0)
             })
         })
+        // After a while with nothing found, say what usually fixes it
+        // instead of spinning forever.
+        if (!discoveryFailed) {
+            val waited = System.currentTimeMillis() - emptySinceMs
+            if (waited >= EMPTY_HELP_AFTER_MS) {
+                addView(TextView(context).apply {
+                    text = getString(R.string.empty_help)
+                    gravity = Gravity.CENTER
+                    TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodySmall)
+                    setTextColor(ConsoleStyle.muted(context))
+                    setPadding(0, 12.dp, 0, 0)
+                })
+            } else {
+                postDelayed({ if (isAttachedToWindow && cards().isEmpty()) renderDevices() }, EMPTY_HELP_AFTER_MS - waited)
+            }
+        }
     }
 
     private fun Float.dp(): Float = this * resources.displayMetrics.density
@@ -998,6 +1044,9 @@ class ConnectActivity : ComponentActivity() {
         const val KEY_PLACE = "place"
         const val WAKE_TIMEOUT_MS = 30_000L
         const val ACTION_OPEN_DEVICE = "oyna.abugeek.mobile.OPEN_DEVICE"
+        private const val EMPTY_HELP_AFTER_MS = 20_000L
+        /** Opens the QR scanner on the Devices page. It only opens the camera, so it is harmless if another app sends it. */
+        const val ACTION_SCAN_QR = "oyna.abugeek.mobile.SCAN_QR"
         const val EXTRA_DEVICE = "device"
         const val SHORTCUT_WAIT_MS = 3_000L
         const val MAX_SHORTCUTS = 4

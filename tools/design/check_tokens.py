@@ -60,6 +60,10 @@ expectations = [
     ("windows-app/Oyna.WinUI/PairingSheet.xaml", "type.pairing-digits", rf'FontSize="{digits}"'),
     ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"textSize = {digits}f"),
     ("ios-client/Sources/App/DevicesHome.swift", "radius.card", rf"cornerRadius: {card}\b"),
+    ("ios-client/Sources/App/OynaBrand.swift", "radius.card", rf"static let card: CGFloat = {card}\b"),
+    ("ios-client/Sources/App/OynaBrand.swift", "radius.panel", rf"static let panel: CGFloat = {panel}\b"),
+    ("android-client/app/src/main/java/oyna/abugeek/mobile/ConsoleStyle.kt", "radius.card", rf"CARD_RADIUS_DP = {card}f"),
+    ("android-client/app/src/main/java/oyna/abugeek/mobile/ConsoleStyle.kt", "radius.panel", rf"PANEL_RADIUS_DP = {panel}f"),
     ("android-client/app/src/main/java/oyna/abugeek/mobile/ConnectActivity.kt", "motion.wake-timeout",
      "WAKE_TIMEOUT_MS = " + f"{int(wake_ms):_}".replace("_", "_?") + "L"),
 ]
