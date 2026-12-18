@@ -787,16 +787,9 @@ mod engine {
             peer: std::net::SocketAddr,
             outcome: &oyna_host_engine::SendFilesOutcome,
         ) {
-            let device = self
-                .0
-                .send_target
-                .lock()
-                .map(|name| name.clone())
-                .unwrap_or_default();
-            let device = if device.is_empty() {
-                "The device".to_owned()
-            } else {
-                device
+            let device = match self.0.send_target.lock() {
+                Ok(name) if !name.is_empty() => name.clone(),
+                _ => "The device".to_owned(),
             };
             tracing::info!(%peer, delivered = outcome.delivered(), "winui host: files sent");
             if let Ok(mut slot) = self.0.send_result.lock() {
