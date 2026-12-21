@@ -4038,6 +4038,22 @@ async fn a_one_off_visitor_gets_no_thumbnail_even_with_control() {
 }
 
 #[tokio::test]
+async fn someone_elses_saved_device_gets_no_thumbnail() {
+    let mut access = ViewerAccess::new(false, Instant::now());
+    // What admission does for a trusted device that is not the person's own.
+    access.deny_thumbnails();
+    assert!(
+        access.control_allowed(Instant::now()),
+        "it still has control"
+    );
+    let reply = preconnect_thumbnail_reply(access).await;
+    assert!(
+        reply.is_none(),
+        "a live picture of the screen goes only to the person's own devices"
+    );
+}
+
+#[tokio::test]
 async fn a_controller_only_guest_gets_no_thumbnail() {
     let mut access = ViewerAccess::new(false, Instant::now());
     access.mark_controller_only();

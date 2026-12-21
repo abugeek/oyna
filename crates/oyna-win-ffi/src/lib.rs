@@ -52,6 +52,7 @@ mod presenter;
 mod prompts;
 mod session;
 mod strings;
+mod thumbnail;
 
 use std::ffi::c_char;
 
@@ -63,9 +64,9 @@ pub use host::{
     OYNA_SEND_DELIVERED, OYNA_SEND_NONE, OYNA_SEND_NOT_DELIVERED, OynaHost, OynaHostConfig,
     OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
     oyna_host_clear_history, oyna_host_close_pairing, oyna_host_controller_driver_detail,
-    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
-    oyna_host_send_files, oyna_host_send_result, oyna_host_set_paused, oyna_host_start,
-    oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_host_viewer_name,
+    oyna_host_device_connected, oyna_host_error, oyna_host_free, oyna_host_is_paused,
+    oyna_host_scan_offer_qr, oyna_host_send_files, oyna_host_send_result, oyna_host_set_paused,
+    oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_host_viewer_name,
     oyna_virtual_display_available,
 };
 pub use identity::{
@@ -115,6 +116,7 @@ pub use session::{
     oyna_session_set_paused, oyna_session_set_pointer_sensitivity, oyna_session_state,
     oyna_session_trigger_tcp_fallback, oyna_session_update_pad, oyna_session_update_pad_raw,
 };
+pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch};
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
 /// version differs, so a stale copy beside the executable is caught at launch
@@ -161,7 +163,12 @@ pub use session::{
 /// Version 18 added `oyna_host_send_files` and `oyna_host_send_result`:
 /// files from this PC to the device connected now (a phone that said it can
 /// receive), with `OYNA_SEND_*` for how the transfer ended.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 18;
+/// Version 19 added `oyna_host_device_connected` (which trusted device is on
+/// this PC now, for the device list) and the name a one-off visitor gives for
+/// itself in the consent and remember prompts' `digits`, and
+/// `oyna_thumbnail_fetch` (a live picture for the card of one of your own
+/// devices, decoded with Windows' H.264 decoder).
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 19;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

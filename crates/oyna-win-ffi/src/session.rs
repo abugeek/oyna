@@ -775,9 +775,9 @@ impl SessionSink for FfiSink {
     }
 }
 
-struct ParsedConnect {
-    request: ConnectRequest,
-    identity: Option<Arc<DeviceRuntime>>,
+pub(crate) struct ParsedConnect {
+    pub(crate) request: ConnectRequest,
+    pub(crate) identity: Option<Arc<DeviceRuntime>>,
 }
 
 /// Open a session. Returns immediately.
@@ -2651,7 +2651,7 @@ extern "C" fn presenter_relative_released(owner: *mut c_void) {
 /// # Safety
 ///
 /// `request` must be null or readable; `identity` null or live.
-unsafe fn parse_request(
+pub(crate) unsafe fn parse_request(
     request: *const OynaConnectRequest,
     identity: *const OynaIdentity,
 ) -> Result<ParsedConnect, String> {

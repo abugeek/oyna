@@ -57,15 +57,15 @@ public sealed class DeviceCard
         {
             if (NeedsUpdate)
             {
-                return "Needs an Oyna update";
+                return Strings.Get("card.needs_update");
             }
             if (!IsKnown)
             {
-                return "New device nearby · Click to add";
+                return Strings.Get("card.new_nearby");
             }
             var state = !IsNearby
-                ? "Not seen nearby"
-                : IsLoginScreen ? "At the login screen" : "Ready";
+                ? Strings.Get("card.not_seen")
+                : IsLoginScreen ? Strings.Get("card.login_screen") : Strings.Get("card.ready");
             var lastUsed = LastUsedText(LastUsedUnix, DateTimeOffset.UtcNow);
             return lastUsed.Length == 0 ? state : $"{state} · {lastUsed}";
         }
@@ -131,6 +131,13 @@ public sealed class DeviceCard
 
     public double ThumbnailOpacity => IsKnown ? 0.85 : 0.3;
 
+    /// <summary>
+    /// The live picture for cards in "My devices"; every other card keeps
+    /// <see cref="PreviewSlot.None"/> and its silhouette. Set by the page
+    /// before the card is shown, and not part of <see cref="SameAs"/>.
+    /// </summary>
+    public PreviewSlot Preview { get; set; } = PreviewSlot.None;
+
     /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
     public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
 
@@ -141,8 +148,8 @@ public sealed class DeviceCard
     public string AccessibleName => $"{Name}, {StatusLine}";
 
     public string AccessibleHint => IsKnown
-        ? "Opens this device in a window"
-        : "Adds this device after you compare a code";
+        ? Strings.Get("card.opens_hint")
+        : Strings.Get("card.adds_hint");
 
     internal bool SameAs(DeviceCard other) =>
         Name == other.Name && CanonicalName == other.CanonicalName &&

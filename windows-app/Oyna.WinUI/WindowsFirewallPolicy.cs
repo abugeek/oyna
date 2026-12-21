@@ -138,12 +138,12 @@ internal static class WindowsFirewallPolicy
 
     internal static string FormatBlockedMessage(FirewallStatus status, string? profileName = null)
     {
-        var label = string.IsNullOrWhiteSpace(profileName) ? "this network" : profileName;
+        var label = string.IsNullOrWhiteSpace(profileName) ? Strings.Get("network.this_network") : profileName;
         if (status.IsBlockedOnPublic)
         {
-            return $"Windows Firewall is blocking nearby devices because {label} is set to Public. Click Allow in Firewall so Oyna works on both Private and Public networks.";
+            return Strings.Format("network.blocked_public", label);
         }
-        return $"Windows Firewall is blocking nearby devices on {label}. Click Allow in Firewall so your other devices can connect.";
+        return Strings.Format("network.blocked", label);
     }
 
     internal static string NormalizePath(string? path)

@@ -71,6 +71,13 @@
                     <Border
                         Background="{ThemeResource OynaAccentBrush}"
                         Opacity="{x:Bind ThumbnailOpacity}" />
+                    <!-- A live picture of one of your own devices, refreshed every 30 s while this page is open. -->
+                    <Border CornerRadius="12,12,0,0" Visibility="{x:Bind Preview.ImageVisibility, Mode=OneWay}">
+                        <Image
+                            Source="{x:Bind Preview.Image, Mode=OneWay}"
+                            Stretch="UniformToFill"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
                     <Border>
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -83,6 +90,7 @@
                     <FontIcon
                         Glyph="{x:Bind Glyph}"
                         FontSize="36"
+                        Visibility="{x:Bind Preview.PlaceholderVisibility, Mode=OneWay}"
                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                         AutomationProperties.AccessibilityView="Raw" />
                     <Border
@@ -142,8 +150,8 @@
                             BorderThickness="0"
                             Tag="{x:Bind CardKey}"
                             Click="CardMoreButton_Click"
-                            ToolTipService.ToolTip="More options"
-                            AutomationProperties.Name="More options">
+                            local:Loc.ToolTip="main.more_options_tip"
+                            local:Loc.AutomationName="main.more_options_tip">
                             <FontIcon Glyph="&#xE712;" FontSize="14" />
                         </Button>
                     </Grid>
@@ -170,8 +178,8 @@
                     Visibility="Collapsed"
                     VerticalAlignment="Center"
                     Click="QuickShareStatus_Click"
-                    ToolTipService.ToolTip="Share this PC is on"
-                    AutomationProperties.Name="Share this PC is on"
+                    local:Loc.ToolTip="main.sharing_pane_beacon_tip"
+                    local:Loc.AutomationName="main.sharing_pane_beacon_tip"
                     AutomationProperties.AutomationId="SharingPaneBeacon">
                     <Ellipse
                         x:Name="SharingPaneDot"
@@ -187,7 +195,7 @@
         <NavigationView.MenuItems>
             <NavigationViewItem
                 x:Name="DevicesNav"
-                Content="Devices"
+                local:Loc.Content="main.devices"
                 AutomationProperties.AutomationId="DevicesNav">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE7F4;" />
@@ -195,7 +203,7 @@
             </NavigationViewItem>
             <NavigationViewItem
                 x:Name="ThisPcNav"
-                Content="This PC"
+                local:Loc.Content="main.this_pc"
                 AutomationProperties.AutomationId="ThisPcNav">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE977;" />
@@ -211,7 +219,7 @@
         <NavigationView.FooterMenuItems>
             <NavigationViewItem
                 x:Name="SettingsNav"
-                Content="Settings"
+                local:Loc.Content="main.settings"
                 AutomationProperties.AutomationId="SettingsNav">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE713;" />
@@ -232,7 +240,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock
-                            Text="Devices"
+                            local:Loc.Text="main.devices"
                             Style="{StaticResource OynaTitleTextBlockStyle}"
                             VerticalAlignment="Center"
                             AutomationProperties.HeadingLevel="Level1" />
@@ -240,9 +248,9 @@
                             x:Name="QuickFilterBox"
                             Grid.Column="1"
                             Width="240"
-                            PlaceholderText="Filter devices (Ctrl+K)…"
+                            local:Loc.PlaceholderText="devices.search_placeholder"
                             TextChanged="QuickFilterBox_TextChanged"
-                            AutomationProperties.Name="Filter devices"
+                            local:Loc.AutomationName="main.quick_filter_a11y"
                             AutomationProperties.AutomationId="QuickFilterBox" />
                     </Grid>
 
@@ -255,32 +263,32 @@
                             <Button
                                 x:Name="QuickQrPairButton"
                                 Click="QuickQrPair_Click"
-                                AutomationProperties.Name="Pair with QR code"
+                                local:Loc.AutomationName="devices.qr_pair"
                                 AutomationProperties.AutomationId="QuickQrPairButton">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xED14;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="QuickQrPairText" Text="Pair with QR code" />
+                                    <TextBlock x:Name="QuickQrPairText" local:Loc.Text="devices.qr_pair" />
                                 </StackPanel>
                             </Button>
                             <Button
                                 x:Name="HelpSomeoneButton"
                                 Click="HelpSomeone_Click"
-                                AutomationProperties.Name="Help someone"
-                                AutomationProperties.HelpText="See another person's screen once, view only, after they allow it"
+                                local:Loc.AutomationName="main.help_someone_a11y"
+                                local:Loc.HelpText="main.help_someone_a11y_help"
                                 AutomationProperties.AutomationId="HelpSomeoneButton">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE716;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="Help someone" />
+                                    <TextBlock local:Loc.Text="main.help_someone_a11y" />
                                 </StackPanel>
                             </Button>
                             <Button
                                 x:Name="OpenByAddressButton"
                                 Click="OpenByAddress_Click"
-                                AutomationProperties.Name="Open a device by address"
+                                local:Loc.AutomationName="main.open_by_address_a11y"
                                 AutomationProperties.AutomationId="OpenByAddressButton">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE774;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="Open by address…" />
+                                    <TextBlock local:Loc.Text="main.open_by_address" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>
@@ -298,12 +306,12 @@
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
                                 <Button
                                     x:Name="StaleKeepButton"
-                                    Content="Keep"
+                                    local:Loc.Content="devices.keep"
                                     Click="StaleKeep_Click"
                                     AutomationProperties.AutomationId="StaleKeepButton" />
                                 <Button
                                     x:Name="StaleRemoveButton"
-                                    Content="Remove"
+                                    local:Loc.Content="devices.remove"
                                     Click="StaleRemove_Click"
                                     AutomationProperties.AutomationId="StaleRemoveButton" />
                             </StackPanel>
@@ -321,7 +329,7 @@
                         <InfoBar.ActionButton>
                             <Button
                                 x:Name="PermissionBannerButton"
-                                Content="Allow in Firewall"
+                                local:Loc.Content="onboarding.step.permissions.network_action"
                                 Click="OpenNetworkSettings_Click"
                                 AutomationProperties.AutomationId="PermissionBannerButton" />
                         </InfoBar.ActionButton>
@@ -374,13 +382,13 @@
                                 </Viewbox>
                             </Border>
                             <TextBlock
-                                Text="Open Oyna on your other device"
+                                local:Loc.Text="main.open_oyna_on_your"
                                 Style="{StaticResource SubtitleTextBlockStyle}"
                                 HorizontalAlignment="Center"
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                             <TextBlock
-                                Text="Both devices need to be on the same Wi-Fi. It will appear here by itself."
+                                local:Loc.Text="main.both_devices_need_to"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 HorizontalAlignment="Center"
                                 TextAlignment="Center"
@@ -391,11 +399,11 @@
                                 HorizontalAlignment="Center"
                                 Padding="18,10"
                                 Click="QuickQrPair_Click"
-                                AutomationProperties.Name="Pair with QR code"
+                                local:Loc.AutomationName="devices.qr_pair"
                                 AutomationProperties.AutomationId="EmptyQrPairButton">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xED14;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="EmptyQrPairText" Text="Pair with QR code" />
+                                    <TextBlock x:Name="EmptyQrPairText" local:Loc.Text="devices.qr_pair" />
                                 </StackPanel>
                             </Button>
                             <Border
@@ -409,7 +417,7 @@
                                     <ProgressRing IsActive="True" Width="15" Height="15" />
                                     <TextBlock
                                         x:Name="LookingText"
-                                        Text="Looking nearby…"
+                                        local:Loc.Text="main.looking"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         AutomationProperties.LiveSetting="Polite" />
@@ -434,7 +442,7 @@
                     <StackPanel x:Name="YoursSection" Spacing="10" Visibility="Collapsed">
                         <TextBlock
                             x:Name="MyDevicesSectionHeader"
-                            Text="My Devices"
+                            local:Loc.Text="devices.my_devices"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             AutomationProperties.HeadingLevel="Level2" />
@@ -445,14 +453,14 @@
                             ItemClick="DeviceGrid_ItemClick"
                             ContainerContentChanging="DeviceGrid_ContainerContentChanging"
                             ItemTemplate="{StaticResource DeviceCardTemplate}"
-                            AutomationProperties.Name="My Devices"
+                            local:Loc.AutomationName="devices.my_devices"
                             AutomationProperties.AutomationId="YoursGrid" />
                     </StackPanel>
 
                     <StackPanel x:Name="SavedSection" Spacing="10" Visibility="Collapsed">
                         <TextBlock
                             x:Name="SavedSectionHeader"
-                            Text="Saved"
+                            local:Loc.Text="devices.saved"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             AutomationProperties.HeadingLevel="Level2" />
@@ -463,14 +471,14 @@
                             ItemClick="DeviceGrid_ItemClick"
                             ContainerContentChanging="DeviceGrid_ContainerContentChanging"
                             ItemTemplate="{StaticResource DeviceCardTemplate}"
-                            AutomationProperties.Name="Saved devices"
+                            local:Loc.AutomationName="main.saved_grid_a11y"
                             AutomationProperties.AutomationId="SavedGrid" />
                     </StackPanel>
 
                     <StackPanel x:Name="NearbySection" Spacing="10" Visibility="Collapsed">
                         <TextBlock
                             x:Name="NearbySectionHeader"
-                            Text="Nearby"
+                            local:Loc.Text="devices.nearby"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             AutomationProperties.HeadingLevel="Level2" />
@@ -481,7 +489,7 @@
                             ItemClick="DeviceGrid_ItemClick"
                             ContainerContentChanging="DeviceGrid_ContainerContentChanging"
                             ItemTemplate="{StaticResource DeviceCardTemplate}"
-                            AutomationProperties.Name="Nearby devices"
+                            local:Loc.AutomationName="main.nearby_grid_a11y"
                             AutomationProperties.AutomationId="NearbyGrid" />
                     </StackPanel>
                 </StackPanel>
@@ -491,7 +499,7 @@
             <ScrollViewer x:Name="ThisPcPlace" Visibility="Collapsed">
                 <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                     <TextBlock
-                        Text="This PC"
+                        local:Loc.Text="main.this_pc"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
 
@@ -506,23 +514,23 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="Share this PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock local:Loc.Text="main.share_this_pc" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
                                     x:Name="ShareStatusText"
-                                    Text="Off. Your other devices can't see this PC."
+                                    local:Loc.Text="main.share_status"
                                     TextWrapping="Wrap"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    AutomationProperties.Name="Sharing status"
+                                    local:Loc.AutomationName="main.share_status_a11y"
                                     AutomationProperties.LiveSetting="Polite" />
                             </StackPanel>
                             <ToggleSwitch
                                 x:Name="ShareToggle"
                                 Grid.Column="1"
                                 MinWidth="0"
-                                OnContent="On"
-                                OffContent="Off"
+                                local:Loc.OnContent="common.on"
+                                local:Loc.OffContent="common.off"
                                 Toggled="ShareToggle_Toggled"
-                                AutomationProperties.Name="Share this PC"
+                                local:Loc.AutomationName="main.share_this_pc"
                                 AutomationProperties.AutomationId="ShareToggle" />
                         </Grid>
                     </Border>
@@ -533,13 +541,13 @@
                         Visibility="Collapsed"
                         IsClosable="False"
                         Severity="Warning"
-                        Title="Windows Firewall is blocking nearby devices"
+                        local:Loc.Title="main.share_firewall_banner_title"
                         AutomationProperties.LiveSetting="Polite"
                         AutomationProperties.AutomationId="ShareFirewallBanner">
                         <InfoBar.ActionButton>
                             <Button
                                 x:Name="ShareFirewallAllowButton"
-                                Content="Allow in Firewall"
+                                local:Loc.Content="onboarding.step.permissions.network_action"
                                 Click="OpenNetworkSettings_Click"
                                 AutomationProperties.AutomationId="ShareFirewallAllowButton" />
                         </InfoBar.ActionButton>
@@ -556,23 +564,23 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock
-                                    Text="Match the other screen"
+                                    local:Loc.Text="main.match_the_other_screen"
                                     Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
                                     x:Name="MatchSessionText"
                                     TextWrapping="Wrap"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    AutomationProperties.Name="Screen matching for this session"
+                                    local:Loc.AutomationName="main.match_session_a11y"
                                     AutomationProperties.LiveSetting="Polite" />
                             </StackPanel>
                             <ToggleSwitch
                                 x:Name="MatchSessionToggle"
                                 Grid.Column="1"
                                 MinWidth="0"
-                                OnContent="On"
-                                OffContent="Off"
+                                local:Loc.OnContent="common.on"
+                                local:Loc.OffContent="common.off"
                                 Toggled="MatchSessionToggle_Toggled"
-                                AutomationProperties.Name="Match the other screen for this session"
+                                local:Loc.AutomationName="main.match_session_a11y_2"
                                 AutomationProperties.AutomationId="MatchSessionToggle" />
                         </Grid>
                     </Border>
@@ -594,20 +602,20 @@
                                         FontSize="16"
                                         Visibility="Collapsed"
                                         AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="Controllers" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock local:Loc.Text="main.controllers" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 </StackPanel>
                                 <TextBlock
                                     x:Name="ControllerDriverText"
-                                    Text="Checked while sharing is on."
+                                    local:Loc.Text="main.controller_driver"
                                     TextWrapping="Wrap"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    AutomationProperties.Name="Controller driver status"
+                                    local:Loc.AutomationName="main.controller_driver_a11y"
                                     AutomationProperties.LiveSetting="Polite" />
                             </StackPanel>
                             <Button
                                 x:Name="InstallControllerDriverButton"
                                 Grid.Column="1"
-                                Content="Install Controller Driver"
+                                local:Loc.Content="main.install_controller_driver"
                                 Visibility="Collapsed"
                                 Click="InstallControllerDriver_Click"
                                 AutomationProperties.AutomationId="InstallControllerDriverButton" />
@@ -619,7 +627,7 @@
                         IsOpen="False"
                         IsClosable="True"
                         Severity="Warning"
-                        Title="Controller connected, but ViGEmBus driver is not installed on the host."
+                        local:Loc.Title="main.controller_driver_title"
                         AutomationProperties.LiveSetting="Polite"
                         AutomationProperties.AutomationId="ControllerDriverInfo" />
 
@@ -637,12 +645,12 @@
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock
                                     x:Name="SendFilesTitle"
-                                    Text="Send files to the connected device"
+                                    local:Loc.Text="main.send_files_title"
                                     Style="{StaticResource BodyStrongTextBlockStyle}"
                                     TextWrapping="Wrap" />
                                 <TextBlock
                                     x:Name="SendFilesText"
-                                    Text="A phone saves them in its Downloads (Android) or in Files › Oyna (iPhone)."
+                                    local:Loc.Text="main.send_files"
                                     TextWrapping="Wrap"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     AutomationProperties.LiveSetting="Polite"
@@ -651,7 +659,7 @@
                             <Button
                                 x:Name="SendFilesButton"
                                 Grid.Column="1"
-                                Content="Send Files…"
+                                local:Loc.Content="session.send_files"
                                 VerticalAlignment="Center"
                                 Click="SendFiles_Click"
                                 AutomationProperties.AutomationId="SendFilesButton" />
@@ -663,14 +671,14 @@
                         IsOpen="False"
                         IsClosable="True"
                         Severity="Success"
-                        Title="Files arrived"
+                        local:Loc.Title="main.files_title"
                         CloseButtonClick="FilesInfo_CloseButtonClick"
                         AutomationProperties.LiveSetting="Polite"
                         AutomationProperties.AutomationId="FilesInfo">
                         <InfoBar.ActionButton>
                             <Button
                                 x:Name="ShowFilesButton"
-                                Content="Show in File Explorer"
+                                local:Loc.Content="main.show_files"
                                 Click="ShowFiles_Click"
                                 AutomationProperties.AutomationId="ShowFilesButton" />
                         </InfoBar.ActionButton>
@@ -680,12 +688,12 @@
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock
-                                Text="Paired devices"
+                                local:Loc.Text="main.paired_devices"
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 AutomationProperties.HeadingLevel="Level2" />
                             <TextBlock
                                 x:Name="TrustedText"
-                                Text="No devices added yet."
+                                local:Loc.Text="main.trusted"
                                 TextWrapping="Wrap"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 AutomationProperties.LiveSetting="Polite" />
@@ -693,7 +701,7 @@
                             <StackPanel x:Name="MyDevicesListSection" Spacing="8" Visibility="Collapsed">
                                 <TextBlock
                                     x:Name="MyDevicesListHeader"
-                                    Text="My Devices"
+                                    local:Loc.Text="devices.my_devices"
                                     Style="{StaticResource BodyStrongTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     AutomationProperties.HeadingLevel="Level3" />
@@ -725,17 +733,17 @@
                                                     </StackPanel>
                                                     <Button
                                                         Grid.Column="1"
-                                                        Content="Rename…"
+                                                        local:Loc.Content="devices.rename"
                                                         Tag="{x:Bind PublicKeyHex}"
                                                         Click="RenameTrustedDevice_Click"
                                                         VerticalAlignment="Center" />
                                                     <Button
                                                         Grid.Column="2"
-                                                        Content="Remove"
+                                                        local:Loc.Content="devices.remove"
                                                         Tag="{x:Bind PublicKeyHex}"
                                                         Click="RemoveTrustedDevice_Click"
-                                                        ToolTipService.ToolTip="Removes it from all your devices"
-                                                        AutomationProperties.HelpText="Removes it from all your devices"
+                                                        local:Loc.ToolTip="devices.remove_mine_hint"
+                                                        local:Loc.HelpText="devices.remove_mine_hint"
                                                         VerticalAlignment="Center" />
                                                 </Grid>
                                             </Border>
@@ -747,7 +755,7 @@
                             <StackPanel x:Name="SavedDevicesListSection" Spacing="8" Visibility="Collapsed">
                                 <TextBlock
                                     x:Name="SavedDevicesListHeader"
-                                    Text="Saved"
+                                    local:Loc.Text="devices.saved"
                                     Style="{StaticResource BodyStrongTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     AutomationProperties.HeadingLevel="Level3" />
@@ -780,13 +788,13 @@
                                                         </StackPanel>
                                                         <Button
                                                             Grid.Column="1"
-                                                            Content="Rename…"
+                                                            local:Loc.Content="devices.rename"
                                                             Tag="{x:Bind PublicKeyHex}"
                                                             Click="RenameTrustedDevice_Click"
                                                             VerticalAlignment="Center" />
                                                         <Button
                                                             Grid.Column="2"
-                                                            Content="Remove"
+                                                            local:Loc.Content="devices.remove"
                                                             Tag="{x:Bind PublicKeyHex}"
                                                             Click="RemoveTrustedDevice_Click"
                                                             VerticalAlignment="Center" />
@@ -800,35 +808,35 @@
                                                             </Grid.ColumnDefinitions>
                                                             <ToggleSwitch
                                                                 Grid.Column="0"
-                                                                Header="Ask me each time"
+                                                                local:Loc.Header="devices.ask_each_time"
                                                                 MinWidth="0"
-                                                                OnContent="On"
-                                                                OffContent="Off"
+                                                                local:Loc.OnContent="common.on"
+                                                                local:Loc.OffContent="common.off"
                                                                 IsOn="{x:Bind AskEachTime}"
                                                                 Tag="{x:Bind PublicKeyHex}"
                                                                 Toggled="SavedAskEachTime_Toggled" />
                                                             <ToggleSwitch
                                                                 Grid.Column="1"
-                                                                Header="Clipboard"
+                                                                local:Loc.Header="devices.clipboard"
                                                                 MinWidth="0"
-                                                                OnContent="On"
-                                                                OffContent="Off"
+                                                                local:Loc.OnContent="common.on"
+                                                                local:Loc.OffContent="common.off"
                                                                 IsOn="{x:Bind ClipboardEnabled}"
                                                                 Tag="{x:Bind PublicKeyHex}"
                                                                 Toggled="SavedClipboard_Toggled" />
                                                             <ToggleSwitch
                                                                 Grid.Column="2"
-                                                                Header="Files"
+                                                                local:Loc.Header="devices.files"
                                                                 MinWidth="0"
-                                                                OnContent="On"
-                                                                OffContent="Off"
+                                                                local:Loc.OnContent="common.on"
+                                                                local:Loc.OffContent="common.off"
                                                                 IsOn="{x:Bind FilesEnabled}"
                                                                 Tag="{x:Bind PublicKeyHex}"
                                                                 Toggled="SavedFiles_Toggled" />
                                                         </Grid>
                                                         <Button
                                                             HorizontalAlignment="Left"
-                                                            Content="Make it my device"
+                                                            local:Loc.Content="devices.make_mine"
                                                             Tag="{x:Bind PublicKeyHex}"
                                                             Click="PromoteToMine_Click" />
                                                     </StackPanel>
@@ -841,16 +849,16 @@
 
                             <Button
                                 x:Name="AllowPairingButton"
-                                Content="Add a device…"
+                                local:Loc.Content="main.allow_pairing"
                                 Click="AllowPairing_Click"
                                 IsEnabled="False"
-                                AutomationProperties.Name="Add a device"
+                                local:Loc.AutomationName="main.allow_pairing_a11y"
                                 AutomationProperties.AutomationId="AllowPairingButton" />
                             <HyperlinkButton
                                 x:Name="SessionHistoryButton"
-                                Content="Recent sessions"
+                                local:Loc.Content="history.open"
                                 Click="SessionHistory_Click"
-                                AutomationProperties.Name="Recent sessions: who was on this PC"
+                                local:Loc.AutomationName="main.session_history_a11y"
                                 AutomationProperties.AutomationId="SessionHistoryButton" />
                             <!-- Active scan offer QR code (01-M4) -->
                             <StackPanel
@@ -871,17 +879,17 @@
                                         Width="180"
                                         Height="180"
                                         Stretch="Uniform"
-                                        AutomationProperties.Name="Pairing QR code"
-                                        AutomationProperties.HelpText="Scan with your phone to pair" />
+                                        local:Loc.AutomationName="main.host_qr_a11y"
+                                        local:Loc.HelpText="main.host_qr_a11y_help" />
                                 </Border>
                                 <TextBlock
-                                    Text="Scan with your phone to pair"
+                                    local:Loc.Text="main.host_qr_a11y_help"
                                     HorizontalAlignment="Center"
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <TextBlock
-                                Text="To add this PC from another device, choose Add a device, then pick this PC on the other device within two minutes and check that both screens show the same code."
+                                local:Loc.Text="main.to_add_this_pc"
                                 TextWrapping="Wrap"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -890,11 +898,11 @@
 
                     <ToggleSwitch
                         x:Name="ShareAtSignInToggle"
-                        Header="Share this PC again when I sign in"
+                        local:Loc.Header="main.share_at_sign_in"
                         Toggled="ShareAtSignInToggle_Toggled"
                         AutomationProperties.AutomationId="ShareAtSignInToggle" />
                     <TextBlock
-                        Text="This PC asks you before anyone sees it. With this on and sharing on, Oyna starts in the tray when you sign in to Windows and keeps sharing. Turning sharing off stops that too."
+                        local:Loc.Text="main.this_pc_asks_you"
                         TextWrapping="Wrap"
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -905,13 +913,13 @@
             <ScrollViewer x:Name="SettingsPlace" Visibility="Collapsed">
                 <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                     <TextBlock
-                        Text="Settings"
+                        local:Loc.Text="main.settings"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock x:Name="DeviceNameLabel" Text="Device name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="DeviceNameLabel" local:Loc.Text="settings.device_name" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -920,18 +928,18 @@
                                 <TextBox
                                     x:Name="DeviceNameBox"
                                     MaxLength="64"
-                                    AutomationProperties.Name="Device name"
+                                    local:Loc.AutomationName="settings.device_name"
                                     AutomationProperties.AutomationId="DeviceNameBox" />
                                 <Button
                                     x:Name="SaveDeviceNameButton"
                                     Grid.Column="1"
-                                    Content="Save"
+                                    local:Loc.Content="settings.save"
                                     Click="SaveDeviceName_Click"
                                     AutomationProperties.AutomationId="SaveDeviceNameButton" />
                             </Grid>
                             <TextBlock
                                 x:Name="DeviceNameHintText"
-                                Text="Other devices see this name when you connect or pair."
+                                local:Loc.Text="settings.device_name_hint"
                                 TextWrapping="Wrap"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -953,18 +961,18 @@
                             </Grid.ColumnDefinitions>
                             <ComboBox
                                 x:Name="SettingsRoleCombo"
-                                Header="Role on this PC"
+                                local:Loc.Header="settings.role"
                                 HorizontalAlignment="Stretch"
                                 SelectionChanged="SettingsRoleCombo_SelectionChanged"
                                 AutomationProperties.AutomationId="SettingsRoleCombo">
-                                <ComboBoxItem Content="Share this screen" Tag="share" />
-                                <ComboBoxItem Content="View other screens" Tag="view" />
-                                <ComboBoxItem Content="Both" Tag="both" />
+                                <ComboBoxItem local:Loc.Content="onboarding.step.role.share" Tag="share" />
+                                <ComboBoxItem local:Loc.Content="onboarding.step.role.view" Tag="view" />
+                                <ComboBoxItem local:Loc.Content="onboarding.step.role.both" Tag="both" />
                             </ComboBox>
                             <ComboBox
                                 x:Name="SettingsLanguageCombo"
                                 Grid.Column="1"
-                                Header="Language"
+                                local:Loc.Header="settings.language"
                                 HorizontalAlignment="Stretch"
                                 SelectionChanged="SettingsLanguageCombo_SelectionChanged"
                                 AutomationProperties.AutomationId="SettingsLanguageCombo">
@@ -984,23 +992,23 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <TextBlock
-                                        Text="Match the other screen"
+                                        local:Loc.Text="main.match_the_other_screen"
                                         Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock
                                         x:Name="MatchScreenText"
                                         TextWrapping="Wrap"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        AutomationProperties.Name="Screen matching status"
+                                        local:Loc.AutomationName="main.match_screen_a11y"
                                         AutomationProperties.LiveSetting="Polite" />
                                 </StackPanel>
                                 <ToggleSwitch
                                     x:Name="MatchScreenToggle"
                                     Grid.Column="1"
                                     MinWidth="0"
-                                    OnContent="On"
-                                    OffContent="Off"
+                                    local:Loc.OnContent="common.on"
+                                    local:Loc.OffContent="common.off"
                                     Toggled="MatchScreenToggle_Toggled"
-                                    AutomationProperties.Name="Match the other screen"
+                                    local:Loc.AutomationName="main.match_the_other_screen"
                                     AutomationProperties.AutomationId="MatchScreenToggle" />
                             </Grid>
                             <TextBlock
@@ -1013,26 +1021,26 @@
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Help" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock local:Loc.Text="main.help" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button
                                     x:Name="GetToKnowButton"
-                                    Content="Get to know Oyna"
+                                    local:Loc.Content="settings.get_to_know"
                                     Click="GetToKnow_Click"
                                     AutomationProperties.AutomationId="GetToKnowButton" />
                                 <Button
                                     x:Name="ShowTourAgainButton"
-                                    Content="Show the welcome tour again"
+                                    local:Loc.Content="settings.show_tour"
                                     Click="ShowTourAgain_Click"
                                     AutomationProperties.AutomationId="ShowTourAgainButton" />
                             </StackPanel>
                             <TextBlock
-                                Text="Copies a short report to the clipboard: the version and recent problems, nothing from your screen. Paste it into an email or chat to send it."
+                                local:Loc.Text="main.copies_a_short_report"
                                 TextWrapping="Wrap"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <Button
                                 x:Name="DiagnosticsButton"
-                                Content="Send a report…"
+                                local:Loc.Content="main.diagnostics"
                                 Click="Diagnostics_Click"
                                 AutomationProperties.AutomationId="DiagnosticsButton" />
                             <TextBlock
@@ -1047,11 +1055,11 @@
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock local:Loc.Text="main.about" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="VersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <ToggleSwitch
                                 x:Name="DetailsToggle"
-                                Header="Show technical details"
+                                local:Loc.Header="main.details"
                                 Toggled="DetailsToggle_Toggled"
                                 AutomationProperties.AutomationId="DetailsToggle" />
                         </StackPanel>
@@ -1059,56 +1067,56 @@
 
                     <Expander
                         x:Name="AdvancedPanel"
-                        Header="Advanced"
+                        local:Loc.Header="main.advanced"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch"
-                        AutomationProperties.Name="Advanced"
+                        local:Loc.AutomationName="main.advanced"
                         AutomationProperties.AutomationId="AdvancedPanel">
                         <StackPanel Spacing="10" Padding="0,4,0,8">
                             <TextBlock
-                                Text="Open a device by address"
+                                local:Loc.Text="main.open_by_address_a11y"
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 AutomationProperties.HeadingLevel="Level2" />
                             <TextBlock
-                                Text="For a device that doesn't appear by itself on the Devices page."
+                                local:Loc.Text="main.for_a_device_that"
                                 TextWrapping="Wrap"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBox
                                 x:Name="HostBox"
-                                Header="Address"
+                                local:Loc.Header="main.host"
                                 PlaceholderText="192.168.1.10"
-                                AutomationProperties.Name="Address"
+                                local:Loc.AutomationName="main.host"
                                 AutomationProperties.AutomationId="HostBox" />
                             <TextBox
                                 x:Name="PairingCodeBox"
-                                Header="Long code (older devices only)"
+                                local:Loc.Header="main.pairing_code"
                                 TextWrapping="Wrap"
-                                AutomationProperties.Name="Long code"
+                                local:Loc.AutomationName="main.pairing_code_a11y"
                                 AutomationProperties.AutomationId="PairingCodeBox" />
                             <ComboBox
                                 x:Name="AuthBox"
-                                Header="Open as"
+                                local:Loc.Header="main.auth"
                                 SelectedIndex="0"
-                                AutomationProperties.Name="Open as"
+                                local:Loc.AutomationName="main.auth"
                                 AutomationProperties.AutomationId="AuthBox">
-                                <ComboBoxItem Content="One of your devices" />
-                                <ComboBoxItem Content="With the long code" />
-                                <ComboBoxItem Content="Help someone (view only)" />
+                                <ComboBoxItem local:Loc.Content="main.one_of_your_devices" />
+                                <ComboBoxItem local:Loc.Content="main.with_the_long_code" />
+                                <ComboBoxItem local:Loc.Content="main.help_someone_view_only" />
                             </ComboBox>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button
                                     x:Name="PairButton"
-                                    Content="Add…"
+                                    local:Loc.Content="main.pair"
                                     Click="Pair_Click"
-                                    AutomationProperties.Name="Add this device"
+                                    local:Loc.AutomationName="main.pair_a11y"
                                     AutomationProperties.AutomationId="PairButton" />
                                 <Button
                                     x:Name="ConnectButton"
-                                    Content="Open"
+                                    local:Loc.Content="main.connect"
                                     Style="{StaticResource AccentButtonStyle}"
                                     Click="Connect_Click"
-                                    AutomationProperties.Name="Open this device"
+                                    local:Loc.AutomationName="main.connect_a11y"
                                     AutomationProperties.AutomationId="ConnectButton" />
                             </StackPanel>
                             <TextBlock
@@ -1119,12 +1127,12 @@
 
                             <ComboBox
                                 x:Name="CodecBox"
-                                Header="Picture format"
+                                local:Loc.Header="main.codec"
                                 SelectedIndex="2"
                                 Margin="0,12,0,0"
-                                AutomationProperties.Name="Picture format"
+                                local:Loc.AutomationName="main.codec"
                                 AutomationProperties.AutomationId="CodecBox">
-                                <ComboBoxItem Content="Automatic" />
+                                <ComboBoxItem local:Loc.Content="main.automatic" />
                                 <ComboBoxItem Content="H.264" />
                                 <ComboBoxItem Content="HEVC" />
                                 <ComboBoxItem Content="AV1" />
@@ -1139,12 +1147,12 @@
                 <StackPanel Padding="32,28,32,32" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                     <Button
                         x:Name="GetToKnowBackButton"
-                        Content="← Back to Settings"
+                        local:Loc.Content="main.get_to_know_back"
                         Click="GetToKnowBack_Click"
                         AutomationProperties.AutomationId="GetToKnowBackButton" />
                     <TextBlock
                         x:Name="GetToKnowTitleText"
-                        Text="Get to know Oyna"
+                        local:Loc.Text="know.title"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
                     <Border Style="{StaticResource PlaceCardStyle}">

@@ -14,15 +14,22 @@ public sealed partial class ConsentSheet : ContentDialog
 
     private readonly DispatcherTimer _controlTimer;
 
-    /// <param name="name">The asking device's name, or empty when it is not one of yours.</param>
-    /// <param name="address">Shown only with Settings → Show technical details.</param>
-    internal ConsentSheet(string name, string address, bool showDetails)
+    /// <param name="claimedName">
+    /// The name an unknown device gave for itself, or empty. Nothing checked it,
+    /// so the title quotes it and says the device is not one of yours.
+    /// </param>
+    /// <param name="address">
+    /// Shown with Settings → Show technical details, and always beside a claimed
+    /// name, so two devices with the same name can be told apart.
+    /// </param>
+    internal ConsentSheet(string claimedName, string address, bool showDetails)
     {
         InitializeComponent();
-        Title = name.Length > 0
-            ? $"{name} wants to see your screen"
-            : "A device you haven't added wants to see your screen";
-        if (showDetails && address.Length > 0)
+        var named = !string.IsNullOrWhiteSpace(claimedName);
+        Title = named
+            ? Strings.Format("consent.claimed_wants_to_see", claimedName.Trim())
+            : Strings.Get("consent.unknown_wants_to_see");
+        if ((showDetails || named) && address.Length > 0)
         {
             AddressText.Text = address;
             AddressText.Visibility = Visibility.Visible;
@@ -31,8 +38,8 @@ public sealed partial class ConsentSheet : ContentDialog
         _controlTimer.Tick += (_, _) =>
         {
             _controlTimer.Stop();
-            SecondaryButtonText = "Allow Control Too";
-            ControlHintText.Text = "Control lets it move the pointer and type on this PC.";
+            SecondaryButtonText = Strings.Get("consent.allow_control_too");
+            ControlHintText.Text = Strings.Get("consent.control_ready");
         };
         Opened += (_, _) => _controlTimer.Start();
         Closed += (_, _) => _controlTimer.Stop();
