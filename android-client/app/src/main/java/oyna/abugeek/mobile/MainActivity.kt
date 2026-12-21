@@ -14,6 +14,7 @@ import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -112,8 +113,22 @@ class MainActivity : ComponentActivity() {
     private val pickFiles = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) files.send(uris, client?.filesLimits?.value, client)
+        if (uris.isEmpty()) return@registerForActivityResult
+        // The file picker covers this screen, which ends the session (its
+        // video surface goes away), so the result usually arrives with no
+        // session. The files wait for the one that opens when the person
+        // comes back, instead of failing as "not allowed".
+        val stream = client
+        val limits = stream?.filesLimits?.value
+        if (stream != null && limits != null) {
+            files.send(uris, limits, stream)
+        } else {
+            pendingFiles = uris
+        }
     }
+
+    /** Files picked while no session was open; sent once the next one can take them. */
+    private var pendingFiles: List<Uri> = emptyList()
     private lateinit var statsView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
@@ -176,6 +191,8 @@ class MainActivity : ComponentActivity() {
     private var udp = true
     private var quality = StreamQuality()
     private var pairingCode: String? = null
+    /** The scanned QR link, used once to pair when the host asks. */
+    private var scanUrl: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
     /** How the link feels, graded in Rust so every app agrees. One per session. */
@@ -328,6 +345,9 @@ class MainActivity : ComponentActivity() {
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+        // A scanned QR link pairs by its secret when the host asks this phone
+        // to be added; it is not an old long code (see ConnectActivity).
+        scanUrl = intent.getStringExtra("scanUrl")?.trim()?.takeIf { ScanLink.isScanLink(it) }
         audioRoute = AudioOutputRoute.load(this)
         scaleMode = DisplayScaleMode.load(this)
 
@@ -1542,6 +1562,18 @@ class MainActivity : ComponentActivity() {
                 stream.clipboardText.collect { text ->
                     if (text != null) {
                         onHostClipboard(text)
+                    }
+                }
+            }
+            launch {
+                stream.approvalAsk.collect { ask -> if (ask != null) showApprovalAsk(stream, ask) }
+            }
+            launch {
+                stream.filesLimits.collect { limits ->
+                    val waiting = pendingFiles
+                    if (limits != null && waiting.isNotEmpty() && !files.isBusy) {
+                        pendingFiles = emptyList()
+                        files.send(waiting, limits, stream)
                     }
                 }
             }
@@ -2823,7 +2855,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             statusView.visibility = View.VISIBLE
             statusView.text = getString(R.string.add_waiting, deviceName)
-            val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
+            val scanned = scanUrl
+            scanUrl = null
+            val result = runCatching {
+                if (scanned != null) {
+                    stream.pairByScan(scanned)
+                } else {
+                    stream.pairDevice { comparison -> askPairingComparison(comparison) }
+                }
+            }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
             val outcome = result.getOrNull()
             val pairResult = outcome?.result
@@ -2857,7 +2897,9 @@ class MainActivity : ComponentActivity() {
                     restartSession()
                 }
                 else -> {
-                    val message = if (result.isFailure) {
+                    val message = if (result.isFailure && scanned != null) {
+                        getString(R.string.add_scan_failed, deviceName)
+                    } else if (result.isFailure) {
                         getString(R.string.add_failed, deviceName)
                     } else {
                         getString(R.string.add_cancelled, deviceName)
@@ -3588,6 +3630,24 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, R.string.clipboard_requested, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    /** Names who asks for which device; only Allow lets the request through. */
+    private fun showApprovalAsk(stream: StreamClient, ask: ApprovalAsk) {
+        var answered = false
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.approval_title, ask.requester, ask.host))
+            .setMessage(getString(R.string.approval_body, ask.host))
+            .setPositiveButton(R.string.approval_allow) { _, _ ->
+                answered = true
+                stream.answerApproval(true)
+            }
+            .setNegativeButton(R.string.approval_deny) { _, _ ->
+                answered = true
+                stream.answerApproval(false)
+            }
+            .setOnDismissListener { if (!answered) stream.answerApproval(false) }
             .show()
     }
 

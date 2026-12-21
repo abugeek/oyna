@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
@@ -303,6 +304,13 @@ class StreamClient(
     val clipboardText: StateFlow<String?> = _clipboardText.asStateFlow()
     private val _notice = MutableStateFlow("")
     val notice: StateFlow<String> = _notice.asStateFlow()
+    private val _approvalAsk = MutableStateFlow<ApprovalAsk?>(null)
+
+    /**
+     * Another device asks to use one of this person's devices. The screen
+     * names both and answers with [answerApproval]; nothing is signed before.
+     */
+    val approvalAsk: StateFlow<ApprovalAsk?> = _approvalAsk.asStateFlow()
     private val _audioEnabled = MutableStateFlow(initialAudioRoute.playsOnClient)
     val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
     @Volatile
@@ -515,6 +523,29 @@ class StreamClient(
         }
 
     /**
+     * Pairs this device with the host whose QR code the person scanned. The
+     * link's one-time secret stands in for comparing a code, so nothing is
+     * shown; the host must still have its pairing window open.
+     */
+    suspend fun pairByScan(qrUrl: String): PairOutcome =
+        withContext(Dispatchers.IO) {
+            val core = deviceCore ?: throw IOException("device identity is unavailable")
+            val raw = Socket().apply {
+                tcpNoDelay = true
+                connect(InetSocketAddress(host, port), 4_000)
+                soTimeout = 20_000
+            }
+            try {
+                val paired = CoreTls.pairScan(core, raw, qrUrl)
+                _status.value = "paired with $host"
+                Log.i(TAG, "device paired with $host by QR (${paired.result.name.lowercase()})")
+                paired
+            } finally {
+                runCatching { raw.close() }
+            }
+        }
+
+    /**
      * Forces a fresh handshake after Wi-Fi/cellular or access-point changes.
      *
      * Android can keep the same TCP socket across a default-network switch
@@ -576,6 +607,30 @@ class StreamClient(
             Log.w(TAG, "file write failed", error)
             closeSocket()
             false
+        }
+    }
+
+    /** The person's answer to [approvalAsk]. Only a yes signs anything. */
+    fun answerApproval(allow: Boolean) {
+        val ask = _approvalAsk.getAndUpdate { null } ?: return
+        if (!allow) return
+        val core = deviceCore ?: return
+        // The unlock prompt can wait on the person, so it stays off the main thread.
+        scope.launch {
+            runCatching {
+                core.approve(
+                    ask.request,
+                    Permissions(view = true, control = true, clipboard = true, files = true),
+                )
+            }
+                .onSuccess { approval ->
+                    Log.i(TAG, "approved a one-off access request")
+                    enqueue(Packet(TYPE_APPROVAL, approval))
+                }
+                .onFailure {
+                    Log.w(TAG, "could not approve the request", it)
+                    _notice.value = "Could not approve one-off access."
+                }
         }
     }
 
@@ -1264,24 +1319,19 @@ class StreamClient(
                     }
                 }
                 TYPE_APPROVAL_REQUEST -> {
+                    // Never approve unseen: name who asks and for which device,
+                    // and wait for the person's answer.
                     val core = deviceCore
                     if (core != null && !oneOff) {
-                        runCatching {
-                            core.approve(
-                                packet.payload,
-                                Permissions(
-                                    view = true,
-                                    control = true,
-                                    clipboard = true,
-                                    files = true,
-                                ),
-                            )
-                        }
-                            .onSuccess { approval ->
-                                Log.i(TAG, "approved a one-off access request")
-                                enqueue(Packet(TYPE_APPROVAL, approval))
+                        runCatching { core.describeApprovalRequest(packet.payload) }
+                            .onSuccess { info ->
+                                _approvalAsk.value = ApprovalAsk(
+                                    requester = info.requesterName,
+                                    host = info.hostName,
+                                    request = packet.payload,
+                                )
                             }
-                            .onFailure { Log.w(TAG, "could not approve the request", it) }
+                            .onFailure { Log.w(TAG, "could not read an access request", it) }
                     }
                 }
                 TYPE_NOTICE -> {
@@ -2145,6 +2195,5 @@ class StreamClient(
     }
 }
 
-
-
-
+/** A one-off access request waiting on the person. */
+class ApprovalAsk(val requester: String, val host: String, internal val request: ByteArray)

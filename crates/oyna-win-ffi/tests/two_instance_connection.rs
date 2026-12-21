@@ -643,12 +643,20 @@ mod windows_e2e {
     }
 
     fn read_metrics(session: *const OynaSession) -> OynaMetrics {
-        let mut metrics: OynaMetrics = unsafe { MaybeUninit::zeroed().assume_init() };
-        assert_eq!(
-            unsafe { oyna_session_metrics(session, &raw mut metrics) },
-            OYNA_OK
-        );
-        metrics
+        // The stream callback can fire a moment before the connect task
+        // stores the session handle, so "not connected yet" right after
+        // `wait_streaming` is a race in the test, not a failure.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut metrics: OynaMetrics = unsafe { MaybeUninit::zeroed().assume_init() };
+            let code = unsafe { oyna_session_metrics(session, &raw mut metrics) };
+            if code == OYNA_ERROR_NOT_CONNECTED && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            assert_eq!(code, OYNA_OK);
+            return metrics;
+        }
     }
 
     fn wait_host_viewers(host: *const OynaHost, expected: u32) {

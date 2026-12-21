@@ -291,6 +291,11 @@ final class HostModel: ObservableObject {
         self.deviceName = resolvedName
         self.configuration.serviceName = resolvedName
         configureEngine()
+        // Every Remove in the app goes through the running engine, or the
+        // removed device kept connecting until the host restarted.
+        TrustedDeviceStore.runningHostForget = { [engine] key in
+            try engine.forgetDevice(publicKey: key)
+        }
     }
 
     func updateDeviceName(_ name: String) throws {
@@ -450,19 +455,35 @@ final class HostModel: ObservableObject {
     /// Opens a two-minute pairing offer and shows a window while it lasts, so
     /// the person knows the offer is live without opening a terminal.
     func pairDevice() {
+        pairDevice(attemptsLeft: 40)
+    }
+
+    /// "Show pairing code" right after `start()` used to fail with "not
+    /// running", because the host starts off the main thread. Wait for it, up
+    /// to about ten seconds, before saying pairing could not start.
+    private func pairDevice(attemptsLeft: Int) {
         do {
             let expiry = try engine.openPairingOffer()
             // The same offer, drawn as a code a phone can scan. A host that
-            // cannot make one still pairs by comparing the six digits.
+            // cannot make one still pairs by comparing the six digits. The
+            // scan offer rotates every 30 s, so the window asks for the
+            // current code while it is open, and closes the offer when it goes.
+            let engine = self.engine
             PairingWindowController.shared.show(
                 expiresAt: expiry,
-                qr: engine.scanOfferQr()
+                qr: engine.openScanOffer(),
+                currentQr: { engine.scanOfferQr() },
+                onClose: { engine.closeScanOffer() }
             )
             // Close by itself when the two minutes run out, so the window never
             // outlives the offer it describes.
             let delay = max(0, expiry.timeIntervalSinceNow)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                PairingWindowController.shared.close()
+                PairingWindowController.shared.close(ifExpiringAt: expiry)
+            }
+        } catch RustEngine.EngineError.starting where attemptsLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.pairDevice(attemptsLeft: attemptsLeft - 1)
             }
         } catch {
             let alert = NSAlert()

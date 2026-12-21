@@ -7,6 +7,7 @@
 //! methods are cheap enough to call from a UI thread because they only take a
 //! short lock or push into the viewer's bounded queue.
 
+use std::cell::Cell;
 #[cfg(windows)]
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -14,8 +15,9 @@ use std::path::PathBuf;
 use std::ptr;
 #[cfg(windows)]
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use oyna_device::DeviceRuntime;
 use oyna_pairing::PairingKey;
@@ -465,10 +467,34 @@ struct SessionEvents {
     user_data: usize,
 }
 
+thread_local! {
+    /// How many session callbacks this thread is inside, so a free made from
+    /// one does not wait for itself.
+    static CALLBACK_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The longest free waits for a running callback to return.
+const FREE_WAIT: Duration = Duration::from_secs(2);
+
+/// Counts one running callback until it returns.
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 struct SessionInner {
     state: AtomicI32,
     /// Set by disconnect/free; suppresses callbacks that have not started yet.
     cancelled: AtomicBool,
+    /// Set by free alone: no callback starts after it, not even the final
+    /// state, because the caller may free its `user_data` right after.
+    freed: AtomicBool,
+    /// Callbacks running now, so free can wait for them to return before the
+    /// caller frees what they touch (the window's handle, its presenter).
+    in_flight: AtomicUsize,
     handle: Mutex<Option<SessionHandle>>,
     /// The last `helloAck`, used to scale presenter pixels into the host's
     /// pointer space. `None` until `STREAMING`.
@@ -535,6 +561,38 @@ impl SessionInner {
         ptr::with_exposed_provenance_mut(self.events.user_data)
     }
 
+    /// Runs one callback into the caller, unless the session was freed.
+    /// Free waits for every call that started here to return.
+    fn call(&self, invoke: impl FnOnce(*mut c_void)) {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        let _running = InFlight(&self.in_flight);
+        if self.freed.load(Ordering::SeqCst) {
+            return;
+        }
+        CALLBACK_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        invoke(self.user_data());
+        CALLBACK_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+
+    /// Stops every later callback and waits for the running ones, so the
+    /// caller can free its window right after. A free from inside a callback
+    /// cannot wait for itself, and a callback stuck in the caller for longer
+    /// than [`FREE_WAIT`] is left to finish on its own.
+    fn shut_callbacks(&self) {
+        self.freed.store(true, Ordering::SeqCst);
+        if CALLBACK_DEPTH.with(Cell::get) > 0 {
+            return;
+        }
+        let started = Instant::now();
+        while self.in_flight.load(Ordering::SeqCst) > 0 {
+            if started.elapsed() > FREE_WAIT {
+                tracing::warn!("a callback is still running after free; not waiting longer");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn emit_state(&self, state: i32, detail: Option<&str>) {
         self.state.store(state, Ordering::SeqCst);
         let Some(callback) = self.events.on_state else {
@@ -542,9 +600,12 @@ impl SessionInner {
         };
         let detail = detail.map(c_string);
         let pointer = detail.as_ref().map_or(ptr::null(), |value| value.as_ptr());
-        // SAFETY: `on_state` was validated non-null and the caller keeps it
-        // callable for the session's lifetime; `detail` is alive for the call.
-        unsafe { callback(self.user_data(), state, pointer) };
+        self.call(|user_data| {
+            // SAFETY: `on_state` was validated non-null and the caller keeps
+            // it callable for the session's lifetime; `detail` is alive for
+            // the call.
+            unsafe { callback(user_data, state, pointer) };
+        });
     }
 }
 
@@ -574,8 +635,10 @@ impl SessionSink for FfiSink {
         let record = OynaStreamInfo::from_viewer(info);
         *self.inner.lock_info() = Some(record);
         if let Some(callback) = self.inner.events.on_info {
-            // SAFETY: validated non-null; the record is borrowed for the call.
-            unsafe { callback(self.inner.user_data(), &raw const record) };
+            self.inner.call(|user_data| {
+                // SAFETY: validated non-null; the record is borrowed for the call.
+                unsafe { callback(user_data, &raw const record) };
+            });
         }
         self.inner.emit_state(OYNA_STATE_STREAMING, None);
     }
@@ -594,9 +657,11 @@ impl SessionSink for FfiSink {
             keyframe: u8::from(frame.keyframe),
             reserved: [0; 7],
         };
-        // SAFETY: validated non-null; the unit and its bytes are borrowed for
-        // the duration of the call by the header's contract.
-        unsafe { callback(self.inner.user_data(), &raw const unit) };
+        self.inner.call(|user_data| {
+            // SAFETY: validated non-null; the unit and its bytes are borrowed for
+            // the duration of the call by the header's contract.
+            unsafe { callback(user_data, &raw const unit) };
+        });
     }
 
     fn on_audio(&self, packet: AudioPacket<'_>) {
@@ -616,9 +681,11 @@ impl SessionSink for FfiSink {
             channels: packet.channels,
             encoding: packet.encoding.wire_id(),
         };
-        // SAFETY: validated non-null; the record and its bytes are borrowed for
-        // the duration of the call.
-        unsafe { callback(self.inner.user_data(), &raw const record) };
+        self.inner.call(|user_data| {
+            // SAFETY: validated non-null; the record and its bytes are borrowed for
+            // the duration of the call.
+            unsafe { callback(user_data, &raw const record) };
+        });
     }
 
     fn on_clipboard(&self, text: &str) {
@@ -627,8 +694,10 @@ impl SessionSink for FfiSink {
         }
         if let Some(callback) = self.inner.events.on_clipboard {
             let text = c_string(text);
-            // SAFETY: validated non-null; `text` outlives the call.
-            unsafe { callback(self.inner.user_data(), text.as_ptr()) };
+            self.inner.call(|user_data| {
+                // SAFETY: validated non-null; `text` outlives the call.
+                unsafe { callback(user_data, text.as_ptr()) };
+            });
         }
     }
 
@@ -637,8 +706,10 @@ impl SessionSink for FfiSink {
             return;
         }
         if let Some(callback) = self.inner.events.on_rumble {
-            // SAFETY: validated non-null; the arguments are plain values.
-            unsafe { callback(self.inner.user_data(), pad, low, high) };
+            self.inner.call(|user_data| {
+                // SAFETY: validated non-null; the arguments are plain values.
+                unsafe { callback(user_data, pad, low, high) };
+            });
         }
     }
 
@@ -647,14 +718,10 @@ impl SessionSink for FfiSink {
             return;
         }
         if let Some(callback) = self.inner.events.on_mode {
-            // SAFETY: validated non-null; the arguments are plain values.
-            unsafe {
-                callback(
-                    self.inner.user_data(),
-                    mode_i32(mode),
-                    mode_source_i32(source),
-                );
-            }
+            self.inner.call(|user_data| {
+                // SAFETY: validated non-null; the arguments are plain values.
+                unsafe { callback(user_data, mode_i32(mode), mode_source_i32(source)) };
+            });
         }
     }
 
@@ -664,8 +731,10 @@ impl SessionSink for FfiSink {
         }
         if let Some(callback) = self.inner.events.on_notice {
             let text = c_string(text);
-            // SAFETY: validated non-null; `text` outlives the call.
-            unsafe { callback(self.inner.user_data(), text.as_ptr()) };
+            self.inner.call(|user_data| {
+                // SAFETY: validated non-null; `text` outlives the call.
+                unsafe { callback(user_data, text.as_ptr()) };
+            });
         }
     }
 
@@ -674,8 +743,10 @@ impl SessionSink for FfiSink {
             return;
         }
         if let Some(callback) = self.inner.events.on_cursor_captured {
-            // SAFETY: validated non-null; the argument is a plain value.
-            unsafe { callback(self.inner.user_data(), i32::from(captured)) };
+            self.inner.call(|user_data| {
+                // SAFETY: validated non-null; the argument is a plain value.
+                unsafe { callback(user_data, i32::from(captured)) };
+            });
         }
     }
 
@@ -786,6 +857,8 @@ pub unsafe extern "C" fn oyna_session_connect(
     let inner = Arc::new(SessionInner {
         state: AtomicI32::new(OYNA_STATE_CONNECTING),
         cancelled: AtomicBool::new(false),
+        freed: AtomicBool::new(false),
+        in_flight: AtomicUsize::new(0),
         handle: Mutex::new(None),
         info: Mutex::new(None),
         files: Mutex::new(None),
@@ -878,8 +951,10 @@ pub unsafe extern "C" fn oyna_session_disconnect(session: *mut OynaSession) -> i
     OYNA_OK
 }
 
-/// Free the handle. Safe to call with null; call it only after the session
-/// reported `CLOSED` or `FAILED`, so no callback is in flight.
+/// Free the handle. Safe to call with null and at any time, also while the
+/// session is still open: it closes the session, starts no callback after it
+/// (not even `CLOSED`) and returns once the callbacks already running have
+/// returned, so the caller may free `user_data` straight after.
 ///
 /// # Safety
 ///
@@ -903,7 +978,9 @@ pub unsafe extern "C" fn oyna_session_free(session: *mut OynaSession) {
         handle.close();
     }
     // Tasks still running hold their own `Arc<SessionInner>`, so dropping the
-    // box cannot free state they use; `cancelled` stops further callbacks.
+    // box cannot free state they use. No callback starts after this, and the
+    // running ones have returned, so the caller may free its `user_data`.
+    session.inner.shut_callbacks();
 }
 
 /// The current state, one of `OYNA_STATE_*`; `-1` for a null handle.
@@ -2695,9 +2772,15 @@ mod tests {
     }
 
     fn inner() -> SessionInner {
+        inner_with(Some(record_cursor))
+    }
+
+    fn inner_with(on_cursor_captured: OynaCursorCapturedCallback) -> SessionInner {
         SessionInner {
             state: AtomicI32::new(OYNA_STATE_CONNECTING),
             cancelled: AtomicBool::new(false),
+            freed: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
             handle: Mutex::new(None),
             info: Mutex::new(None),
             files: Mutex::new(None),
@@ -2711,7 +2794,7 @@ mod tests {
                 on_notice: None,
                 on_rumble: None,
                 on_mode: None,
-                on_cursor_captured: Some(record_cursor),
+                on_cursor_captured,
                 user_data: 0,
             },
         }
@@ -2735,6 +2818,49 @@ mod tests {
         SEEN.store(7, Ordering::SeqCst);
         sink.on_cursor_captured(true);
         assert_eq!(SEEN.load(Ordering::SeqCst), 7);
+    }
+
+    /// Set while the slow callback below runs; only its test uses them.
+    static SLOW_STARTED: AtomicBool = AtomicBool::new(false);
+    static SLOW_DONE: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "C" fn slow_cursor(_user_data: *mut c_void, _captured: i32) {
+        SLOW_STARTED.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        SLOW_DONE.store(true, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn free_waits_for_a_running_callback_and_starts_no_more() {
+        // The Windows app frees its window handle straight after free. A
+        // callback still running then, or the final CLOSED arriving later,
+        // crashed the app when a session window was closed.
+        let inner = Arc::new(inner_with(Some(slow_cursor)));
+        let sink = FfiSink {
+            inner: Arc::clone(&inner),
+        };
+        let running = std::thread::spawn(move || sink.on_cursor_captured(true));
+        while !SLOW_STARTED.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        inner.shut_callbacks();
+        assert!(
+            SLOW_DONE.load(Ordering::SeqCst),
+            "free returned before the running callback did"
+        );
+        running.join().expect("callback thread");
+
+        SLOW_DONE.store(false, Ordering::SeqCst);
+        inner.emit_state(OYNA_STATE_CLOSED, None);
+        FfiSink {
+            inner: Arc::clone(&inner),
+        }
+        .on_cursor_captured(false);
+        assert!(
+            !SLOW_DONE.load(Ordering::SeqCst),
+            "a callback ran after free"
+        );
+        assert_eq!(inner.in_flight.load(Ordering::SeqCst), 0);
     }
 
     #[test]

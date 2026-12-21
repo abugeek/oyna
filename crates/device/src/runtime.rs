@@ -390,6 +390,41 @@ impl DeviceRuntime {
         Ok(trust.add_paired_without_prompt(&peer, platform, DeviceKind::Personal, now_secs())?)
     }
 
+    /// Removes a device from this running runtime: a Saved one is dropped,
+    /// one of My Devices is revoked so the rest of the group learns too.
+    ///
+    /// The running host must do this itself. A second handle on the same
+    /// folder changes the file but not this runtime's copy, so the device
+    /// kept connecting and the next save here brought it back.
+    ///
+    /// Returns `false` when the device was not trusted here.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Trust`] when the unlock fails or the store refuses.
+    pub fn forget(&self, public_key: &[u8; 32]) -> Result<bool, DeviceError> {
+        let mut trust = self.lock_trust()?;
+        match trust.device(public_key).map(|device| device.kind) {
+            None => Ok(false),
+            Some(DeviceKind::Saved) => {
+                trust.remove_saved_device(public_key)?;
+                Ok(true)
+            }
+            Some(_) => {
+                trust.revoke(public_key, &self.identity, now_secs())?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Whether `public_key` is still one of this device's trusted devices.
+    /// A session checks this so a device removed mid-session is cut off.
+    #[must_use]
+    pub fn still_trusts(&self, public_key: &[u8; 32]) -> bool {
+        self.lock_trust()
+            .is_ok_and(|trust| !trust.is_revoked(public_key) && trust.device(public_key).is_some())
+    }
+
     #[cfg(test)]
     pub(crate) fn public_key(&self) -> [u8; 32] {
         let mut key = [0u8; 32];

@@ -1564,7 +1564,7 @@ mod tests {
         let first = tempfile::tempdir().expect("first");
         let second = tempfile::tempdir().expect("second");
         std::fs::write(first.path().join("notes.txt"), b"a").expect("write");
-        std::fs::write(second.path().join("NOTES.txt"), b"b").expect("write");
+        std::fs::write(second.path().join("Notes.txt"), b"b").expect("write");
         let error = plan(
             1,
             [

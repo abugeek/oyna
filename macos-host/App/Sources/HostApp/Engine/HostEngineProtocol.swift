@@ -48,6 +48,11 @@ public protocol HostEngine: AnyObject {
     var advertisingKey: Data? { get }
     /// Trusts the login-window helper this Mac installed, without a handshake.
     func addLocalSibling(peerKey: Data, name: String) throws
+    /// Removes a device through the running engine, which keeps its own copy
+    /// of the trust store: drops a Saved one, revokes one of My Devices, and
+    /// ends its open session. `nil` when the host is not running, so the
+    /// caller changes the store on disk instead.
+    func forgetDevice(publicKey: Data) throws -> Bool?
 
     /// A viewer finished sending files; `names` are the saved file names.
     var onFilesReceived: ((String, UInt16, [String]) -> Void)? { get set }
@@ -62,6 +67,11 @@ public protocol HostEngine: AnyObject {
     /// A second way to pair beside the six digits: a phone that scans it proves
     /// it holds the offer's secret, so nobody compares anything by eye.
     func scanOfferQr() -> QrModules?
+    /// Opens a scan offer and returns its first code, or `nil` when the host
+    /// cannot make one. `scanOfferQr()` then returns the rotated code.
+    func openScanOffer() -> QrModules?
+    /// Closes the scan offer, so a code still on screen stops working.
+    func closeScanOffer()
 }
 
 public enum EngineStatus: Equatable {

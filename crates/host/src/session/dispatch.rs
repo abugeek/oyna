@@ -81,7 +81,6 @@ pub(super) async fn handle_packet(
     keys: MediaKeys<'_>,
     epoch_us: &Arc<AtomicU64>,
     visitor_files_ok: &mut bool,
-    upgrade_in_flight: &Arc<AtomicBool>,
 ) {
     match kind {
         TYPE_MOUSE => {
@@ -273,47 +272,17 @@ pub(super) async fn handle_packet(
             }
         }
         TYPE_TIER_UPGRADE_REQUEST => {
-            if let Some(trust) = trust
-                && let Ok(req) = oyna_core::TierUpgradeRequest::decode(&payload)
-                && !upgrade_in_flight.swap(true, Ordering::AcqRel)
-            {
-                let runtime = Arc::clone(&trust.runtime);
-                let peer_key = trust.peer_key;
-                let tx = packet_tx.clone();
-                let flag = Arc::clone(upgrade_in_flight);
-                tokio::spawn(async move {
-                    let result = tokio::task::spawn_blocking(move || {
-                        let res = runtime.promote_to_mine(&peer_key);
-                        (runtime, res)
-                    })
-                    .await;
-                    flag.store(false, Ordering::Release);
-                    match result {
-                        Ok((runtime, Ok(_))) => {
-                            let accept = oyna_core::TierUpgradeAccept::sign(
-                                runtime.identity(),
-                                &peer_key,
-                                req.nonce,
-                            );
-                            if let Err(error) = tx
-                                .send(protocol::packet(
-                                    TYPE_TIER_UPGRADE_ACCEPT,
-                                    0,
-                                    &accept.encode(),
-                                ))
-                                .await
-                            {
-                                tracing::debug!(?error, "failed to send tier upgrade accept");
-                            }
-                        }
-                        Ok((_, Err(error))) => {
-                            tracing::warn!(%error, %peer, "tier upgrade request declined or failed");
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, %peer, "tier upgrade task failed");
-                        }
-                    }
-                });
+            // Security invariant: a peer can never move itself into `My
+            // Devices`. A Saved device asking for it used to be promoted on
+            // the spot, and on hosts whose unlock prompt is a no-op (the CLI
+            // Mac host, Windows without Hello) nobody was asked at all. Only
+            // this device's own person promotes a device, from its own
+            // device list, behind the unlock prompt.
+            if trust.is_some() {
+                tracing::warn!(
+                    %peer,
+                    "refused a tier upgrade request; promote the device on this host instead"
+                );
             }
         }
         TYPE_TIER_UPGRADE_ACCEPT => {
