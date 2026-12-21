@@ -92,6 +92,12 @@ pub enum HostError {
     Internal(String),
     #[error("no scan offer is open")]
     NoScanOffer,
+    /// Nobody paired is connected, so there is nobody to send files to.
+    #[error("no device is connected")]
+    NoViewer,
+    /// Files are already on their way to the connected device.
+    #[error("files are already being sent")]
+    SendBusy,
 }
 
 /// What the call returned: the person's choice for a viewer.
@@ -186,7 +192,19 @@ pub trait HostEvents: Send + Sync {
     fn session_identified(&self, peer: String, name: Option<String>, kind: ViewerKind);
     fn session_ended(&self, peer: String);
     fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
+    /// Files this Mac sent with [`HostEngine::send_files`] arrived, or why
+    /// not. `message` is one sentence that names the device.
+    fn files_sent(&self, peer: String, result: SentFiles);
     fn permission_problem(&self, message: String);
+}
+
+/// How a transfer from this Mac to a device ended.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SentFiles {
+    /// Every file reached the device.
+    pub delivered: bool,
+    /// One sentence for the banner, such as "Sent 2 files to Abu's iPhone."
+    pub message: String,
 }
 
 /// Everything the app decides that the engine needs.
@@ -364,6 +382,8 @@ impl PairingPrompt for PromptBridge {
 struct EventBridge {
     foreign: Arc<dyn HostEvents>,
     viewers: Arc<AtomicUsize>,
+    /// The device files were last sent to, for the result sentence.
+    send_target: Arc<Mutex<String>>,
 }
 
 impl HostObserver for EventBridge {
@@ -392,6 +412,22 @@ impl HostObserver for EventBridge {
             .files_received(peer.to_string(), saved, names.to_vec());
     }
 
+    fn files_sent(&self, peer: SocketAddr, outcome: &oyna_host_engine::SendFilesOutcome) {
+        let device = lock(&self.send_target).clone();
+        let device = if device.is_empty() {
+            "The device".to_owned()
+        } else {
+            device
+        };
+        self.foreign.files_sent(
+            peer.to_string(),
+            SentFiles {
+                delivered: outcome.delivered(),
+                message: outcome.sentence(&device),
+            },
+        );
+    }
+
     fn permission_problem(&self, message: &str) {
         self.foreign.permission_problem(message.to_owned());
     }
@@ -401,6 +437,7 @@ impl HostObserver for EventBridge {
 struct Running {
     shutdown: tokio::sync::watch::Sender<bool>,
     acceptor: Arc<HostAcceptor>,
+    coordinator: Arc<oyna_host_engine::SessionCoordinator>,
     runtime: Arc<DeviceRuntime>,
     port: u16,
 }
@@ -413,6 +450,7 @@ pub struct HostEngine {
     /// Shared with the capture and audio backends.
     paused: Arc<AtomicBool>,
     last_error: Arc<Mutex<Option<String>>>,
+    send_target: Arc<Mutex<String>>,
 }
 
 #[uniffi::export]
@@ -425,7 +463,32 @@ impl HostEngine {
             viewers: Arc::new(AtomicUsize::new(0)),
             paused: Arc::new(AtomicBool::new(false)),
             last_error: Arc::new(Mutex::new(None)),
+            send_target: Arc::new(Mutex::new(String::new())),
         })
+    }
+
+    /// Offers files to the connected device, which saves them where its owner
+    /// finds them (Files on iPhone, Downloads on Android).
+    ///
+    /// Returns the device's name for "Sending to …"; the result arrives later
+    /// through [`HostEvents::files_sent`].
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::NoViewer`] when no paired device is connected, and
+    /// [`HostError::SendBusy`] while files are already on their way.
+    pub fn send_files(&self, paths: Vec<String>) -> Result<String, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let paths = paths.into_iter().map(PathBuf::from).collect();
+        match running.coordinator.send_files(paths) {
+            Ok(name) => {
+                (*lock(&self.send_target)).clone_from(&name);
+                Ok(name)
+            }
+            Err(oyna_host_engine::SendFilesError::NoSession) => Err(HostError::NoViewer),
+            Err(oyna_host_engine::SendFilesError::Busy) => Err(HostError::SendBusy),
+        }
     }
 
     /// Opens the shared identity and starts serving. Returns once the listener
@@ -478,7 +541,10 @@ impl HostEngine {
         backends.observer = Arc::new(EventBridge {
             foreign: events,
             viewers: Arc::clone(&self.viewers),
+            send_target: Arc::clone(&self.send_target),
         }) as Arc<dyn HostObserver>;
+        let coordinator = Arc::new(oyna_host_engine::SessionCoordinator::new());
+        backends.coordinator = Some(Arc::clone(&coordinator));
 
         let engine = EngineConfig {
             bind: "0.0.0.0".to_owned(),
@@ -534,6 +600,7 @@ impl HostEngine {
         *inner = Some(Running {
             shutdown,
             acceptor,
+            coordinator,
             runtime,
             port: config.port,
         });

@@ -304,4 +304,20 @@
     <string name="link_open_pair_body">Havola Oyna’dan bu qurilma bilan juftlashib ulanishni so‘ramoqda. Faqat uning kodini hozirgina skanerlagan bo‘lsangiz rozi bo‘ling.</string>
     <string name="link_open_body">Havola Oyna’dan shu manzilga ulanishni so‘ramoqda. Faqat uni ochmoqchi bo‘lgan bo‘lsangiz rozi bo‘ling.</string>
     <string name="link_open_connect">Ulanish</string>
+    <string name="settings_copy_paste">Nusxalash va qo‘yish</string>
+    <string name="settings_clipboard_sync">Bufer qurilmalarim bilan umumiy</string>
+    <string name="settings_clipboard_sync_on">Yoqilgan. Bu yerda yoki o‘z kompyuteringizda nusxalagan matn ulanganingizda boshqasida qo‘yishga tayyor bo‘ladi.</string>
+    <string name="settings_clipboard_sync_off">O‘chirilgan. Matn yuborish yoki olish uchun seans menyusidagi Buferdan foydalaning.</string>
+    <string name="files_incoming">Qabul qilinmoqda: %1$s · %2$d%%</string>
+    <plurals name="files_incoming_saved">
+        <item quantity="one">%d ta fayl Yuklanmalar/Oyna jildiga saqlandi. Ochish uchun bosing.</item>
+        <item quantity="other">%d ta fayl Yuklanmalar/Oyna jildiga saqlandi. Ochish uchun bosing.</item>
+    </plurals>
+    <string name="files_incoming_partial">Fayllardan faqat %1$d tasi Yuklanmalar/Oyna jildiga saqlandi.</string>
+    <string name="files_incoming_stopped">Kompyuterdan fayllar kelishi to‘xtadi. Chala fayllar saqlanmadi.</string>
+    <string name="files_incoming_too_large">Bu fayllar bu telefon uchun juda katta.</string>
+    <string name="files_incoming_no_space">Bu telefonda bu fayllar uchun joy yetmaydi.</string>
+    <string name="files_incoming_bad_name">Fayl nomlaridan biri bu telefonda ishlatib bo‘lmaydi.</string>
+    <string name="files_incoming_busy">Boshqa fayllar allaqachon qabul qilinmoqda.</string>
+    <string name="files_incoming_refused">Bu telefon bu fayllarni qabul qila olmadi.</string>
 </resources>

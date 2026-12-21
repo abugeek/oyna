@@ -40,6 +40,11 @@ pub trait HostObserver: Send + Sync {
     /// in Finder". Nothing is opened, executed or revealed by the engine.
     fn files_received(&self, _peer: SocketAddr, _saved: u16, _names: &[String]) {}
 
+    /// A transfer this computer started to the viewer ended (see
+    /// `SessionCoordinator::send_files`). The app shows "Sent 3 files to
+    /// Abu's iPhone" or why not.
+    fn files_sent(&self, _peer: SocketAddr, _outcome: &crate::outgoing_files::SendFilesOutcome) {}
+
     /// The host cannot do something the person should know about, such as
     /// screen-recording or accessibility permission being missing.
     fn permission_problem(&self, _message: &str) {}

@@ -12,8 +12,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.isActive
@@ -41,8 +44,13 @@ import javax.net.ssl.TrustManager
 import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import uniffi.oyna_viewer_ffi.PhoneFileReceiver
 import uniffi.oyna_viewer_ffi.PhoneFilesLimits
+import uniffi.oyna_viewer_ffi.PhoneReceiveEvent
+import uniffi.oyna_viewer_ffi.phoneClipboardSyncOffered
+import uniffi.oyna_viewer_ffi.phoneFilePacketIsIncoming
 import uniffi.oyna_viewer_ffi.phoneFilesLimits
+import uniffi.oyna_viewer_ffi.phoneSendFilesOffered
 import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.CoreException
 import uniffi.oyna_core_ffi.Permissions
@@ -134,7 +142,12 @@ class StreamClient(
         val lostBefore: Int = 0,
     )
 
-    private data class Packet(val kind: Int, val payload: ByteArray, val raw: ByteArray? = null)
+    private data class Packet(
+        val kind: Int,
+        val payload: ByteArray,
+        val raw: ByteArray? = null,
+        val flags: Int = 0,
+    )
 
     /**
      * Input/control queue that keeps a TCP stall from replaying stale motion.
@@ -302,6 +315,47 @@ class StreamClient(
     @Volatile
     var onFilePacket: ((Int, ByteArray) -> Unit)? = null
     val clipboardText: StateFlow<String?> = _clipboardText.asStateFlow()
+
+    /**
+     * Text the host copied while clipboard sync is on (OYN1 type 14 with the
+     * sync flag). Unlike [clipboardText] it is never an answer to Fetch, so the
+     * screen writes it to this phone's clipboard without asking.
+     */
+    private val _syncedClipboard = MutableSharedFlow<String>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val syncedClipboard: SharedFlow<String> = _syncedClipboard.asSharedFlow()
+
+    /** The host offers clipboard sync (a paired device that may use the clipboard). */
+    private val _clipboardSyncOffered = MutableStateFlow(false)
+    val clipboardSyncOffered: StateFlow<Boolean> = _clipboardSyncOffered.asStateFlow()
+
+    /** Whether this phone wants clipboard sync; the screen sets it from Settings. */
+    @Volatile
+    private var clipboardSyncWanted = true
+
+    /** Whether the host has been told about sync and file receiving on this connection. */
+    @Volatile
+    private var clipboardSyncSent: Boolean? = null
+
+    @Volatile
+    private var receiveFilesSent = false
+
+    /**
+     * Saves files the computer sends to this phone. Set by the screen before
+     * [start]; without it the phone never says it can receive.
+     */
+    @Volatile
+    var fileReceiver: PhoneFileReceiver? = null
+
+    /** What happened to files the computer is sending to this phone. */
+    private val _incomingFiles = MutableSharedFlow<PhoneReceiveEvent>(
+        extraBufferCapacity = 64,
+        // Progress may be dropped under load; the last event (Finished) never is.
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val incomingFiles: SharedFlow<PhoneReceiveEvent> = _incomingFiles.asSharedFlow()
     private val _notice = MutableStateFlow("")
     val notice: StateFlow<String> = _notice.asStateFlow()
     private val _approvalAsk = MutableStateFlow<ApprovalAsk?>(null)
@@ -759,6 +813,32 @@ class StreamClient(
         if (connected && _features.value.clipboard) {
             sendControl(CONTROL_CLIPBOARD_READ)
         }
+    }
+
+    /**
+     * Turns automatic clipboard sync on or off. With it on, the host sends its
+     * text now and after every copy (see [syncedClipboard]); this phone sends
+     * its own copies with [sendClipboard].
+     */
+    fun setClipboardSync(on: Boolean) {
+        clipboardSyncWanted = on
+        applyClipboardSync()
+    }
+
+    private fun applyClipboardSync() {
+        if (!connected || !_clipboardSyncOffered.value) return
+        val on = clipboardSyncWanted
+        if (clipboardSyncSent == on) return
+        clipboardSyncSent = on
+        Log.i(TAG, "clipboard sync on=$on")
+        sendControl(CONTROL_CLIPBOARD_SYNC, if (on) 1 else 0)
+    }
+
+    /** Stops files the computer is sending, from this side. */
+    fun cancelIncomingFiles() {
+        val frame = fileReceiver?.cancel() ?: return
+        sendFrame(frame)
+        _incomingFiles.tryEmit(PhoneReceiveEvent.Cancelled)
     }
 
     fun sendClipboard(text: CharSequence) {
@@ -1295,7 +1375,16 @@ class StreamClient(
                     }
                 }
                 TYPE_CAPABILITIES -> applyCapabilities(packet.payload)
+                TYPE_FILE_OFFER, TYPE_FILE_DATA -> receiveFilePacket(packet)
                 TYPE_FILE_REPLY, TYPE_FILE_CREDIT, TYPE_FILE_CANCEL, TYPE_FILE_DONE -> {
+                    // A cancel for a transfer the computer started (its id has
+                    // the host bit) belongs to the receiver, not the sender.
+                    if (packet.kind == TYPE_FILE_CANCEL &&
+                        phoneFilePacketIsIncoming(packet.kind.toUByte(), packet.payload)
+                    ) {
+                        receiveFilePacket(packet)
+                        continue
+                    }
                     // Bounded like any small control payload; the shared
                     // sender checks the rest.
                     if (packet.payload.size <= 64) onFilePacket?.invoke(packet.kind, packet.payload)
@@ -1305,7 +1394,11 @@ class StreamClient(
                     if (packet.payload.size <= CLIPBOARD_LIMIT) {
                         val text = String(packet.payload, Charsets.UTF_8)
                         Log.i(TAG, "host clipboard bytes=${packet.payload.size}")
-                        _clipboardText.value = text
+                        if (packet.flags and CLIPBOARD_FLAG_SYNC != 0) {
+                            _syncedClipboard.tryEmit(text)
+                        } else {
+                            _clipboardText.value = text
+                        }
                     }
                 }
                 TYPE_TRUST -> {
@@ -1476,6 +1569,15 @@ class StreamClient(
             return
         }
         _filesLimits.value = runCatching { phoneFilesLimits(payload) }.getOrNull()
+        _clipboardSyncOffered.value = runCatching { phoneClipboardSyncOffered(payload) }.getOrDefault(false)
+        applyClipboardSync()
+        val canReceive = runCatching { phoneSendFilesOffered(payload) }.getOrDefault(false)
+        if (canReceive && fileReceiver != null && !receiveFilesSent) {
+            // The computer may now offer files; they land in this phone's
+            // Downloads. Only a paired device is offered this.
+            receiveFilesSent = true
+            sendControl(CONTROL_RECEIVE_FILES, 1)
+        }
         val json = runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull() ?: return
         if (json.optInt("version", 0) != 1) {
             return
@@ -2068,12 +2170,34 @@ class StreamClient(
         }
         val payload = ByteArray(length)
         input.readFully(payload)
-        return Packet(header[4].toInt() and 0xFF, payload)
+        return Packet(header[4].toInt() and 0xFF, payload, flags = header[5].toInt() and 0xFF)
+    }
+
+    /** A file packet of a transfer the computer started; answered in order. */
+    private fun receiveFilePacket(packet: Packet) {
+        val receiver = fileReceiver ?: return
+        val step = runCatching { receiver.onPacket(packet.kind.toUByte(), packet.payload) }
+            .onFailure { Log.w(TAG, "incoming file packet failed", it) }
+            .getOrNull() ?: return
+        for (frame in step.frames) {
+            enqueue(Packet(0, EMPTY_PAYLOAD, raw = frame))
+        }
+        if (step.event !is PhoneReceiveEvent.Ignored) {
+            _incomingFiles.tryEmit(step.event)
+        }
     }
 
     private fun closeSocket() {
         connected = false
         _filesLimits.value = null
+        _clipboardSyncOffered.value = false
+        clipboardSyncSent = null
+        receiveFilesSent = false
+        // A transfer cannot survive the connection: drop the partial file.
+        if (fileReceiver?.isReceiving() == true) {
+            fileReceiver?.cancel()
+            _incomingFiles.tryEmit(PhoneReceiveEvent.Cancelled)
+        }
         handshakeComplete = false
         outgoing.clear()
         synchronized(lock) {
@@ -2143,6 +2267,8 @@ class StreamClient(
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13
         private const val TYPE_CLIPBOARD = 14
+        private const val TYPE_FILE_OFFER = 20
+        private const val TYPE_FILE_DATA = 22
         private const val TYPE_FILE_REPLY = 21
         private const val TYPE_FILE_CREDIT = 23
         private const val TYPE_FILE_CANCEL = 24
@@ -2164,6 +2290,12 @@ class StreamClient(
         private const val CONTROL_CLIPBOARD_READ = 23
         private const val CONTROL_SPEAKER_MUTE = 26
         private const val CONTROL_SET_MODE = 28
+        /** On (1) or off (0): the host pushes every copy (paired devices only). */
+        private const val CONTROL_CLIPBOARD_SYNC = 31
+        /** This phone can save files the computer sends. */
+        private const val CONTROL_RECEIVE_FILES = 32
+        /** OYN1 header flag on a type 14 the host pushed for sync. */
+        private const val CLIPBOARD_FLAG_SYNC = 0x01
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048
         private const val ACTION_MOVE = 0

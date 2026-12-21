@@ -209,6 +209,9 @@ fn dispatch(
                 return;
             }
             match std::str::from_utf8(payload) {
+                Ok(text) if header.flags & oyna_protocol::CLIPBOARD_FLAG_SYNC != 0 => {
+                    sink.on_clipboard_sync(text);
+                }
                 Ok(text) => sink.on_clipboard(text),
                 Err(error) => tracing::warn!(%error, "clipboard payload is not UTF-8"),
             }

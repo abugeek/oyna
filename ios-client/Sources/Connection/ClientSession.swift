@@ -53,6 +53,16 @@ final class ClientSession {
     let files = PhoneFileTransfer()
     /// The host's file limits; `nil` when it takes no files from this device.
     var filesLimits: PhoneFilesLimits?
+    /// Files the computer sends to this device.
+    let incoming = IncomingFiles()
+    @ObservationIgnored private var fileReceiver: PhoneFileReceiver?
+    /// The host offers automatic clipboard sync (only to its owner's devices).
+    private(set) var clipboardSyncOffered = false
+    /// Something was copied on this device since the last sync; the session
+    /// offers to send it with the system Paste button.
+    private(set) var copiedHere = false
+    /// True until the first synced text of a session decides which side wins.
+    @ObservationIgnored private var syncStartPending = false
     var dragLock = false
     private(set) var cursor = CGPoint(x: 640, y: 360)
     let clock: PlaybackClock
@@ -427,6 +437,15 @@ final class ClientSession {
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
+        }, onOffers: { [weak self] clipboardSync, sendFiles in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.applyOffers(clipboardSync: clipboardSync, sendFiles: sendFiles)
+        }, onClipboardSync: { [weak self] text in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.receiveSyncedClipboard(text)
+        }, onIncomingFilePacket: { [weak self] kind, payload in
+            guard let self, self.generation == id, self.attemptID == attempt else { return }
+            self.receiveIncomingFiles(kind: kind, payload: payload)
         }, onApprovalRequest: { [weak self] requester, host in
             guard let self, self.generation == id, self.attemptID == attempt else { return false }
             return await self.askApproval(requester: requester, host: host)
@@ -447,6 +466,77 @@ final class ClientSession {
         approvalAnswer = nil
         approvalAsk = nil
         continuation?.resume(returning: allow)
+    }
+
+    /// The host said what it offers this device. Clipboard sync starts when
+    /// the person has it on; receiving files starts when the folder is ready.
+    private func applyOffers(clipboardSync: Bool, sendFiles: Bool) {
+        clipboardSyncOffered = clipboardSync
+        if clipboardSync, ClipboardSyncSetting.isOn {
+            syncStartPending = true
+            enqueue([.control(31, value: 1)])
+        }
+        if sendFiles, fileReceiver == nil {
+            do {
+                try FileManager.default.createDirectory(at: IncomingFiles.folder, withIntermediateDirectories: true)
+                fileReceiver = try PhoneFileReceiver(directory: IncomingFiles.folder.path)
+                enqueue([.control(32, value: 1)])
+            } catch {
+                logger.error("Folder for received files unavailable: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Turns "Share clipboard with my devices" on or off, for this session too.
+    func setClipboardSync(_ on: Bool) {
+        ClipboardSyncSetting.isOn = on
+        if !on { copiedHere = false }
+        guard isConnected, clipboardSyncOffered else { return }
+        syncStartPending = on
+        enqueue([.control(31, value: on ? 1 : 0)])
+    }
+
+    /// Text the computer copied. Writing the pasteboard needs no prompt.
+    ///
+    /// The first text of a session is the computer's current clipboard. If
+    /// something was copied here since the last sync, that copy is kept and
+    /// the session offers to send it instead, so opening Oyna never loses it.
+    private func receiveSyncedClipboard(_ text: String) {
+        guard ClipboardSyncSetting.isOn else { return }
+        clipboardText = text
+        let pasteboard = UIPasteboard.general
+        if syncStartPending {
+            syncStartPending = false
+            if let last = ClipboardSyncSetting.lastSyncedChangeCount,
+               last != pasteboard.changeCount, pasteboard.hasStrings {
+                copiedHere = true
+                return
+            }
+        }
+        pasteboard.string = text
+        ClipboardSyncSetting.lastSyncedChangeCount = pasteboard.changeCount
+        copiedHere = false
+        logger.info("clipboard sync: from computer chars=\(text.count, privacy: .public)")
+    }
+
+    func dismissCopiedHere() {
+        copiedHere = false
+        ClipboardSyncSetting.lastSyncedChangeCount = UIPasteboard.general.changeCount
+    }
+
+    /// A packet of files the computer is sending to this device.
+    private func receiveIncomingFiles(kind: UInt8, payload: Data) {
+        guard let fileReceiver else { return }
+        let step = fileReceiver.onPacket(kind: kind, payload: payload)
+        for frame in step.frames { sendFrame(frame) }
+        incoming.apply(step.event)
+    }
+
+    /// Stops files the computer is sending, from this side.
+    func cancelIncomingFiles() {
+        guard let fileReceiver, let frame = fileReceiver.cancel() else { return }
+        sendFrame(frame)
+        incoming.apply(.cancelled)
     }
 
     /// Sends the picked files to the connected host.
@@ -718,6 +808,13 @@ final class ClientSession {
 
     private func endAttempt() {
         files.connectionEnded()
+        // The receiver removes partial files; nothing more can reach the host.
+        _ = fileReceiver?.cancel()
+        fileReceiver = nil
+        incoming.connectionEnded()
+        clipboardSyncOffered = false
+        copiedHere = false
+        syncStartPending = false
         filesLimits = nil
         releaseInput()
         stopControllers()
@@ -1070,6 +1167,10 @@ final class ClientSession {
         guard features.clipboard, let text = strings.first, text.utf8.count <= 65_536 else { return }
         enqueue([.clipboard(text)])
         notice = "Clipboard sent to host."
+        if clipboardSyncOffered {
+            copiedHere = false
+            ClipboardSyncSetting.lastSyncedChangeCount = UIPasteboard.general.changeCount
+        }
     }
 
     /// Asks the computer for its clipboard; the answer is copied onto this

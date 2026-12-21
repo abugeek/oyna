@@ -528,6 +528,7 @@ async fn run_back_to_back_session_stress() {
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        coordinator: None,
     };
 
     let (shutdown, shutdown_rx) = watch::channel(false);

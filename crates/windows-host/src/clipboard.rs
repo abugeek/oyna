@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -20,6 +20,13 @@ use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
 const CLIPBOARD_LIMIT: usize = 65_536;
 const OPEN_ATTEMPTS: usize = 8;
+
+/// The clipboard's sequence number; it moves on every change in any app.
+pub fn sequence_number() -> u64 {
+    // No arguments and no clipboard ownership: the call only reads a counter
+    // the window station keeps.
+    u64::from(unsafe { GetClipboardSequenceNumber() })
+}
 
 pub fn read_text() -> Option<String> {
     if !retry_open() {

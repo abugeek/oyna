@@ -311,4 +311,22 @@
     <string name="link_open_pair_body">Ссылка просит Oyna выполнить сопряжение с этим устройством и подключиться. Соглашайтесь, только если вы только что отсканировали его код.</string>
     <string name="link_open_body">Ссылка просит Oyna подключиться к этому адресу. Соглашайтесь, только если вы хотели его открыть.</string>
     <string name="link_open_connect">Подключиться</string>
+    <string name="settings_copy_paste">Копирование и вставка</string>
+    <string name="settings_clipboard_sync">Общий буфер обмена с моими устройствами</string>
+    <string name="settings_clipboard_sync_on">Включено. Текст, скопированный здесь или на вашем компьютере, можно вставить на другом устройстве, пока вы подключены.</string>
+    <string name="settings_clipboard_sync_off">Выключено. Чтобы отправить или получить текст, откройте «Буфер обмена» в меню сеанса.</string>
+    <string name="files_incoming">Получение: %1$s · %2$d%%</string>
+    <plurals name="files_incoming_saved">
+        <item quantity="one">%d файл сохранён в «Загрузки/Oyna». Нажмите, чтобы открыть.</item>
+        <item quantity="few">%d файла сохранены в «Загрузки/Oyna». Нажмите, чтобы открыть.</item>
+        <item quantity="many">%d файлов сохранено в «Загрузки/Oyna». Нажмите, чтобы открыть.</item>
+        <item quantity="other">Файлов сохранено в «Загрузки/Oyna»: %d. Нажмите, чтобы открыть.</item>
+    </plurals>
+    <string name="files_incoming_partial">В «Загрузки/Oyna» сохранено только %1$d из файлов.</string>
+    <string name="files_incoming_stopped">Передача файлов с компьютера прервалась. Недокачанные файлы не сохранены.</string>
+    <string name="files_incoming_too_large">Эти файлы слишком большие для этого телефона.</string>
+    <string name="files_incoming_no_space">На этом телефоне не хватает места для этих файлов.</string>
+    <string name="files_incoming_bad_name">Одно из имён файлов нельзя использовать на этом телефоне.</string>
+    <string name="files_incoming_busy">Уже идёт приём других файлов.</string>
+    <string name="files_incoming_refused">Этот телефон не смог принять эти файлы.</string>
 </resources>

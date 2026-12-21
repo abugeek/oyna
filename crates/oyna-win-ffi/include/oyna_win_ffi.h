@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 17u
+#define OYNA_WIN_FFI_ABI_VERSION 18u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -577,6 +577,21 @@ int32_t oyna_host_ack_files(const void *host);
 int32_t oyna_host_viewer_name(const void *host, char *buffer, uintptr_t capacity);
 /* ABI 16: empty the list of past sessions in <device_dir>/sessions.json. */
 int32_t oyna_host_clear_history(const void *host);
+/* ABI 18: send files from this PC to the device connected now. paths holds
+ * count NUL-terminated UTF-8 paths (1 to 256). On OYNA_OK the device's name is
+ * written to name_buffer and the transfer runs in the session;
+ * OYNA_ERROR_NOT_CONNECTED means no device is connected, and
+ * OYNA_ERROR_NOT_AVAILABLE that a transfer is already running. */
+int32_t oyna_host_send_files(const void *host, const char *const *paths, uint32_t count,
+                             char *name_buffer, uintptr_t name_capacity);
+#define OYNA_SEND_NONE 0
+#define OYNA_SEND_DELIVERED 1
+#define OYNA_SEND_NOT_DELIVERED 2
+/* ABI 18: how the last transfer from this PC ended, once. out_state is one of
+ * OYNA_SEND_*; with a result, buffer gets one sentence for the banner and the
+ * result is forgotten. */
+int32_t oyna_host_send_result(const void *host, char *buffer, uintptr_t capacity,
+                              int32_t *out_state);
 /* NUL-terminated engine error for the latest failure; writes at most
  * capacity-1 bytes plus the terminator. */
 int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);
