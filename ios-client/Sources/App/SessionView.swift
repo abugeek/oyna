@@ -5,9 +5,10 @@ import UniformTypeIdentifiers
 
 /// The session (F7): the other device's screen edge to edge, with one small
 /// glass bar at the top that hides itself after two seconds. A three-finger
-/// tap or the handle at the top brings it back. On a phone held upright the
-/// picture docks under the bar, which then stays, and the rest of the screen
-/// is a trackpad with a key row.
+/// tap or the handle at the top brings it back. On a phone held upright, or in
+/// an iPad window of that shape, the picture docks under the bar, which then
+/// stays, and the rest of the screen is a trackpad with a key row. A whole iPad
+/// held upright does the same once the person picks the trackpad.
 struct SessionView: View {
     @Bindable var session: ClientSession
     @Bindable var onboarding: OnboardingStore
@@ -28,6 +29,8 @@ struct SessionView: View {
     /// Kept through a reconnect, when the stream is briefly gone, so the picture
     /// doesn't jump out of the dock and back.
     @State private var videoAspect: Double?
+    /// The window without the keyboard's cut, which can make it look landscape.
+    @State private var windowSize = CGSize.zero
     @State private var trackpadUsed = false
     @State private var dockModifiers = KeyModifiers()
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -100,14 +103,14 @@ struct SessionView: View {
 
                 if barVisible {
                     VStack(spacing: Self.barGap) {
-                        sessionBar(compact: geometry.size.width < 640)
+                        sessionBar(compact: geometry.size.width < Self.compactWidth)
                         if let dock {
                             Color.clear.frame(height: dock.height).allowsHitTesting(false)
                         }
                         notice
                         if dock != nil, revealed, !session.isConnecting, !session.isPaused { trackpadDock }
                     }
-                    .padding(.top, Self.barGap)
+                    .padding(.top, barTop(in: geometry))
                     .transition(.move(edge: .top).combined(with: .opacity))
                 } else {
                     handle
@@ -127,7 +130,12 @@ struct SessionView: View {
         .safeAreaBar(edge: .bottom) {
             if showsKeyboard { RemoteKeyboardView(session: session) }
         }
-        .statusBarHidden(!barVisible)
+        .background {
+            Color.clear.ignoresSafeArea()
+                .onGeometryChange(for: CGSize.self, of: \.size) { windowSize = $0 }
+        }
+        // On iPad a returning status bar would push the bar down onto the picture.
+        .statusBarHidden(isPad ? !isDocked : !barVisible)
         .persistentSystemOverlays(barVisible ? .automatic : .hidden)
         .onChange(of: session.decodedFrames > 0, initial: true) {
             guard session.decodedFrames > 0, !revealed else { return }
@@ -150,17 +158,30 @@ struct SessionView: View {
 
     private static let barHeight: CGFloat = 52
     private static let barGap: CGFloat = 8
+    private static let compactWidth: CGFloat = 640
 
     private var barVisible: Bool { controlsVisible || isDocked }
 
-    /// A phone held upright, by size class: the keyboard makes the view wider
-    /// than it is tall without anyone having turned the phone.
-    private var isUprightPhone: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && heightClass == .regular && widthClass == .compact
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// A phone held upright or an iPad window as narrow as one, by size class:
+    /// the keyboard makes the view wider than it is tall without anyone having
+    /// turned the phone.
+    private var isPhoneShaped: Bool { heightClass == .regular && widthClass == .compact }
+
+    private var isUpright: Bool {
+        isPad ? windowSize.height > windowSize.width : isPhoneShaped
     }
 
     private func isPortrait(_ size: CGSize) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .phone ? isUprightPhone : size.height > size.width
+        isPad ? size.height > size.width : isPhoneShaped
+    }
+
+    /// Where the bar starts. In a narrow iPad window it would run under the
+    /// system's window buttons, so there it goes below them.
+    private func barTop(in geometry: GeometryProxy) -> CGFloat {
+        guard isPad, geometry.size.width < Self.compactWidth else { return Self.barGap }
+        return max(Self.barGap, geometry.containerCornerInsets.topLeading.height - geometry.safeAreaInsets.top)
     }
 
     private var streamAspect: Double? {
@@ -171,7 +192,7 @@ struct SessionView: View {
     /// Docked only while the touches are a trackpad and the remote screen is
     /// wide; a tall remote screen, direct touch and the gamepad use it all.
     private var isDocked: Bool {
-        guard isUprightPhone, session.trackpadMode, !session.showsTouchPad, !session.isEditingTouchPad,
+        guard isUpright, session.trackpadMode, !session.showsTouchPad, !session.isEditingTouchPad,
               let videoAspect else { return false }
         return videoAspect >= 1.2
     }
@@ -180,7 +201,7 @@ struct SessionView: View {
     private func dockedVideo(in geometry: GeometryProxy) -> CGRect? {
         guard isDocked, let videoAspect else { return nil }
         let width = geometry.size.width
-        return CGRect(x: 0, y: geometry.safeAreaInsets.top + Self.barGap + Self.barHeight + Self.barGap,
+        return CGRect(x: 0, y: geometry.safeAreaInsets.top + barTop(in: geometry) + Self.barHeight + Self.barGap,
                       width: width, height: width / videoAspect)
     }
 
@@ -232,6 +253,12 @@ struct SessionView: View {
             noticeRow(Text("Tap the handle or use three fingers to show controls."), button: "Got it") {
                 onboarding.markHintSeen("first_session_pill")
             }
+        } else if revealed, isPad, isUpright, !session.trackpadMode, !session.showsTouchPad,
+                  (videoAspect ?? 0) >= 1.2, !onboarding.hasSeenHint("pad_portrait_trackpad") {
+            noticeRow(Text("The space below can be a trackpad."), button: "Trackpad") {
+                togglePointerMode()
+            }
+            .onDisappear { onboarding.markHintSeen("pad_portrait_trackpad") }
         }
     }
 
@@ -655,11 +682,11 @@ struct SessionView: View {
         .allowsHitTesting(false)
     }
 
-    /// Phone portrait = trackpad under the picture; phone landscape and tablet
-    /// = direct touch (F7). A choice the person made wins for this session.
+    /// Phone portrait, and an iPad window shaped like one, = trackpad under the
+    /// picture; phone landscape and tablet = direct touch (F7). A choice the person made wins for this session.
     private func chooseTouchMode() {
         guard !touchModeChosen else { return }
-        let wanted = isUprightPhone
+        let wanted = isPhoneShaped
         if session.trackpadMode != wanted {
             session.releaseInput()
             session.trackpadMode = wanted

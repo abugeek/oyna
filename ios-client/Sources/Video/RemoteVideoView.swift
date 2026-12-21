@@ -3,8 +3,8 @@ import SwiftUI
 
 struct RemoteVideoView: View {
     let session: ClientSession
-    /// Where the picture sits when it is docked above the trackpad (phone
-    /// portrait); nil fills the view. Touches count on the whole view either way.
+    /// Where the picture sits when it is docked above the trackpad (a
+    /// screen held upright); nil fills the view. Touches count on the whole view either way.
     var dock: CGRect?
     var onThreeFingerTap: () -> Void = {}
     var onInput: () -> Void = {}

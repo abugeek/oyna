@@ -9,6 +9,56 @@ final class StreamingUITests: XCTestCase {
         add(image)
     }
 
+    func testWelcomeToSettings() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--show-onboarding", "-AppleLanguages", "(en)"]
+        app.launch()
+        let next = app.buttons["onboardingContinueButton"]
+        XCTAssertTrue(next.waitForExistence(timeout: 12))
+        captureScreen("Welcome")
+        next.tap()
+        XCTAssertTrue(app.textFields["onboardingDeviceNameField"].waitForExistence(timeout: 5))
+        captureScreen("Name")
+        next.tap()
+        let skip = app.buttons["onboardingSkipButton"]
+        // The bundled tour includes connection types before permissions.
+        // The fallback tour goes straight to permissions.
+        for _ in 0..<2 {
+            if skip.waitForExistence(timeout: 2) { break }
+            captureScreen("Setup step")
+            next.tap()
+        }
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
+        captureScreen("Pair first")
+        skip.tap()
+        // iPad exposes the same tab as a nested pair of accessibility elements.
+        let settings = app.buttons.matching(NSPredicate(format: "label == %@", "Settings")).firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        captureScreen("Devices")
+        app.buttons["Open by address"].tap()
+        let address = app.textFields["hostAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["addressConnectButton"].isEnabled)
+        captureScreen("Address")
+        address.tap()
+        address.typeText("127.0.0.1")
+        XCTAssertTrue(app.buttons["addressConnectButton"].isEnabled)
+        app.buttons["Cancel"].tap()
+        let localDevice = app.buttons.matching(NSPredicate(format: "label IN %@", ["This iPad", "This iPhone"])).firstMatch
+        XCTAssertTrue(localDevice.waitForExistence(timeout: 5))
+        let deviceTitle = localDevice.label
+        localDevice.tap()
+        XCTAssertTrue(app.navigationBars[deviceTitle].waitForExistence(timeout: 5))
+        captureScreen("This device")
+        settings.tap()
+        XCTAssertTrue(app.textFields["settingsDeviceNameField"].waitForExistence(timeout: 5))
+        captureScreen("Settings")
+        app.buttons["Gestures"].tap()
+        XCTAssertTrue(app.navigationBars["Gestures"].waitForExistence(timeout: 5))
+        captureScreen("Gestures")
+    }
+
     private func openMoreItem(_ app: XCUIApplication, _ title: String) {
         for _ in 0..<3 {
             if app.buttons["showControls"].exists {
@@ -178,6 +228,35 @@ final class StreamingUITests: XCTestCase {
         captureScreen("Landscape")
         endSession(app)
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// A whole iPad held upright starts with direct touch; picking the trackpad
+    /// docks the picture, and typing must not undock it.
+    func testPadPortraitTrackpad() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["--host", "127.0.0.1", "--port", "15908", "--codec", "h264", "--udp", "--accept-pairing", "--pair-device", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 40), app.debugDescription)
+        app.buttons["showControls"].tap()
+        let mode = app.buttons["pointerModeButton"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        XCTAssertEqual(mode.label, "Direct touch")
+        mode.tap()
+        let escape = app.buttons["remoteEscape"]
+        XCTAssertTrue(escape.waitForExistence(timeout: 5))
+        captureScreen("Pad docked")
+        app.buttons["keyboardButton"].tap()
+        XCTAssertTrue(app.textFields["remoteText"].waitForExistence(timeout: 5))
+        app.textFields["remoteText"].tap()
+        sleep(4)
+        XCTAssertTrue(app.buttons["endSession"].isHittable, "typing must not undock the picture")
+        XCTAssertFalse(app.buttons["showControls"].exists)
+        captureScreen("Pad docked typing")
+        app.buttons["keyboardButton"].tap()
+        endSession(app)
     }
 
     /// A trusted session must keep decoding: no video stall, no reconnect,
