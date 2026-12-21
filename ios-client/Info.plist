@@ -18,11 +18,28 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>oyna.abugeek.ios</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>oyna</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_oyna._tcp</string>
+	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>oyna.abugeek.open-device</string>
 	</array>
 </dict>
 </plist>

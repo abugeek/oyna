@@ -262,7 +262,7 @@ final class ClientSession {
                     let errLower = error.localizedDescription.lowercased()
                     let portClosed = errLower.contains("refused") || errLower.contains("econnrefused")
                     status = portClosed
-                        ? "\(hostName) isn't sharing right now. Turn on sharing there to connect."
+                        ? "\(deviceName) isn't sharing right now. Turn on sharing there to connect."
                         : "Reconnecting…"
                     notice = error.localizedDescription
                     let delay = RetryPolicy.delay(attempt: retries)
