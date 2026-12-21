@@ -2,8 +2,6 @@ package oyna.abugeek.mobile
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -101,7 +99,6 @@ class HostActivity : Activity() {
                 visibility = android.view.View.GONE
                 addView(label(getString(R.string.console_pairing)))
                 addView(codeView)
-                addView(button(getString(R.string.console_copy)) { copyCode() })
             }
             addView(pairingGroup)
             rotateCode = button(getString(R.string.console_new_code)) {
@@ -113,7 +110,9 @@ class HostActivity : Activity() {
                             .onFailure { status.text = "Could not open an offer: $it" }
                     }
                 } else {
-                    PairingStore(this@HostActivity).rotateToken()
+                    // With pairing off nothing checks a code, so there is
+                    // nothing to offer; say so instead of pretending.
+                    status.text = getString(R.string.console_pairing_off_no_offer)
                 }
                 refreshCode()
             }
@@ -162,12 +161,6 @@ class HostActivity : Activity() {
         } else {
             "Pairing is off."
         }
-    }
-
-    private fun copyCode() {
-        val code = PairingStore(this).pairingCode
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Oyna pairing code", code))
-        status.text = "Pairing code copied."
     }
 
     private fun requestCapture() {

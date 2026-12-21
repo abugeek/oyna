@@ -15,6 +15,13 @@ struct SettingsView: View {
     let report: () -> String
 
     @State private var developer = DeveloperMode.isOn
+    /// The login-window and wake switches go through the privileged helper,
+    /// which only answers a copy of Oyna signed with an Apple certificate.
+    private let signed = CallerCheck.thisProcessCanUsePrivilegedHelper
+    private var unsignedNote: String {
+        L("settings.needs_signed_build",
+          "Needs a copy of Oyna signed with an Apple developer certificate. This copy is unsigned.")
+    }
     @State private var deviceNameDraft = ""
     @State private var nameStatus: String?
     @State private var nameIsError = false
@@ -82,8 +89,8 @@ struct SettingsView: View {
                         get: { model.loginWindowInstalled },
                         set: { model.setLoginWindowAccess($0) }
                     ))
-                    .disabled(!model.isRunning || model.loginWindowBusy)
-                    Text(model.loginWindowStatus
+                    .disabled(!signed || !model.isRunning || model.loginWindowBusy)
+                    Text(!signed ? unsignedNote : model.loginWindowStatus
                          ?? L("settings.login_window_footer",
                               "So your devices can reach this Mac after a restart, before anyone signs in."))
                         .font(.caption)
@@ -127,15 +134,19 @@ struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("settings.wake", "Wake from your other devices"))
-                    Text(L("settings.wake_footer", "This Mac sleeps deeply and can't be woken from the network yet."))
+                    Text(signed
+                         ? L("settings.wake_footer", "This Mac sleeps deeply and can't be woken from the network yet.")
+                         : unsignedNote + " " + L("settings.wake_manual",
+                                                  "You can turn on “Wake for network access” in System Settings > Battery or Energy."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button(model.energyBusy ? L("menu.energy_turning_on", "Turning on…") : L("settings.turn_on", "Turn On")) {
                     model.enableWakeForNetwork()
                 }
-                .disabled(model.energyBusy)
+                .disabled(!signed || model.energyBusy)
             }
         } else if model.energy != nil {
             LabeledContent(L("settings.wake", "Wake from your other devices"), value: L("settings.on", "On"))

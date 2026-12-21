@@ -95,6 +95,8 @@ public sealed partial class MainWindow : Window
         DeviceNameBox.Text = App.BaseDeviceName;
         VersionText.Text = $"Oyna {AppVersion()}";
         DetailsToggle.IsOn = _memory.ShowDetails;
+        ShareAtSignInToggle.IsOn = _memory.ShareAtSignIn;
+        ShareAtSignInToggle.IsEnabled = string.IsNullOrWhiteSpace(App.InstanceId);
         SyncSettingsCombos();
         ApplyLocalizedCopy();
 
@@ -1509,7 +1511,7 @@ public sealed partial class MainWindow : Window
             _host = handle;
             _lastHostState = -1;
             _hostTimer.Start();
-            if (string.IsNullOrWhiteSpace(App.InstanceId))
+            if (string.IsNullOrWhiteSpace(App.InstanceId) && _memory.ShareAtSignIn)
             {
                 Autostart.Enable();
             }
@@ -2689,6 +2691,23 @@ public sealed partial class MainWindow : Window
             isReplay: true,
             onCompleted: (role, startDiscovery) => ApplyOnboardingResult(role, startDiscovery));
         tour.Activate();
+    }
+
+    private void ShareAtSignInToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(App.InstanceId))
+        {
+            return;
+        }
+        _memory.ShareAtSignIn = ShareAtSignInToggle.IsOn;
+        if (ShareAtSignInToggle.IsOn && _host != IntPtr.Zero)
+        {
+            Autostart.Enable();
+        }
+        else if (!ShareAtSignInToggle.IsOn)
+        {
+            Autostart.Disable();
+        }
     }
 
     private void DetailsToggle_Toggled(object sender, RoutedEventArgs e)

@@ -3652,6 +3652,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onHostClipboard(text: String) {
+        // Only text the person asked for with Fetch replaces their clipboard;
+        // anything else (a replayed value, an unasked push) is left alone.
+        if (!clipboardFetchPending) return
         val manager = getSystemService(ClipboardManager::class.java)
         manager?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
         clipboardFetchPending = false

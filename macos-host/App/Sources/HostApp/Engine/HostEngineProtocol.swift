@@ -53,6 +53,9 @@ public protocol HostEngine: AnyObject {
     /// ends its open session. `nil` when the host is not running, so the
     /// caller changes the store on disk instead.
     func forgetDevice(publicKey: Data) throws -> Bool?
+    /// Changes a device's permissions, ask-each-time or nickname through the
+    /// running engine. `nil` when the host is not running.
+    func editDevice(publicKey: Data, _ edit: TrustedDeviceStore.RunningEdit) throws -> Bool?
 
     /// A viewer finished sending files; `names` are the saved file names.
     var onFilesReceived: ((String, UInt16, [String]) -> Void)? { get set }

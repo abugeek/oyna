@@ -181,6 +181,22 @@ public final class RustEngine: HostEngine {
         }
     }
 
+    public func editDevice(publicKey: Data, _ edit: TrustedDeviceStore.RunningEdit) throws -> Bool? {
+        guard running, started else { return nil }
+        do {
+            switch edit {
+            case .permissions(let bits):
+                return try control.setDevicePermissions(publicKey: publicKey, bits: bits)
+            case .askEachTime(let ask):
+                return try control.setDeviceAskEachTime(publicKey: publicKey, ask: ask)
+            case .nickname(let nickname):
+                return try control.setDeviceNickname(publicKey: publicKey, nickname: nickname)
+            }
+        } catch OynaHostFfi.HostError.NotRunning {
+            return nil
+        }
+    }
+
     public func closeScanOffer() {
         guard running, started else { return }
         control.closeScanOffer()

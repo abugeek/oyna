@@ -7,12 +7,12 @@ struct ClipboardView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Send to host") {
+                Section("Send to the computer") {
                     PasteButton(payloadType: String.self, onPaste: session.pasteToHost)
-                        .accessibilityLabel("Paste text to host clipboard")
+                        .accessibilityLabel("Paste text to the computer's clipboard")
                 }
-                Section("Receive from host") {
-                    Button("Fetch host clipboard", systemImage: "arrow.down.doc", action: session.fetchClipboard)
+                Section("Get from the computer") {
+                    Button("Copy the computer's clipboard here", systemImage: "arrow.down.doc", action: session.fetchClipboard)
                         .accessibilityIdentifier("fetchClipboard")
                     Text(session.clipboardText ?? "No clipboard text received.")
                         .textSelection(.enabled)
@@ -20,7 +20,7 @@ struct ClipboardView: View {
                     Button("Copy to this device", systemImage: "doc.on.doc", action: session.copyClipboard)
                         .disabled(session.clipboardText == nil)
                 }
-                Text("Clipboard transfers happen only when you choose an action. Text is limited to 64 KB.")
+                Text("Clipboard text moves only when you tap one of these, up to 64 KB at a time. iOS asks before any app reads your clipboard, so sending stays a tap.")
                     .foregroundStyle(.secondary)
             }
             .navigationTitle("Clipboard")
