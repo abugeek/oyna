@@ -237,3 +237,12 @@
 "Sharp" = "Nítida";
 "Reconnecting…" = "Reconectando…";
 "Connecting…" = "Conectando…";
+"Keyboard" = "Teclado";
+"Trackpad" = "Trackpad";
+"Direct touch" = "Toque directo";
+"Hide controls" = "Ocultar controles";
+"Disconnect" = "Desconectar";
+"More" = "Más";
+"Drag to move the pointer" = "Arrastra para mover el puntero";
+"Tap with two fingers to right-click" = "Toca con dos dedos para hacer clic derecho";
+"Tap the handle or use three fingers to show controls." = "Toca la barra o usa tres dedos para mostrar los controles.";

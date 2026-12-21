@@ -239,3 +239,12 @@
 "Sharp" = "Чётко";
 "Reconnecting…" = "Переподключение…";
 "Connecting…" = "Подключение…";
+"Keyboard" = "Клавиатура";
+"Trackpad" = "Трекпад";
+"Direct touch" = "Прямое касание";
+"Hide controls" = "Скрыть управление";
+"Disconnect" = "Отключиться";
+"More" = "Ещё";
+"Drag to move the pointer" = "Проведите, чтобы двигать указатель";
+"Tap with two fingers to right-click" = "Коснитесь двумя пальцами для правого щелчка";
+"Tap the handle or use three fingers to show controls." = "Коснитесь полоски или экрана тремя пальцами, чтобы показать управление.";

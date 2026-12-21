@@ -239,3 +239,12 @@
 "Sharp" = "Aniq";
 "Reconnecting…" = "Qayta ulanmoqda…";
 "Connecting…" = "Ulanmoqda…";
+"Keyboard" = "Klaviatura";
+"Trackpad" = "Trekpad";
+"Direct touch" = "To‘g‘ridan-to‘g‘ri teginish";
+"Hide controls" = "Boshqaruvni yashirish";
+"Disconnect" = "Uzish";
+"More" = "Yana";
+"Drag to move the pointer" = "Ko‘rsatkichni surish uchun barmog‘ingizni torting";
+"Tap with two fingers to right-click" = "O‘ng tugma uchun ikki barmoq bilan teging";
+"Tap the handle or use three fingers to show controls." = "Boshqaruvni ko‘rsatish uchun chiziqqa yoki uch barmoq bilan teging.";

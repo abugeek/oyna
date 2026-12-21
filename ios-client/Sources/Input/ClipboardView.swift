@@ -2,29 +2,30 @@ import SwiftUI
 
 struct ClipboardView: View {
     let session: ClientSession
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Send to host") {
-                    PasteButton(payloadType: String.self, onPaste: session.pasteToHost)
-                        .accessibilityLabel("Paste text to host clipboard")
-                }
-                Section("Receive from host") {
-                    Button("Fetch host clipboard", systemImage: "arrow.down.doc", action: session.fetchClipboard)
-                        .accessibilityIdentifier("fetchClipboard")
-                    Text(session.clipboardText ?? "No clipboard text received.")
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("hostClipboardText")
-                    Button("Copy to this device", systemImage: "doc.on.doc", action: session.copyClipboard)
-                        .disabled(session.clipboardText == nil)
-                }
-                Text("Clipboard transfers happen only when you choose an action. Text is limited to 64 KB.")
-                    .foregroundStyle(.secondary)
+        Form {
+            Section("Send to host") {
+                PasteButton(payloadType: String.self, onPaste: session.pasteToHost)
+                    .accessibilityLabel("Paste text to host clipboard")
             }
-            .navigationTitle("Clipboard")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: dismiss.callAsFunction) } }
+            Section {
+                Button("Fetch host clipboard", systemImage: "arrow.down.doc", action: session.fetchClipboard)
+                    .accessibilityIdentifier("fetchClipboard")
+                Text(session.clipboardText ?? String(localized: "No clipboard text received."))
+                    .foregroundStyle(session.clipboardText == nil ? Color.secondary : Color.primary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("hostClipboardText")
+                Button("Copy to this device", systemImage: "doc.on.doc", action: session.copyClipboard)
+                    .disabled(session.clipboardText == nil)
+            } header: {
+                Text("Receive from host")
+            } footer: {
+                Text("Clipboard transfers happen only when you choose an action. Text is limited to 64 KB.")
+            }
         }
+        .tint(Color.oynaAccent)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Clipboard")
     }
 }

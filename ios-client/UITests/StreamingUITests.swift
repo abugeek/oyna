@@ -2,6 +2,13 @@ import XCTest
 
 @MainActor
 final class StreamingUITests: XCTestCase {
+    private func captureScreen(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     private func openMoreItem(_ app: XCUIApplication, _ title: String) {
         for _ in 0..<3 {
             if app.buttons["showControls"].exists {
@@ -11,7 +18,9 @@ final class StreamingUITests: XCTestCase {
             if app.buttons["More"].exists {
                 app.buttons["More"].tap()
             }
-            if app.buttons[title].waitForExistence(timeout: 2) {
+            if app.buttons[title].waitForExistence(timeout: 5) {
+                XCTAssertTrue(app.buttons[title].wait(for: \.isHittable, toEqual: true, timeout: 5))
+                if title == "Gestures" { captureScreen("More") }
                 app.buttons[title].tap()
                 return
             }
@@ -19,24 +28,13 @@ final class StreamingUITests: XCTestCase {
         XCTFail("Menu item \(title) not reachable: \(app.debugDescription)")
     }
 
-    private func openSubmenuItem(_ app: XCUIApplication, _ menu: String, _ target: XCUIElement) {
-        for _ in 0..<3 {
-            if app.buttons["showControls"].exists {
-                app.buttons["showControls"].tap()
-                _ = app.buttons["More"].waitForExistence(timeout: 2)
-            }
-            if app.buttons["More"].exists {
-                app.buttons["More"].tap()
-            }
-            if app.buttons[menu].waitForExistence(timeout: 2) {
-                app.buttons[menu].tap()
-            }
-            if target.waitForExistence(timeout: 2) {
-                target.tap()
-                return
-            }
-        }
-        XCTFail("Submenu item \(target) under \(menu) not reachable: \(app.debugDescription)")
+    private func chooseControl(_ app: XCUIApplication, _ title: String, _ target: XCUIElement) {
+        openMoreItem(app, title)
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        captureScreen(title)
+        target.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForNonExistence(timeout: 5))
     }
 
     private func endSession(_ app: XCUIApplication) {
@@ -86,26 +84,31 @@ final class StreamingUITests: XCTestCase {
         XCTAssertTrue(audio.waitForExistence(timeout: 10), app.debugDescription)
         expectation(for: NSPredicate(format: "label MATCHES 'Audio [1-9][0-9]* played.*'"), evaluatedWith: audio)
         waitForExpectations(timeout: 15)
+        openMoreItem(app, "Gestures")
+        XCTAssertTrue(app.navigationBars["Gestures"].waitForExistence(timeout: 5))
+        captureScreen("Gestures")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Gestures"].waitForNonExistence(timeout: 5))
         openMoreItem(app, "Clipboard")
+        XCTAssertTrue(app.buttons["fetchClipboard"].waitForExistence(timeout: 5))
         app.buttons["fetchClipboard"].tap()
         let clipboard = app.staticTexts["hostClipboardText"]
         expectation(for: NSPredicate(format: "label == 'Oyna mock clipboard'"), evaluatedWith: clipboard)
         waitForExpectations(timeout: 5)
+        captureScreen("Clipboard")
         app.buttons["Copy to this device"].tap()
         app.buttons["Paste text to host clipboard"].tap()
         app.buttons["Done"].tap()
-        openSubmenuItem(app, "Display", app.buttons["Mock secondary"])
+        chooseControl(app, "Display", app.buttons["Mock secondary"])
         let details = app.staticTexts["sessionDetails"]
         expectation(for: NSPredicate(format: "label BEGINSWITH 'Display 2'"), evaluatedWith: details)
         waitForExpectations(timeout: 10)
         let trackpad = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Trackpad mode'")).firstMatch
-        openSubmenuItem(app, "Pointer controls", trackpad)
-        // The menu closes with an animation; tapping More before it finishes
-        // dismisses the old menu instead of opening a new one (seen twice).
-        XCTAssertTrue(app.buttons["Pointer controls"].waitForNonExistence(timeout: 2))
+        chooseControl(app, "Pointer controls", trackpad)
         let video = app.otherElements["remoteDisplay"]
         video.swipeRight()
-        openSubmenuItem(app, "Pointer controls", app.buttons["Scroll up"])
+        chooseControl(app, "Pointer controls", app.buttons["Scroll up"])
+        XCTAssertTrue(app.buttons["Scroll up"].waitForNonExistence(timeout: 5))
         video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7)
         video.pinch(withScale: 2, velocity: 1)
         XCTAssertTrue(app.buttons["Reset zoom"].waitForExistence(timeout: 3), app.debugDescription)
@@ -114,11 +117,10 @@ final class StreamingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertGreaterThan(video.frame.width, video.frame.height, app.debugDescription)
         XCTAssertTrue(app.buttons["showControls"].isHittable)
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "Paired full screen landscape"
-        shot.lifetime = .keepAlways
-        add(shot)
+        XCTAssertTrue(details.label.contains("Reconnects 0"), details.label)
+        captureScreen("Paired full screen landscape")
         endSession(app)
+        XCTAssertTrue(app.buttons["connectButton"].waitForExistence(timeout: 8))
         XCUIDevice.shared.orientation = .portrait
         app.terminate()
         // A second launch loads the saved host and the device identity from
@@ -130,10 +132,52 @@ final class StreamingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
         // The session and the trusted-device records both survive backgrounding.
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5), "state \(app.state.rawValue)")
         app.activate()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
         endSession(app)
+    }
+
+    /// Upright, the picture docks above a trackpad and the bar stays; direct
+    /// touch and landscape give the whole screen back to the picture.
+    func testPortraitTrackpadDock() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["--host", "127.0.0.1", "--port", "15908", "--codec", "h264", "--udp", "--accept-pairing", "--pair-device", "-AppleLanguages", "(en)"]
+        app.launch()
+        let escape = app.buttons["remoteEscape"]
+        XCTAssertTrue(escape.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(app.buttons["showControls"].exists)
+        let video = app.otherElements["remoteDisplay"]
+        video.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            .press(forDuration: 0.05, thenDragTo: video.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.75)))
+        sleep(4)
+        XCTAssertTrue(app.buttons["endSession"].isHittable, "the bar must stay while docked")
+        captureScreen("Docked")
+        app.buttons["keyboardButton"].tap()
+        let text = app.textFields["remoteText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["pointerModeButton"].label, "Trackpad", "typing must not change the touch mode")
+        captureScreen("Docked typing")
+        app.buttons["keyboardButton"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        app.buttons["pointerModeButton"].tap()
+        XCTAssertTrue(escape.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 10))
+        captureScreen("Direct touch")
+        app.buttons["showControls"].tap()
+        XCTAssertTrue(app.buttons["pointerModeButton"].waitForExistence(timeout: 5))
+        app.buttons["pointerModeButton"].tap()
+        XCTAssertTrue(escape.waitForExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["showControls"].tap()
+        captureScreen("Landscape")
+        endSession(app)
+        XCUIDevice.shared.orientation = .portrait
     }
 
     /// A trusted session must keep decoding: no video stall, no reconnect,
