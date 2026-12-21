@@ -20,7 +20,7 @@ leaving it turns the session back. The viewer's half (02-M4) was already merged.
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 63 test binaries, 1004 tests, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
-| `cargo check -p oyna-windows-host --all-targets` | rig (`abupc`, Windows 11, RTX 5070) | clean |
+| `cargo check -p oyna-windows-host --all-targets` | rig (`win-pc`, Windows 11, RTX 5070) | clean |
 | `cargo test -p oyna-host-engine -p oyna-windows-host -p oyna-viewer --lib` | rig | 128 + 28 + 99 tests, 0 failures |
 
 The Windows half is `#[cfg(target_os = "windows")]`, so it does not compile on

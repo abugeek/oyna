@@ -93,7 +93,7 @@ Fix the client-side regressions and incomplete wirings introduced during the fir
   2. **Sustained streaming**: 209 → 596 frames in 12 s (~32 fps) with `rtt ≈ 1.5 ms`, then uninterrupted for the rest of the session (4 892+ frames of live content; ~1–2 fps average while the remote screen is static, which is expected as Apple's server only sends updates on change).
   3. **Input round-trips through the real UI** (CDP-dispatched trusted events into the same React handlers a physical mouse/keyboard hits): wheel scrolled the remote session list; a click opened the remote Chrome app menu; `Escape` sent via the keyboard path closed it; pointer moves reach the Mac.
   4. **Reconnect while live** (peer card → *Reconnect* → modal prefill → *Connect*): backend logs `Cleanly disconnecting previous session before replacing on reconnect`, the old reader's teardown is suppressed (`Suppressing peer-disconnected event for locally initiated disconnect`), and the UI stays `LIVE` with no toast or `Disconnected` flip.
-  5. **Keyring persistence** (Windows): `cmdkey /list` shows `LegacyGeneric:target=peer-Abdullahs-Mac-mini-local:5900.dev.oyna.app`, and the connect modal prefills the saved password on every open, including after a full app restart.
+  5. **Keyring persistence** (Windows): `cmdkey /list` shows `LegacyGeneric:target=peer-mac-host-local:5900.dev.oyna.app`, and the connect modal prefills the saved password on every open, including after a full app restart.
 
 ### 4.3 Additional Bugs Found During Live Windows → macOS Testing
 

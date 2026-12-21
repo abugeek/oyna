@@ -21,7 +21,7 @@ The host half (03-M2, 04-M1) was already merged and is unchanged by this work.
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 61 test binaries, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
 
-The rig (`abupc`, Windows 11, RTX 5070) was not run for this milestone: nothing
+The rig (`win-pc`, Windows 11, RTX 5070) was not run for this milestone: nothing
 in it is Windows-specific, and the platform builds it touches are the viewer
 crates, which the workspace check above covers. The rig check stays open in the
 plan's table until 04-M2 gives the Windows host a real sink.

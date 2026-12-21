@@ -165,7 +165,7 @@ pub async fn run_with_shutdown(
     };
 
     tracing::info!(
-        addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(),
+        addr = %listener.local_addr().map_or_default(|addr| addr.to_string()),
         platform = %config.platform,
         "OynaStream host listening"
     );
@@ -297,7 +297,7 @@ pub(crate) fn report_missing_permissions(backends: &Backends) {
 /// A short, stable tag for a device in logs: `dev#a1b2c3`.
 ///
 /// Plan 13 rule 8 / plan 14 C: a log may say which device connected, never its
-/// name. Device names are personal ("Abdullah's iPhone") and log files travel
+/// name. Device names are personal ("Jordan's iPhone") and log files travel
 /// in bug reports.
 fn device_tag(public_key: &[u8]) -> String {
     // FNV-1a: this is a label, not a security boundary.

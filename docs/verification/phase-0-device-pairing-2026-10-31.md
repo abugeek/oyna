@@ -33,7 +33,7 @@ decrypted authenticated media datagram (76 bytes, 1 received)
 
 ### Windows host ↔ physical Honor phone
 
-- TFY-LX1 on the LAN (`192.168.1.10`), Android 13, installed debug APK.
+- TFY-LX1 on the LAN (`PHONE_IP`), Android 13, installed debug APK.
 - Paired by comparison through the TLS dialog (`849 182` on both sides); the
   host ran `pair_host.rs` with an auto-accepted offer.
 - Reconnected as a trusted device and decoded **authenticated OYN2 UDP** at
@@ -63,7 +63,7 @@ udp dgram=1035 nack=0 unack=0
   mutual TLS:
 
 ```text
-paired with abdullahs-mac-mini.local
+paired with mac-host.local
 device session open, host key 32 bytes
 received 10 video packets, 131889 bytes, 5 trust records over device TLS
 ```
@@ -83,8 +83,8 @@ received 10 video packets, 131889 bytes, 5 trust records over device TLS
   an AES-GCM OYN2 sender on the Mac:
 
 ```text
-trusted device TFY-LX1 at 192.168.1.10 connected (control=true)
-OYN2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
+trusted device TFY-LX1 at PHONE_IP connected (control=true)
+OYN2 UDP sender ready for PHONE_IP:39351 local:63496 (AES-GCM)
 ```
 
 - The guest Wi-Fi path delivered no UDP datagrams to the phone in this run, so
@@ -113,7 +113,7 @@ OYN2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
   video packets. A device test (`a_shown_code_can_be_typed_on_the_other_device`)
   covers the same flow over loopback.
 - **Platforms**: pairing messages are protocol version 2 and carry the sender's
-  platform. `pair_remote` printed `paired with abdullahs-mac-mini.local
+  platform. `pair_remote` printed `paired with mac-host.local
   (platform MacOs)` and the Mac host's `--list-devices` printed
   `Windows Probe  windows  paired`. The earlier unconditional `Platform.ANDROID`
   label on the Android side is gone.
@@ -151,7 +151,7 @@ refused trust record: trust: the device was revoked
 - **One-off viewer (Android).** A fresh macOS host
   (`--device-dir /tmp/oyna-once-host2 --pair-device --accept-pairing
   --mock-stream`) logged `one-off access request from an unknown device at
-  192.168.1.10`, then `one-off session with 192.168.1.10: view only, one hour at
+  PHONE_IP`, then `one-off session with PHONE_IP: view only, one hour at
   most`. The Honor app started with `--ez oneOff true` showed
   `H.264 1280x720@60 TCP media`; nothing was added to either trust store. After
   a first attempt stalled on UDP, one-off sessions were pinned to TCP, which
@@ -189,7 +189,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   (room permissions, not personal view/control). A later session logged:
 
   ```text
-  TLS handshake done for /192.168.1.5:42896 (pairing=false once=false)
+  TLS handshake done for /WIN_PC_IP:42896 (pairing=false once=false)
   trusted device Windows Probe view=false cast=true control=false touchBack=true
   first packet kind=1
   viewer 1280x720 TCP 8000 kbps, watch only
@@ -206,7 +206,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   long code and the Windows host logged:
 
   ```text
-  pairing code client upgraded to a device identity peer=192.168.1.10:42732 device=TFY-LX1
+  pairing code client upgraded to a device identity peer=PHONE_IP:42732 device=TFY-LX1
   paired session using authenticated OYN2 UDP
   streaming source_width=2560 source_height=1440 width=1920 height=1080 fps=60 transport=1
   ```
@@ -219,11 +219,11 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   request, the probe signed it, and the host logged:
 
   ```text
-  one-off access request from an unknown device at 192.168.1.10
+  one-off access request from an unknown device at PHONE_IP
   sent the approval request to trusted devices
   approval from the trusted viewer: introduced(...)
-  a trusted device approved one-off access from 192.168.1.10
-  one-off session with 192.168.1.10: view only, one hour at most
+  a trusted device approved one-off access from PHONE_IP
+  one-off session with PHONE_IP: view only, one hour at most
   ```
 
   The Honor then showed `H.264 1280x720@60 TCP media`.
@@ -253,7 +253,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
    "droppedFrames":0,"reconnectCount":0,"transport":"TCP"}
   ```
 
-  The iPad paired as `ipad-abdullah.local` and opened the same trusted session.
+  The iPad paired as `ipad-owner.local` and opened the same trusted session.
   The first runs exposed the reconnect loop below; after the fix the retained
   iPhone media metrics covered 1,087 frames with `reconnectCount: 0`.
 - **iOS reconnect loop fixed.** The one-second reconnects were the adaptive
@@ -322,7 +322,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   including `testPairedAudioClipboardDisplaysAndLandscape`.
 - **Trust list and revoke (macOS host).** After pairing the Simulator app,
   `oyna-host --list-devices --device-dir /tmp/verify-trust` printed
-  `abdullahs-mac-mini.local  macOs  paired  Permissions(view/control/clipboard/files)`.
+  `mac-host.local  macOs  paired  Permissions(view/control/clipboard/files)`.
   `--revoke-device` emptied the list. A running host keeps its in-memory store,
   so after a reload the revoked client was refused with
   `invalid peer certificate: ApplicationVerificationFailure`.
@@ -333,10 +333,10 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   the blocking part in `spawn_blocking`; the second attempt stayed responsive,
   the Hello prompt completed, and the list dropped from 2 to 1.
 - **Connection errors.** Connecting the desktop to a stopped host showed
-  "Nothing is listening on 192.168.1.3. Open Oyna on that computer and
+  "Nothing is listening on MAC_IP. Open Oyna on that computer and
   start hosting, then try again." with Try again/Close. A deliberately altered
   long code was refused by the host (`handshake failure`) and the desktop showed
-  "The pairing code was not accepted. Check the code shown on 192.168.1.3 (Host
+  "The pairing code was not accepted. Check the code shown on MAC_IP (Host
   tab) and try again. Codes change when the host restarts."
 - **iOS long-code import.** `--pairing-document` / `--pairing-file` used to
   write a pin that nothing read. They now keep the code text in Keychain, load

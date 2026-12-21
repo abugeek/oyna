@@ -71,7 +71,7 @@ several simultaneous controllers.
   another session runs gets hello ack status **4 `IN_USE`** with the current
   holder's device name (trusted requesters only; one-off visitors get plain
   `busy`, and never see who is connected).
-- The viewer asks "Mac mini is in use by ABUPC. Take over?". On yes it
+- The viewer asks "Mac mini is in use by WIN-PC. Take over?". On yes it
   reconnects with hello flag **`0x08` TAKEOVER**; the host sends the current
   viewer a `notice` "Taken over by iPad" and closes it with a close reason;
   that viewer keeps the dimmed last frame and offers "Take back".

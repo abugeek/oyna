@@ -146,7 +146,7 @@
 11-07 10:33:23.936 I/ActivityTaskManager( 1529): executeRequest result:0
 11-07 10:33:23.935 D/DollieActivityManagerAdapter( 3145): [Paused] pid:3498 uid:10095 ComponentInfo{com.hihonor.android.launcher/com.hihonor.android.launcher.unihome.UniHomeLauncher} uidState:2
 11-07 10:33:23.937 D/HwWindowStateEx( 1529): construct win com.android.server.wm.HwWindowStateEx@d9b3eb3,comp ComponentInfo{oyna.abugeek.android/oyna.abugeek.mobile.MainActivity},mLayoutInCutoutLandscape false
-11-07 10:33:23.937 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:33:23.937 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:33:23.937 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:33:23.937 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 10:33:23.937 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -584,7 +584,7 @@
 11-07 10:33:24.226 I/TrafficMonitor( 1529): count:481,rx_sum:939,tx_sum:6,rxBytes:1086753,during_ms:2011,rx_speed:540404.2764793634,tx_speed:184.98259572352063,rto:156.5
 11-07 10:33:24.226 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 540404 ,tx_speed = 184 ,isSpeedOk = true ,mBestSpeedInPeriod = 540404
 11-07 10:33:24.237 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.mainline.primary.libs' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
-11-07 10:33:24.252 D/nativeloader(29238): Configuring clns-4 for other apk /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/lib/arm64:/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:33:24.252 D/nativeloader(29238): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:33:24.258 W/abugeek.android(29238): ApkAssets1 has N = 0
 11-07 10:33:24.258 W/abugeek.android(29238): ApkAssets1 has N = 0
 11-07 10:33:24.266 W/HwCust  (29238): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1048,7 +1048,7 @@
 11-07 10:33:24.706 E/WifiCHRStateManager( 3599): cannot handle the message1001
 11-07 10:33:24.719 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:33:24.737 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.mediaprovider' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
-11-07 10:33:24.779 D/nativeloader(29238): Load /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk): ok
+11-07 10:33:24.779 D/nativeloader(29238): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:33:24.799 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.adbd' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:33:24.801 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.resolv' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:33:24.830 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.conscrypt' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
@@ -1083,9 +1083,9 @@
 11-07 10:33:25.012 W/VideoCapabilities(29238): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:33:25.020 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.adservices' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
 11-07 10:33:25.021 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.tethering' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
-11-07 10:33:25.037 D/nativeloader(29238): Load /data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~Gq_MCRGFmkLzSZs7K7JWKw==/oyna.abugeek.android-sUJ9mKPeW4eOrfJBY8YBeg==/base.apk!classes4.dex): ok
+11-07 10:33:25.037 D/nativeloader(29238): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:33:25.040 W/Finsky  (22290): [2] STU: Failed to get storage stats for package 'com.google.android.extservices' (1601: Error getting stats: android.content.pm.PackageManager.NameNotFoundException)
-11-07 10:33:25.069 I/Oyna    (29238): start 192.168.1.5:5901
+11-07 10:33:25.069 I/Oyna    (29238): start WIN_PC_IP:5901
 11-07 10:33:25.071 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:33:25.071 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:33:25.071 I/UseSceneManager( 1529): Call getCurrentScene
@@ -1142,7 +1142,7 @@
 11-07 10:33:25.150 I/AwareLog( 1682): IsSplashThread threadName[29307][hwuiTask1]
 11-07 10:33:25.151 E/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[29307] FAILED-NOT-TOP-APP!
 11-07 10:33:25.151 I/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[29308] Success!
-11-07 10:33:25.151 I/Oyna    (29238): OYN2 UDP punch sent to 192.168.1.5:43649 from 41972
+11-07 10:33:25.151 I/Oyna    (29238): OYN2 UDP punch sent to WIN_PC_IP:43649 from 41972
 11-07 10:33:25.151 D/DecorView(29238): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
 11-07 10:33:25.152 I/Oyna    (29238): no trust records to send
 11-07 10:33:25.156 W/InputMethodManager(29238): startInputReason = 1
@@ -1731,9 +1731,9 @@
 11-07 10:33:29.270 I/TrafficMonitor( 1529): gettimer:interval=2000
 11-07 10:33:29.305 I/AwareBitmapCacher(29238): init lrucache size: 2097152 pid=29238
 11-07 10:33:29.306 V/Resource(29238): printErrorResource, maybe not an error because module has entative action to load resource.
-11-07 10:33:29.329 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:29.329 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:29.329 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:33:29.462 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:29.462 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:29.462 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:29.557 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:33:29.557 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -1881,7 +1881,7 @@
 11-07 10:33:35.832 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:33:35.833 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:33:35.882 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174704): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:33:35.887 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:35.887 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:35.888 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:35.894 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174705): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:33:35.946 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174706): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -1916,7 +1916,7 @@
 11-07 10:33:36.740 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:33:36.842 I/AppEyeFwkBlock( 1529): do monitor
 11-07 10:33:36.934 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174735): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:33:36.964 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:36.964 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:36.964 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:36.982 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174736): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:33:36.998 W/rot_commitq_0_0(  423): type=1400 audit(0.0:174737): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -2080,7 +2080,7 @@
 11-07 10:33:44.572 I/HihonorWifiWatchdogStateMachine( 1529): start computeQosLevel tcpRtt = 0 ,rssi = -64 ,mBestSpeedInPeriod = 611284
 11-07 10:33:44.573 I/HihonorWifiWatchdogStateMachine( 1529): smoothConsecutiveQosResults, currentQosLevel = 3
 11-07 10:33:44.617 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:33:44.689 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:33:44.689 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:33:44.689 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:44.832 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 10:33:44.833 I/WifiHAL (24974): send gennl msg of len : 140 to apps
@@ -2122,7 +2122,7 @@
 11-07 10:33:47.234 I/OynaStats(29238): UDP media arr=30 key=0 src=29 vkbps=2953 akbps=0 gap=33.2/49.9/51.9 ptsgap=33.7/37.1/37.2 hskip=30 qdelay=8.0/17.0/19.3 fed=30 dec=30 drop=0/0/0/0 late=0:- a2r=35.3/43.0/43.4 dlat=13.2/15.2/15.3 pres=30 pgap=33.6/51.1/51.9 stutter=0 jb=26 aq=0 at=0 dq=0 udp dgram=557 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:33:47.238 W/rot_commitq_0_0(  423): type=1400 audit(0.0:175014): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:33:47.274 W/rot_commitq_0_0(  423): type=1400 audit(0.0:175015): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
-11-07 10:33:47.276 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:33:47.276 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:33:47.277 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:33:47.375 I/TrafficMonitor( 1529): update:rxPkts:1093,txPkts:7,rxBytes:1232361,txBytes:450
 11-07 10:33:47.375 I/TrafficMonitor( 1529): gettimer:interval=2000

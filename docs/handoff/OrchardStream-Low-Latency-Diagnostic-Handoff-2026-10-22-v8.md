@@ -6,13 +6,13 @@
 
 ## Revision 8 update: macOS client
 
-The Tauri client now builds and runs on the Mac mini (macOS 27.0.1, Apple Silicon). The first direct LAN attempts failed with connect to 192.168.1.5:5901: No route to host (os error 65), while loopback to the Mac host worked. The cause was macOS local-network privacy: outgoing TCP/UDP and Bonjour traffic to LAN addresses requires the Local Network privilege, and an unsigned or ad-hoc-signed app can be denied without a usable prompt.
+The Tauri client now builds and runs on the Mac mini (macOS 27.0.1, Apple Silicon). The first direct LAN attempts failed with connect to WIN_PC_IP:5901: No route to host (os error 65), while loopback to the Mac host worked. The cause was macOS local-network privacy: outgoing TCP/UDP and Bonjour traffic to LAN addresses requires the Local Network privilege, and an unsigned or ad-hoc-signed app can be denied without a usable prompt.
 
 Revision 8 adds src-tauri/Info.plist with NSLocalNetworkUsageDescription and NSBonjourServices (_oyna._tcp and _rfb._tcp). Signing the .app with the Mac's Apple Development identity made the Local Network prompt appear; approving it immediately let the Mac client connect directly to the Windows NVENC host. The verified direct connection is:
 
 ```text
-macOS client: 192.168.1.3
-Windows host: 192.168.1.5:5901
+macOS client: MAC_IP
+Windows host: WIN_PC_IP:5901
 hello: 2560x1440, HEVC, 120 fps, 80 Mbps, UDP/OYN2
 host: 120 encode fps, ~4.6 ms encode
 client: live, Disconnect shown
@@ -42,7 +42,7 @@ stream while relative control is armed: 120/120, lag 20/20 ms, 0 drops
 
 Absolute mouse behavior is unchanged for desktop control. The Mac host ignores action 4, so the games toggle is currently a Windows-host path. Keyboard input still uses the existing keysym-to-VK mapping; scancode or virtual-HID input for anti-cheat and DirectInput titles remains the next input milestone.
 
-A same-PC viewer cannot use relative injection: the host moves the physical cursor, the pointer-locked viewer reads that as fresh movement, and the loop drives the cursor to a screen edge. The host now detects loopback clients by peer address and skips action 4; the viewer disables the toggle for loopback addresses and explains why. Before the guard, a +120 px relative packet from 127.0.0.1 moved the cursor 120 px; after the guard the same packet produced a 0 px cursor delta. This also fixed an in-flight LAN scan overwriting the Host this PC address. The remote path was also exercised from the Mac mini at 192.168.1.3 over the LAN: it connected to the Windows host at 192.168.1.5:5901, received the HEVC helloAck, sent the same action 4 +120 packet, and the Windows cursor moved +120 px. The Mac mini did not have the Tauri GUI or node_modules built, so this was a protocol-level remote-client test; the pointer-lock UI itself was exercised in the Windows viewer.
+A same-PC viewer cannot use relative injection: the host moves the physical cursor, the pointer-locked viewer reads that as fresh movement, and the loop drives the cursor to a screen edge. The host now detects loopback clients by peer address and skips action 4; the viewer disables the toggle for loopback addresses and explains why. Before the guard, a +120 px relative packet from 127.0.0.1 moved the cursor 120 px; after the guard the same packet produced a 0 px cursor delta. This also fixed an in-flight LAN scan overwriting the Host this PC address. The remote path was also exercised from the Mac mini at MAC_IP over the LAN: it connected to the Windows host at WIN_PC_IP:5901, received the HEVC helloAck, sent the same action 4 +120 packet, and the Windows cursor moved +120 px. The Mac mini did not have the Tauri GUI or node_modules built, so this was a protocol-level remote-client test; the pointer-lock UI itself was exercised in the Windows viewer.
 
 ## Revision 6 update: Windows NVENC host live
 
@@ -63,7 +63,7 @@ pipe: 24 ms (capture-to-canvas estimate)
 
 The host injects input through the existing SendInput crate, handles keyframe requests, NACKs, receiver reports, ping/pong, and timing samples, and keeps OYN1 TCP video as a fallback. The Tauri app excludes its own window from capture on Windows so a local loopback stream cannot mirror the viewer into itself.
 
-The host advertises _oyna._tcp with its name, codecs, and fps. Some APs filter wired-to-wireless multicast; on this network the Windows advertisement was not visible from the Mac even though the Mac advertisement reached Windows. The viewer scan therefore also probes TCP port 5901 across the local /24. From the Mac, that fallback found OynaStream Host (192.168.1.5) without any manual address entry.
+The host advertises _oyna._tcp with its name, codecs, and fps. Some APs filter wired-to-wireless multicast; on this network the Windows advertisement was not visible from the Mac even though the Mac advertisement reached Windows. The viewer scan therefore also probes TCP port 5901 across the local /24. From the Mac, that fallback found OynaStream Host (WIN_PC_IP) without any manual address entry.
 
 The Tauri build now builds the Windows host and bundles it as a Windows sidecar. The MSI and NSIS installers include oyna-win-host.exe, so Host this PC works for installed users rather than only from the cargo target directory.
 
@@ -272,14 +272,14 @@ The Windows probe also showed that video PTS gaps were almost always 8.33 ms, wi
 An idle ping from Windows to the Mac, with no stream running, produced a baseline of 2-4 ms and repeated spikes of 70-160 ms, including one 387 ms sample. There were no request timeouts in the sample. This is consistent with airtime contention, Wi-Fi power-save behavior, or AWDL channel activity, not with bandwidth exhaustion.
 
 ```text
-Reply from 192.168.1.3: time=2ms
-Reply from 192.168.1.3: time=3ms
-Reply from 192.168.1.3: time=118ms
-Reply from 192.168.1.3: time=39ms
-Reply from 192.168.1.3: time=163ms
-Reply from 192.168.1.3: time=115ms
-Reply from 192.168.1.3: time=3ms
-Reply from 192.168.1.3: time=387ms
+Reply from MAC_IP: time=2ms
+Reply from MAC_IP: time=3ms
+Reply from MAC_IP: time=118ms
+Reply from MAC_IP: time=39ms
+Reply from MAC_IP: time=163ms
+Reply from MAC_IP: time=115ms
+Reply from MAC_IP: time=3ms
+Reply from MAC_IP: time=387ms
 ```
 
 Because the ping test was idle, the spikes are independent of encoder bitrate and TCP stream load. They are the primary reason the client p95 tail remains around 80 ms even after the playout buffer was reduced.

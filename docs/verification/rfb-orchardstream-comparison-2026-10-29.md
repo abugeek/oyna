@@ -6,9 +6,9 @@ This is an evidence review and live playback check, not a controlled benchmark. 
 
 | Endpoint | Verified facts | Build and state |
 |---|---|---|
-| Windows 192.168.1.5 | ABUPC; Ryzen 7 9800X3D, RTX 5070, 32 GB | Windows checkout `95a7c33`, six pre-existing modified source files and untracked audit files. The running desktop app is a debug executable using the local UI dev server; its exact build provenance was not independently established. |
-| Mac mini 192.168.1.3 | SSH reports Abdullahs-Mac-mini.local, Mac mini M4, 16 GB, macOS 27.2 (26B123); en1 owns this address; main display 2560×1440 at 120 Hz | Checkout `97b9e78`, corresponding source modifications plus pre-existing build-script mode change and generated artifacts. Its Terminal launcher runs the release host with 144 fps and 80,000 kbps configured; the client requested 120 fps and 20,000 kbps in the resumed session. The audit host was stopped afterward. |
-| 192.168.1.4 | App discovers an RFB endpoint labelled macOS Screen Sharing | MacBook Pro identity not independently verified in this investigation. |
+| Windows WIN_PC_IP | WIN-PC; Ryzen 7 9800X3D, RTX 5070, 32 GB | Windows checkout `95a7c33`, six pre-existing modified source files and untracked audit files. The running desktop app is a debug executable using the local UI dev server; its exact build provenance was not independently established. |
+| Mac mini MAC_IP | SSH reports mac-host.local, Mac mini M4, 16 GB, macOS 27.2 (26B123); en1 owns this address; main display 2560×1440 at 120 Hz | Checkout `97b9e78`, corresponding source modifications plus pre-existing build-script mode change and generated artifacts. Its Terminal launcher runs the release host with 144 fps and 80,000 kbps configured; the client requested 120 fps and 20,000 kbps in the resumed session. The audit host was stopped afterward. |
+| MACBOOK_IP | App discovers an RFB endpoint labelled macOS Screen Sharing | MacBook Pro identity not independently verified in this investigation. |
 
 The checkouts have different base commits, so results across builds cannot be combined. Windows already had a TightVNC server listening on 5900; it was left running. The Mac host on 5901 was not listening. No network, privacy, firewall or allowlist settings were changed.
 

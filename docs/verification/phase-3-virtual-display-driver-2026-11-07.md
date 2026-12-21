@@ -60,12 +60,12 @@ in the source:
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 1126 tests, 0 failures (9 of them new) |
 | `npm run check:ipc` | Mac mini | 49 commands checked, table matches |
-| `build.ps1 -Configuration Release` | rig `abupc`, Windows 11, RTX 5070 | `oyna-idd.dll` 119,296 bytes, 0 warnings, 0 errors |
-| `build.ps1 -Configuration Debug` | rig `abupc` | `oyna-idd.dll` 123,904 bytes, 0 warnings, 0 errors |
-| `inf2cat /os:10_X64,10_NI_X64` | rig `abupc` | signability test complete, no errors, no warnings; `oyna-idd.cat` 1,128 bytes |
-| `dumpbin /exports` | rig `abupc` | one export, `FxDriverEntryUm` — what WUDFHost looks for |
-| `dumpbin /imports` | rig `abupc` | `KERNEL32`, `dxgi`, `d3d11`, `ntdll`, `AVRT`; IddCx resolves through the WDF function table, as it should |
-| `test.ps1` | rig `abupc` | 139 checks, 0 failures |
+| `build.ps1 -Configuration Release` | rig `win-pc`, Windows 11, RTX 5070 | `oyna-idd.dll` 119,296 bytes, 0 warnings, 0 errors |
+| `build.ps1 -Configuration Debug` | rig `win-pc` | `oyna-idd.dll` 123,904 bytes, 0 warnings, 0 errors |
+| `inf2cat /os:10_X64,10_NI_X64` | rig `win-pc` | signability test complete, no errors, no warnings; `oyna-idd.cat` 1,128 bytes |
+| `dumpbin /exports` | rig `win-pc` | one export, `FxDriverEntryUm` — what WUDFHost looks for |
+| `dumpbin /imports` | rig `win-pc` | `KERNEL32`, `dxgi`, `d3d11`, `ntdll`, `AVRT`; IddCx resolves through the WDF function table, as it should |
+| `test.ps1` | rig `win-pc` | 139 checks, 0 failures |
 
 **Not verified: the plan's rig check.** "add/remove 50× without leaks (Driver
 Verifier on)" needs the driver installed, which needs test signing

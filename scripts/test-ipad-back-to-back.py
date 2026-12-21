@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tests iPad back-to-back streaming connections to Mac Mini host (192.168.1.3:5901).
+Tests iPad back-to-back streaming connections to Mac Mini host (OYNA_MAC_HOST, port 5901).
 Verifies:
 - Launch and handshake
 - TLS 1.3 + AES-GCM UDP transport
@@ -11,9 +11,10 @@ import subprocess
 import time
 import json
 import sys
+import os
 
-DEVICE_ID = "00008122-000148A62161801C"
-HOST = "192.168.1.3"
+DEVICE_ID = os.environ.get("OYNA_IPAD_UDID") or sys.exit("Set OYNA_IPAD_UDID to the iPad's device id (see scripts/RIG.md).")
+HOST = os.environ.get("OYNA_MAC_HOST") or sys.exit("Set OYNA_MAC_HOST to the Mac's LAN address (see scripts/RIG.md).")
 PORT = "5901"
 CYCLES = 3
 

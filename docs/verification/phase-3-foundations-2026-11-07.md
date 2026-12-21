@@ -24,9 +24,9 @@ viewer shows the mode switch yet (02-M3). Everything below is unit-tested; the
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 60 test binaries, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
-| `cargo check --workspace --all-targets --exclude oyna-tauri` | rig `abupc` (Windows 11 Pro, RTX 5070) | clean |
-| `cargo clippy --workspace --all-targets --exclude oyna-tauri -- -D warnings` | rig `abupc` | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 0 failures |
+| `cargo check --workspace --all-targets --exclude oyna-tauri` | rig `win-pc` (Windows 11 Pro, RTX 5070) | clean |
+| `cargo clippy --workspace --all-targets --exclude oyna-tauri -- -D warnings` | rig `win-pc` | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 0 failures |
 | `cargo check --manifest-path fuzz/Cargo.toml --bin input_batch --bin pad_messages` | Mac mini | clean |
 
 The rig run used a `git archive` of the branch extracted to `D:/temp/oyna-phase3`,

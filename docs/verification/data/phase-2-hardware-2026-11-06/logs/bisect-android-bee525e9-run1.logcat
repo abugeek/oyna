@@ -241,7 +241,7 @@
 11-07 10:34:01.224 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:34:01.224 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:34:01.225 E/HwResourcesImpl( 1529): processName is null
-11-07 10:34:01.225 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:34:01.225 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:34:01.225 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:01.226 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:34:01.226 W/system_server( 1529): ApkAssets1 has N = 0
@@ -387,7 +387,7 @@
 11-07 10:34:01.278 D/WM-SystemJobScheduler(29375): Scheduling work ID 75e7c4a5-15a4-4042-af61-027a0ab3993d (androidx.work.multiprocess.RemoteListenableDelegatingWorker), Job ID 113108
 11-07 10:34:01.278 W/HwCameraSceneDetection( 1529): uid:10095, componentName:ComponentInfo{com.hihonor.android.launcher/com.hihonor.android.launcher.unihome.UniHomeLauncher}, flag:onPause
 11-07 10:34:01.278 E/HwResourcesImpl( 1529): processName is null
-11-07 10:34:01.279 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:34:01.279 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:34:01.279 D/DollieActivityManagerAdapter( 3145): [Paused] pid:3498 uid:10095 ComponentInfo{com.hihonor.android.launcher/com.hihonor.android.launcher.unihome.UniHomeLauncher} uidState:2
 11-07 10:34:01.279 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:34:01.279 W/system_server( 1529): ApkAssets1 has N = 0
@@ -431,7 +431,7 @@
 11-07 10:34:01.285 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:34:01.286 D/WM-SystemJobService(29375): onStopJob for WorkGenerationalId(workSpecId=d4566dbf-f4c6-4ea3-8617-dc6572d1a510, generation=3753)
 11-07 10:34:01.286 E/HwResourcesImpl( 1529): processName is null
-11-07 10:34:01.286 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:34:01.286 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:34:01.287 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:34:01.287 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 10:34:01.287 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -1804,7 +1804,7 @@
 11-07 10:34:01.682 I/DisplayDevice( 1529): setProjectionLocked displayId 0 mDisplayId 0 orientation(0->0) LayerStackRect(Rect(0, 0 - 1080, 2388)->Rect(0, 0 - 1080, 2388)) DisplayRect(Rect(0, 0 - 1080, 2388)->Rect(0, 0 - 1080, 2388))
 11-07 10:34:01.682 I/DisplayDevice( 1529): isNeedRefreshOrientaion orientation 0
 11-07 10:34:01.682 E/HwResourcesImpl( 1529): processName is null
-11-07 10:34:01.683 D/nativeloader(29481): Configuring clns-4 for other apk /data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/lib/arm64:/data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:34:01.683 D/nativeloader(29481): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:34:01.683 I/BufferQueueConsumer( 3498): [VRI[UniHomeLauncher]#82(BLAST Consumer)82](id:daa00000052,api:0,p:-1,c:3498) disconnect
 11-07 10:34:01.683 W/system_server( 1529): ApkAssets1 has N = 0
 11-07 10:34:01.683 W/system_server( 1529): ApkAssets1 has N = 0
@@ -3323,7 +3323,7 @@
 11-07 10:34:02.228 E/AppSearchAppIndxrHlp( 1529): Ran into error while indexing apps: [FAILURE(6)]: Schema type config 'android$apps-db/builtin:MobileApplication-com.abugeek.octana' not found
 11-07 10:34:02.228 E/AppSearchAppIndxrHlp( 1529): Ran into error while indexing apps: [FAILURE(6)]: Schema type config 'android$apps-db/builtin:MobileApplication-dev.flutterpilot.flutter_pilot_example' not found
 11-07 10:34:02.228 E/AppSearchAppIndxrHlp( 1529): Ran into error while indexing apps: [FAILURE(6)]: Schema type config 'android$apps-db/builtin:MobileApplication-oyna.abugeek.android' not found
-11-07 10:34:02.280 D/nativeloader(29481): Load /data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk): ok
+11-07 10:34:02.280 D/nativeloader(29481): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:34:02.370 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 10:34:02.370 D/HwConnectivityManagerImpl( 1529): getNetworkPolicyFlag flagStr null
 11-07 10:34:02.371 I/HwConnectivityManagerImpl( 1529): onDnsEventAction,uid:10126,returnCode:0, latencyMs:435, netId:144,DnsCount:56, FailCount:4, wifiNetId:144, StatEnum:0
@@ -3350,10 +3350,10 @@
 11-07 10:34:02.506 W/VideoCapabilities(29481): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:34:02.513 I/PGAudioState( 3189): already clear stopByZero Time  sessionId : 465
 11-07 10:34:02.513 I/PGAudioState( 3189): not start audio out because audio inactive pid: 25544 uid:10189
-11-07 10:34:02.529 D/nativeloader(29481): Load /data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk!classes4.dex): ok
+11-07 10:34:02.529 D/nativeloader(29481): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 10:34:02.559 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:34:02.559 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 10:34:02.561 I/Oyna    (29481): start 192.168.1.5:5901
+11-07 10:34:02.561 I/Oyna    (29481): start WIN_PC_IP:5901
 11-07 10:34:02.565 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 10:34:02.566 I/HwForceDarkManager(29481): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:34:02.580 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -3361,7 +3361,7 @@
 11-07 10:34:02.599 I/Oyna    (29481): requesting HEVC 1920x1080@60, 8000kbps, CQ84, mask=0x2 + OYN2 UDP
 11-07 10:34:02.614 I/Oyna    (29481): ack kind=2 size=41
 11-07 10:34:02.615 I/Oyna    (29481): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 10:34:02.616 I/Oyna    (29481): OYN2 UDP punch sent to 192.168.1.5:56565 from 49999
+11-07 10:34:02.616 I/Oyna    (29481): OYN2 UDP punch sent to WIN_PC_IP:56565 from 49999
 11-07 10:34:02.619 I/Oyna    (29481): no trust records to send
 11-07 10:34:02.625 I/HnSearchService( 3536): [IndexServiceGuarderHandler]: IndexRAMMonitor: 9MB ram is used.
 11-07 10:34:02.628 I/AGPService(29481): AGPServiceClient ConnectLocked
@@ -4000,7 +4000,7 @@
 11-07 10:34:03.561 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:40 HnIDProvider.java:111] current network available:true
 11-07 10:34:03.562 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(19)
 11-07 10:34:03.564 I/OynaStats(29481): UDP media arr=16 key=1 src=24 vkbps=1137 akbps=0 gap=37.2/48.7/48.7 ptsgap=33.7/56.7/56.7 hskip=15 qdelay=2.1/7.5/7.5 fed=16 dec=15 drop=0/0/0/0 late=0:- a2r=177.2/182.3/182.3 dlat=8.1/63.3/63.3 pres=10 pgap=48.2/52.0/52.0 stutter=8 jb=15 aq=0 at=0 dq=1 udp dgram=213 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:34:03.564 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:34:03.564 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:34:03.564 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:40 HnIDProvider.java:6] Enter hasLogin
 11-07 10:34:03.566 E/GAST_18.0.29.312_CloneAppUtil(26478): getUserInfoExByIsCloned null
 11-07 10:34:03.566 E/GAST_18.0.29.312_CloneAppUtil(26478): getAppStartInfo failed
@@ -4092,7 +4092,7 @@
 11-07 10:34:03.605 I/GAST_18.0.29.312_accountService(26478): getDeviceCountryCode is login : false
 11-07 10:34:03.605 I/NetworkKit_CountryCodeBean(26478): |com.hihonor.framework.network.grs.local.model.CountryCodeBean|getVendorCountryCode|37|countryCode by msc.sys.country is: meafnaf
 11-07 10:34:03.605 I/NetworkKit_CountryCodeBean(26478): |com.hihonor.framework.network.grs.local.model.CountryCodeBean|getSimCountryCode|2|countryCode by SimCountryIso is: uz
-11-07 10:34:03.605 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:34:03.605 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:34:03.605 I/NetworkKit_CountryCodeBean(26478): |com.hihonor.framework.network.grs.local.model.CountryCodeBean|init|33|get issue_country code from SIM_COUNTRY
 11-07 10:34:03.602 I/ms-receiver(22841): [I/Mms_Host_Lib[10.1.20.301]/ms-receiver 22841:2] 调用 com.hihonor.mms.datacollector.usagedatacollect.MyAppDataCollectReceiver.onReceive()
 11-07 10:34:03.607 I/SystemUtil(22841): [I/Kit_Data_Collector[9.0.9.300]/SystemUtil 22841:2] checkCanRunByRomVersion siteIdByFactoryArea = 5,flavor = oversea
@@ -4113,7 +4113,7 @@
 11-07 10:34:03.623 I/DataCollectUtil(22841): [I/Kit_Data_Collector[9.0.9.300]/DataCollectUtil 22841:149] 
 11-07 10:34:03.623 I/MyAppDataCollectReceiver(22841): [I/Kit_Data_Collector[9.0.9.300]/MyAppDataCollectReceiver 22841:149] onStartJob finish==1794029643607
 11-07 10:34:03.630 I/Finsky:background(23136): [850] Wrote row to frosting DB: 77455
-11-07 10:34:03.630 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk
+11-07 10:34:03.630 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:34:03.634 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:34:03.634 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:34:03.638 I/Auth    ( 2949): (REDACTED) [SupervisedAccountIntentOperation] onHandleIntent: %s
@@ -4206,7 +4206,7 @@
 11-07 10:34:03.727 V/BroadcastQueue( 1529): Finished with ordered broadcast BroadcastRecord{b9c54dd u0 android.intent.action.PACKAGE_ADDED}
 11-07 10:34:03.729 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(19)
 11-07 10:34:03.730 D/AudioPolicyService( 1366): getUidState(10125) cacheIter->second.first, return cacheIter->second.second(19)
-11-07 10:34:03.731 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:34:03.731 I/Finsky  (22290): [2] anup - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:34:03.734 W/rot_commitq_0_0(  423): type=1400 audit(0.0:175464): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:34:03.734 D/AudioPolicyService( 1366): getUidState(10097) !cacheIter->second.first, return PROCESS_STATE_UNKNOWN
 11-07 10:34:03.734 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -4219,7 +4219,7 @@
 11-07 10:34:03.744 D/AudioPolicyService( 1366): getUidState(10185) cacheIter->second.first, return cacheIter->second.second(11)
 11-07 10:34:03.744 I/HSC_SEC_AI_PLUGIN_AntiVirusTools(25210):  User NetworkPolicyValue: 1
 11-07 10:34:03.745 I/HSC_SEC_AI_PLUGIN_AntiVirusScanService(25210): check install package: oyna.abugeek.android
-11-07 10:34:03.745 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [_2XN0qkUIooBS_nDKt664j0ocB5514MRzxBrj4msZ9w]
+11-07 10:34:03.745 I/Finsky:background(23136): [2] anue - Received: android.intent.action.PACKAGE_ADDED, [<PACKAGE_HASH>]
 11-07 10:34:03.745 I/HSC_SEC_AI_PLUGIN_AntiVirusConfigHelper(25210): EngineName: com.hihonor.securitycenter.antivirus.newengine.provider.AvastAntiVirusProvider
 11-07 10:34:03.745 I/HSC_SEC_AI_PLUGIN_AntiVirusTools(25210):  User NetworkPolicyValue: 1
 11-07 10:34:03.745 I/HSC_SEC_AI_PLUGIN_AntivirusScanHelper(25210): engine config list size = 1
@@ -4297,7 +4297,7 @@
 11-07 10:34:03.781 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:40 HnIDProvider.java:111] current network available:true
 11-07 10:34:03.781 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:40 HnIDProvider.java:6] Enter hasLogin
 11-07 10:34:03.782 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:40 HnIDProvider.java:34] Out hasLogin false
-11-07 10:34:03.783 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~Mnb1ozTZ4oVZVxQYTYzl8A==/oyna.abugeek.android-cSKmr7UFK-hWcDEqf94uvg==/base.apk
+11-07 10:34:03.783 E/VerityUtils( 1529): Failed to measure fs-verity, errno 1: /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk
 11-07 10:34:03.783 I/GAST_18.0.29.312_AssistantAccountManager(26478): isLocalLogin isLogin=false
 11-07 10:34:03.783 I/GAST_18.0.29.312_accountService(26478): getDeviceCountryCode is login : false
 11-07 10:34:03.783 I/HnIDProvider(22841): [I/HonorID_APK_log[10.1.20.380.oversea]/HnIDProvider 22841:40 HnIDProvider.java:35] hasAccount:false Build.VERSION.SDK_INT:33
@@ -4721,13 +4721,13 @@
 11-07 10:34:07.178 D/ZrHung.AppEyeTransparentWindow( 1529): handleMessage CHECK_TRANS_WINDOW_ERROR_MSG
 11-07 10:34:07.323 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 10:34:07.341 D/AudioPolicyService( 1366): getUidState(10044) cacheIter->second.first, return cacheIter->second.second(5)
-11-07 10:34:07.346 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:34:07.346 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:34:07.347 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:07.348 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:34:07.348 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:34:07.348 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:34:07.348 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
-11-07 10:34:07.424 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:34:07.424 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:34:07.424 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:07.456 I/TrafficMonitor( 1529): update:rxPkts:959,txPkts:10,rxBytes:1093551,txBytes:684
 11-07 10:34:07.456 I/TrafficMonitor( 1529): no expired. level:5
@@ -4750,7 +4750,7 @@
 11-07 10:34:07.918 W/rot_commitq_0_0(  423): type=1400 audit(0.0:175574): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:34:07.950 W/rot_commitq_0_0(  423): type=1400 audit(0.0:175575): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:34:08.120 I/ejye    (29375): (REDACTED) Failed to find any valid flight records for process id %d
-11-07 10:34:08.124 D/nativeloader(29375): Load /data/app/~~zXLxhLguPkAOw9sjzkATvg==/com.google.android.googlequicksearchbox-hK5u0i_jTNG3m8wjhA4Qvw==/base.apk!/lib/arm64-v8a/libmappedcountercacheversionjni.so using class loader ns clns-7 (caller=/data/app/~~zXLxhLguPkAOw9sjzkATvg==/com.google.android.googlequicksearchbox-hK5u0i_jTNG3m8wjhA4Qvw==/base.apk!classes2.dex): ok
+11-07 10:34:08.124 D/nativeloader(29375): Load /data/app/~~<APK_DIR>/com.google.android.googlequicksearchbox-<APK_DIR>/base.apk!/lib/arm64-v8a/libmappedcountercacheversionjni.so using class loader ns clns-7 (caller=/data/app/~~<APK_DIR>/com.google.android.googlequicksearchbox-<APK_DIR>/base.apk!classes2.dex): ok
 11-07 10:34:08.171 I/AppManager( 3189): dependence has been existed:29375 -> 2949
 11-07 10:34:08.195 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 10:34:08.195 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -4955,7 +4955,7 @@
 11-07 10:34:13.393 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:34:13.393 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:34:13.443 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:34:13.452 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:34:13.452 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:34:13.453 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:13.488 I/TrafficMonitor( 1529): update:rxPkts:835,txPkts:10,rxBytes:891391,txBytes:757
 11-07 10:34:13.488 I/TrafficMonitor( 1529): no expired. level:5
@@ -4963,7 +4963,7 @@
 11-07 10:34:13.488 I/TrafficMonitor( 1529): during_ms:2011,period_ms:2000
 11-07 10:34:13.488 I/TrafficMonitor( 1529): count:506,rx_sum:835,tx_sum:10,rxBytes:891391,during_ms:2011,rx_speed:443257.5832918946,tx_speed:376.42963699651915,rto:83.5
 11-07 10:34:13.488 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 443257 ,tx_speed = 376 ,isSpeedOk = true ,mBestSpeedInPeriod = 443257
-11-07 10:34:13.566 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:34:13.566 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:34:13.567 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:13.632 I/OynaStats(29481): UDP media arr=28 key=0 src=27 vkbps=2514 akbps=0 gap=36.8/54.1/54.6 ptsgap=34.7/47.0/50.1 hskip=28 qdelay=9.0/17.5/17.8 fed=28 dec=27 drop=0/0/0/0 late=0:- a2r=35.5/44.0/44.0 dlat=13.6/14.6/15.6 pres=27 pgap=34.3/67.4/69.6 stutter=0 jb=33 aq=0 at=0 dq=1 udp dgram=477 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:34:13.895 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
@@ -5136,10 +5136,10 @@
 11-07 10:34:19.514 I/TrafficMonitor( 1529): count:509,rx_sum:889,tx_sum:5,rxBytes:982639,during_ms:2011,rx_speed:488632.023868722,tx_speed:165.09199403281949,rto:177.8
 11-07 10:34:19.515 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 488632 ,tx_speed = 165 ,isSpeedOk = true ,mBestSpeedInPeriod = 488632
 11-07 10:34:19.611 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:34:19.636 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:34:19.636 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:34:19.637 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:19.682 I/OynaStats(29481): UDP media arr=27 key=0 src=26 vkbps=2210 akbps=0 gap=39.8/52.2/52.9 ptsgap=35.5/50.6/51.2 hskip=27 qdelay=6.3/13.9/13.9 fed=27 dec=27 drop=0/0/0/0 late=0:- a2r=34.5/43.7/44.1 dlat=12.6/14.5/15.2 pres=27 pgap=36.7/50.9/59.8 stutter=0 jb=27 aq=0 at=0 dq=1 udp dgram=428 nack=0 unack=0 rrtt=0 kreq=0
-11-07 10:34:19.710 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:34:19.710 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:34:19.711 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:20.092 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:34:20.093 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
@@ -5318,12 +5318,12 @@
 11-07 10:34:25.543 I/TrafficMonitor( 1529): count:512,rx_sum:1081,tx_sum:6,rxBytes:1232870,during_ms:2009,rx_speed:613673.4693877551,tx_speed:185.16674962667994,rto:180.16666666666666
 11-07 10:34:25.543 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 613673 ,tx_speed = 185 ,isSpeedOk = true ,mBestSpeedInPeriod = 613673
 11-07 10:34:25.733 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:34:25.742 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:34:25.742 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:34:25.742 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:25.745 I/OynaStats(29481): UDP media arr=29 key=1 src=28 vkbps=2728 akbps=0 gap=34.2/50.5/56.0 ptsgap=33.5/47.5/48.5 hskip=27 qdelay=7.8/14.9/15.1 fed=29 dec=29 drop=0/0/0/0 late=0:- a2r=34.6/42.0/42.2 dlat=13.0/15.1/16.6 pres=29 pgap=33.3/67.2/70.6 stutter=1 jb=28 aq=0 at=0 dq=0 udp dgram=514 nack=0 unack=0 rrtt=0 kreq=0
 11-07 10:34:25.786 E/Thermal-daemon:ambient( 1633): CalcAmbientTemp: median filter output 17710
 11-07 10:34:25.787 E/Thermal-daemon:ambient( 1633): AmbientSample: write temp 17710 to ambient node
-11-07 10:34:25.854 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:34:25.854 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:34:25.854 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:34:26.212 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:34:26.212 V/AudioManager(25544): getStreamMaxVolume  treamType: 3

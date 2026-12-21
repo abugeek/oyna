@@ -35,8 +35,8 @@ camera.
 | `swift test` in `apple-client-core/` | 72 + 13 passed, 0 failed |
 | `xcodebuild` Mac app | BUILD SUCCEEDED, launches and quits |
 | `xcodebuild` iOS app (simulator) | BUILD SUCCEEDED, no warnings |
-| rig `abupc` clippy + tests | exit 0, 1141 passed, 0 failed (at `e2a1b2ec`) |
-| rig `abupc` master | still `c4d5038a` |
+| rig `win-pc` clippy + tests | exit 0, 1141 passed, 0 failed (at `e2a1b2ec`) |
+| rig `win-pc` master | still `c4d5038a` |
 
 The rig run covers `e2a1b2ec`. Every commit after it is Swift or docs, so it
 still holds — but the next Rust change needs a fresh rig run.
@@ -172,12 +172,12 @@ the stream and an untagged stream defaults to BT.601.
 
 ```bash
 git bundle create /tmp/oyna-p3.bundle c4d5038a..HEAD
-scp /tmp/oyna-p3.bundle abupc:D:/tmp/oyna-p3.bundle
-ssh abupc "cd D:/projects/rust/oyna; git worktree add --detach D:/tmp/oyna-verify"
-ssh abupc "cd D:/tmp/oyna-verify; git fetch D:/tmp/oyna-p3.bundle HEAD; git reset --hard FETCH_HEAD"
-ssh abupc "cd D:/tmp/oyna-verify; cargo clippy --workspace --all-targets --exclude oyna-tauri -- -D warnings"
-ssh abupc "cd D:/tmp/oyna-verify; cargo test --workspace --exclude oyna-tauri"
-ssh abupc "cd D:/projects/rust/oyna; git worktree remove --force D:/tmp/oyna-verify"
+scp /tmp/oyna-p3.bundle win-pc:D:/tmp/oyna-p3.bundle
+ssh win-pc "cd D:/projects/rust/oyna; git worktree add --detach D:/tmp/oyna-verify"
+ssh win-pc "cd D:/tmp/oyna-verify; git fetch D:/tmp/oyna-p3.bundle HEAD; git reset --hard FETCH_HEAD"
+ssh win-pc "cd D:/tmp/oyna-verify; cargo clippy --workspace --all-targets --exclude oyna-tauri -- -D warnings"
+ssh win-pc "cd D:/tmp/oyna-verify; cargo test --workspace --exclude oyna-tauri"
+ssh win-pc "cd D:/projects/rust/oyna; git worktree remove --force D:/tmp/oyna-verify"
 ```
 
 PowerShell needs `;` not `&&`. Redirect with `*> D:/tmp/x.log` then
