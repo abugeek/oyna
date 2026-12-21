@@ -239,3 +239,18 @@
 "Sharp" = "Aniq";
 "Reconnecting…" = "Qayta ulanmoqda…";
 "Connecting…" = "Ulanmoqda…";
+
+/* UI pass, Dec 2026 */
+"Allow this so Oyna can find your devices on the same Wi-Fi." = "Oyna bir xil Wi-Fi tarmog‘idagi qurilmalaringizni topishi uchun ruxsat bering.";
+"Check that both screens show the same code." = "Ikkala ekranda bir xil kod ko‘rsatilganini tekshiring.";
+"Let %@ use %@?" = "%@ %@ dan foydalansinmi?";
+"Looking for your devices…" = "Qurilmalaringiz qidirilmoqda…";
+"Looking nearby…" = "Yaqin atrofda qidirilmoqda…";
+"Make sure Oyna is open on the other device and both are on the same Wi-Fi." = "Boshqa qurilmada Oyna ochiq ekanini va ikkalasi bir xil Wi-Fi tarmog‘ida ekanini tekshiring.";
+"Oyna switches language the next time you open it." = "Oyna keyingi safar ochilganda tilni almashtiradi.";
+"Private, device to device" = "Maxfiy, qurilmadan qurilmaga";
+"Remove %@?" = "%@ olib tashlansinmi?";
+"Scan code to add" = "Qo‘shish uchun kodni skanerlang";
+"Scan the code on the other device" = "Boshqa qurilmadagi kodni skanerlang";
+"The codes don't match" = "Kodlar mos kelmaydi";
+"To use it again, you'll pair it with a code." = "Uni qayta ishlatish uchun kod orqali ulashingiz kerak bo‘ladi.";

@@ -85,16 +85,13 @@ class SettingsSheet(
 
         section(column, R.string.settings_controllers)
         column.addView(
-            row(
+            toggleRow(
                 activity.getString(R.string.settings_touch_pad),
                 activity.getString(R.string.settings_touch_pad_detail),
+                TouchPadSetting.isOn(activity),
             ) {
                 TouchPadSetting.set(activity, !TouchPadSetting.isOn(activity))
                 render()
-            }.apply {
-                if (TouchPadSetting.isOn(activity)) {
-                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
-                }
             },
         )
         column.addView(
@@ -118,7 +115,7 @@ class SettingsSheet(
             },
         )
         column.addView(
-            row(
+            toggleRow(
                 activity.getString(R.string.settings_touch_larger),
                 activity.getString(
                     if (TouchPadLayoutStore.scale(activity) > 100) {
@@ -127,35 +124,29 @@ class SettingsSheet(
                         R.string.settings_touch_larger_off
                     },
                 ),
+                TouchPadLayoutStore.scale(activity) > 100,
             ) {
                 TouchPadLayoutStore.setScale(
                     activity,
                     if (TouchPadLayoutStore.scale(activity) > 100) 100 else 150,
                 )
                 render()
-            }.apply {
-                if (TouchPadLayoutStore.scale(activity) > 100) {
-                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
-                }
             },
         )
         column.addView(
-            row(
+            toggleRow(
                 activity.getString(R.string.settings_controller_mouse),
                 activity.getString(R.string.settings_controller_mouse_detail),
+                ControllerMouseMode.isOn(activity),
             ) {
                 ControllerMouseMode.set(activity, !ControllerMouseMode.isOn(activity))
                 render()
-            }.apply {
-                if (ControllerMouseMode.isOn(activity)) {
-                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
-                }
             },
         )
 
         section(column, R.string.settings_copy_paste)
         column.addView(
-            row(
+            toggleRow(
                 activity.getString(R.string.settings_clipboard_sync),
                 activity.getString(
                     if (ClipboardSyncSetting.isOn(activity)) {
@@ -164,13 +155,10 @@ class SettingsSheet(
                         R.string.settings_clipboard_sync_off
                     },
                 ),
+                ClipboardSyncSetting.isOn(activity),
             ) {
                 ClipboardSyncSetting.set(activity, !ClipboardSyncSetting.isOn(activity))
                 render()
-            }.apply {
-                if (ClipboardSyncSetting.isOn(activity)) {
-                    (getChildAt(0) as? TextView)?.setTextColor(ConsoleStyle.accent(context))
-                }
             },
         )
 
@@ -272,6 +260,53 @@ class SettingsSheet(
             context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
             setBackgroundResource(ripple.resourceId)
             setOnClickListener(onClick)
+        }
+    }
+
+    /**
+     * An on/off setting: text on the left and a switch on the right, so its
+     * state shows at a glance and TalkBack reads it as a switch. The whole row
+     * toggles; the switch itself only shows the state.
+     */
+    private fun toggleRow(title: String, detail: String?, isOn: Boolean, onToggle: () -> Unit) = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = 48.dp
+        setPadding(0, 8.dp, 0, 8.dp)
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                text = title
+                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyLarge)
+                setTextColor(ConsoleStyle.text(context))
+            })
+            if (detail != null) addView(TextView(context).apply {
+                text = detail
+                TextViewCompat.setTextAppearance(this, MaterialR.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(ConsoleStyle.muted(context))
+            })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(com.google.android.material.materialswitch.MaterialSwitch(context).apply {
+            isChecked = isOn
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = 12.dp
+        })
+        isClickable = true
+        isFocusable = true
+        val ripple = android.util.TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+        setBackgroundResource(ripple.resourceId)
+        setOnClickListener { onToggle() }
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Switch::class.java.name
+                info.isCheckable = true
+                info.isChecked = isOn
+            }
         }
     }
 

@@ -32,7 +32,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,4" MinHeight="36" SizeChanged="TopBar_SizeChanged">
+        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,4" MinHeight="40" SizeChanged="TopBar_SizeChanged">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="0" />
@@ -114,13 +114,13 @@
                         x:Name="SendFilesButton"
                         local:Loc.Content="session.send_files"
                         Click="SendFiles_Click"
-                        Padding="10,4"
+                        Padding="12,6"
                         FontSize="12"
                         local:Loc.AutomationName="sessionwin.send_files_a11y"
                         AutomationProperties.AutomationId="SendFilesButton" />
                     <Button
                         x:Name="SoundButton"
-                        Padding="10,4"
+                        Padding="12,6"
                         local:Loc.ToolTip="sessionwin.sound_tip"
                         local:Loc.AutomationName="sessionwin.sound_tip">
                         <FontIcon x:Name="SoundGlyph" Glyph="&#xE767;" FontSize="14" />
@@ -148,7 +148,7 @@
                         x:Name="FullScreenButton"
                         local:Loc.Content="sessionwin.full_screen"
                         Click="FullScreen_Click"
-                        Padding="10,4"
+                        Padding="12,6"
                         FontSize="12"
                         local:Loc.AutomationName="sessionwin.full_screen_a11y" />
                     </StackPanel>
@@ -157,7 +157,7 @@
                     x:Name="TopBarOverflowButton"
                     Grid.Column="3"
                     Click="TopBarOverflow_Click"
-                    Padding="10,4"
+                    Padding="12,6"
                     local:Loc.ToolTip="sessionwin.top_bar_overflow_tip"
                     local:Loc.AutomationName="sessionwin.top_bar_overflow_a11y">
                     <FontIcon Glyph="&#xE712;" FontSize="14" />
@@ -167,7 +167,7 @@
                     Grid.Column="4"
                     local:Loc.Content="sessionwin.disconnect"
                     Click="Disconnect_Click"
-                    Padding="12,4"
+                    Padding="14,6"
                     FontSize="12"
                     Style="{ThemeResource AccentButtonStyle}"
                     local:Loc.AutomationName="sessionwin.disconnect_a11y" />

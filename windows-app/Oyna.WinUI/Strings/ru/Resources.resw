@@ -253,7 +253,7 @@
     <value>Подключите первое устройство</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Откройте Oyna на другом устройстве в той же сети Wi-Fi и нажмите «Найти рядом».</value>
+    <value>Откройте Oyna на другом устройстве в той же сети Wi-Fi и нажмите «Найти рядом». Можно также подключить по QR-коду со страницы «Устройства».</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Найти рядом</value>
@@ -631,7 +631,7 @@
     <value>Копирует короткий отчёт в буфер обмена: версию и недавние проблемы, ничего с вашего экрана. Вставьте его в письмо или чат, чтобы отправить.</value>
   </data>
   <data name="main.diagnostics" xml:space="preserve">
-    <value>Отправить отчёт…</value>
+    <value>Скопировать отчёт</value>
   </data>
   <data name="main.about" xml:space="preserve">
     <value>О программе</value>
@@ -796,7 +796,7 @@
     <value>Захватить мышь</value>
   </data>
   <data name="sessionwin.fallback_tcp" xml:space="preserve">
-    <value>Использовать TCP</value>
+    <value>Более стабильное соединение</value>
   </data>
   <data name="sessionwin.video_a11y" xml:space="preserve">
     <value>Удалённый экран</value>
@@ -1286,5 +1286,37 @@
   </data>
   <data name="devices.never_used" xml:space="preserve">
     <value>Ещё не использовалось</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>Пока ничего не видно?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Откройте Oyna на другом устройстве и оставьте страницу «Устройства».
+• Подключите оба устройства к одной сети Wi-Fi.
+• В параметрах Windows сделайте эту сеть Wi-Fi частной.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Разрешить Oyna в брандмауэре</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Позже</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>Не удалось сохранить это имя. Попробуйте короче, из букв и цифр.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Попробуйте ещё раз чуть позже.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>Переименовать {0}</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>Удалить {0}</value>
+  </data>
+  <data name="qr.sharing_turned_on" xml:space="preserve">
+    <value>Общий доступ включён, чтобы другое устройство могло подключиться к этому ПК. Отключить его можно в разделе «Этот ПК».</value>
+  </data>
+  <data name="qr.new_code" xml:space="preserve">
+    <value>Новый код</value>
   </data>
 </root>

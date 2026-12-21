@@ -29,7 +29,10 @@ public sealed partial class PairingSheet : ContentDialog
         // One question decides the trust level: mine, saved, or this visit only.
         PrimaryButtonText = Strings.Get("pairing.yes_mine");
         SecondaryButtonText = Strings.Get("pairing.no_save");
-        CloseButtonText = Strings.Get("pairing.codes_differ");
+        // Until both screens show the code there is nothing to compare, so
+        // the way out is a plain Cancel; ShowCode switches it to "The codes
+        // don't match".
+        CloseButtonText = Strings.Get("common.cancel");
         OwnDeviceQuestionText.Text = Strings.Format("pairing.is_yours", name);
         OwnDeviceDescriptionText.Text = Strings.Get("pairing.is_yours_hint");
         OnceHintText.Content = Strings.Get("pairing.once_visit");
@@ -114,6 +117,7 @@ public sealed partial class PairingSheet : ContentDialog
         UpdateOwnDeviceUi();
         IsPrimaryButtonEnabled = true;
         IsSecondaryButtonEnabled = true;
+        CloseButtonText = Strings.Get("pairing.codes_differ");
     }
 
     /// <summary>The flow ended: show <paramref name="text"/> and a Close button.</summary>

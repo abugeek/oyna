@@ -168,6 +168,17 @@ public sealed partial class OnboardingWindow : Window
             ? Strings.Get("onboarding.finish")
             : Strings.Get("onboarding.continue");
 
+        // The last step has its own accent button, Find nearby. A second
+        // accent Finish beside it did the same thing, so it steps aside and
+        // Skip reads as "Later".
+        var pairFirst = step.Id == "pair_first";
+        NextButton.Visibility = pairFirst ? Visibility.Collapsed : Visibility.Visible;
+        SkipButton.Content = Strings.Get(pairFirst ? "onboarding.later" : "onboarding.skip");
+        if (pairFirst)
+        {
+            SkipButton.Visibility = Visibility.Visible;
+        }
+
         if (step.Id == "name" && step.Required)
         {
             NextButton.IsEnabled = !string.IsNullOrWhiteSpace(NameInputBox.Text);
@@ -343,10 +354,8 @@ public sealed partial class OnboardingWindow : Window
                 var res = Native.oyna_identity_set_device_name(App.Identity, candidate);
                 if (res != Native.Ok)
                 {
-                    var err = Native.LastError();
-                    NameErrorText.Text = string.IsNullOrWhiteSpace(err)
-                        ? Strings.Get("onboarding.step.name.required")
-                        : err;
+                    Log.Write("onboarding", $"set device name failed: {Native.LastError()}");
+                    NameErrorText.Text = Strings.Get("onboarding.step.name.failed");
                     NameErrorText.Visibility = Visibility.Visible;
                     return;
                 }

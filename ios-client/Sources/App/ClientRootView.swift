@@ -7,6 +7,7 @@ struct ClientRootView: View {
     @State private var onboarding = OnboardingStore()
     @State private var whatsNewEntry: WhatsNewEntry?
     @State private var showsAddressFromOnboarding = false
+    @State private var showsScannerFromOnboarding = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -22,12 +23,15 @@ struct ClientRootView: View {
         }
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.hasShownPicture)
         .sheet(isPresented: $onboarding.isPresentingOnboarding) {
-            OnboardingView(session: session, store: onboarding) {
-                showsAddressFromOnboarding = true
-            }
+            OnboardingView(session: session, store: onboarding,
+                           onOpenByAddress: { showsAddressFromOnboarding = true },
+                           onScan: { showsScannerFromOnboarding = true })
         }
         .sheet(isPresented: $showsAddressFromOnboarding) {
             AddressSheet(session: session)
+        }
+        .fullScreenCover(isPresented: $showsScannerFromOnboarding) {
+            ScanSheet { url in session.handleOpenUrl(url) }
         }
         .sheet(item: $whatsNewEntry) { entry in
             WhatsNewCardView(entry: entry) {
@@ -40,7 +44,7 @@ struct ClientRootView: View {
             PairingSheet(prompt: prompt) { session.answerPairing($0) }
         }
         .alert(
-            session.approvalAsk.map { "Let \($0.requester) use \($0.host)?" } ?? "",
+            session.approvalAsk.map { String(localized: "Let \($0.requester) use \($0.host)?") } ?? "",
             isPresented: Binding(get: { session.approvalAsk != nil },
                                  set: { if !$0 { session.answerApproval(false) } })
         ) {

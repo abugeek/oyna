@@ -22,7 +22,7 @@
     <value>¿Es igual en ambas pantallas?</value>
   </data>
   <data name="pairing.just_once" xml:space="preserve">
-    <value>Solo esta vez</value>
+    <value>Solo esta visita</value>
   </data>
   <data name="pairing.save_device" xml:space="preserve">
     <value>Guardar dispositivo</value>
@@ -253,7 +253,7 @@
     <value>Empareja tu primer dispositivo</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Abre Oyna en otro dispositivo en la misma Wi-Fi y haz clic en Buscar cerca o escanea un código.</value>
+    <value>Abre Oyna en otro dispositivo de la misma Wi-Fi y haz clic en Buscar cerca. También puedes emparejar con un código QR desde la página Dispositivos.</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Buscar cerca</value>
@@ -631,7 +631,7 @@
     <value>Copia un informe breve al portapapeles: la versión y los problemas recientes, nada de tu pantalla. Pégalo en un correo o chat para enviarlo.</value>
   </data>
   <data name="main.diagnostics" xml:space="preserve">
-    <value>Enviar un informe…</value>
+    <value>Copiar informe</value>
   </data>
   <data name="main.about" xml:space="preserve">
     <value>Acerca de</value>
@@ -796,7 +796,7 @@
     <value>Bloquear ratón</value>
   </data>
   <data name="sessionwin.fallback_tcp" xml:space="preserve">
-    <value>Usar TCP</value>
+    <value>Probar una conexión más estable</value>
   </data>
   <data name="sessionwin.video_a11y" xml:space="preserve">
     <value>Pantalla remota</value>
@@ -1286,5 +1286,37 @@
   </data>
   <data name="devices.never_used" xml:space="preserve">
     <value>Aún sin usar</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>¿Todavía no aparece nada?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Abre Oyna en el otro dispositivo y déjalo en la página Dispositivos.
+• Conecta los dos dispositivos a la misma Wi-Fi.
+• En Configuración de Windows, marca esta Wi-Fi como red privada.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Permitir Oyna en el firewall</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Más tarde</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>No se pudo guardar ese nombre. Prueba uno más corto con letras y números.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Inténtalo de nuevo en un momento.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>Cambiar el nombre de {0}</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>Quitar {0}</value>
+  </data>
+  <data name="qr.sharing_turned_on" xml:space="preserve">
+    <value>Compartir está activado para que el otro dispositivo llegue a este PC. Puedes desactivarlo en Este PC.</value>
+  </data>
+  <data name="qr.new_code" xml:space="preserve">
+    <value>Nuevo código</value>
   </data>
 </root>

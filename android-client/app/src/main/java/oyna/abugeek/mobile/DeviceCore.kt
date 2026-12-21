@@ -99,7 +99,8 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         var verified = false
         val cancellation = CancellationSignal()
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle("Add a device")
+            // Localised: the same title for every unlock; the reason says what it's for.
+            .setTitle(activity.getString(R.string.unlock_title))
             .setSubtitle(reason)
             .setAllowedAuthenticators(allowed)
             .build()
@@ -261,7 +262,7 @@ object DeviceCore {
     fun forgetEverything(context: Context): Boolean {
         val keyStore = AndroidPlatformKeyStore()
         try {
-            keyStore.authenticate("Forget this phone's Oyna identity, pairings and settings", reuseGrace = false)
+            keyStore.authenticate(context.getString(R.string.forget_everything_unlock_reason), reuseGrace = false)
         } catch (denied: KeyStoreFailure) {
             Log.i(TAG, "forget everything cancelled: ${denied.message}")
             return false

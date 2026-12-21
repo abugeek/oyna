@@ -237,3 +237,18 @@
 "Sharp" = "Nítida";
 "Reconnecting…" = "Reconectando…";
 "Connecting…" = "Conectando…";
+
+/* UI pass, Dec 2026 */
+"Allow this so Oyna can find your devices on the same Wi-Fi." = "Permítelo para que Oyna encuentre tus dispositivos en la misma red Wi-Fi.";
+"Check that both screens show the same code." = "Comprueba que las dos pantallas muestran el mismo código.";
+"Let %@ use %@?" = "¿Dejar que %@ use %@?";
+"Looking for your devices…" = "Buscando tus dispositivos…";
+"Looking nearby…" = "Buscando cerca…";
+"Make sure Oyna is open on the other device and both are on the same Wi-Fi." = "Asegúrate de que Oyna está abierto en el otro dispositivo y de que ambos están en la misma red Wi-Fi.";
+"Oyna switches language the next time you open it." = "Oyna cambiará de idioma la próxima vez que lo abras.";
+"Private, device to device" = "Privado, de dispositivo a dispositivo";
+"Remove %@?" = "¿Quitar %@?";
+"Scan code to add" = "Escanear código para añadir";
+"Scan the code on the other device" = "Escanea el código del otro dispositivo";
+"The codes don't match" = "Los códigos no coinciden";
+"To use it again, you'll pair it with a code." = "Para volver a usarlo, tendrás que emparejarlo con un código.";

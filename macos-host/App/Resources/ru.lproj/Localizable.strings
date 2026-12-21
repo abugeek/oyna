@@ -49,8 +49,7 @@
 "onboarding.start_at_login" = "Запускать Oyna при входе в систему";
 "onboarding.pair_first_body" = "Откройте Oyna на другом устройстве в той же сети Wi-Fi, затем выберите его в разделе «Рядом» или покажите код этого Mac.";
 "onboarding.find_nearby" = "Найти устройства рядом";
-"onboarding.show_pairing_code" = "Показать код / QR этого Mac";
-
+"onboarding.show_pairing_code" = "Показать код для телефона или планшета";
 /* MARK: - Pairing & tiers (task 27) */
 
 "pairing.title" = "Добавить %@?";
@@ -148,3 +147,38 @@
 "history.no_end" = "Конец не записан";
 "history.files" = "Получено файлов: %d";
 "viewer.guest" = "Гость";
+
+/* UI pass, Dec 2026 */
+"hint.got_it" = "Понятно";
+"devices_manage.empty_title" = "Пока нет устройств";
+"devices_manage.empty_body" = "Здесь появятся добавленные устройства. Откройте «Устройства» и выберите «Добавить устройство…» или нажмите на устройство поблизости.";
+"onboarding.name_failed" = "Не удалось сохранить это имя. Попробуйте короче, из букв и цифр.";
+"card.opens_this_mac" = "Подключено · Открывает этот Mac оттуда";
+"card.open_from_there" = "Откройте Oyna на %@, чтобы пользоваться этим Mac.";
+"send_files.button" = "Отправить файлы…";
+"settings.needs_signed_build" = "Нужна копия Oyna, подписанная сертификатом разработчика Apple. Эта копия не подписана.";
+"settings.wake_manual" = "Включите «Выход из сна для доступа к сети» в Системных настройках > Аккумулятор или Энергия.";
+"stored.forgotten_restart" = "Oyna сейчас откроется заново, и вы сможете настроить его с нуля.";
+"onboarding.local_network_denied" = "Выключено, поэтому Oyna не может найти ваши устройства. Включите Oyna в разделе «Локальная сеть».";
+"send_files.prompt" = "Отправить";
+"send_files.message" = "Выберите файлы для отправки на подключённое устройство.";
+"send_files.sending_one" = "Отправка 1 файла на %@…";
+"send_files.sending_many" = "Отправка файлов (%d) на %@…";
+"send_files.busy" = "Файлы уже отправляются. Попробуйте снова, когда они дойдут.";
+"send_files.no_device" = "Сначала подключитесь с одного из своих устройств, затем отправьте на него файлы.";
+"card.connected_now" = "Подключено сейчас";
+"devices.empty_body_add" = "Компьютеры в той же сети Wi-Fi появятся здесь сами. Чтобы добавить телефон или планшет, покажите ему код с этого Mac.";
+"devices.local_network_off" = "Для Oyna выключена локальная сеть, поэтому устройства поблизости здесь не появятся.";
+
+/* UI pass, Dec 2026 */
+"pairing_window.window_title" = "Добавить устройство";
+"pairing_window.closes_in" = "Код действует ещё %@";
+"pairing_window.closed" = "Срок действия кода истёк. Закройте окно и выберите «Добавить устройство…», чтобы получить новый.";
+
+/* UI pass, Dec 2026 */
+"this_mac.add_device" = "Добавить устройство…";
+"devices.empty_title" = "Откройте Oyna на другом устройстве";
+
+/* UI pass, Dec 2026 */
+"devices.looking" = "Поиск поблизости…";
+"devices.watching" = "Ожидание устройств";

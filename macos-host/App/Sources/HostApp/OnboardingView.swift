@@ -120,7 +120,7 @@ struct OnboardingView: View {
                 OynaMark(size: 24)
             }
             .padding(14)
-            .oynaGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .oynaGlass(in: RoundedRectangle(cornerRadius: OynaRadius.panel, style: .continuous))
 
             if let nameError {
                 Text(nameError)
@@ -138,7 +138,8 @@ struct OnboardingView: View {
                         nameError = nil
                         go(to: .role)
                     } catch {
-                        nameError = "\(error)"
+                        print("onboarding: set device name failed: \(error)")
+                        nameError = L("onboarding.name_failed", "Couldn't save that name. Try a shorter one with letters and numbers.")
                     }
                 }
                 .oynaProminentButton()
@@ -361,7 +362,7 @@ struct OnboardingView: View {
                         if !model.isRunning { model.start() }
                         model.pairDevice()
                     } label: {
-                        Label(L("onboarding.show_pairing_code", "Show this Mac's pairing code / QR"), systemImage: "qrcode")
+                        Label(L("onboarding.show_pairing_code", "Show a code for a phone or tablet"), systemImage: "qrcode")
                             .frame(maxWidth: .infinity)
                     }
                     .oynaGlassButton()
@@ -430,7 +431,7 @@ struct OnboardingView: View {
             }
         }
         .padding(12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: OynaRadius.panel, style: .continuous))
     }
 
     private func permission(title: String,

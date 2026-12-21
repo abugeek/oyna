@@ -23,6 +23,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import uniffi.oyna_core_ffi.PairingChoice as FfiPairingChoice
 import kotlin.math.roundToInt
 
@@ -39,10 +40,14 @@ class PairingSheet(
     private val activity: Activity,
     private val comparison: PairingComparison,
     fallbackName: String?,
+    /** Set where leaving is safe (the viewer): adds Cancel while it waits for the other device. */
+    private val onCancel: (() -> Unit)? = null,
     private val onChoice: (PairingChoice) -> Unit,
 ) {
     private val Int.dp: Int
         get() = (this * activity.resources.displayMetrics.density).roundToInt()
+    private val Float.dpf: Float
+        get() = this * activity.resources.displayMetrics.density
 
     private val main = Handler(Looper.getMainLooper())
     /** Null when the other device has not said its name yet (it does once pairing finishes). */
@@ -165,7 +170,7 @@ class PairingSheet(
             setPadding(0, 4.dp, 0, 8.dp)
         })
         if (comparison.myDevicesCount >= comparison.myDevicesSoftCap) {
-            column.addView(text(activity.getString(R.string.pair_my_devices_soft_cap, comparison.myDevicesCount), MaterialR.style.TextAppearance_Material3_BodySmall, 0xFFE08A00.toInt()).apply {
+            column.addView(text(activity.getString(R.string.pair_my_devices_soft_cap, comparison.myDevicesCount), MaterialR.style.TextAppearance_Material3_BodySmall, activity.getColor(R.color.status_caution)).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, 0, 0, 8.dp)
             })
@@ -248,15 +253,27 @@ class PairingSheet(
     private fun typeCode() {
         column.removeAllViews()
         header(activity.getString(R.string.add_type_title), named(R.string.add_type_message, R.string.pair_type_unknown))
-        val field = TextInputEditText(activity).apply {
+        // In a Material text field, so it has a visible box and the error
+        // shows under it instead of as a floating bubble.
+        val fieldLayout = TextInputLayout(activity).apply {
+            hint = activity.getString(R.string.add_type_hint)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            setBoxCornerRadii(12f.dpf, 12f.dpf, 12f.dpf, 12f.dpf)
+        }
+        val field = TextInputEditText(fieldLayout.context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(6))
             textSize = 40f
             gravity = Gravity.CENTER
             letterSpacing = 0.2f
-            contentDescription = activity.getString(R.string.add_type_title)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) { fieldLayout.error = null }
+            })
         }
-        column.addView(field, wide(16.dp))
+        fieldLayout.addView(field)
+        column.addView(fieldLayout, wide(16.dp))
         column.addView(MaterialButton(activity).apply {
             text = activity.getString(R.string.add_type_confirm)
             ConsoleStyle.button(this, true)
@@ -264,7 +281,7 @@ class PairingSheet(
             setOnClickListener {
                 val typed = field.text.toString().trim()
                 if (typed.length != 6) {
-                    field.error = named(R.string.add_type_message, R.string.pair_type_unknown)
+                    fieldLayout.error = activity.getString(R.string.add_type_six_digits)
                     return@setOnClickListener
                 }
                 answer(PairingChoice.EnterCode(typed))
@@ -285,6 +302,7 @@ class PairingSheet(
         header(named(R.string.pair_show_title, R.string.pair_show_unknown), null)
         column.addView(code())
         column.addView(progress(named(R.string.add_waiting, R.string.pair_waiting_unknown)))
+        addCancel()
     }
 
     private fun waiting(message: String) {
@@ -292,6 +310,22 @@ class PairingSheet(
         header(named(R.string.add_title, R.string.pair_title_unknown), null)
         column.addView(code())
         column.addView(progress(message))
+        addCancel()
+    }
+
+    /** A way out while it waits on the other device, where the caller allows one. */
+    private fun addCancel() {
+        val cancel = onCancel ?: return
+        column.addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = activity.getString(android.R.string.cancel)
+            isAllCaps = false
+            minHeight = 48.dp
+            setOnClickListener {
+                finished = true
+                dismiss()
+                cancel()
+            }
+        }, wide(8.dp))
     }
 
     // MARK: Pieces
@@ -318,7 +352,7 @@ class PairingSheet(
     }
 
     private fun code(): View = MaterialCardView(activity).apply {
-        radius = 28f * activity.resources.displayMetrics.density
+        radius = ConsoleStyle.cardRadius(activity)
         cardElevation = 0f
         strokeWidth = 0
         setCardBackgroundColor(ConsoleStyle.surface(activity))
