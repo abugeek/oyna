@@ -25,20 +25,27 @@ enum StoredData {
 
     static var preferencesDomain: String { "oyna.abugeek.macos" }
 
+    /// The folder an older version used. It may still hold the old keys, and
+    /// the next start would copy them back.
+    static var oldDirectory: URL { SessionHistoryStore.fileURL.deletingLastPathComponent() }
+
     static func items() -> [StoredItem] {
         [
-            StoredItem(name: "This Mac's identity",
+            StoredItem(name: L("stored.identity", "This device's name and keys"),
                        location: identityDirectory.appendingPathComponent("identity.sealed"),
-                       detail: "The key other devices recognise. Deleting it means every device must pair again."),
-            StoredItem(name: "Saved & My Devices",
+                       detail: L("stored.identity_detail", "How your other devices recognise this one.")),
+            StoredItem(name: L("stored.devices", "My Devices and Saved"),
                        location: identityDirectory.appendingPathComponent("trust.sealed"),
-                       detail: "Which devices may connect to this Mac."),
-            StoredItem(name: "Host log",
-                       location: logDirectory.appendingPathComponent("host.log"),
-                       detail: "What this Mac streamed, with peers shown as pseudonyms."),
-            StoredItem(name: "Settings",
-                       location: URL(fileURLWithPath: "/Library/Preferences/\(preferencesDomain).plist"),
-                       detail: "Onboarding state, port, and the start-at-login choice."),
+                       detail: L("stored.devices_detail", "The devices you added and what each may use.")),
+            StoredItem(name: L("stored.sessions", "Recent sessions"),
+                       location: SessionHistoryStore.fileURL,
+                       detail: L("stored.sessions_detail", "Who was on this Mac and when.")),
+            StoredItem(name: L("stored.logs", "Connection log"),
+                       location: logDirectory,
+                       detail: L("stored.logs_detail", "Technical details of recent connections, to find problems.")),
+            StoredItem(name: L("stored.settings", "Settings"),
+                       location: OynaPaths.libraryDirectory.appendingPathComponent("Preferences/\(preferencesDomain).plist"),
+                       detail: L("stored.settings_detail", "Your choices and the addresses of devices you opened.")),
         ].filter { FileManager.default.fileExists(atPath: $0.location.path) }
     }
 
@@ -82,32 +89,57 @@ enum ForgetEverything {
         }
     }
 
-    /// Runs the unlock, then erases. Throws `Failure.cancelled` when the person
-    /// dismisses the prompt, which is not an error worth an alert.
-    static func run() throws {
-        try unlock()
+    /// Asks, erases, and closes the app, so nothing it holds in memory is
+    /// written back. Returns what to show when it failed.
+    @MainActor
+    static func ask(stopSharing: () -> Void) -> String? {
+        let alert = NSAlert()
+        alert.messageText = L("stored.forget_title", "Forget everything on this Mac?")
+        alert.informativeText = L(
+            "stored.forget_message",
+            "This Mac's identity, its saved devices and My Devices list, and its logs will be deleted, and setup starts again from the beginning.\n\nYour other My Devices keep a stale entry for this Mac until you remove it there.")
+        alert.addButton(withTitle: L("stored.forget_confirm", "Forget Everything"))
+        alert.addButton(withTitle: L("stored.cancel", "Cancel"))
+        alert.alertStyle = .critical
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        do {
+            try unlock()
+            stopSharing()
+            SessionHistoryStore.shared.clear()
+            try erase()
+        } catch Failure.cancelled {
+            return nil
+        } catch {
+            return "\(error)"
+        }
+        let done = NSAlert()
+        done.messageText = L("stored.forgotten_title", "Everything forgotten")
+        done.informativeText = L("stored.forgotten_message",
+                                 "Oyna closes now. Open it again to set it up from the beginning.")
+        done.addButton(withTitle: L("stored.ok", "OK"))
+        done.runModal()
+        NSApp.terminate(nil)
+        return nil
+    }
 
+    /// Erases everything in the list above. The keys go first: if anything
+    /// after them fails, the app is already "unpaired" and the rest is leftovers.
+    static func erase(
+        oldDirectory: URL = StoredData.oldDirectory,
+        identityDirectory: URL = StoredData.identityDirectory,
+        logDirectory: URL = StoredData.logDirectory,
+        preferencesDomain: String = StoredData.preferencesDomain
+    ) throws {
         var problems: [String] = []
-        // The identity goes first: if anything after it fails, the app is
-        // already "unpaired" and the rest is just leftovers.
-        let identity = StoredData.identityDirectory
-        if FileManager.default.fileExists(atPath: identity.path) {
+        for directory in [oldDirectory, identityDirectory, logDirectory]
+        where FileManager.default.fileExists(atPath: directory.path) {
             do {
-                try FileManager.default.removeItem(at: identity)
-                log("forget: removed identity and trust store")
+                try FileManager.default.removeItem(at: directory)
             } catch {
-                problems.append("identity: \(error.localizedDescription)")
+                problems.append(error.localizedDescription)
             }
         }
-        if FileManager.default.fileExists(atPath: StoredData.logDirectory.path) {
-            do {
-                try FileManager.default.removeItem(at: StoredData.logDirectory)
-            } catch {
-                problems.append("logs: \(error.localizedDescription)")
-            }
-        }
-        UserDefaults.standard.removePersistentDomain(forName: StoredData.preferencesDomain)
-
+        UserDefaults.standard.removePersistentDomain(forName: preferencesDomain)
         if !problems.isEmpty {
             throw Failure.partial(problems.joined(separator: "; "))
         }

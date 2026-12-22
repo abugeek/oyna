@@ -18,15 +18,27 @@ final class SessionChrome: ObservableObject {
     /// Shown over the last frame: reconnecting, unreachable, ended.
     @Published var veil: String?
     @Published var veilOffersClose = false
+    /// Shown under the name while connecting, when a person has to answer there.
+    @Published var waiting: String?
     /// One technical line, only behind the developer toggle or Option (N6).
     @Published var details = ""
     /// The host's displays; the More menu offers a choice when there are two or more.
     @Published var displays: [ViewerDisplay] = []
     @Published var selectedDisplay: UInt32?
+    /// Whether this Mac plays the other device's sound; Settings keeps it.
+    @Published var sound = SessionSound.isOn
+    /// False on a one-time visit, where the other device shares no clipboard.
+    @Published var hasClipboard = true
 
     init(deviceName: String) {
         self.deviceName = deviceName
     }
+}
+
+/// "Play sound here", the one choice behind Settings and the session's More menu.
+enum SessionSound {
+    static let key = "oyna.sessionSound"
+    static var isOn: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }
 
 /// The window one session lives in (F7).
@@ -79,7 +91,9 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             onFiles: { [weak self] in self?.onSendFiles?() },
             onFullScreen: { [weak self] in self?.window.toggleFullScreen(nil) },
             onEnd: { [weak self] in self?.window.performClose(nil) },
-            onDisplay: { [weak self] id in self?.selectDisplay(id) }
+            onDisplay: { [weak self] id in self?.selectDisplay(id) },
+            onSound: { [weak self] in self?.setSound($0) },
+            onClipboard: { [weak self] in self?.moveClipboard(send: $0) }
         )
         veilHost.rootView = SessionVeil(chrome: chrome, onClose: { [weak self] in self?.window.close() })
         veilHost.takesPointer = { [weak chrome] in chrome?.veilOffersClose ?? false }
@@ -197,7 +211,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         video.onFiles = { [weak self] urls in
             self?.send(urls, over: session)
         }
-        session.setAudio(enabled: true)
+        session.setAudio(enabled: chrome.sound)
         startFilePolling(session)
         window.makeFirstResponder(video)
         log("viewer: input bound (first responder=\(String(describing: window.firstResponder)))")
@@ -254,6 +268,29 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         chrome.selectedDisplay = id
     }
 
+    private func setSound(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: SessionSound.key)
+        chrome.sound = on
+        boundSession?.setAudio(enabled: on)
+    }
+
+    private func moveClipboard(send: Bool) {
+        guard let boundSession else { return }
+        guard send else { return boundSession.requestClipboard() }
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        do {
+            try boundSession.sendClipboard(text: text)
+        } catch {
+            log("viewer: clipboard not sent: \(error)")
+        }
+    }
+
+    /// A one-time visit waits for the person at the other device.
+    func waitForVisit() {
+        chrome.hasClipboard = false
+        chrome.waiting = LF("session.waiting_visit", "Waiting for %@ to allow it…", chrome.deviceName)
+    }
+
     private func startFilePolling(_ session: RemoteSession) {
         fileTimer?.invalidate()
         fileTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
@@ -294,7 +331,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         if text.hasPrefix("Reconnected") {
             // Audio subscriptions belong to the link. The window and its
             // original bind survive a host restart.
-            boundSession?.setAudio(enabled: true)
+            boundSession?.setAudio(enabled: chrome.sound)
             pictureReturned()
         } else if text.hasPrefix("Reconnecting") {
             linkDropped()
@@ -406,6 +443,8 @@ struct SessionCapsule: View {
     let onFullScreen: () -> Void
     let onEnd: () -> Void
     var onDisplay: (UInt32) -> Void = { _ in }
+    var onSound: (Bool) -> Void = { _ in }
+    var onClipboard: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var screenAction: String {
@@ -436,8 +475,14 @@ struct SessionCapsule: View {
             capsuleButton(chrome.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                           screenAction, action: onFullScreen)
             Menu {
-                Button(L("session.send_files", "Send files…"), action: onFiles)
                 Button(screenAction, action: onFullScreen)
+                Button(L("session.send_files", "Send files…"), action: onFiles)
+                if chrome.hasClipboard {
+                    Menu(L("devices.clipboard", "Clipboard")) {
+                        Button(L("session.clipboard_send", "Send this Mac's clipboard")) { onClipboard(true) }
+                        Button(L("session.clipboard_get", "Get the other device's clipboard")) { onClipboard(false) }
+                    }
+                }
                 if chrome.displays.count > 1 {
                     Divider()
                     Picker(L("session.display", "Display"), selection: Binding(
@@ -450,6 +495,8 @@ struct SessionCapsule: View {
                     }
                     .pickerStyle(.inline)
                 }
+                Divider()
+                Toggle(L("session.sound", "Sound"), isOn: Binding(get: { chrome.sound }, set: onSound))
                 if DeveloperMode.showsDetails, !chrome.details.isEmpty {
                     Divider()
                     Text(chrome.details)
@@ -472,7 +519,7 @@ struct SessionCapsule: View {
                     .background(Color.red.opacity(0.85), in: Circle())
             }
             .buttonStyle(.plain)
-            .help(L("session.end", "End"))
+            .help(L("session.end", "End session"))
             .accessibilityLabel(LF("session.end_label", "End the session with %@", chrome.deviceName))
             .padding(.trailing, 6)
         }
@@ -518,6 +565,9 @@ struct SessionVeil: View {
                 VStack(spacing: 12) {
                     OynaMark(size: 56)
                     Text(chrome.deviceName).font(.title2.bold()).lineLimit(2)
+                    if let waiting = chrome.waiting {
+                        Text(waiting).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
                     ProgressView().controlSize(.small)
                 }
                 .padding(32)

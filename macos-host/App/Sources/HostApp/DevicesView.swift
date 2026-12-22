@@ -4,21 +4,21 @@ import OynaHostKit
 import OynaStreamCore
 import SwiftUI
 
-/// The two places the Devices window shows. The session is its own window and
-/// Settings is a sheet-like window, so nothing else is top level (§4, N3).
+/// The three places of every Oyna app, in this order (§4). The session is its
+/// own window, so nothing else is top level.
 enum DevicesPlace: Hashable {
     case devices
     case thisMac
+    case settings
 }
 
-/// The main window: your devices as live cards, and this Mac's sharing state.
+/// The main window: your devices as live cards, this Mac's sharing state, and Settings.
 struct DevicesView: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var host: HostModel
     @ObservedObject var probe: PermissionProbe
-    var onSettings: () -> Void
+    let settings: () -> SettingsView
     var onFixPermissions: () -> Void
-    @State private var addressSheet = false
 
     var body: some View {
         NavigationSplitView {
@@ -26,21 +26,18 @@ struct DevicesView: View {
                 Label(L("devices.title", "Devices"), systemImage: "rectangle.on.rectangle")
                     .tag(DevicesPlace.devices)
                 Label(L("this_mac.title", "This Mac"), systemImage: "laptopcomputer")
-                    .badge(host.viewers.isEmpty ? 0 : host.viewers.count)
+                    .badge(host.viewers.count)
                     .tag(DevicesPlace.thisMac)
+                Label(L("devices.settings", "Settings"), systemImage: "gearshape")
+                    .tag(DevicesPlace.settings)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
-            .safeAreaInset(edge: .bottom) {
-                // The Mac way to Settings: its own window, and ⌘, from here.
-                Button(action: onSettings) {
-                    Label(L("devices.settings", "Settings"), systemImage: "gearshape")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .keyboardShortcut(",", modifiers: .command)
-                .help(L("devices.settings", "Settings") + " (⌘,)")
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .padding(12)
+            .background {
+                // A menu-bar app has no app menu to carry ⌘, for it.
+                Button("") { model.place = .settings }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
         } detail: {
             switch model.place ?? .devices {
@@ -50,25 +47,24 @@ struct DevicesView: View {
                     host: host,
                     probe: probe,
                     onFixPermissions: onFixPermissions,
-                    onAddress: { addressSheet = true }
+                    onAdd: { model.adding = true }
                 )
                 .background(DeviceListVisibility(model: model, showPreviews: true))
                 .navigationTitle(L("devices.title", "Devices"))
                 .toolbar {
-                    if !model.cards.isEmpty {
-                        ToolbarItem {
-                            Button {
-                                addressSheet = true
-                            } label: {
-                                Label(L("devices.by_address", "Open by address…"), systemImage: "network")
-                            }
-                            .help(L("devices.by_address", "Open by address…"))
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { model.adding = true } label: {
+                            Label(L("add.title", "Add a device"), systemImage: "plus")
+                                .labelStyle(.titleAndIcon)
                         }
                     }
                 }
             case .thisMac:
-                ThisMacView(host: host, probe: probe)
+                ThisMacView(host: host, probe: probe, model: model)
                     .navigationTitle(L("this_mac.title", "This Mac"))
+            case .settings:
+                settings()
+                    .navigationTitle(L("devices.settings", "Settings"))
             }
         }
         .frame(minWidth: 760, minHeight: 520)
@@ -81,13 +77,8 @@ struct DevicesView: View {
                 model.answerPairing(choice)
             }
         }
-        .sheet(isPresented: $addressSheet) {
-            AddressSheet { address, code in
-                addressSheet = false
-                model.connect(address: address, pinnedCode: code)
-            } onCancel: {
-                addressSheet = false
-            }
+        .sheet(isPresented: $model.adding) {
+            AddDeviceSheet(model: model, host: host, sharesHere: probe.role.needsHostPermissions)
         }
     }
 }
@@ -160,7 +151,7 @@ struct DevicesGrid: View {
     @ObservedObject var host: HostModel
     @ObservedObject var probe: PermissionProbe
     var onFixPermissions: () -> Void
-    var onAddress: () -> Void
+    var onAdd: () -> Void
 
     @State private var managingDevice: TrustedDevice?
     @State private var renamingDevice: TrustedDevice?
@@ -238,9 +229,9 @@ struct DevicesGrid: View {
     private var emptyView: some View {
         EmptyDevicesView(
             looking: !model.hasScannedOnce,
-            onShowCode: host.isRunning ? { host.pairDevice() } : nil,
+            onShowCode: host.isRunning ? onAdd : nil,
             onShare: probe.role.needsHostPermissions ? { model.place = .thisMac } : nil,
-            onAddress: onAddress
+            onAddress: onAdd
         )
     }
 
@@ -332,6 +323,9 @@ struct DevicesGrid: View {
                                        justAdded: model.justAdded == card.id) {
                             model.activate(card)
                         }
+                        .overlay(alignment: .bottomTrailing) {
+                            if card.isKnown { options(for: card) }
+                        }
                         .contextMenu { menu(for: card) }
                     }
                 }
@@ -339,30 +333,42 @@ struct DevicesGrid: View {
         }
     }
 
+    /// The visible ⋯, with the same list as a right-click.
+    private func options(for card: DeviceCard) -> some View {
+        Menu { menu(for: card) } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("card.more", "More options"))
+        .accessibilityLabel(LF("card.options_for", "Options for %@", card.displayName))
+        .padding(.trailing, 10)
+        .padding(.bottom, card.isMine ? 16 : 20)
+    }
+
+    /// One order everywhere: Open, Wake, Send files, Rename, Access, Remove (§4).
     @ViewBuilder
     private func menu(for card: DeviceCard) -> some View {
         Button(card.isKnown ? L("card.menu_open", "Open") : L("card.menu_add", "Add")) {
             model.activate(card)
         }
-        if card.phase == .open {
-            Button(L("card.menu_send_files", "Send Files…")) { model.chooseAndSendFiles() }
-            Button(L("card.menu_close", "Close")) { model.disconnect() }
+        if card.stored?.canWake == true && !card.isNearby && card.phase != .waking {
+            Button(L("card.menu_wake", "Wake")) { model.wake(card) }
         }
-        if let stored = card.stored {
-            if stored.canWake && !card.isNearby && card.phase != .waking {
-                Button(L("card.menu_wake", "Wake")) { model.wake(card) }
+        if card.isKnown {
+            Button(L("card.menu_send_files", "Send Files…")) { model.activate(card, sendingFiles: true) }
+            Divider()
+            if let stored = card.stored {
+                Button(L("devices.rename", "Rename…")) { renamingDevice = stored }
+                Button(L("devices.manage", "Access…")) { managingDevice = stored }
+                Divider()
+                Button(L("card.menu_remove", "Remove…"), role: .destructive) { pendingRemove = stored }
+            } else {
+                Button(L("card.menu_forget", "Remove from This List")) { model.forget(card) }
             }
-            Divider()
-            Button(L("devices.manage", "Device Settings…")) { managingDevice = stored }
-            Button(L("devices.rename", "Rename…")) { renamingDevice = stored }
-            if stored.tier == .saved {
-                Button(L("devices.make_mine", "Make it my device")) { model.promoteToMine(stored) }
-            }
-            Divider()
-            Button(L("devices.remove", "Remove"), role: .destructive) { pendingRemove = stored }
-        } else if card.isKnown {
-            Divider()
-            Button(L("card.menu_forget", "Remove from This List")) { model.forget(card) }
         }
         if DeveloperMode.showsDetails {
             Divider()
@@ -591,25 +597,20 @@ struct DeviceCardView: View {
                 }
             }
             Spacer(minLength: 0)
-            if let actionSymbol {
-                Image(systemName: actionSymbol)
+            if card.isKnown {
+                // The ⋯ menu sits here, over the card, so it is its own button.
+                Color.clear.frame(width: 28, height: 28)
+            } else if !card.isLoginWindow {
+                Text(L("card.menu_add", "Add"))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(Color.oynaAccent)
-                    .frame(width: 28, height: 28)
-                    .background(Color.oynaAccent.opacity(0.1), in: Circle())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Color.oynaAccent.opacity(0.1), in: Capsule())
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Nil when a click cannot open the device now: it is off, or nobody has
-    /// signed in there. The click still explains why.
-    private var actionSymbol: String? {
-        if card.phase == .open { return "macwindow.on.rectangle" }
-        if card.isLoginWindow { return nil }
-        if !card.isKnown { return "plus" }
-        if !card.isNearby && !card.direct { return card.stored?.canWake == true ? "power" : nil }
-        return "play.fill"
     }
 
     private var statusColor: Color {
@@ -648,7 +649,7 @@ struct EmptyDevicesView: View {
             Group {
                 if let onShowCode {
                     Button(action: onShowCode) {
-                        Label(L("devices.show_code", "Show a code to scan"), systemImage: "qrcode")
+                        Label(L("devices.show_code", "Show a code"), systemImage: "qrcode")
                     }
                 } else if let onShare {
                     Button(L("devices.share_first", "Share this Mac…"), action: onShare)
@@ -675,35 +676,50 @@ struct EmptyDevicesView: View {
 
 // MARK: - This Mac
 
-/// "This device" on the Mac: whether it is shared, with whom, and one switch.
+/// "This device" on the Mac: one sharing switch, who is watching, and what each
+/// of your devices may do here.
 struct ThisMacView: View {
     @ObservedObject var host: HostModel
     @ObservedObject var probe: PermissionProbe
+    @ObservedObject var model: ViewerModel
+    @State private var managing: TrustedDevice?
+    @State private var showsHistory = false
 
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 12) {
-                    Image(systemName: "laptopcomputer")
-                        .font(.largeTitle)
-                        .foregroundStyle(Color.oynaAccent)
-                        .accessibilityHidden(true)
-                    Text(host.deviceName)
-                        .font(OynaFont.title2)
-                        .textSelection(.enabled)
-                }
-                .padding(.vertical, 6)
                 Toggle(isOn: Binding(get: { host.isRunning }, set: { $0 ? host.start() : host.stop() })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("this_mac.share", "Share this Mac"))
-                            .font(.headline)
-                        Text(host.sharingLine)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Image(systemName: "laptopcomputer")
+                            .font(.title)
+                            .foregroundStyle(Color.oynaAccent)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("this_mac.share", "Share this Mac"))
+                                .font(.headline)
+                            Text(host.sharingLine)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .padding(.vertical, 4)
                 }
                 .toggleStyle(.switch)
                 .tint(.oynaAccent)
+            }
+            if probe.role.needsHostPermissions && (!host.screenRecordingGranted || !host.accessibilityGranted) {
+                Section(L("this_mac.permissions", "Needed to share")) {
+                    if !host.screenRecordingGranted {
+                        PermissionRow(title: L("onboarding.screen_recording", "Screen Recording"),
+                                      reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to your devices."),
+                                      action: host.openScreenRecordingSettings)
+                    }
+                    if !host.accessibilityGranted {
+                        PermissionRow(title: L("onboarding.accessibility", "Accessibility"),
+                                      reason: L("onboarding.accessibility_reason", "Lets a device you allow move the pointer and type."),
+                                      action: host.openAccessibilitySettings)
+                    }
+                }
             }
             if !host.viewers.isEmpty {
                 Section(L("this_mac.watching", "Watching now")) {
@@ -723,34 +739,77 @@ struct ThisMacView: View {
                     }
                 }
             }
+            devices(L("devices.section_mine", "My Devices"), model.myDevices)
+            devices(L("devices.section_saved", "Saved"), model.savedDevices)
             Section {
-                Button(L("this_mac.add_device", "Add a device…")) { host.pairDevice() }
-                    .disabled(!host.isRunning)
-            } footer: {
-                if !host.isRunning {
-                    Text(L("this_mac.add_device_off", "Turn on “Share this Mac” first, then add a device."))
-                } else {
-                    Text(L("this_mac.add_device_footer",
-                           "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page."))
-                }
-            }
-            if probe.role.needsHostPermissions && (!host.screenRecordingGranted || !host.accessibilityGranted) {
-                Section(L("this_mac.permissions", "Needed to share")) {
-                    if !host.screenRecordingGranted {
-                        PermissionRow(title: L("onboarding.screen_recording", "Screen Recording"),
-                                      reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to your devices."),
-                                      action: host.openScreenRecordingSettings)
-                    }
-                    if !host.accessibilityGranted {
-                        PermissionRow(title: L("onboarding.accessibility", "Accessibility"),
-                                      reason: L("onboarding.accessibility_reason", "Lets a device you allow move the pointer and type."),
-                                      action: host.openAccessibilitySettings)
-                    }
+                OpensRow(title: L("history.title", "Recent Sessions"), symbol: "clock.arrow.circlepath") {
+                    showsHistory = true
                 }
             }
         }
         .formStyle(.grouped)
-        .onAppear { host.refreshPermissions() }
+        .onAppear {
+            host.refreshPermissions()
+            model.refreshStoredDevices()
+        }
+        .sheet(item: $managing) { device in
+            DeviceManageSheet(device: device, model: model, onDismiss: { managing = nil })
+        }
+        .sheet(isPresented: $showsHistory) { SessionHistoryView() }
+    }
+
+    @ViewBuilder
+    private func devices(_ title: String, _ list: [TrustedDevice]) -> some View {
+        if !list.isEmpty {
+            Section(title) {
+                ForEach(list) { device in
+                    OpensRow(title: device.displayName, detail: allowed(device), symbol: "desktopcomputer") {
+                        managing = device
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the device may do here, in the words of its Access sheet.
+    private func allowed(_ device: TrustedDevice) -> String {
+        [device.accessLabel,
+         device.canClipboard ? L("devices.clipboard", "Clipboard") : nil,
+         device.canFiles ? L("devices.files", "Files") : nil,
+         device.askEachTime ? L("devices.ask_each_time", "Ask me each time") : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// A form row that opens something: name, optional detail, chevron.
+struct OpensRow: View {
+    let title: String
+    var detail: String?
+    var symbol: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .frame(width: 22)
+                        .foregroundStyle(Color.oynaAccent)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -884,8 +943,170 @@ struct PairingSheet: View {
     }
 }
 
-/// Developer path (N6): open a device discovery cannot see.
-struct AddressSheet: View {
+/// Every way to add or reach a device, behind the one button on Devices (§4).
+struct AddDeviceSheet: View {
+    private enum Step { case choose, help, address }
+
+    @ObservedObject var model: ViewerModel
+    @ObservedObject var host: HostModel
+    /// False when this Mac only views other screens, so it has no code to show.
+    let sharesHere: Bool
+    @State private var step = Step.choose
+
+    private var nearby: [DeviceCard] { model.cards.filter { !$0.isKnown && !$0.isLoginWindow } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text(title).font(OynaFont.title2)
+                Spacer()
+                if step == .choose {
+                    Button(L("devices.done", "Done")) { model.adding = false }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+            switch step {
+            case .choose:
+                HStack(alignment: .top, spacing: 26) {
+                    if sharesHere { AddCodeView(host: host) { model.adding = false; model.place = .thisMac } }
+                    VStack(alignment: .leading, spacing: 16) {
+                        nearbyList(action: L("card.menu_add", "Add")) { model.activate($0) }
+                        group(L("add.other_ways", "Other ways")) {
+                            OpensRow(title: L("add.help_once", "Help someone once"),
+                                     detail: L("add.help_once_detail", "View only, after they allow it"),
+                                     symbol: "person.2") { step = .help }
+                            Divider()
+                            OpensRow(title: L("devices.by_address", "Open by address"), symbol: "network") { step = .address }
+                        }
+                    }
+                }
+            case .help:
+                Text(L("add.help_once_detail", "View only, after they allow it")).foregroundStyle(.secondary)
+                nearbyList(action: L("card.menu_open", "Open")) { model.connect($0, oneOff: true) }
+                AddressForm(showsCode: false) { address, _ in
+                    model.adding = false
+                    model.connect(address: address, pinnedCode: "", oneOff: true)
+                } onCancel: { step = .choose }
+            case .address:
+                AddressForm { address, code in
+                    model.adding = false
+                    model.connect(address: address, pinnedCode: code)
+                } onCancel: { step = .choose }
+            }
+        }
+        .padding(24)
+        .frame(width: step == .choose && sharesHere ? 640 : 420)
+    }
+
+    private var title: String {
+        switch step {
+        case .choose: return L("add.title", "Add a device")
+        case .help: return L("add.help_once", "Help someone once")
+        case .address: return L("devices.by_address", "Open by address")
+        }
+    }
+
+    private func nearbyList(action: String, pick: @escaping (DeviceCard) -> Void) -> some View {
+        group(L("devices.nearby", "Nearby")) {
+            if nearby.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L("devices.looking", "Looking nearby…")).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(nearby) { card in
+                HStack(spacing: 10) {
+                    Image(systemName: card.symbolName)
+                        .frame(width: 22)
+                        .foregroundStyle(Color.oynaAccent)
+                        .accessibilityHidden(true)
+                    Text(card.displayName).lineLimit(1)
+                    Spacer()
+                    Button(action) {
+                        model.adding = false
+                        pick(card)
+                    }
+                    .accessibilityLabel("\(action), \(card.displayName)")
+                }
+                if card.id != nearby.last?.id { Divider() }
+            }
+        }
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10, content: content)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}
+
+/// The code a phone or tablet scans to add this Mac. It works while it is on
+/// screen, for two minutes at most.
+struct AddCodeView: View {
+    @ObservedObject var host: HostModel
+    let onShare: () -> Void
+    @State private var qr: QrModules?
+    @State private var expiresAt = Date.distantPast
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let qr {
+                QrCodeView(matrix: qr).frame(width: 180, height: 180)
+                caption(L("add.scan_caption", "Scan this with Oyna on your phone or tablet"))
+            } else if host.isRunning {
+                Button(action: open) {
+                    Text(L("devices.show_code", "Show a code"))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let problem { caption(problem) }
+            } else {
+                Button(L("devices.share_first", "Share this Mac…"), action: onShare)
+                caption(L("this_mac.add_device_off", "Turn on “Share this Mac” first, then add a device."))
+            }
+        }
+        .frame(width: 200)
+        .frame(minHeight: 230)
+        .onAppear { if host.isRunning { open() } }
+        .onDisappear { host.closeOffer() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick() }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func open() {
+        do {
+            expiresAt = try host.openOffer()
+            problem = nil
+            tick()
+        } catch {
+            log("app: pairing offer failed: \(error)")
+            problem = L("alert.pairing_failed", "Could not start pairing")
+        }
+    }
+
+    private func tick() {
+        let live = Date() < expiresAt && host.isRunning
+        let latest = live ? host.offerQr() : nil
+        if qr != nil && !live { host.closeOffer() }
+        if latest != qr { qr = latest }
+    }
+}
+
+/// An address discovery cannot see (N6).
+struct AddressForm: View {
+    var showsCode = true
     let onOpen: (String, String) -> Void
     let onCancel: () -> Void
     @State private var address = ""
@@ -896,19 +1117,19 @@ struct AddressSheet: View {
             Text(L("address.field", "Address")).font(.headline)
             TextField("192.168.1.10:5901", text: $address)
                 .accessibilityLabel(L("address.field", "Address"))
-            SecureField(L("address.code", "Long code (older devices only)"), text: $code)
-                .padding(.bottom, 4)
+            if showsCode {
+                SecureField(L("address.code", "Long code (older devices only)"), text: $code)
+                    .padding(.bottom, 4)
+            }
             HStack {
                 Spacer()
-                Button(L("address.cancel", "Cancel"), action: onCancel)
+                Button(L("onboarding.back", "Back"), action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button(L("address.open", "Open")) { onOpen(address, code) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .padding(24)
-        .frame(width: 380)
     }
 }
 
@@ -933,17 +1154,8 @@ final class DevicesWindowController {
     /// Set by the app delegate at launch; "This Mac" reads it.
     var host: HostModel?
     var probe: PermissionProbe?
-    var onSettings: () -> Void = {}
+    var settings: (() -> SettingsView)?
     var onFixPermissions: () -> Void = {}
-
-    func sendFiles() {
-        guard model.session != nil else {
-            show()
-            model.status = L("devices.open_first", "Open one of your devices first, then send files to it.")
-            return
-        }
-        model.chooseAndSendFiles()
-    }
 
     func show() {
         if let window {
@@ -951,12 +1163,12 @@ final class DevicesWindowController {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        guard let host, let probe else { return }
+        guard let host, let probe, let settings else { return }
         let root = DevicesView(
             model: model,
             host: host,
             probe: probe,
-            onSettings: { [weak self] in self?.onSettings() },
+            settings: settings,
             onFixPermissions: { [weak self] in self?.onFixPermissions() }
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: root))

@@ -120,6 +120,8 @@ struct ViewerPairingPrompt: Identifiable {
 @MainActor
 final class ViewerModel: ObservableObject {
     @Published var place: DevicesPlace? = .devices
+    /// The Add a device sheet is open.
+    @Published var adding = false
     @Published private(set) var cards: [DeviceCard] = []
     @Published private(set) var myDevices: [TrustedDevice] = []
     @Published private(set) var savedDevices: [TrustedDevice] = []
@@ -138,6 +140,8 @@ final class ViewerModel: ObservableObject {
     @Published var justAdded: String?
 
     private(set) var session: RemoteSession?
+    /// The card whose session starts with the file picker.
+    private var filesFor: String?
     private var pairingAttempt: ViewerPairing?
     private var pairingCardID: String?
     private var pairingPeerName: String?
@@ -509,8 +513,8 @@ final class ViewerModel: ObservableObject {
             }
             next.append(card)
         }
-        // A typed endpoint has no discovery record while the comparison is open.
-        for card in cards where card.direct && card.id == pairingCardID && !next.contains(where: { $0.id == card.id }) {
+        // A typed endpoint has no discovery record while it is compared or open.
+        for card in cards where card.direct && (card.id == pairingCardID || card.id == openCardID) && !next.contains(where: { $0.id == card.id }) {
             next.append(card)
         }
         // My Devices first, then Saved, then nearby ones; the last used first
@@ -611,11 +615,13 @@ final class ViewerModel: ObservableObject {
     // MARK: - One primary action per card
 
     /// Click on a card: open a known device, or add a nearby one first.
-    func activate(_ card: DeviceCard) {
+    func activate(_ card: DeviceCard, sendingFiles: Bool = false) {
+        filesFor = sendingFiles ? card.id : nil
         switch card.phase {
         case .pairing, .connecting, .waking: return
         case .open:
             window?.show()
+            if sendingFiles { chooseAndSendFiles() }
             return
         default: break
         }
@@ -759,7 +765,9 @@ final class ViewerModel: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    func connect(_ card: DeviceCard, pinnedCode: String? = nil) {
+    /// `oneOff` asks for a single visit without pairing: the other person
+    /// answers there, it starts view only, and nothing is saved.
+    func connect(_ card: DeviceCard, pinnedCode: String? = nil, oneOff: Bool = false) {
         // One person watches one screen. A second click brings the open
         // session forward rather than opening a second one.
         if window != nil {
@@ -767,7 +775,7 @@ final class ViewerModel: ObservableObject {
             disconnect()
         }
         let code = pinnedCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let auth: ViewerAuth = code.isEmpty ? .device : .pinned(code: code)
+        let auth: ViewerAuth = oneOff ? .oneOff : (code.isEmpty ? .device : .pinned(code: code))
         let localName = TrustedDeviceStore.deviceName(at: deviceDirectoryURL)
         // Quality and codec are our job (§2): the host picks the final values.
         let config = ViewerConfig(
@@ -786,6 +794,7 @@ final class ViewerModel: ObservableObject {
             guard mine else { return }
             self?.syncClipboard(windowIsKey: isKey)
         }
+        if oneOff { controller.waitForVisit() }
         window = controller
         openCardID = id
         controller.show()
@@ -815,12 +824,16 @@ final class ViewerModel: ObservableObject {
                     self.markUsed(id)
                     self.offerHandoff(for: id)
                     controller.bind(session: session)
+                    if self.filesFor == id {
+                        self.filesFor = nil
+                        self.chooseAndSendFiles()
+                    }
                 }
             } catch {
                 await MainActor.run {
                     guard let self, self.window === controller else { return }
                     log("viewer: connect failed: \(error)")
-                    let message = Self.connectFailureMessage(for: error)
+                    let message = Self.connectFailureMessage(for: error, oneOff: oneOff)
                     self.setPhase(.failed(message), for: id)
                     self.openCardID = nil
                     controller.showFailure(message)
@@ -833,11 +846,17 @@ final class ViewerModel: ObservableObject {
     /// device that accepted the connection but never answered is awake and
     /// reachable: it is waiting for a person (a Windows Hello or consent prompt),
     /// and "asleep or on another network" sent people looking in the wrong place.
-    static func connectFailureMessage(for error: Error) -> String {
+    static func connectFailureMessage(for error: Error, oneOff: Bool = false) -> String {
         let text = "\(error)".lowercased()
         if text.contains("did not answer the handshake") {
             return L("card.waiting_for_other",
                      "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.")
+        }
+        // A refused visit is an answer; a refused socket means nothing is sharing there.
+        if oneOff {
+            return text.contains("refused the session")
+                ? L("card.visit_refused", "They didn't allow it.")
+                : L("card.not_reachable", "Couldn't open it. It may be asleep or on another network.")
         }
         if text.contains("refused") || text.contains("not trusted") || text.contains("invalid peer certificate") {
             return L("card.refused",
@@ -878,7 +897,7 @@ final class ViewerModel: ObservableObject {
     }
 
     /// Developer path (N6): an address that discovery cannot see.
-    func connect(address: String, pinnedCode: String) {
+    func connect(address: String, pinnedCode: String, oneOff: Bool = false) {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var host = trimmed
@@ -895,7 +914,9 @@ final class ViewerModel: ObservableObject {
             guard !cards.contains(where: { $0.id == card.id }) else { return }
             cards.append(card)
         }
-        if card.isKnown || !pinnedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if oneOff {
+            connect(card, oneOff: true)
+        } else if card.isKnown || !pinnedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             connect(card, pinnedCode: pinnedCode)
         } else {
             pair(card)

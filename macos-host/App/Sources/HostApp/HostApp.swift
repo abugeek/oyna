@@ -76,7 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
         DevicesWindowController.shared.host = model
         DevicesWindowController.shared.probe = probe
-        DevicesWindowController.shared.onSettings = { [weak self] in self?.showSettings() }
+        DevicesWindowController.shared.settings = { [unowned self] in
+            SettingsView(
+                model: model,
+                loginItem: loginItem,
+                probe: probe,
+                onReplayOnboarding: { [weak self] in self?.showOnboarding(startAt: .welcome) },
+                onGetToKnow: { GetToKnowWindowController.shared.show() },
+                report: { [weak self] in self?.reportText() ?? "" }
+            )
+        }
         DevicesWindowController.shared.onFixPermissions = { [weak self] in
             self?.showOnboarding(startAt: .permissions)
         }
@@ -85,6 +94,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         // countdown on screen implies an offer that no longer exists.
         AppPrompter.shared.didAnswerPairing = { _ in
             PairingWindowController.shared.close()
+            let devices = DevicesWindowController.shared.model
+            devices.adding = false
+            // The engine writes the new device a moment after the answer.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { devices.refreshStoredDevices() }
         }
 
         if !probe.hasOnboarded {
@@ -155,30 +168,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         }
     }
 
-    func pairDevice() {
-        model.pairDevice()
-    }
-
     /// The viewer role: one app that can also watch another computer.
     func showDevices() {
         DevicesWindowController.shared.show()
     }
 
     func showSettings() {
-        SettingsWindowController.shared.show(SettingsView(
-            model: model,
-            loginItem: loginItem,
-            probe: probe,
-            onManageDevices: { [weak self] in self?.showTrustedDevices() },
-            onStoredData: { [weak self] in self?.showStoredData() },
-            onReplayOnboarding: { [weak self] in self?.showOnboarding(startAt: .welcome) },
-            onGetToKnow: { [weak self] in self?.showGetToKnow() },
-            report: { [weak self] in self?.reportText() ?? "" }
-        ))
-    }
-
-    func showGetToKnow() {
-        GetToKnowWindowController.shared.show()
+        DevicesWindowController.shared.model.place = .settings
+        showDevices()
     }
 
     private func checkWhatsNewIfNeeded() {
@@ -204,14 +201,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         }
     }
 
-    func sendFilesToViewer() {
-        DevicesWindowController.shared.sendFiles()
-    }
-
-    func showTrustedDevices() {
-        model.showTrustedDevices()
-    }
-
     /// Pilot diagnostics: state, permissions, log paths and the host log tail.
     func copyDiagnostics() {
         Diagnostics.copy(reportText())
@@ -229,11 +218,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             loginWindow: model.loginWindowInstalled,
             startAtLogin: loginItem.enabled
         )
-    }
-
-    /// Plan 14 D: what is on disk, and the erase button.
-    func showStoredData() {
-        StoredDataWindowController.shared.show()
     }
 
     /// Viewer state is surfaced in the menu-bar icon and popover without a
@@ -456,15 +440,24 @@ final class HostModel: ObservableObject {
         isPaused ? resume() : pause()
     }
 
+    /// Opens a two-minute offer and returns when it ends. The same offer, drawn
+    /// as a code a phone can scan: a host that cannot make one still pairs by
+    /// comparing the six digits. Close it when the code leaves the screen.
+    func openOffer() throws -> Date {
+        let expiry = try engine.openPairingOffer()
+        engine.openScanOffer()
+        return expiry
+    }
+
+    func offerQr() -> QrModules? { engine.scanOfferQr() }
+
+    func closeOffer() { engine.closeScanOffer() }
+
     /// Opens a two-minute pairing offer and shows a window while it lasts, so
     /// the person knows the offer is live without opening a terminal.
     func pairDevice() {
         do {
-            let expiry = try engine.openPairingOffer()
-            // The same offer, drawn as a code a phone can scan. A host that
-            // cannot make one still pairs by comparing the six digits. The code
-            // stops working as soon as its window is gone.
-            engine.openScanOffer()
+            let expiry = try openOffer()
             PairingWindowController.shared.show(
                 expiresAt: expiry,
                 currentQr: { [weak engine] in engine?.scanOfferQr() },
@@ -651,10 +644,6 @@ final class HostModel: ObservableObject {
             alert.runModal()
         }
     }
-    func showTrustedDevices() {
-        TrustedDevicesWindowController.shared.show(directory: configuration.deviceDirectory)
-    }
-
     func openScreenRecordingSettings() {
         SettingsDragHelper.shared.start(title: L("onboarding.screen_recording", "Screen Recording")) {
             CGPreflightScreenCaptureAccess()

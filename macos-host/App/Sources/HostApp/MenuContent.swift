@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The menu-bar popover (§6 "Tray / menu bar"): this Mac's sharing state with
 /// one switch, who is watching with Pause and Stop, your devices one click
-/// away, and Settings. Developer items appear only with Option held (N6).
+/// away, Open Oyna, Settings and Quit (§4). Developer items appear only with Option held (N6).
 struct MenuContent: View {
     @ObservedObject var model: HostModel
     @ObservedObject var delegate: AppDelegate
@@ -57,7 +57,7 @@ struct MenuContent: View {
                 .foregroundStyle(model.isPaused ? Color.orange : Color.oynaAccent)
             Text(model.isPaused ? L("banner.paused_title", "Sharing paused") : model.viewerSummary)
                 .font(.callout.weight(.medium))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button(model.isPaused ? L("banner.resume", "Resume") : L("banner.pause", "Pause")) {
                 model.togglePause()
@@ -92,7 +92,7 @@ struct MenuContent: View {
     private var devicesSection: some View {
         let mine = devices.cards.filter(\.isMine)
         let saved = devices.cards.filter(\.isSaved)
-        let listed = Array((mine + saved).prefix(4))
+        let listed = Array((mine.isEmpty ? saved : mine).prefix(4))
         VStack(alignment: .leading, spacing: 4) {
             Text(mine.isEmpty && !saved.isEmpty
                  ? L("devices.section_saved", "Saved")
@@ -132,19 +132,14 @@ struct MenuContent: View {
                 .accessibilityLabel(card.displayName)
                 .accessibilityValue(card.statusLine)
             }
-            Button(L("menu.open_oyna", "All Devices…")) { delegate.showDevices() }
-                .buttonStyle(.link)
-                .padding(.top, 2)
         }
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if devices.session != nil {
-                menuRow(L("menu.send_files", "Send Files…"), "doc.badge.arrow.up") { delegate.sendFilesToViewer() }
-            }
-            menuRow(L("menu.recent_sessions", "Recent Sessions…"), "clock.arrow.circlepath") {
-                SessionHistoryWindowController.shared.show()
+            menuRow(L("menu.open_oyna", "Open Oyna"), "rectangle.on.rectangle") {
+                devices.place = .devices
+                delegate.showDevices()
             }
             menuRow(L("menu.settings", "Settings…"), "gearshape") { delegate.showSettings() }
             if showsDetails {

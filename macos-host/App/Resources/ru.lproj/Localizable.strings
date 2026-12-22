@@ -94,7 +94,7 @@
 "devices.remove_title" = "Удалить %@?";
 "devices.remove_mine_message" = "Удаляет устройство со всех ваших устройств.";
 "devices.remove_saved_message" = "Чтобы снова видеть этот Mac, потребуется заново создать пару.";
-"devices.manage" = "Параметры устройства…";
+"devices.manage" = "Доступ…";
 "devices.saved_options" = "Разрешения и запрос";
 "devices.save" = "Сохранить";
 "devices.cancel" = "Отмена";
@@ -102,23 +102,16 @@
 "devices.dismiss" = "Закрыть";
 "devices.permissions_banner_title" = "Нужны разрешения для показа этого Mac";
 "devices.permissions_banner_action" = "Проверить разрешения…";
-"devices_manage.title" = "Мои устройства и сохранённые";
-"devices_manage.subtitle" = "«Мои устройства» принадлежат вам и объединяются в группу. «Сохранённые» подключаются один на один.";
-"devices_manage.empty" = "Пока нет устройств. Нажмите «Добавить устройство…» или выберите устройство рядом.";
-"devices_manage.refresh" = "Обновить";
 
 /* MARK: - Settings & Help */
 
-"settings.title" = "Настройки Oyna";
-"settings.this_mac" = "Этот Mac";
 "settings.device_name" = "Имя устройства";
 "settings.device_name_saved" = "Сохранено";
-"settings.role" = "Роль";
-"settings.manage_devices" = "Мои устройства и сохранённые…";
-"settings.stored_data" = "Что хранит Oyna…";
+"settings.role" = "Для чего это устройство";
+"settings.stored_data" = "Что хранит Oyna";
 "settings.help" = "Справка";
 "settings.replay_onboarding" = "Показать приветственный тур снова";
-"settings.get_to_know" = "Познакомиться с Oyna…";
+"settings.get_to_know" = "Познакомиться с Oyna";
 "settings.send_report" = "Отправить отчёт…";
 "help.get_to_know_title" = "Познакомиться с Oyna";
 "help.connections_body" = "«Только в этот раз» подключает на один визит без сохранения. «Сохранённые» запоминает пару с отдельными переключателями буфера, файлов и подтверждения. «Мои устройства» объединяют ваши устройства.";
@@ -135,7 +128,6 @@
 "handoff.not_paired_named" = "%@ ещё не связано с этим Mac. Сначала добавьте его здесь.";
 
 /* MARK: - Recent sessions */
-"menu.recent_sessions" = "Недавние сеансы…";
 "history.title" = "Недавние сеансы";
 "history.empty" = "К этому Mac ещё никто не подключался.";
 "history.clear" = "Очистить историю…";
@@ -153,7 +145,6 @@
 
 "card.direct" = "Сохранённый адрес";
 
-"address.cancel" = "Отмена";
 "address.code" = "Длинный код (только для старых устройств)";
 "address.field" = "Адрес";
 "address.open" = "Открыть";
@@ -174,7 +165,6 @@
 "card.login_window" = "На экране входа";
 "card.login_window_hint" = "Откройте, когда кто-нибудь войдёт в систему";
 "card.menu_add" = "Добавить";
-"card.menu_close" = "Закрыть";
 "card.menu_forget" = "Убрать из этого списка";
 "card.menu_open" = "Открыть";
 "card.menu_send_files" = "Отправить файлы…";
@@ -195,7 +185,7 @@
 "consent.watch_only" = "Разрешить просмотр";
 "devices.access_control" = "Просмотр и управление";
 "devices.access_view_only" = "Только просмотр";
-"devices.by_address" = "Открыть по адресу…";
+"devices.by_address" = "Открыть по адресу";
 "devices.empty_body" = "Оба устройства должны быть в одной сети Wi-Fi. Оно появится здесь само.";
 "devices.empty_title" = "Откройте Oyna на другом устройстве";
 "devices.looking" = "Поиск рядом…";
@@ -228,10 +218,9 @@
 "menu.needs_permission" = "Для показа экрана нужно ваше разрешение";
 "menu.no_devices" = "Здесь появятся добавленные устройства.";
 "menu.open_identity_folder" = "Открыть папку с ключами";
-"menu.open_oyna" = "Все устройства…";
+"menu.open_oyna" = "Открыть Oyna";
 "menu.port_value" = "Порт %@";
 "menu.quit" = "Завершить Oyna";
-"menu.send_files" = "Отправить файлы…";
 "menu.settings" = "Настройки…";
 "onboarding.allow_hint" = "macOS попросит подтвердить";
 "onboarding.allow_label" = "Разрешить: %@";
@@ -262,7 +251,7 @@
 "quality.reconnecting" = "Переподключение…";
 "quality.sharp" = "Чётко";
 "session.close_window" = "Закрыть окно";
-"session.end" = "Завершить";
+"session.end" = "Завершить сеанс";
 "session.end_label" = "Завершить сеанс с %@";
 "session.ended" = "Сеанс завершён. %@";
 "session.full_screen" = "На весь экран";
@@ -283,18 +272,26 @@
 "settings.wake" = "Пробуждение с других устройств";
 "settings.wake_footer" = "Этот Mac спит глубоко, и пока его нельзя разбудить по сети.";
 "stored.cancel" = "Отмена";
+"stored.identity" = "Имя и ключи этого устройства";
+"stored.identity_detail" = "По ним другие ваши устройства узнают это.";
+"stored.devices" = "Мои устройства и сохранённые";
+"stored.devices_detail" = "Добавленные вами устройства и то, что каждому разрешено.";
+"stored.sessions" = "Недавние сеансы";
+"stored.sessions_detail" = "Кто и когда был на этом Mac.";
+"stored.settings" = "Настройки";
+"stored.settings_detail" = "Ваш выбор и адреса открытых устройств.";
+"stored.logs" = "Журнал подключений";
+"stored.logs_detail" = "Технические сведения о недавних подключениях для поиска неполадок.";
 "stored.forget_button" = "Забыть всё…";
 "stored.forget_confirm" = "Забыть всё";
 "stored.forget_message" = "Будут удалены ключи этого Mac, его сохранённые устройства, список «Мои устройства» и журналы, а настройка начнётся заново.\n\nНа других ваших устройствах останется устаревшая запись об этом Mac, пока вы не удалите её там.";
 "stored.forget_title" = "Забыть всё на этом Mac?";
-"stored.forgotten_message" = "Завершите Oyna и откройте снова, чтобы настроить заново.";
+"stored.forgotten_message" = "Сейчас Oyna закроется. Откройте её снова, чтобы настроить заново.";
 "stored.forgotten_title" = "Всё забыто";
 "stored.ok" = "ОК";
 "stored.reveal_folder" = "Показать папку";
 "stored.subtitle" = "Эти данные не покидают ваш Mac, если вы сами их не отправите.";
 "stored.title" = "Что Oyna хранит на этом Mac";
-"this_mac.add_device" = "Добавить устройство…";
-"this_mac.add_device_footer" = "Для устройства, которое само не находит этот Mac. Обычно другие ваши устройства добавляют этот Mac на своей странице «Устройства».";
 "this_mac.add_device_off" = "Сначала включите «Открыть доступ к этому Mac», затем добавьте устройство.";
 "this_mac.can_control" = "Может управлять";
 "this_mac.failed" = "Доступ неожиданно прервался. Включите его снова.";
@@ -307,11 +304,10 @@
 "this_mac.title" = "Этот Mac";
 "this_mac.view_only" = "Только просмотр";
 "this_mac.watching" = "Сейчас смотрят";
-"devices.show_code" = "Показать код для сканирования";
+"devices.show_code" = "Показать код";
 "devices.share_first" = "Открыть доступ к этому Mac…";
 "session.slower_connection" = "Используется более медленное соединение";
 "pairing_window.window_title" = "Добавление устройства";
-"stored.window_title" = "Что хранит Oyna";
 "alert.pairing_failed" = "Не удалось начать добавление устройства";
 "alert.wake_failed" = "Не удалось изменить настройку пробуждения";
 "alert.login_window_failed" = "Не удалось изменить доступ на экране входа";
@@ -328,3 +324,25 @@
 "wake.on" = "Теперь этот Mac можно разбудить по сети";
 "menu.diagnostics_copied" = "Диагностика скопирована в буфер обмена";
 "emblem.label" = "Эмблема";
+
+/* Shared layout, 2026-12-22 */
+"add.title" = "Добавить устройство";
+"add.other_ways" = "Другие способы";
+"add.help_once" = "Помочь один раз";
+"add.help_once_detail" = "Только просмотр, после разрешения";
+"add.scan_caption" = "Отсканируйте в Oyna на телефоне или планшете";
+"card.more" = "Другие действия";
+"card.options_for" = "Действия: %@";
+"card.menu_remove" = "Удалить…";
+"card.visit_refused" = "Вам не разрешили подключиться.";
+"session.sound" = "Звук";
+"session.clipboard_send" = "Отправить буфер обмена этого Mac";
+"session.clipboard_get" = "Получить буфер обмена другого устройства";
+"session.waiting_visit" = "Ждём разрешения: %@…";
+"settings.general" = "Основные";
+"settings.in_session" = "Во время сеанса";
+"settings.sound" = "Воспроизводить звук другого устройства на этом Mac";
+"settings.startup" = "Запуск";
+"settings.privacy" = "Приватность";
+"settings.role_both" = "Показывать и смотреть";
+"settings.version" = "Версия";

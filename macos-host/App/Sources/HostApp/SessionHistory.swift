@@ -17,7 +17,7 @@ final class SessionHistoryStore: ObservableObject {
     /// The row each viewer on screen now writes to, by peer name.
     private var open: [String: UInt64] = [:]
 
-    private static var fileURL: URL {
+    nonisolated static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("dev.oyna.hostapp/sessions.json")
@@ -82,9 +82,11 @@ final class SessionHistoryStore: ObservableObject {
 struct SessionHistoryView: View {
     @ObservedObject var store = SessionHistoryStore.shared
     @State private var confirmsClear = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Text(L("history.title", "Recent Sessions")).font(OynaFont.title2).padding(20)
             if store.entries.isEmpty {
                 Text(L("history.empty", "No one has connected to this Mac yet."))
                     .foregroundStyle(.secondary)
@@ -95,14 +97,18 @@ struct SessionHistoryView: View {
                     row(entry)
                 }
                 .listStyle(.inset)
-                HStack {
-                    Spacer()
+            }
+            HStack {
+                if !store.entries.isEmpty {
                     Button(L("history.clear", "Clear History…"), role: .destructive) { confirmsClear = true }
                 }
-                .padding(12)
+                Spacer()
+                Button(L("devices.done", "Done")) { dismiss() }
+                    .keyboardShortcut(.defaultAction)
             }
+            .padding(12)
         }
-        .frame(minWidth: 420, minHeight: 320)
+        .frame(width: 480, height: 420)
         .confirmationDialog(L("history.clear_title", "Clear the list of past sessions?"), isPresented: $confirmsClear) {
             Button(L("history.clear_confirm", "Clear"), role: .destructive) { store.clear() }
         } message: {
@@ -144,27 +150,5 @@ struct SessionHistoryView: View {
             parts.append(LF("history.files", "%d files received", Int(entry.filesReceived)))
         }
         return parts.joined(separator: " · ")
-    }
-}
-
-@MainActor
-final class SessionHistoryWindowController {
-    static let shared = SessionHistoryWindowController()
-    private var window: NSWindow?
-
-    func show() {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: SessionHistoryView()))
-        window.title = L("history.title", "Recent Sessions")
-        window.styleMask = [.titled, .closable, .resizable]
-        window.isReleasedWhenClosed = false
-        window.center()
-        self.window = window
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 }

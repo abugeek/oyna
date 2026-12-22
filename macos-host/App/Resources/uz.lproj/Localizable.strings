@@ -94,7 +94,7 @@
 "devices.remove_title" = "%@ olib tashlansinmi?";
 "devices.remove_mine_message" = "Barcha qurilmalaringizdan olib tashlanadi.";
 "devices.remove_saved_message" = "Bu Mac'ni ko'rish uchun yana juftlashishi kerak bo'ladi.";
-"devices.manage" = "Qurilma sozlamalari…";
+"devices.manage" = "Ruxsatlar…";
 "devices.saved_options" = "Ruxsatlar va rozilik";
 "devices.save" = "Saqlash";
 "devices.cancel" = "Bekor qilish";
@@ -102,23 +102,16 @@
 "devices.dismiss" = "Yopish";
 "devices.permissions_banner_title" = "Bu Mac'ni ulashish uchun ruxsatlar kerak";
 "devices.permissions_banner_action" = "Ruxsatlarni tekshirish…";
-"devices_manage.title" = "Mening qurilmalarim va Saqlangan";
-"devices_manage.subtitle" = "Mening qurilmalarim sizga tegishli va guruh ichida imkoniyatlarni ulashadi. Saqlangan qurilmalar yakkama-yakka ulanadi.";
-"devices_manage.empty" = "Hali qurilmalar yo'q. Juftlash uchun “Qurilma qo'shish…” tugmasini bosing.";
-"devices_manage.refresh" = "Yangilash";
 
 /* MARK: - Settings & Help */
 
-"settings.title" = "Oyna sozlamalari";
-"settings.this_mac" = "Ushbu Mac";
 "settings.device_name" = "Qurilma nomi";
 "settings.device_name_saved" = "Saqlandi";
-"settings.role" = "Vazifa";
-"settings.manage_devices" = "Mening qurilmalarim va Saqlangan…";
-"settings.stored_data" = "Oyna saqlaydigan ma'lumotlar…";
+"settings.role" = "Bu qurilma vazifasi";
+"settings.stored_data" = "Oyna nimalarni saqlaydi";
 "settings.help" = "Yordam";
 "settings.replay_onboarding" = "Tanishtiruvni qayta ko'rsatish";
-"settings.get_to_know" = "Oyna bilan tanishish…";
+"settings.get_to_know" = "Oyna bilan tanishish";
 "settings.send_report" = "Hisobot yuborish…";
 "help.get_to_know_title" = "Oyna bilan tanishish";
 "help.connections_body" = "Faqat shu safar — bir marta ulanadi va hech narsa saqlamaydi. Saqlangan — har bir qurilma uchun Bufer, Fayllar va Har safar so'rash tugmalari bilan bitta juftlikni eslab qoladi. Mening qurilmalarim — o'z qurilmalaringizni bog'laydi.";
@@ -135,7 +128,6 @@
 "handoff.not_paired_named" = "%@ hali bu Mac bilan juftlanmagan. Avval uni shu yerda qo‘shing.";
 
 /* MARK: - Recent sessions */
-"menu.recent_sessions" = "So‘nggi seanslar…";
 "history.title" = "So‘nggi seanslar";
 "history.empty" = "Bu Mac’ga hali hech kim ulanmagan.";
 "history.clear" = "Tarixni tozalash…";
@@ -153,7 +145,6 @@
 
 "card.direct" = "Saqlangan manzil";
 
-"address.cancel" = "Bekor qilish";
 "address.code" = "Uzun kod (faqat eski qurilmalar uchun)";
 "address.field" = "Manzil";
 "address.open" = "Ochish";
@@ -174,7 +165,6 @@
 "card.login_window" = "Kirish ekranida";
 "card.login_window_hint" = "Kimdir tizimga kirgach oching";
 "card.menu_add" = "Qo'shish";
-"card.menu_close" = "Yopish";
 "card.menu_forget" = "Bu ro'yxatdan olib tashlash";
 "card.menu_open" = "Ochish";
 "card.menu_send_files" = "Fayl yuborish…";
@@ -195,7 +185,7 @@
 "consent.watch_only" = "Ko'rishga ruxsat berish";
 "devices.access_control" = "Ko'rish va boshqarish";
 "devices.access_view_only" = "Faqat ko'rish";
-"devices.by_address" = "Manzil bo'yicha ochish…";
+"devices.by_address" = "Manzil bo‘yicha ochish";
 "devices.empty_body" = "Ikkala qurilma bitta Wi-Fi tarmog'ida bo'lishi kerak. U bu yerda o'zi paydo bo'ladi.";
 "devices.empty_title" = "Boshqa qurilmangizda Oynani oching";
 "devices.looking" = "Yaqin atrofdan qidirilmoqda…";
@@ -228,10 +218,9 @@
 "menu.needs_permission" = "Ulashish uchun ruxsatingiz kerak";
 "menu.no_devices" = "Qo'shgan qurilmalaringiz shu yerda ko'rinadi.";
 "menu.open_identity_folder" = "Kalitlar jildini ochish";
-"menu.open_oyna" = "Barcha qurilmalar…";
+"menu.open_oyna" = "Oyna’ni ochish";
 "menu.port_value" = "Port %@";
 "menu.quit" = "Oynadan chiqish";
-"menu.send_files" = "Fayl yuborish…";
 "menu.settings" = "Sozlamalar…";
 "onboarding.allow_hint" = "macOS tasdiqlashingizni so'raydi";
 "onboarding.allow_label" = "Ruxsat berish: %@";
@@ -262,7 +251,7 @@
 "quality.reconnecting" = "Qayta ulanmoqda…";
 "quality.sharp" = "Tiniq";
 "session.close_window" = "Oynani yopish";
-"session.end" = "Tugatish";
+"session.end" = "Seansni tugatish";
 "session.end_label" = "%@ bilan seansni tugatish";
 "session.ended" = "Seans tugadi. %@";
 "session.full_screen" = "To'liq ekran";
@@ -283,18 +272,26 @@
 "settings.wake" = "Boshqa qurilmalardan uyg'otish";
 "settings.wake_footer" = "Bu Mac chuqur uyquga ketadi, hozircha uni tarmoq orqali uyg'otib bo'lmaydi.";
 "stored.cancel" = "Bekor qilish";
+"stored.identity" = "Bu qurilmaning nomi va kalitlari";
+"stored.identity_detail" = "Boshqa qurilmalaringiz buni shular orqali taniydi.";
+"stored.devices" = "Mening qurilmalarim va saqlanganlar";
+"stored.devices_detail" = "Siz qo'shgan qurilmalar va har biriga berilgan ruxsatlar.";
+"stored.sessions" = "So'nggi seanslar";
+"stored.sessions_detail" = "Bu Mac'da kim va qachon bo'lgani.";
+"stored.settings" = "Sozlamalar";
+"stored.settings_detail" = "Tanlovlaringiz va siz ochgan qurilmalar manzillari.";
+"stored.logs" = "Ulanishlar jurnali";
+"stored.logs_detail" = "Muammolarni topish uchun so'nggi ulanishlarning texnik tafsilotlari.";
 "stored.forget_button" = "Hammasini unutish…";
 "stored.forget_confirm" = "Hammasini unutish";
 "stored.forget_message" = "Bu Mac kalitlari, saqlangan qurilmalari, Mening qurilmalarim ro'yxati va jurnallari o'chiriladi, sozlash esa boshidan boshlanadi.\n\nBoshqa qurilmalaringizda bu Mac haqidagi eski yozuv uni o'sha yerda olib tashlaguningizcha qoladi.";
 "stored.forget_title" = "Bu Mac'da hammasi unutilsinmi?";
-"stored.forgotten_message" = "Boshidan sozlash uchun Oynadan chiqib, qayta oching.";
+"stored.forgotten_message" = "Hozir Oyna yopiladi. Boshidan sozlash uchun uni qayta oching.";
 "stored.forgotten_title" = "Hammasi unutildi";
 "stored.ok" = "OK";
 "stored.reveal_folder" = "Jildni ko'rsatish";
 "stored.subtitle" = "O'zingiz yubormasangiz, bu ma'lumotlar Mac'dan chiqmaydi.";
 "stored.title" = "Oyna bu Mac'da nimalarni saqlaydi";
-"this_mac.add_device" = "Qurilma qo'shish…";
-"this_mac.add_device_footer" = "Bu Mac'ni o'zi topa olmaydigan qurilma uchun. Odatda boshqa qurilmalaringiz bu Mac'ni o'zining Qurilmalar sahifasidan qo'shadi.";
 "this_mac.add_device_off" = "Avval “Bu Mac'ni ulashish”ni yoqing, keyin qurilma qo'shing.";
 "this_mac.can_control" = "Boshqara oladi";
 "this_mac.failed" = "Ulashish kutilmaganda to'xtadi. Uni qayta yoqing.";
@@ -307,11 +304,10 @@
 "this_mac.title" = "Bu Mac";
 "this_mac.view_only" = "Faqat ko'rish";
 "this_mac.watching" = "Hozir kuzatmoqda";
-"devices.show_code" = "Skanerlash uchun kodni ko'rsatish";
+"devices.show_code" = "Kodni ko'rsatish";
 "devices.share_first" = "Bu Mac'ni ulashish…";
 "session.slower_connection" = "Sekinroq ulanish ishlatilmoqda";
 "pairing_window.window_title" = "Qurilma qo'shish";
-"stored.window_title" = "Oyna nimalarni saqlaydi";
 "alert.pairing_failed" = "Qurilma qo'shishni boshlab bo'lmadi";
 "alert.wake_failed" = "Uyg'otish sozlamasini o'zgartirib bo'lmadi";
 "alert.login_window_failed" = "Kirish ekranidagi ruxsatni o'zgartirib bo'lmadi";
@@ -328,3 +324,25 @@
 "wake.on" = "Endi bu Mac'ni tarmoq orqali uyg'otish mumkin";
 "menu.diagnostics_copied" = "Diagnostika nusxalandi";
 "emblem.label" = "Emblema";
+
+/* Shared layout, 2026-12-22 */
+"add.title" = "Qurilma qo‘shish";
+"add.other_ways" = "Boshqa usullar";
+"add.help_once" = "Bir marta yordam berish";
+"add.help_once_detail" = "Faqat ko‘rish, ular ruxsat bergach";
+"add.scan_caption" = "Buni telefon yoki planshetingizdagi Oyna bilan skanerlang";
+"card.more" = "Boshqa amallar";
+"card.options_for" = "%@ uchun amallar";
+"card.menu_remove" = "Olib tashlash…";
+"card.visit_refused" = "Ular ruxsat bermadi.";
+"session.sound" = "Ovoz";
+"session.clipboard_send" = "Bu Mac buferini yuborish";
+"session.clipboard_get" = "Boshqa qurilma buferini olish";
+"session.waiting_visit" = "%@ ruxsati kutilmoqda…";
+"settings.general" = "Umumiy";
+"settings.in_session" = "Seans vaqtida";
+"settings.sound" = "Boshqa qurilma ovozini shu Mac’da eshittirish";
+"settings.startup" = "Ishga tushish";
+"settings.privacy" = "Maxfiylik";
+"settings.role_both" = "Ulashish va ko‘rish";
+"settings.version" = "Versiya";

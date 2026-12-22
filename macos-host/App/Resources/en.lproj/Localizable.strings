@@ -11,10 +11,9 @@
 "menu.open_identity_folder" = "Open Identity Folder";
 "menu.copy_diagnostics" = "Copy Diagnostics";
 "menu.quit" = "Quit Oyna";
-"menu.send_files" = "Send Files…";
 "menu.needs_permission" = "Sharing needs your permission";
 "menu.no_devices" = "Devices you add appear here.";
-"menu.open_oyna" = "All Devices…";
+"menu.open_oyna" = "Open Oyna";
 "menu.settings" = "Settings…";
 
 /* MARK: - Consent prompt (one-off viewer request, plan 06) */
@@ -100,7 +99,7 @@
 
 "devices.title" = "Devices";
 "devices.settings" = "Settings";
-"devices.by_address" = "Open by address…";
+"devices.by_address" = "Open by address";
 "devices.section_mine" = "My Devices";
 "devices.section_saved" = "Saved";
 "devices.nearby" = "Nearby";
@@ -130,7 +129,7 @@
 "devices.remove_mine_message" = "Removes it from all your devices.";
 "devices.remove_saved_message" = "It will have to pair again before it can see this Mac.";
 "devices.this_device" = "this device";
-"devices.manage" = "Device Settings…";
+"devices.manage" = "Access…";
 "devices.saved_options" = "Permissions & consent";
 "devices.save" = "Save";
 "devices.cancel" = "Cancel";
@@ -138,10 +137,6 @@
 "devices.dismiss" = "Dismiss";
 "devices.permissions_banner_title" = "Permissions needed to share this Mac";
 "devices.permissions_banner_action" = "Review Permissions…";
-"devices_manage.title" = "My Devices & Saved";
-"devices_manage.subtitle" = "My Devices belong to you and share features across your group. Saved devices connect one-to-one.";
-"devices_manage.empty" = "No devices yet. Use “Add a device…” or click a nearby device to pair.";
-"devices_manage.refresh" = "Refresh";
 "errors.could_not_remove" = "Could not remove %@: %@";
 
 /* MARK: - Onboarding steps (docs/onboarding/steps.json, task 28) */
@@ -211,13 +206,23 @@
 "stored.title" = "What Oyna stores on this Mac";
 "stored.subtitle" = "Nothing here leaves this Mac unless you send it.";
 "stored.reveal_folder" = "Reveal Folder";
+"stored.identity" = "This device's name and keys";
+"stored.identity_detail" = "How your other devices recognise this one.";
+"stored.devices" = "My Devices and Saved";
+"stored.devices_detail" = "The devices you added and what each may use.";
+"stored.sessions" = "Recent sessions";
+"stored.sessions_detail" = "Who was on this Mac and when.";
+"stored.settings" = "Settings";
+"stored.settings_detail" = "Your choices and the addresses of devices you opened.";
+"stored.logs" = "Connection log";
+"stored.logs_detail" = "Technical details of recent connections, to find problems.";
 "stored.forget_button" = "Forget Everything…";
 "stored.forget_title" = "Forget everything on this Mac?";
 "stored.forget_message" = "This Mac's identity, its saved devices and My Devices list, and its logs will be deleted, and setup starts again from the beginning.\n\nYour other My Devices keep a stale entry for this Mac until you remove it there.";
 "stored.forget_confirm" = "Forget Everything";
 "stored.cancel" = "Cancel";
 "stored.forgotten_title" = "Everything forgotten";
-"stored.forgotten_message" = "Quit and open Oyna again to set it up from scratch.";
+"stored.forgotten_message" = "Oyna closes now. Open it again to set it up from the beginning.";
 "stored.ok" = "OK";
 
 /* MARK: - Quality & Cards */
@@ -234,9 +239,7 @@
 "this_mac.watching" = "Watching now";
 "this_mac.can_control" = "Can control";
 "this_mac.view_only" = "View only";
-"this_mac.add_device" = "Add a device…";
 "this_mac.add_device_off" = "Turn on “Share this Mac” first, then add a device.";
-"this_mac.add_device_footer" = "For a device that can't find this Mac by itself. Usually your other devices add this Mac from their own Devices page.";
 "this_mac.permissions" = "Needed to share";
 "this_mac.failed" = "Sharing stopped unexpectedly. Turn it on again.";
 "this_mac.needs_permission" = "Off · Needs your permission";
@@ -247,7 +250,6 @@
 "card.menu_open" = "Open";
 "card.menu_add" = "Add";
 "card.menu_send_files" = "Send Files…";
-"card.menu_close" = "Close";
 "card.menu_forget" = "Remove from This List";
 "card.hint_open" = "Opens this device in a window";
 "card.hint_add" = "Adds this device after you compare a code";
@@ -270,23 +272,20 @@
 
 "address.field" = "Address";
 "address.code" = "Long code (older devices only)";
-"address.cancel" = "Cancel";
 "address.open" = "Open";
 
 /* MARK: - Settings & Help */
 
-"settings.this_mac" = "This Mac";
 "settings.device_name" = "Device name";
 "settings.device_name_saved" = "Saved";
-"settings.role" = "Role";
+"settings.role" = "Use this device to";
 "settings.start_at_login" = "Start Oyna when I sign in";
 "settings.login_window" = "Reachable at the login window";
 "settings.login_window_footer" = "So your devices can reach this Mac after a restart, before anyone signs in.";
-"settings.manage_devices" = "My Devices & Saved…";
-"settings.stored_data" = "What Oyna Stores…";
+"settings.stored_data" = "What Oyna stores";
 "settings.help" = "Help";
 "settings.replay_onboarding" = "Show the welcome tour again";
-"settings.get_to_know" = "Get to know Oyna…";
+"settings.get_to_know" = "Get to know Oyna";
 "settings.send_report" = "Send a Report…";
 "settings.about" = "About";
 "settings.developer" = "Show technical details";
@@ -294,7 +293,6 @@
 "settings.wake_footer" = "This Mac sleeps deeply and can't be woken from the network yet.";
 "settings.turn_on" = "Turn On";
 "settings.on" = "On";
-"settings.title" = "Oyna Settings";
 
 "help.get_to_know_title" = "Get to know Oyna";
 "help.connections_body" = "Just This Once connects for one visit without saving anything. Saved remembers a single pair with per-device Clipboard, Files, and Ask-each-time switches. My Devices connects your own devices so they recognize each other across your group.";
@@ -317,7 +315,7 @@
 "session.send_files" = "Send files…";
 "session.full_screen" = "Full screen";
 "session.more" = "More";
-"session.end" = "End";
+"session.end" = "End session";
 "session.end_label" = "End the session with %@";
 "session.close_window" = "Close window";
 "session.display" = "Display";
@@ -326,7 +324,6 @@
 "handoff.not_paired_named" = "%@ isn't paired with this Mac yet. Add it here first.";
 
 /* MARK: - Recent sessions */
-"menu.recent_sessions" = "Recent Sessions…";
 "history.title" = "Recent Sessions";
 "history.empty" = "No one has connected to this Mac yet.";
 "history.clear" = "Clear History…";
@@ -344,11 +341,10 @@
 
 "card.direct" = "Saved address";
 
-"devices.show_code" = "Show a code to scan";
+"devices.show_code" = "Show a code";
 "devices.share_first" = "Share this Mac…";
 "session.slower_connection" = "Using a slower connection";
 "pairing_window.window_title" = "Pair a device";
-"stored.window_title" = "What Oyna stores";
 "alert.pairing_failed" = "Could not start pairing";
 "alert.wake_failed" = "Could not change the wake setting";
 "alert.login_window_failed" = "Could not change login-window access";
@@ -365,3 +361,25 @@
 "wake.on" = "This Mac can now be woken from the network";
 "menu.diagnostics_copied" = "Diagnostics copied to the clipboard";
 "emblem.label" = "Emblem";
+
+/* Shared layout, 2026-12-22 */
+"add.title" = "Add a device";
+"add.other_ways" = "Other ways";
+"add.help_once" = "Help someone once";
+"add.help_once_detail" = "View only, after they allow it";
+"add.scan_caption" = "Scan this with Oyna on your phone or tablet";
+"card.more" = "More options";
+"card.options_for" = "Options for %@";
+"card.menu_remove" = "Remove…";
+"card.visit_refused" = "They didn't allow it.";
+"session.sound" = "Sound";
+"session.clipboard_send" = "Send this Mac's clipboard";
+"session.clipboard_get" = "Get the other device's clipboard";
+"session.waiting_visit" = "Waiting for %@ to allow it…";
+"settings.general" = "General";
+"settings.in_session" = "In a session";
+"settings.sound" = "Play the other device's sound on this Mac";
+"settings.startup" = "Startup";
+"settings.privacy" = "Privacy";
+"settings.role_both" = "Share and view";
+"settings.version" = "Version";
