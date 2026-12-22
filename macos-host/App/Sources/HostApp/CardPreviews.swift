@@ -2,6 +2,7 @@ import OynaHostKit
 import AppKit
 import CoreVideo
 import OynaHostFfi
+import OynaHostKit
 import OynaRender
 import OynaStreamCore
 import VideoToolbox

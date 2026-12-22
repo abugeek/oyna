@@ -32,8 +32,12 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellPrompt {
     /// Someone asks to see this PC (F5). `peer` is the network address, for
-    /// logs and technical details only.
-    Consent { peer: SocketAddr },
+    /// logs and technical details only. `name` is what a one-off visitor
+    /// calls itself in its hello: its own claim, shown as such.
+    Consent {
+        peer: SocketAddr,
+        name: Option<String>,
+    },
     /// Another device wants to add this PC (F2, the host's half).
     Pairing {
         peer_name: String,
@@ -41,6 +45,15 @@ pub enum ShellPrompt {
         shapes: [u8; 4],
         colors: [u8; 4],
     },
+    /// After a one-off visitor was let in: may it connect again without asking?
+    /// `name` as in [`ShellPrompt::Consent`].
+    Remember {
+        peer: SocketAddr,
+        name: Option<String>,
+    },
+    /// A one-off visitor wants to send files. `files` is one line per file,
+    /// risky types marked, already capped for display.
+    Files { peer: SocketAddr, files: String },
 }
 
 /// Shell answer to [`ShellPrompt::Consent`]: refuse.
@@ -59,6 +72,8 @@ pub const ANSWER_YES: i32 = 1;
 pub const ANSWER_ONCE: i32 = 2;
 /// Shell answer to [`ShellPrompt::Pairing`]: the codes match; add to My Devices.
 pub const ANSWER_MINE: i32 = 3;
+// [`ShellPrompt::Remember`] and [`ShellPrompt::Files`] take [`ANSWER_YES`]
+// for yes; anything else is no.
 
 /// What the person at this PC said about a pairing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,9 +185,24 @@ fn wide(text: &str) -> Vec<u16> {
 /// is closed and counts as a refusal.
 /// Asks whether to remember a one-off visitor after access was allowed.
 pub fn ask_remember(peer: SocketAddr) -> bool {
+    ask_remember_named(peer, None)
+}
+
+/// [`ask_remember`] with the name the visitor gave, if any.
+pub fn ask_remember_named(peer: SocketAddr, name: Option<&str>) -> bool {
+    let prompt = ShellPrompt::Remember {
+        peer,
+        name: name.map(str::to_owned),
+    };
+    match ask_shell(&prompt, PROMPT_TIMEOUT) {
+        ShellOutcome::Answered(value) => return value == ANSWER_YES,
+        ShellOutcome::TimedOut => return false,
+        ShellOutcome::NoShell => {}
+    }
+    let label = oyna_host_engine::visitor_label(peer, name);
     let title = wide("Remember this device?");
     let body = wide(&format!(
-        "Remember {peer} as a trusted device?\n\n\
+        "Remember {label} as a trusted device?\n\n\
          Yes = the device can connect again without asking\n\
          No = this visit only\n\n\
          Nothing is stored unless you choose Yes."
@@ -193,7 +223,17 @@ pub fn ask_remember(peer: SocketAddr) -> bool {
 }
 
 pub fn ask(peer: SocketAddr) -> Decision {
-    match ask_shell(&ShellPrompt::Consent { peer }, PROMPT_TIMEOUT) {
+    ask_named(peer, None)
+}
+
+/// [`ask`] for a one-off visitor that gave its name. The name is its own
+/// claim, so the message box quotes it beside the address.
+pub fn ask_named(peer: SocketAddr, name: Option<&str>) -> Decision {
+    let prompt = ShellPrompt::Consent {
+        peer,
+        name: name.map(str::to_owned),
+    };
+    match ask_shell(&prompt, PROMPT_TIMEOUT) {
         ShellOutcome::Answered(ANSWER_CONTROL) => return Decision::Control,
         ShellOutcome::Answered(ANSWER_VIEW_ONLY) => return Decision::ViewOnly,
         ShellOutcome::Answered(_) => return Decision::Deny,
@@ -203,10 +243,11 @@ pub fn ask(peer: SocketAddr) -> Decision {
         }
         ShellOutcome::NoShell => {}
     }
-    let title = format!("Oyna connection request ({peer})");
+    let label = oyna_host_engine::visitor_label(peer, name);
+    let title = format!("Oyna connection request ({label})");
     let title_wide = wide(&title);
     let body = wide(&format!(
-        "{peer} wants to view this screen.\n\n\
+        "{label} wants to view this screen.\n\n\
          Yes = allow viewing and control (control starts after 10 seconds)\n\
          No = allow viewing only\n\
          Cancel = refuse"
@@ -245,12 +286,10 @@ pub fn ask(peer: SocketAddr) -> Decision {
     }
 }
 
-/// Asks whether a one-off visitor may send these files, listing every name and
-/// marking risky types. Blocks, so call it from `spawn_blocking`; a timeout is
-/// a refusal.
-pub fn ask_files(peer: SocketAddr, files: &[oyna_host_engine::FilePrompt]) -> bool {
-    let title = wide(&format!("Oyna file transfer request ({peer})"));
-    let mut text = format!("{peer} wants to send {} file(s):\n\n", files.len());
+/// One line per file (name and size), a marked line under a risky one, at
+/// most 16 files and then a count of the rest.
+fn file_lines(files: &[oyna_host_engine::FilePrompt]) -> String {
+    let mut text = String::new();
     for file in files.iter().take(16) {
         let _ = writeln!(text, "{} ({} bytes)", file.name, file.size);
         if let Some(warning) = file.warning() {
@@ -260,6 +299,30 @@ pub fn ask_files(peer: SocketAddr, files: &[oyna_host_engine::FilePrompt]) -> bo
     if files.len() > 16 {
         let _ = writeln!(text, "... and {} more", files.len() - 16);
     }
+    text
+}
+
+/// Asks whether a one-off visitor may send these files, listing every name and
+/// marking risky types. Blocks, so call it from `spawn_blocking`; a timeout is
+/// a refusal.
+pub fn ask_files(peer: SocketAddr, files: &[oyna_host_engine::FilePrompt]) -> bool {
+    let list = file_lines(files);
+    match ask_shell(
+        &ShellPrompt::Files {
+            peer,
+            files: list.clone(),
+        },
+        PROMPT_TIMEOUT,
+    ) {
+        ShellOutcome::Answered(value) => return value == ANSWER_YES,
+        ShellOutcome::TimedOut => {
+            tracing::warn!(%peer, "file sheet timed out; refusing the transfer");
+            return false;
+        }
+        ShellOutcome::NoShell => {}
+    }
+    let title = wide(&format!("Oyna file transfer request ({peer})"));
+    let mut text = format!("{peer} wants to send {} file(s):\n\n{list}", files.len());
     text.push_str(
         "\nFiles are saved to Downloads, quarantined, and never opened.\n\n\
          Yes = receive\nNo = refuse",

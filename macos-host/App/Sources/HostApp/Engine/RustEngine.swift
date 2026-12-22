@@ -14,6 +14,17 @@ public final class RustEngine: HostEngine {
     public var onChange: ((EngineStatus) -> Void)?
     public var onViewers: (([ViewerSession]) -> Void)?
     public var onFilesReceived: ((String, UInt16, [String]) -> Void)?
+    public var onFilesSent: ((Bool, String) -> Void)?
+
+    public func sendFiles(_ urls: [URL]) throws -> String {
+        do {
+            return try control.sendFiles(paths: urls.map(\.path))
+        } catch OynaHostFfi.HostError.SendBusy {
+            throw SendFilesFailure.busy
+        } catch {
+            throw SendFilesFailure.noDevice
+        }
+    }
 
     public private(set) var status: EngineStatus = .stopped
     public private(set) var viewers: [ViewerSession] = []
@@ -27,6 +38,8 @@ public final class RustEngine: HostEngine {
     private lazy var events = RustEvents(owner: self)
     private var configuration: EngineConfiguration?
     private var running = false
+    /// True once the FFI host has finished starting (it starts off-main).
+    private var started = false
     private var generation = 0
     private var pollTimer: DispatchSourceTimer?
 
@@ -107,6 +120,7 @@ public final class RustEngine: HostEngine {
                 // The Rust engine publishes `_oyna._tcp` itself through
                 // DNSServiceRegister (plan 09-M4); the app must not publish a
                 // second, differently named record for the same port.
+                self.started = true
                 self.startPolling()
                 self.setStatus(.running(port: configuration.port))
                 // Lengths only: the advertising key is a secret.
@@ -121,6 +135,7 @@ public final class RustEngine: HostEngine {
     public func stop() {
         guard running else { return }
         running = false
+        started = false
         generation += 1
         pollTimer?.cancel()
         pollTimer = nil
@@ -140,6 +155,8 @@ public final class RustEngine: HostEngine {
 
     public func openPairingOffer() throws -> Date {
         guard running else { throw EngineError.notRunning }
+        // `start()` returns before the FFI host is up; asking now would fail.
+        guard started else { throw EngineError.starting }
         try control.openPairingOffer()
         return Date().addingTimeInterval(120)
     }
@@ -150,18 +167,65 @@ public final class RustEngine: HostEngine {
     /// digits instead.
     public func scanOfferQr() -> QrModules? {
         guard running, let code = try? control.scanOfferQr() else { return nil }
-        return QrModules(
-            width: Int(code.width),
-            modules: code.modules.map { $0 != 0 }
-        )
+        return Self.modules(code)
+    }
+
+    /// Opens the scan offer the QR code stands for. Without an open offer the
+    /// host has no secret to check a phone's proof against, so there is
+    /// nothing to draw (`scanOfferQr()` alone always returned `nil`).
+    public func openScanOffer() -> QrModules? {
+        guard running, started else { return nil }
+        do {
+            return Self.modules(try control.openScanOffer())
+        } catch {
+            log("rust engine: scan offer failed: \(error)")
+            return nil
+        }
+    }
+
+    public func forgetDevice(publicKey: Data) throws -> Bool? {
+        guard running, started else { return nil }
+        do {
+            return try control.forgetDevice(publicKey: publicKey)
+        } catch OynaHostFfi.HostError.NotRunning {
+            return nil
+        }
+    }
+
+    public func editDevice(publicKey: Data, _ edit: TrustedDeviceStore.RunningEdit) throws -> Bool? {
+        guard running, started else { return nil }
+        do {
+            switch edit {
+            case .permissions(let bits):
+                return try control.setDevicePermissions(publicKey: publicKey, bits: bits)
+            case .askEachTime(let ask):
+                return try control.setDeviceAskEachTime(publicKey: publicKey, ask: ask)
+            case .nickname(let nickname):
+                return try control.setDeviceNickname(publicKey: publicKey, nickname: nickname)
+            }
+        } catch OynaHostFfi.HostError.NotRunning {
+            return nil
+        }
+    }
+
+    public func closeScanOffer() {
+        guard running, started else { return }
+        control.closeScanOffer()
+    }
+
+    private static func modules(_ code: OynaHostFfi.QrCode) -> QrModules {
+        QrModules(width: Int(code.width), modules: code.modules.map { $0 != 0 })
     }
 
     public enum EngineError: Error, CustomStringConvertible {
         case notRunning
+        /// The host is still starting; try again in a moment.
+        case starting
 
         public var description: String {
             switch self {
             case .notRunning: return "the host is not running"
+            case .starting: return "the host is still starting"
             }
         }
     }
@@ -174,11 +238,12 @@ public final class RustEngine: HostEngine {
         setViewers(next)
     }
 
-    fileprivate func sessionIdentified(peer: String, name: String?, kind: String) {
+    fileprivate func sessionIdentified(peer: String, name: String?, kind: String, publicKey: Data?) {
         var next = viewers
         guard let index = next.firstIndex(where: { $0.peer == peer }) else { return }
         next[index].name = name
         next[index].kind = kind
+        next[index].publicKey = publicKey
         next[index].identified = true
         setViewers(next)
     }
@@ -197,6 +262,7 @@ public final class RustEngine: HostEngine {
                 guard self.running else { return }
                 if let error = status.error {
                     self.running = false
+                    self.started = false
                     self.setStatus(.failed(error))
                 } else if status.running {
                     self.isPaused = status.paused
@@ -286,7 +352,7 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
         }
     }
 
-    func sessionIdentified(peer: String, name: String?, kind: ViewerKind) {
+    func sessionIdentified(peer: String, name: String?, kind: ViewerKind, publicKey: Data?) {
         let word: String
         switch kind {
         case .mine: word = "mine"
@@ -295,7 +361,7 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
         case .guest: word = "guest"
         }
         DispatchQueue.main.async { [weak self] in
-            self?.owner?.sessionIdentified(peer: peer, name: name, kind: word)
+            self?.owner?.sessionIdentified(peer: peer, name: name, kind: word, publicKey: publicKey)
         }
     }
 
@@ -310,6 +376,14 @@ private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
             guard let owner = self?.owner else { return }
             log("rust engine: received \(saved) file(s) from \(peer)")
             owner.onFilesReceived?(peer, saved, names)
+        }
+    }
+
+    func filesSent(peer: String, result: SentFiles) {
+        DispatchQueue.main.async { [weak self] in
+            guard let owner = self?.owner else { return }
+            log("rust engine: file transfer to \(peer) ended (delivered: \(result.delivered))")
+            owner.onFilesSent?(result.delivered, result.message)
         }
     }
 

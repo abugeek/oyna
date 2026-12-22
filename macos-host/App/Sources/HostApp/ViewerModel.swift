@@ -37,6 +37,12 @@ struct DeviceCard: Identifiable, Hashable {
     var isMine: Bool { tier == .mine }
     var isSaved: Bool { tier == .saved }
     var isLoginWindow: Bool { role == "loginwindow" }
+    /// A paired phone or tablet: it opens this Mac, but this Mac can't open it.
+    var opensThisMacOnly: Bool { role == DeviceCard.viewerRole }
+
+    /// The role of a card made for a paired device that never advertises
+    /// itself, because it only connects to this Mac.
+    static let viewerRole = "viewer"
 
     var displayName: String {
         stored?.displayName ?? name
@@ -55,6 +61,9 @@ struct DeviceCard: Identifiable, Hashable {
         case .open: return L("card.open", "Open in a window")
         case .failed(let message): return message
         case .unreachable, .idle: break
+        }
+        if opensThisMacOnly {
+            return L("card.opens_this_mac", "Paired · Opens this Mac from there")
         }
         let state: String
         if !isNearby {
@@ -444,6 +453,21 @@ final class ViewerModel: ObservableObject {
             }
             next.append(card)
         }
+        // Paired devices that nothing above found. Phones and tablets never
+        // advertise themselves (they only open this Mac), and a computer that
+        // paired by connecting here is not in `remembered`; without this they
+        // were paired but never listed.
+        for device in myDevices + savedDevices where !next.contains(where: { Self.card($0, matches: device) }) {
+            next.append(DeviceCard(
+                name: device.name,
+                host: "",
+                port: 0,
+                role: Self.isComputer(device) ? "host" : DeviceCard.viewerRole,
+                tier: device.tier,
+                stored: device,
+                isNearby: false
+            ))
+        }
         // My Devices first, then Saved, then nearby ones; the last used first
         // inside each group, then by name.
         next.sort { lhs, rhs in
@@ -455,6 +479,24 @@ final class ViewerModel: ObservableObject {
             return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
         }
         if next != cards { cards = next }
+    }
+
+    /// Whether `card` already stands for the stored `device`.
+    static func card(_ card: DeviceCard, matches device: TrustedDevice) -> Bool {
+        if let stored = card.stored {
+            return stored.publicKey == device.publicKey
+        }
+        return card.name.caseInsensitiveCompare(device.name) == .orderedSame
+            || card.name.caseInsensitiveCompare(device.displayName) == .orderedSame
+    }
+
+    /// Phones and tablets only ever open other devices; everything else can
+    /// share its screen, so this Mac may find it nearby later.
+    static func isComputer(_ device: TrustedDevice) -> Bool {
+        switch device.platformRaw {
+        case .ios, .android: return false
+        case .windows, .macOs, .linux, .unknown: return true
+        }
     }
 
     private func setPhase(_ phase: DeviceCard.Phase, for id: String) {
@@ -549,6 +591,13 @@ final class ViewerModel: ObservableObject {
         }
         if card.isLoginWindow {
             setPhase(.failed(L("card.login_window_hint", "Open it after someone signs in")), for: card.id)
+            return
+        }
+        if card.opensThisMacOnly {
+            setPhase(
+                .failed(LF("card.open_from_there", "Open Oyna on %@ to use this Mac.", card.displayName)),
+                for: card.id
+            )
             return
         }
         if card.isKnown {
@@ -724,6 +773,10 @@ final class ViewerModel: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     self.session = session
+                    // My Devices share the clipboard without asking: the host
+                    // sends every copy while the session is open. A host that
+                    // did not offer it ignores the switch.
+                    if mine { session.setClipboardSync(on: true) }
                     self.setPhase(.open, for: id)
                     self.markUsed(id)
                     self.offerHandoff(for: id)

@@ -22,10 +22,10 @@
     <value>Same on both screens?</value>
   </data>
   <data name="pairing.just_once" xml:space="preserve">
-    <value>Just This Once</value>
+    <value>Just this visit</value>
   </data>
   <data name="pairing.save_device" xml:space="preserve">
-    <value>Save Device</value>
+    <value>Save device</value>
   </data>
   <data name="pairing.add_my_devices" xml:space="preserve">
     <value>Add to My Devices</value>
@@ -37,7 +37,7 @@
     <value>Adds it to My Devices: your devices share clipboard, files and more, and learn about each other.</value>
   </data>
   <data name="pairing.once_hint" xml:space="preserve">
-    <value>Just This Once lets it in for this visit only. Nothing is saved.</value>
+    <value>Just this visit lets it in this time only. Nothing is saved.</value>
   </data>
   <data name="pairing.soft_cap_warning" xml:space="preserve">
     <value>You already have {0} devices in My Devices. Are all of them yours?</value>
@@ -253,7 +253,7 @@
     <value>Pair your first device</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Open Oyna on another device on the same Wi-Fi, then click Find nearby or scan a code.</value>
+    <value>Open Oyna on another device on the same Wi-Fi, then click Find nearby. You can also pair with a QR code from the Devices page.</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Find nearby</value>
@@ -277,7 +277,7 @@
     <value>Connection types</value>
   </data>
   <data name="know.connections_body" xml:space="preserve">
-    <value>Just This Once lets someone in for one session without saving anything. Saved remembers a friend's or work device one-to-one with per-device switches. My Devices links only your own devices so they share clipboard, files, and introductions.</value>
+    <value>Just this visit lets someone in for one session without saving anything. Saved remembers a friend's or work device one-to-one with per-device switches. My Devices links only your own devices so they share clipboard, files, and introductions.</value>
   </data>
   <data name="know.drop_title" xml:space="preserve">
     <value>File sharing (Drop)</value>
@@ -449,5 +449,874 @@
   </data>
   <data name="history.close" xml:space="preserve">
     <value>Close</value>
+  </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>Remember this device?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} can connect again without asking. Nothing is saved unless you choose Remember.</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Remember</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Just this visit</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>Receive files?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} wants to send these files. They are saved to Downloads and never opened.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Receive</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Refuse</value>
+  </data>
+  <data name="consent.someone_wants_to_see_title" xml:space="preserve">
+    <value>Someone wants to see your screen</value>
+  </data>
+  <data name="consent.allow_viewing_primary" xml:space="preserve">
+    <value>Allow viewing</value>
+  </data>
+  <data name="consent.don_t_allow_close" xml:space="preserve">
+    <value>Don't Allow</value>
+  </data>
+  <data name="consent.did_someone_call_or_message" xml:space="preserve">
+    <value>Did someone call or message you asking for this? If you don't know who it is, don't allow it.</value>
+  </data>
+  <data name="consent.detail" xml:space="preserve">
+    <value>It will see this PC's screen until you stop sharing or it disconnects.</value>
+  </data>
+  <data name="consent.control_hint" xml:space="preserve">
+    <value>Allowing control too becomes possible in a few seconds.</value>
+  </data>
+  <data name="main.more_options_tip" xml:space="preserve">
+    <value>More options</value>
+  </data>
+  <data name="main.sharing_pane_beacon_tip" xml:space="preserve">
+    <value>Share this PC is on</value>
+  </data>
+  <data name="main.devices" xml:space="preserve">
+    <value>Devices</value>
+  </data>
+  <data name="main.this_pc" xml:space="preserve">
+    <value>This PC</value>
+  </data>
+  <data name="main.settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="main.quick_filter_a11y" xml:space="preserve">
+    <value>Filter devices</value>
+  </data>
+  <data name="main.help_someone_a11y" xml:space="preserve">
+    <value>Help someone</value>
+  </data>
+  <data name="main.help_someone_a11y_help" xml:space="preserve">
+    <value>See another person's screen once, view only, after they allow it</value>
+  </data>
+  <data name="main.open_by_address_a11y" xml:space="preserve">
+    <value>Open a device by address</value>
+  </data>
+  <data name="main.open_by_address" xml:space="preserve">
+    <value>Open by address…</value>
+  </data>
+  <data name="main.open_oyna_on_your" xml:space="preserve">
+    <value>Open Oyna on your other device</value>
+  </data>
+  <data name="main.both_devices_need_to" xml:space="preserve">
+    <value>Both devices need to be on the same Wi-Fi. It will appear here by itself.</value>
+  </data>
+  <data name="main.looking" xml:space="preserve">
+    <value>Looking nearby…</value>
+  </data>
+  <data name="main.saved_grid_a11y" xml:space="preserve">
+    <value>Saved devices</value>
+  </data>
+  <data name="main.nearby_grid_a11y" xml:space="preserve">
+    <value>Nearby devices</value>
+  </data>
+  <data name="main.share_this_pc" xml:space="preserve">
+    <value>Share this PC</value>
+  </data>
+  <data name="main.share_status" xml:space="preserve">
+    <value>Off. Your other devices can't see this PC.</value>
+  </data>
+  <data name="main.share_status_a11y" xml:space="preserve">
+    <value>Sharing status</value>
+  </data>
+  <data name="common.on" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="common.off" xml:space="preserve">
+    <value>Off</value>
+  </data>
+  <data name="main.share_firewall_banner_title" xml:space="preserve">
+    <value>Windows Firewall is blocking nearby devices</value>
+  </data>
+  <data name="main.match_the_other_screen" xml:space="preserve">
+    <value>Match the other screen</value>
+  </data>
+  <data name="main.match_session_a11y" xml:space="preserve">
+    <value>Screen matching for this session</value>
+  </data>
+  <data name="main.match_session_a11y_2" xml:space="preserve">
+    <value>Match the other screen for this session</value>
+  </data>
+  <data name="main.controllers" xml:space="preserve">
+    <value>Controllers</value>
+  </data>
+  <data name="main.controller_driver" xml:space="preserve">
+    <value>Checked while sharing is on.</value>
+  </data>
+  <data name="main.controller_driver_a11y" xml:space="preserve">
+    <value>Controller driver status</value>
+  </data>
+  <data name="main.install_controller_driver" xml:space="preserve">
+    <value>Install controller driver</value>
+  </data>
+  <data name="main.controller_driver_title" xml:space="preserve">
+    <value>Controller connected, but ViGEmBus driver is not installed on the host.</value>
+  </data>
+  <data name="main.send_files_title" xml:space="preserve">
+    <value>Send files to the connected device</value>
+  </data>
+  <data name="main.send_files" xml:space="preserve">
+    <value>A phone saves them in its Downloads (Android) or in Files › Oyna (iPhone).</value>
+  </data>
+  <data name="main.files_title" xml:space="preserve">
+    <value>Files arrived</value>
+  </data>
+  <data name="main.show_files" xml:space="preserve">
+    <value>Show in File Explorer</value>
+  </data>
+  <data name="main.paired_devices" xml:space="preserve">
+    <value>Paired devices</value>
+  </data>
+  <data name="main.trusted" xml:space="preserve">
+    <value>No devices added yet.</value>
+  </data>
+  <data name="main.allow_pairing" xml:space="preserve">
+    <value>Add a device…</value>
+  </data>
+  <data name="main.allow_pairing_a11y" xml:space="preserve">
+    <value>Add a device</value>
+  </data>
+  <data name="main.session_history_a11y" xml:space="preserve">
+    <value>Recent sessions: who was on this PC</value>
+  </data>
+  <data name="main.host_qr_a11y" xml:space="preserve">
+    <value>Pairing QR code</value>
+  </data>
+  <data name="main.host_qr_a11y_help" xml:space="preserve">
+    <value>Scan with your phone to pair</value>
+  </data>
+  <data name="main.to_add_this_pc" xml:space="preserve">
+    <value>To add this PC from another device, choose Add a device, then pick this PC on the other device within two minutes and check that both screens show the same code.</value>
+  </data>
+  <data name="main.share_at_sign_in" xml:space="preserve">
+    <value>Share this PC again when I sign in</value>
+  </data>
+  <data name="main.this_pc_asks_you" xml:space="preserve">
+    <value>This PC asks you before anyone sees it. With this on and sharing on, Oyna starts in the tray when you sign in to Windows and keeps sharing. Turning sharing off stops that too.</value>
+  </data>
+  <data name="main.match_screen_a11y" xml:space="preserve">
+    <value>Screen matching status</value>
+  </data>
+  <data name="main.help" xml:space="preserve">
+    <value>Help</value>
+  </data>
+  <data name="main.copies_a_short_report" xml:space="preserve">
+    <value>Copies a short report to the clipboard: the version and recent problems, nothing from your screen. Paste it into an email or chat to send it.</value>
+  </data>
+  <data name="main.diagnostics" xml:space="preserve">
+    <value>Copy report</value>
+  </data>
+  <data name="main.about" xml:space="preserve">
+    <value>About</value>
+  </data>
+  <data name="main.details" xml:space="preserve">
+    <value>Show technical details</value>
+  </data>
+  <data name="main.advanced" xml:space="preserve">
+    <value>Advanced</value>
+  </data>
+  <data name="main.for_a_device_that" xml:space="preserve">
+    <value>For a device that doesn't appear by itself on the Devices page.</value>
+  </data>
+  <data name="main.host" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="main.pairing_code" xml:space="preserve">
+    <value>Long code (older devices only)</value>
+  </data>
+  <data name="main.pairing_code_a11y" xml:space="preserve">
+    <value>Long code</value>
+  </data>
+  <data name="main.auth" xml:space="preserve">
+    <value>Open as</value>
+  </data>
+  <data name="main.one_of_your_devices" xml:space="preserve">
+    <value>One of your devices</value>
+  </data>
+  <data name="main.with_the_long_code" xml:space="preserve">
+    <value>With the long code</value>
+  </data>
+  <data name="main.help_someone_view_only" xml:space="preserve">
+    <value>Help someone (view only)</value>
+  </data>
+  <data name="main.pair" xml:space="preserve">
+    <value>Add…</value>
+  </data>
+  <data name="main.pair_a11y" xml:space="preserve">
+    <value>Add this device</value>
+  </data>
+  <data name="main.connect" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="main.connect_a11y" xml:space="preserve">
+    <value>Open this device</value>
+  </data>
+  <data name="main.codec" xml:space="preserve">
+    <value>Picture format</value>
+  </data>
+  <data name="main.automatic" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="main.get_to_know_back" xml:space="preserve">
+    <value>← Back to Settings</value>
+  </data>
+  <data name="match.use_a_display_shaped_title" xml:space="preserve">
+    <value>Use a display shaped like the other screen?</value>
+  </data>
+  <data name="match.use_it_primary" xml:space="preserve">
+    <value>Use it</value>
+  </data>
+  <data name="match.keep_this_pc_s_close" xml:space="preserve">
+    <value>Keep this PC's screen</value>
+  </data>
+  <data name="match.detail" xml:space="preserve">
+    <value>The other device's screen is faster than this PC's, so Oyna can add a display shaped like theirs and use only that one.</value>
+  </data>
+  <data name="match.this_pc_s_own_title" xml:space="preserve">
+    <value>This PC's own screen goes dark</value>
+  </data>
+  <data name="match.it_comes_back_when_message" xml:space="preserve">
+    <value>It comes back when the session ends, and Oyna puts it back by itself if it is closed unexpectedly.</value>
+  </data>
+  <data name="match.you_won_t_be" xml:space="preserve">
+    <value>You won't be asked again. Change it any time in Settings.</value>
+  </data>
+  <data name="pairsheet.add_this_device_title" xml:space="preserve">
+    <value>Add this device?</value>
+  </data>
+  <data name="pairsheet.digits_a11y" xml:space="preserve">
+    <value>Code</value>
+  </data>
+  <data name="pairsheet.emblem_host_a11y" xml:space="preserve">
+    <value>Four shapes</value>
+  </data>
+  <data name="pairsheet.peer_a11y" xml:space="preserve">
+    <value>Device</value>
+  </data>
+  <data name="pairsheet.own_device_question" xml:space="preserve">
+    <value>Is it your own device?</value>
+  </data>
+  <data name="pairsheet.once_hint_a11y_help" xml:space="preserve">
+    <value>Lets it in for this visit only. Nothing is saved.</value>
+  </data>
+  <data name="pairsheet.code_hint" xml:space="preserve">
+    <value>The six digits on the other screen</value>
+  </data>
+  <data name="pairsheet.status_a11y" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="pairsheet.type_code" xml:space="preserve">
+    <value>Can't see the other screen? Type its code</value>
+  </data>
+  <data name="sessionwin.metrics_a11y" xml:space="preserve">
+    <value>Connection metrics</value>
+  </data>
+  <data name="sessionwin.file_status_a11y" xml:space="preserve">
+    <value>File transfer status</value>
+  </data>
+  <data name="sessionwin.cancel_files_a11y" xml:space="preserve">
+    <value>Cancel the file transfer</value>
+  </data>
+  <data name="sessionwin.tearing_note_a11y" xml:space="preserve">
+    <value>Tearing status</value>
+  </data>
+  <data name="sessionwin.send_files_a11y" xml:space="preserve">
+    <value>Send files to the other device</value>
+  </data>
+  <data name="sessionwin.sound_tip" xml:space="preserve">
+    <value>Sound</value>
+  </data>
+  <data name="sessionwin.mute" xml:space="preserve">
+    <value>Mute</value>
+  </data>
+  <data name="sessionwin.mute_a11y" xml:space="preserve">
+    <value>Mute the other device's sound</value>
+  </data>
+  <data name="sessionwin.volume_slider_a11y" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="sessionwin.full_screen" xml:space="preserve">
+    <value>Full screen</value>
+  </data>
+  <data name="sessionwin.full_screen_a11y" xml:space="preserve">
+    <value>Full screen: lets a variable refresh display follow the stream</value>
+  </data>
+  <data name="sessionwin.top_bar_overflow_tip" xml:space="preserve">
+    <value>More</value>
+  </data>
+  <data name="sessionwin.top_bar_overflow_a11y" xml:space="preserve">
+    <value>More session actions</value>
+  </data>
+  <data name="sessionwin.disconnect" xml:space="preserve">
+    <value>End</value>
+  </data>
+  <data name="sessionwin.disconnect_a11y" xml:space="preserve">
+    <value>End the session</value>
+  </data>
+  <data name="sessionwin.mode_switch_a11y" xml:space="preserve">
+    <value>Session mode</value>
+  </data>
+  <data name="sessionwin.desk_mode" xml:space="preserve">
+    <value>Desk</value>
+  </data>
+  <data name="sessionwin.game_mode" xml:space="preserve">
+    <value>Game</value>
+  </data>
+  <data name="sessionwin.auto_mode" xml:space="preserve">
+    <value>Auto</value>
+  </data>
+  <data name="sessionwin.mouse_lock" xml:space="preserve">
+    <value>Lock mouse</value>
+  </data>
+  <data name="sessionwin.fallback_tcp" xml:space="preserve">
+    <value>Try a steadier connection</value>
+  </data>
+  <data name="sessionwin.video_a11y" xml:space="preserve">
+    <value>Remote screen</value>
+  </data>
+  <data name="sessionwin.hint" xml:space="preserve">
+    <value>Waiting for the first frame…</value>
+  </data>
+  <data name="sessionwin.hint_a11y" xml:space="preserve">
+    <value>Session status</value>
+  </data>
+  <data name="sessionwin.mouse_captured_ctrl_alt" xml:space="preserve">
+    <value>Mouse captured — Ctrl+Alt to release</value>
+  </data>
+  <data name="sessionwin.the_mouse_is_captured_a11y" xml:space="preserve">
+    <value>The mouse is captured. Press Control and Alt to release it.</value>
+  </data>
+  <data name="sessionwin.hud_a11y" xml:space="preserve">
+    <value>Telemetry overlay</value>
+  </data>
+  <data name="sessionwin.mode_chip" xml:space="preserve">
+    <value>Game mode</value>
+  </data>
+  <data name="sessionwin.mode_chip_a11y" xml:space="preserve">
+    <value>Session mode changed</value>
+  </data>
+  <data name="sessionwin.mode_chip_undo" xml:space="preserve">
+    <value>Undo</value>
+  </data>
+  <data name="sessionwin.mode_chip_undo_a11y" xml:space="preserve">
+    <value>Undo the automatic mode change and stay in desk mode</value>
+  </data>
+  <data name="sessionwin.drop_files_to_send" xml:space="preserve">
+    <value>Drop files to send them to this Mac</value>
+  </data>
+  <data name="sharebanner.banner_root_a11y" xml:space="preserve">
+    <value>Sharing this PC</value>
+  </data>
+  <data name="common.cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="consent.named_wants_to_see" xml:space="preserve">
+    <value>{0} wants to see your screen</value>
+  </data>
+  <data name="consent.unknown_wants_to_see" xml:space="preserve">
+    <value>A device you haven't added wants to see your screen</value>
+  </data>
+  <data name="consent.allow_control_too" xml:space="preserve">
+    <value>Allow control too</value>
+  </data>
+  <data name="consent.control_ready" xml:space="preserve">
+    <value>Control lets it move the pointer and type on this PC.</value>
+  </data>
+  <data name="console.this_device" xml:space="preserve">
+    <value>This device</value>
+  </data>
+  <data name="card.needs_update" xml:space="preserve">
+    <value>Needs an Oyna update</value>
+  </data>
+  <data name="card.new_nearby" xml:space="preserve">
+    <value>New device nearby · Click to add</value>
+  </data>
+  <data name="card.not_seen" xml:space="preserve">
+    <value>Not seen nearby</value>
+  </data>
+  <data name="card.login_screen" xml:space="preserve">
+    <value>At the login screen</value>
+  </data>
+  <data name="card.ready" xml:space="preserve">
+    <value>Ready</value>
+  </data>
+  <data name="card.opens_hint" xml:space="preserve">
+    <value>Opens this device in a window</value>
+  </data>
+  <data name="card.adds_hint" xml:space="preserve">
+    <value>Adds this device after you compare a code</value>
+  </data>
+  <data name="qr.sharing_failed" xml:space="preserve">
+    <value>Couldn't turn on sharing to create a QR code. Try again from This PC.</value>
+  </data>
+  <data name="qr.create_failed" xml:space="preserve">
+    <value>Couldn't create a pairing QR code right now. Try again in a moment.</value>
+  </data>
+  <data name="common.done" xml:space="preserve">
+    <value>Done</value>
+  </data>
+  <data name="qr.a_new_device" xml:space="preserve">
+    <value>a new device</value>
+  </data>
+  <data name="network.none" xml:space="preserve">
+    <value>No active network detected.</value>
+  </data>
+  <data name="network.limited" xml:space="preserve">
+    <value>Local network access is currently limited.</value>
+  </data>
+  <data name="network.connected" xml:space="preserve">
+    <value>Connected ({0}). Check Windows Firewall if nearby devices do not appear.</value>
+  </data>
+  <data name="network.allowed_private" xml:space="preserve">
+    <value>Allowed on {0}. Click Allow in Firewall so Oyna also works automatically if you switch to a Public network.</value>
+  </data>
+  <data name="network.allowed_all" xml:space="preserve">
+    <value>Allowed in Windows Firewall on Private and Public networks ({0}).</value>
+  </data>
+  <data name="network.check_firewall" xml:space="preserve">
+    <value>Check Windows Firewall if nearby devices do not appear.</value>
+  </data>
+  <data name="pairsheet.code_a11y" xml:space="preserve">
+    <value>Code {0}</value>
+  </data>
+  <data name="common.close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="pairsheet.waiting" xml:space="preserve">
+    <value>Waiting for {0}…</value>
+  </data>
+  <data name="pairsheet.waiting_hello" xml:space="preserve">
+    <value>Waiting for {0}. Windows may ask you to confirm with Windows Hello…</value>
+  </data>
+  <data name="pairsheet.use_code" xml:space="preserve">
+    <value>Use this code</value>
+  </data>
+  <data name="sharebanner.title" xml:space="preserve">
+    <value>Oyna is sharing this PC</value>
+  </data>
+  <data name="tray.paused" xml:space="preserve">
+    <value>Oyna — Sharing paused</value>
+  </data>
+  <data name="tray.on" xml:space="preserve">
+    <value>Oyna — Sharing is on</value>
+  </data>
+  <data name="tray.off" xml:space="preserve">
+    <value>Oyna — Sharing is off</value>
+  </data>
+  <data name="tray.open" xml:space="preserve">
+    <value>Open Oyna</value>
+  </data>
+  <data name="tray.resume" xml:space="preserve">
+    <value>Resume sharing</value>
+  </data>
+  <data name="tray.pause" xml:space="preserve">
+    <value>Pause sharing</value>
+  </data>
+  <data name="tray.quit" xml:space="preserve">
+    <value>Quit Oyna</value>
+  </data>
+  <data name="viewerpair.asking" xml:space="preserve">
+    <value>Asking {0} to show a code…</value>
+  </data>
+  <data name="viewerpair.unreachable" xml:space="preserve">
+    <value>Couldn't reach {0}. Make sure Oyna is open on it, then try again.</value>
+  </data>
+  <data name="viewerpair.refused" xml:space="preserve">
+    <value>Not added. {0} said no or the time ran out. Try again.</value>
+  </data>
+  <data name="viewerpair.failed" xml:space="preserve">
+    <value>Couldn't add {0}. Try again.</value>
+  </data>
+  <data name="network.this_network" xml:space="preserve">
+    <value>this network</value>
+  </data>
+  <data name="network.blocked_public" xml:space="preserve">
+    <value>Windows Firewall is blocking nearby devices because {0} is set to Public. Click Allow in Firewall so Oyna works on both Private and Public networks.</value>
+  </data>
+  <data name="network.blocked" xml:space="preserve">
+    <value>Windows Firewall is blocking nearby devices on {0}. Click Allow in Firewall so your other devices can connect.</value>
+  </data>
+  <data name="main.no_one_nearby" xml:space="preserve">
+    <value>No one nearby yet</value>
+  </data>
+  <data name="main.someone_else" xml:space="preserve">
+    <value>Someone else…</value>
+  </data>
+  <data name="main.beacon_tip" xml:space="preserve">
+    <value>{0} — click to manage</value>
+  </data>
+  <data name="main.cant_look" xml:space="preserve">
+    <value>Oyna can't look for devices on this network right now.</value>
+  </data>
+  <data name="main.watching" xml:space="preserve">
+    <value>Watching for devices</value>
+  </data>
+  <data name="main.remove_from_list" xml:space="preserve">
+    <value>Remove from this list</value>
+  </data>
+  <data name="main.old_version" xml:space="preserve">
+    <value>{0} has an old version of Oyna. Update Oyna there, then open it again.</value>
+  </data>
+  <data name="main.turning_on" xml:space="preserve">
+    <value>Turning on…</value>
+  </data>
+  <data name="main.share_failed" xml:space="preserve">
+    <value>Couldn't turn on sharing. Try again, or send a report from Settings.</value>
+  </data>
+  <data name="main.turning_off" xml:space="preserve">
+    <value>Turning off…</value>
+  </data>
+  <data name="main.share_stop_failed" xml:space="preserve">
+    <value>Sharing didn't stop cleanly. Quit Oyna from the tray to be sure.</value>
+  </data>
+  <data name="main.match_on_now" xml:space="preserve">
+    <value>On for this session. This PC's own screen goes dark while someone is watching.</value>
+  </data>
+  <data name="main.match_off_now" xml:space="preserve">
+    <value>Off for this session. This PC's own screen is used as it is.</value>
+  </data>
+  <data name="main.match_on_next" xml:space="preserve">
+    <value>On for the next session. This PC's own screen will go dark while someone is watching.</value>
+  </data>
+  <data name="main.match_off_next" xml:space="preserve">
+    <value>Off for the next session. This PC's own screen is used as it is.</value>
+  </data>
+  <data name="main.driver_installed" xml:space="preserve">
+    <value>ViGEmBus is installed.</value>
+  </data>
+  <data name="main.driver_missing" xml:space="preserve">
+    <value>Not installed. Controllers from your other devices won't show up in games.</value>
+  </data>
+  <data name="main.driver_check_failed" xml:space="preserve">
+    <value>Couldn't check the controller driver. Details are in the log.</value>
+  </data>
+  <data name="main.driver_install_failed" xml:space="preserve">
+    <value>Couldn't start the installer. Get ViGEmBus from github.com/ViGEm/ViGEmBus/releases.</value>
+  </data>
+  <data name="main.driver_download" xml:space="preserve">
+    <value>This build doesn't include the driver. Download and run the ViGEmBus installer from the page that just opened, then come back.</value>
+  </data>
+  <data name="main.driver_dialog_title" xml:space="preserve">
+    <value>Controllers need a small driver</value>
+  </data>
+  <data name="main.driver_install" xml:space="preserve">
+    <value>Install</value>
+  </data>
+  <data name="common.not_now" xml:space="preserve">
+    <value>Not now</value>
+  </data>
+  <data name="main.files_one" xml:space="preserve">
+    <value>1 file from your devices is in Downloads\Oyna.</value>
+  </data>
+  <data name="main.files_many" xml:space="preserve">
+    <value>{0} files from your devices are in Downloads\Oyna.</value>
+  </data>
+  <data name="main.share_paused" xml:space="preserve">
+    <value>Paused. Your devices keep the last picture until you resume.</value>
+  </data>
+  <data name="main.share_on" xml:space="preserve">
+    <value>On. This PC asks you before anyone sees it.</value>
+  </data>
+  <data name="main.share_on_one" xml:space="preserve">
+    <value>On. 1 device is watching now.</value>
+  </data>
+  <data name="main.share_on_many" xml:space="preserve">
+    <value>On. {0} devices are watching now.</value>
+  </data>
+  <data name="main.beacon_paused" xml:space="preserve">
+    <value>Share this PC is paused</value>
+  </data>
+  <data name="main.beacon_watching" xml:space="preserve">
+    <value>Share this PC is on ({0} watching)</value>
+  </data>
+  <data name="main.share_stopped" xml:space="preserve">
+    <value>Sharing stopped. Turn it on again, or send a report from Settings.</value>
+  </data>
+  <data name="main.send_files_to" xml:space="preserve">
+    <value>Send files to {0}</value>
+  </data>
+  <data name="main.send_files_bad" xml:space="preserve">
+    <value>These files can't be sent from here. Pick files saved on this PC.</value>
+  </data>
+  <data name="main.sending_one" xml:space="preserve">
+    <value>Sending {0} to {1}…</value>
+  </data>
+  <data name="main.sending_many" xml:space="preserve">
+    <value>Sending {0} files to {1}…</value>
+  </data>
+  <data name="main.send_none_connected" xml:space="preserve">
+    <value>No device is connected right now. Connect from your phone and try again.</value>
+  </data>
+  <data name="main.send_busy" xml:space="preserve">
+    <value>Files are already on their way. Wait for them to finish, then try again.</value>
+  </data>
+  <data name="main.the_device" xml:space="preserve">
+    <value>the device</value>
+  </data>
+  <data name="main.share_first" xml:space="preserve">
+    <value>Turn on sharing first.</value>
+  </data>
+  <data name="main.pairing_open" xml:space="preserve">
+    <value>A new device can be added for two minutes. Scan the QR code with your phone or pick this PC on the other device.</value>
+  </data>
+  <data name="main.pairing_failed" xml:space="preserve">
+    <value>Couldn't allow a new device. Try again.</value>
+  </data>
+  <data name="main.paired_one" xml:space="preserve">
+    <value>1 paired device.</value>
+  </data>
+  <data name="main.paired_many" xml:space="preserve">
+    <value>{0} paired devices.</value>
+  </data>
+  <data name="main.paired_open" xml:space="preserve">
+    <value>{0} A new device can be added for two minutes.</value>
+  </data>
+  <data name="main.unnamed" xml:space="preserve">
+    <value>Unnamed device</value>
+  </data>
+  <data name="main.perm_mine" xml:space="preserve">
+    <value>My Devices · View, control, clipboard, files</value>
+  </data>
+  <data name="main.perm_view" xml:space="preserve">
+    <value>View</value>
+  </data>
+  <data name="main.perm_control" xml:space="preserve">
+    <value>Control</value>
+  </data>
+  <data name="main.these_devices" xml:space="preserve">
+    <value>these devices</value>
+  </data>
+  <data name="main.make_mine_failed" xml:space="preserve">
+    <value>Couldn't add {0} to My Devices. {1}</value>
+  </data>
+  <data name="main.remove_failed" xml:space="preserve">
+    <value>Couldn't remove that device. Try again.</value>
+  </data>
+  <data name="main.match_unavailable" xml:space="preserve">
+    <value>Not available yet.</value>
+  </data>
+  <data name="main.match_needs_driver" xml:space="preserve">
+    <value>This needs the Oyna virtual display driver, which isn't installed on this PC.</value>
+  </data>
+  <data name="main.match_off" xml:space="preserve">
+    <value>Off. This PC's own screen is used as it is.</value>
+  </data>
+  <data name="main.match_off_hint" xml:space="preserve">
+    <value>Turn this on to use a display shaped like the viewer's when theirs is faster than this PC's.</value>
+  </data>
+  <data name="main.match_on" xml:space="preserve">
+    <value>On. Used when the other device's screen is faster than this PC's.</value>
+  </data>
+  <data name="main.match_on_hint" xml:space="preserve">
+    <value>Oyna adds a display shaped like the viewer's and uses only that one, so the game is on the screen being sent. This PC's own screen goes dark until the session ends, then comes back.</value>
+  </data>
+  <data name="main.report_copied" xml:space="preserve">
+    <value>Report copied. Paste it into an email or chat.</value>
+  </data>
+  <data name="main.need_address" xml:space="preserve">
+    <value>Enter the other device's address first.</value>
+  </data>
+  <data name="main.old_version_first" xml:space="preserve">
+    <value>{0} has an old version of Oyna. Update Oyna there first.</value>
+  </data>
+  <data name="main.need_long_code" xml:space="preserve">
+    <value>Enter the long code shown on the other device.</value>
+  </data>
+  <data name="main.added" xml:space="preserve">
+    <value>{0} is added. It is on the Devices page.</value>
+  </data>
+  <data name="sessionwin.slower" xml:space="preserve">
+    <value>Using a slower connection</value>
+  </data>
+  <data name="sessionwin.resume_a11y" xml:space="preserve">
+    <value>Resume the session</value>
+  </data>
+  <data name="sessionwin.pause_a11y" xml:space="preserve">
+    <value>Pause the session</value>
+  </data>
+  <data name="sessionwin.display" xml:space="preserve">
+    <value>Display</value>
+  </data>
+  <data name="sessionwin.auto_hide_menu" xml:space="preserve">
+    <value>Hide this bar automatically</value>
+  </data>
+  <data name="sessionwin.display_n" xml:space="preserve">
+    <value>Display {0}</value>
+  </data>
+  <data name="sessionwin.disconnecting" xml:space="preserve">
+    <value>Disconnecting…</value>
+  </data>
+  <data name="sessionwin.unmute" xml:space="preserve">
+    <value>Unmute</value>
+  </data>
+  <data name="sessionwin.no_presenter" xml:space="preserve">
+    <value>This build has no native video presenter.</value>
+  </data>
+  <data name="sessionwin.video_failed" xml:space="preserve">
+    <value>Video could not start: {0}</value>
+  </data>
+  <data name="sessionwin.drop_caption" xml:space="preserve">
+    <value>Send to the Mac</value>
+  </data>
+  <data name="sessionwin.no_folders" xml:space="preserve">
+    <value>Only files can be sent; folders are not supported.</value>
+  </data>
+  <data name="sessionwin.drop_read_failed" xml:space="preserve">
+    <value>Could not read the dropped files: {0}</value>
+  </data>
+  <data name="sessionwin.sending_one" xml:space="preserve">
+    <value>Sending 1 file…</value>
+  </data>
+  <data name="sessionwin.sending_many" xml:space="preserve">
+    <value>Sending {0} files…</value>
+  </data>
+  <data name="sessionwin.sending_one_pct" xml:space="preserve">
+    <value>Sending file… {0}%</value>
+  </data>
+  <data name="sessionwin.sending_many_pct" xml:space="preserve">
+    <value>Sending {0} files… {1}%</value>
+  </data>
+  <data name="sessionwin.sending" xml:space="preserve">
+    <value>Sending…</value>
+  </data>
+  <data name="sessionwin.files_done" xml:space="preserve">
+    <value>File transfer finished.</value>
+  </data>
+  <data name="sessionwin.cancelling" xml:space="preserve">
+    <value>Cancelling…</value>
+  </data>
+  <data name="sessionwin.err_tls" xml:space="preserve">
+    <value>The secure connection couldn't be set up. The other device may have been reset. Add it again from its Devices page.</value>
+  </data>
+  <data name="sessionwin.err_timeout" xml:space="preserve">
+    <value>The other device took too long to answer. Check that it's awake and on the same network, then try again.</value>
+  </data>
+  <data name="sessionwin.err_dropped" xml:space="preserve">
+    <value>The connection dropped. Try again in a moment.</value>
+  </data>
+  <data name="sessionwin.err_no_answer" xml:space="preserve">
+    <value>The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.</value>
+  </data>
+  <data name="sessionwin.err_refused" xml:space="preserve">
+    <value>The other device didn't accept this connection. Add it again from its Devices page.</value>
+  </data>
+  <data name="sessionwin.err_unreachable" xml:space="preserve">
+    <value>Couldn't open it. It may be asleep or on another network.</value>
+  </data>
+  <data name="sessionwin.desk_mode_chip" xml:space="preserve">
+    <value>Desk mode</value>
+  </data>
+  <data name="sessionwin.windowed" xml:space="preserve">
+    <value>Windowed</value>
+  </data>
+  <data name="sessionwin.tearing_on" xml:space="preserve">
+    <value>Tearing on</value>
+  </data>
+  <data name="sessionwin.tearing_cannot" xml:space="preserve">
+    <value>This display cannot tear</value>
+  </data>
+  <data name="sessionwin.tearing_off" xml:space="preserve">
+    <value>Tearing off</value>
+  </data>
+  <data name="sessionwin.tearing_needs_fs" xml:space="preserve">
+    <value>Tearing needs full screen</value>
+  </data>
+  <data name="sessionwin.tearing_game" xml:space="preserve">
+    <value>Tearing is a game-mode setting</value>
+  </data>
+  <data name="sessionwin.mouse_capture_failed" xml:space="preserve">
+    <value>The mouse could not be captured on this window.</value>
+  </data>
+  <data name="sessionwin.mouse_unlock" xml:space="preserve">
+    <value>Unlock mouse</value>
+  </data>
+  <data name="sessionwin.mouse_unlock_a11y" xml:space="preserve">
+    <value>Release the captured mouse</value>
+  </data>
+  <data name="sessionwin.mouse_lock_a11y" xml:space="preserve">
+    <value>Capture the mouse for aiming in a game</value>
+  </data>
+  <data name="main.driver_dialog_body" xml:space="preserve">
+    <value>Oyna shows your controllers to games through ViGEmBus, a free open-source driver. Install it now? Windows will ask for permission once, and controllers work from then on.</value>
+  </data>
+  <data name="consent.claimed_wants_to_see" xml:space="preserve">
+    <value>A device that calls itself “{0}” wants to see your screen</value>
+  </data>
+  <data name="devices.connected_now" xml:space="preserve">
+    <value>Connected now</value>
+  </data>
+  <data name="devices.used_recently" xml:space="preserve">
+    <value>Used in the last hour</value>
+  </data>
+  <data name="devices.used_hours" xml:space="preserve">
+    <value>Used {0} h ago</value>
+  </data>
+  <data name="devices.used_yesterday" xml:space="preserve">
+    <value>Used yesterday</value>
+  </data>
+  <data name="devices.used_days" xml:space="preserve">
+    <value>Used {0} days ago</value>
+  </data>
+  <data name="devices.never_used" xml:space="preserve">
+    <value>Not used yet</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>Nothing showing up yet?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Open Oyna on the other device and leave it on the Devices page.
+• Put both devices on the same Wi-Fi.
+• In Windows Settings, set this Wi-Fi to a Private network.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Let Oyna through the firewall</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Later</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>Couldn't save that name. Try a shorter one with letters and numbers.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Try again in a moment.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>Rename {0}</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>Remove {0}</value>
+  </data>
+  <data name="qr.sharing_turned_on" xml:space="preserve">
+    <value>Sharing is now on so the other device can reach this PC. You can turn it off on This PC.</value>
+  </data>
+  <data name="qr.new_code" xml:space="preserve">
+    <value>New code</value>
   </data>
 </root>

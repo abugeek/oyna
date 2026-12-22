@@ -36,7 +36,7 @@ use crate::permissions::HostAction;
 use crate::resume::ResumeTokenStore;
 use crate::still::{RefineStep, StillRefiner};
 use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams};
-use crate::takeover::{ActiveSessionInfo, SessionCoordinator};
+use crate::takeover::{ActiveSessionInfo, SessionCoordinator, SessionMessage};
 
 /// Plan 16 types 31 and 33. `oyna_protocol` has the `PacketType` variants but
 /// no free `TYPE_*` constants for them yet; read them from the enum so the two
@@ -50,6 +50,8 @@ const TYPE_PEN: u8 = protocol::PacketType::Pen as u8;
 
 /// How often the host asks what its own cursor is doing (plan 07 M6).
 const CURSOR_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+/// How often a running session checks that its device is still trusted.
+const TRUST_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How often the host asks whether a full-screen game is in front (plan 02 M5).
 ///
@@ -59,6 +61,7 @@ const CURSOR_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const GAME_DETECT_TICK: Duration = Duration::from_secs(1);
 
 mod dispatch;
+mod extras;
 mod handshake;
 mod helpers;
 mod media;
@@ -146,14 +149,14 @@ where
         }
     });
 
-    let (_registration, mut takeover_rx, mut notice_rx) = match (coordinator, session_info.clone())
-    {
-        (Some(coord), Some(info)) => {
-            let (reg, rx, n_rx) = coord.register(info);
-            (Some(reg), Some(rx), Some(n_rx))
-        }
-        _ => (None, None, None),
-    };
+    let (_registration, mut takeover_rx, mut messages_rx) =
+        match (coordinator, session_info.clone()) {
+            (Some(coord), Some(info)) => {
+                let (reg, rx, n_rx) = coord.register(info);
+                (Some(reg), Some(rx), Some(n_rx))
+            }
+            _ => (None, None, None),
+        };
 
     let handshake::NegotiatedSession {
         hello,
@@ -554,14 +557,15 @@ where
     // the viewer may send gamepad input. A viewer that sees no `gamepad` object
     // never attaches a pad.
     let gamepad_offered = {
-        let pads = lock_pads(&backends.gamepads);
-        (pads.available() && access.allows(HostAction::GamepadInput, Instant::now()))
+        let available = lock_pads(&backends.gamepads).available();
+        (available && helpers::pad_allowed(&backends.gamepads, access, Instant::now()))
             .then(oyna_protocol::GamepadCapability::current)
     };
-    // Phase 3 plan 02: game mode is offered only where a virtual pad can exist
-    // (G1: the Windows host). A viewer that sees no `game` object hides the
+    // Phase 3 plan 02: game mode is offered only where a pad can be used (a
+    // virtual pad on Windows, pads as keyboard and mouse on the Mac). A viewer that sees no `game` object hides the
     // Desk/Game switch and never sends `SET_MODE`.
     let game_offered = gamepad_offered.map(|_| oyna_protocol::GameCapability::current());
+    let mut extras = extras::SessionExtras::new(access, trust.is_some());
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
@@ -570,6 +574,8 @@ where
         backends.display.display_name(),
     )
     .with_files(files.as_ref().map(SessionFiles::capability))
+    .with_clipboard_sync(extras.clipboard_sync_offered())
+    .with_send_files(extras.send_files_offered())
     .with_multi_display(multi_offered)
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
     .with_udp_input(udp_offered)
@@ -889,7 +895,9 @@ where
     let mut cursor_tick = tokio::time::interval(CURSOR_CHECK_INTERVAL);
     cursor_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut cursor_captured = false;
-    let upgrade_in_flight = Arc::new(AtomicBool::new(false));
+    // A device removed on this host while its session runs is cut off within
+    // about a second, instead of keeping the screen until it disconnects.
+    let mut last_trust_check = Instant::now();
     // Run `read_packet` in its own task so `tokio::select!` only polls a
     // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
     // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
@@ -939,17 +947,23 @@ where
                 takeover_rx = None;
                 continue;
             }
-            notice = async {
-                match &mut notice_rx {
+            message = async {
+                match &mut messages_rx {
                     Some(rx) => rx.recv().await,
                     None => std::future::pending().await,
                 }
             } => {
-                if let Some(msg) = notice {
-                    let packet = protocol::packet(protocol::TYPE_NOTICE, 0, msg.as_bytes());
-                    if let Err(error) = packet_tx.send(packet).await {
-                        tracing::debug!(?error, "failed to send session notice");
+                match message {
+                    Some(SessionMessage::Notice(msg)) => {
+                        let packet = protocol::packet(protocol::TYPE_NOTICE, 0, msg.as_bytes());
+                        if let Err(error) = packet_tx.send(packet).await {
+                            tracing::debug!(?error, "failed to send session notice");
+                        }
                     }
+                    Some(SessionMessage::SendFiles(paths)) => {
+                        extras.send_files(&paths, peer, access, &packet_tx, &backends.observer);
+                    }
+                    None => messages_rx = None,
                 }
                 continue;
             }
@@ -986,6 +1000,22 @@ where
                         } else {
                             tracing::info!(%peer, "the game gave the mouse back");
                         }
+                    }
+                }
+                if let Some(text) = extras.poll_clipboard(access, backends.clipboard.as_ref()) {
+                    tracing::info!(bytes = text.len(), "clipboard synced to the viewer");
+                    let packet = protocol::clipboard_packet_with_flags(&text, protocol::CLIPBOARD_FLAG_SYNC);
+                    if let Err(error) = packet_tx.send(packet).await {
+                        tracing::debug!(?error, "packet_tx.send failed");
+                    }
+                }
+                if let Some(trust) = trust
+                    && last_trust_check.elapsed() >= TRUST_CHECK_INTERVAL
+                {
+                    last_trust_check = Instant::now();
+                    if !trust.runtime.still_trusts(&trust.peer_key) {
+                        tracing::warn!(%peer, "the device was removed; ending its session");
+                        break Err("the device was removed on this host".to_owned());
                     }
                 }
                 continue;
@@ -1071,10 +1101,11 @@ where
             keys,
             &epoch_us,
             &mut visitor_files_ok,
-            &upgrade_in_flight,
+            &mut extras,
         )
         .await;
     };
+    extras.finish();
 
     refiner_task.abort();
     if let Some(task) = stats_task {

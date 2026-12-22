@@ -207,6 +207,21 @@
 "That's not an Oyna code. Scan the code on the other device's screen." = "That's not an Oyna code. Scan the code on the other device's screen.";
 "That device" = "That device";
 "%@ isn't saved on this iPhone yet. Add it here first." = "%@ isn't saved on this iPhone yet. Add it here first.";
+
+/* UI pass, Dec 2026 */
+"Allow this so Oyna can find your devices on the same Wi-Fi." = "Allow this so Oyna can find your devices on the same Wi-Fi.";
+"Check that both screens show the same code." = "Check that both screens show the same code.";
+"Let %@ use %@?" = "Let %@ use %@?";
+"Looking for your devices…" = "Looking for your devices…";
+"Looking nearby…" = "Looking nearby…";
+"Make sure Oyna is open on the other device and both are on the same Wi-Fi." = "Make sure Oyna is open on the other device and both are on the same Wi-Fi.";
+"Oyna switches language the next time you open it." = "Oyna switches language the next time you open it.";
+"Private, device to device" = "Private, device to device";
+"Remove %@?" = "Remove %@?";
+"Scan code to add" = "Scan code to add";
+"Scan the code on the other device" = "Scan the code on the other device";
+"The codes don't match" = "The codes don't match";
+"To use it again, you'll pair it with a code." = "To use it again, you'll pair it with a code.";
 "Ready" = "Ready";
 "Nearby · Tap to add" = "Nearby · Tap to add";
 "Not seen nearby" = "Not seen nearby";
@@ -228,7 +243,6 @@
 "Opening…" = "Opening…";
 "Open Oyna on your other device" = "Open Oyna on your other device";
 "Both devices need to be on the same Wi-Fi. It will appear here by itself." = "Both devices need to be on the same Wi-Fi. It will appear here by itself.";
-"Looking nearby…" = "Looking nearby…";
 "Device" = "Device";
 "Language" = "Language";
 "System default" = "System default";

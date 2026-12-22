@@ -15,6 +15,10 @@ pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
 
 /// What this host can do, as sent in the capabilities packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent optional capability, not a state machine"
+)]
 pub struct Capabilities {
     /// Native display width in pixels.
     pub width: u16,
@@ -58,6 +62,12 @@ pub struct Capabilities {
     /// read its own cursor, so a viewer never waits for a `cursorUpdate` that
     /// will not come.
     pub cursor: Option<oyna_protocol::CursorCapability>,
+    /// The `clipboardSync` object: this paired device may turn on automatic
+    /// clipboard sync.
+    pub clipboard_sync: bool,
+    /// The `sendFiles` object: this host can send files to this paired device
+    /// once it says it can receive them.
+    pub send_files: bool,
 }
 
 impl Capabilities {
@@ -85,6 +95,8 @@ impl Capabilities {
             max_fps: None,
             adv_key: false,
             cursor: None,
+            clipboard_sync: false,
+            send_files: false,
         }
     }
 
@@ -174,6 +186,20 @@ impl Capabilities {
         self
     }
 
+    /// Offers automatic clipboard sync to this session.
+    #[must_use]
+    pub const fn with_clipboard_sync(mut self, offered: bool) -> Self {
+        self.clipboard_sync = offered;
+        self
+    }
+
+    /// Says this host can send files to this session's viewer.
+    #[must_use]
+    pub const fn with_send_files(mut self, offered: bool) -> Self {
+        self.send_files = offered;
+        self
+    }
+
     /// Says this session will receive the advertising key (type 29).
     ///
     /// The engine sets this only for a trusted device session; a one-off,
@@ -203,6 +229,8 @@ impl Capabilities {
                 max_fps: self.max_fps,
                 adv_key: self.adv_key,
                 cursor: self.cursor,
+                clipboard_sync: self.clipboard_sync,
+                send_files: self.send_files,
                 ..CapabilityExtras::default()
             },
         )

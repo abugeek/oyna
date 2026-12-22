@@ -1,4 +1,9 @@
-//! File transfer from a viewer to this host (plan 06, section C).
+//! File transfer between a viewer and a host (plan 06, section C).
+//!
+//! The table below is written for the first direction, viewer to host. Since
+//! `CONTROL_RECEIVE_FILES` the host may also send: it then plays the viewer's
+//! part (offer, data) and the viewer plays the host's part (reply, credit,
+//! done), with [`HOST_TRANSFER_BIT`] set in the transfer id.
 //!
 //! The six messages are OYN1 packet types 20-25 and exist only after a host
 //! advertises the `files` object in its `capabilities` document:
@@ -63,6 +68,19 @@ pub use risk::{RiskKind, WARNING, classify};
 pub use sender::{
     ChunkRequest, FileSender, SendError, SendFile, SendLimits, SendPlanError, SenderEvent,
 };
+
+/// Set in the transfer id of every transfer the host starts (host to viewer).
+///
+/// The viewer's own transfers never set it, so a `fileCancel`, which either
+/// side may send, always names its direction, and a viewer that sends and
+/// receives at the same time keeps the two apart.
+pub const HOST_TRANSFER_BIT: u32 = 0x8000_0000;
+
+/// Whether a transfer id belongs to a transfer the host started.
+#[must_use]
+pub const fn is_host_transfer(transfer_id: u32) -> bool {
+    transfer_id & HOST_TRANSFER_BIT != 0
+}
 
 /// Chunk size a host advertises and a viewer must not exceed (16 KiB).
 pub const DEFAULT_CHUNK_BYTES: u32 = 16_384;

@@ -21,17 +21,18 @@ use oyna_win_ffi::{
     OYNA_PAIR_ACCEPT, OYNA_PAIR_ACCEPT_MINE, OYNA_PAIR_ACCEPT_ONCE, OYNA_PAIR_ENTER_CODE,
     OYNA_PAIR_REJECT, OYNA_PAIRING_DECLINED, OYNA_PAIRING_FAILED, OYNA_PAIRING_PAIRED,
     OYNA_PAIRING_PAIRED_MINE, OYNA_PAIRING_PAIRED_ONCE, OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL,
-    OYNA_PROMPT_DENY, OYNA_PROMPT_MINE, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING,
-    OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING,
-    OYNA_STATE_FAILED, OYNA_STATE_STREAMING, OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP,
-    OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit, OynaAudioPacket, OynaConnectRequest,
-    OynaFileProgress, OynaHostConfig, OynaHostRecord, OynaHostStatus, OynaMediaPathStats,
-    OynaMetrics, OynaPresenterStats, OynaSessionCallbacks, OynaStreamInfo,
+    OYNA_PROMPT_DENY, OYNA_PROMPT_FILES, OYNA_PROMPT_MINE, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE,
+    OYNA_PROMPT_PAIRING, OYNA_PROMPT_REMEMBER, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES,
+    OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
+    OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit,
+    OynaAudioPacket, OynaConnectRequest, OynaFileProgress, OynaHostConfig, OynaHostRecord,
+    OynaHostStatus, OynaMediaPathStats, OynaMetrics, OynaPresenterStats, OynaSessionCallbacks,
+    OynaStreamInfo,
 };
 
 #[test]
 fn the_abi_version_is_the_one_in_the_header() {
-    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 16);
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 19);
     assert_eq!(
         oyna_win_ffi::oyna_win_ffi_abi_version(),
         OYNA_WIN_FFI_ABI_VERSION
@@ -75,6 +76,14 @@ fn the_header_carries_the_same_abi_version_and_the_new_surface() {
         "oyna_session_display_at",
         "oyna_host_viewer_name",
         "oyna_host_clear_history",
+        "oyna_host_device_connected",
+        "oyna_thumbnail_fetch",
+        "#define OYNA_THUMBNAIL_MAX_SIDE 1920u",
+        "oyna_host_send_files",
+        "oyna_host_send_result",
+        "#define OYNA_SEND_NONE 0",
+        "#define OYNA_SEND_DELIVERED 1",
+        "#define OYNA_SEND_NOT_DELIVERED 2",
     ] {
         assert!(
             header.contains(declaration),
@@ -313,6 +322,8 @@ fn host_constants_match_the_header() {
 fn prompt_constants_match_the_header() {
     assert_eq!(OYNA_PROMPT_CONSENT, 0);
     assert_eq!(OYNA_PROMPT_PAIRING, 1);
+    assert_eq!(OYNA_PROMPT_REMEMBER, 2);
+    assert_eq!(OYNA_PROMPT_FILES, 3);
     assert_eq!(OYNA_PROMPT_DENY, 0);
     assert_eq!(OYNA_PROMPT_VIEW_ONLY, 1);
     assert_eq!(OYNA_PROMPT_CONTROL, 2);

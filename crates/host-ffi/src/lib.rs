@@ -92,6 +92,12 @@ pub enum HostError {
     Internal(String),
     #[error("no scan offer is open")]
     NoScanOffer,
+    /// Nobody paired is connected, so there is nobody to send files to.
+    #[error("no device is connected")]
+    NoViewer,
+    /// Files are already on their way to the connected device.
+    #[error("files are already being sent")]
+    SendBusy,
 }
 
 /// What the call returned: the person's choice for a viewer.
@@ -182,11 +188,31 @@ impl From<oyna_host_engine::SessionKind> for ViewerKind {
 pub trait HostEvents: Send + Sync {
     fn session_started(&self, peer: String, can_control: bool);
     /// Who the viewer just reported by `session_started` is: its trust
-    /// record's name (`None` for a visitor) and how it was let in.
-    fn session_identified(&self, peer: String, name: Option<String>, kind: ViewerKind);
+    /// record's name (`None` for a visitor), how it was let in, and its
+    /// 32-byte device key (`None` for a visitor), so the device list can show
+    /// that paired phone as connected now.
+    fn session_identified(
+        &self,
+        peer: String,
+        name: Option<String>,
+        kind: ViewerKind,
+        public_key: Option<Vec<u8>>,
+    );
     fn session_ended(&self, peer: String);
     fn files_received(&self, peer: String, saved: u16, names: Vec<String>);
+    /// Files this Mac sent with [`HostEngine::send_files`] arrived, or why
+    /// not. `message` is one sentence that names the device.
+    fn files_sent(&self, peer: String, result: SentFiles);
     fn permission_problem(&self, message: String);
+}
+
+/// How a transfer from this Mac to a device ended.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SentFiles {
+    /// Every file reached the device.
+    pub delivered: bool,
+    /// One sentence for the banner, such as "Sent 2 files to Abu's iPhone."
+    pub message: String,
 }
 
 /// Everything the app decides that the engine needs.
@@ -292,18 +318,7 @@ impl HostPrompter for PromptBridge {
     }
 
     fn ask_one_off(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision> {
-        let foreign = Arc::clone(&self.foreign);
-        let peer = peer.to_string();
-        Box::pin(async move {
-            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(peer))
-                .await
-                .unwrap_or(PromptDecision::Deny);
-            match answer {
-                PromptDecision::Control => OneOffDecision::Control,
-                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
-                PromptDecision::Deny => OneOffDecision::Deny,
-            }
-        })
+        self.ask_visitor(peer, None, false)
     }
 
     fn confirm_files(&self, peer: SocketAddr, files: &[FilePrompt]) -> PromptFuture<'_, bool> {
@@ -325,10 +340,41 @@ impl HostPrompter for PromptBridge {
     }
 
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool> {
+        self.ask_remember_visitor(peer, None)
+    }
+
+    // The app shows `peer` as the asker's name in its windows, so a visitor
+    // that gave a name gets "“Abu's iPhone” (192.168.1.20)" there: the
+    // quotes mark it as the device's own claim, and the address stays.
+    fn ask_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+        _controller_only: bool,
+    ) -> PromptFuture<'_, OneOffDecision> {
         let foreign = Arc::clone(&self.foreign);
-        let peer = peer.to_string();
+        let label = oyna_host_engine::visitor_label(peer, name.as_deref());
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || foreign.ask_remember(peer))
+            let answer = tokio::task::spawn_blocking(move || foreign.ask_one_off(label))
+                .await
+                .unwrap_or(PromptDecision::Deny);
+            match answer {
+                PromptDecision::Control => OneOffDecision::Control,
+                PromptDecision::ViewOnly => OneOffDecision::ViewOnly,
+                PromptDecision::Deny => OneOffDecision::Deny,
+            }
+        })
+    }
+
+    fn ask_remember_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+    ) -> PromptFuture<'_, bool> {
+        let foreign = Arc::clone(&self.foreign);
+        let label = oyna_host_engine::visitor_label(peer, name.as_deref());
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || foreign.ask_remember(label))
                 .await
                 .unwrap_or(false)
         })
@@ -364,6 +410,8 @@ impl PairingPrompt for PromptBridge {
 struct EventBridge {
     foreign: Arc<dyn HostEvents>,
     viewers: Arc<AtomicUsize>,
+    /// The device files were last sent to, for the result sentence.
+    send_target: Arc<Mutex<String>>,
 }
 
 impl HostObserver for EventBridge {
@@ -373,8 +421,12 @@ impl HostObserver for EventBridge {
     }
 
     fn session_identified(&self, peer: SocketAddr, viewer: &oyna_host_engine::ViewerLabel) {
-        self.foreign
-            .session_identified(peer.to_string(), viewer.name.clone(), viewer.kind.into());
+        self.foreign.session_identified(
+            peer.to_string(),
+            viewer.name.clone(),
+            viewer.kind.into(),
+            viewer.public_key.map(|key| key.to_vec()),
+        );
     }
 
     fn session_ended(&self, peer: SocketAddr) {
@@ -392,6 +444,22 @@ impl HostObserver for EventBridge {
             .files_received(peer.to_string(), saved, names.to_vec());
     }
 
+    fn files_sent(&self, peer: SocketAddr, outcome: &oyna_host_engine::SendFilesOutcome) {
+        let device = lock(&self.send_target).clone();
+        let device = if device.is_empty() {
+            "The device".to_owned()
+        } else {
+            device
+        };
+        self.foreign.files_sent(
+            peer.to_string(),
+            SentFiles {
+                delivered: outcome.delivered(),
+                message: outcome.sentence(&device),
+            },
+        );
+    }
+
     fn permission_problem(&self, message: &str) {
         self.foreign.permission_problem(message.to_owned());
     }
@@ -401,6 +469,7 @@ impl HostObserver for EventBridge {
 struct Running {
     shutdown: tokio::sync::watch::Sender<bool>,
     acceptor: Arc<HostAcceptor>,
+    coordinator: Arc<oyna_host_engine::SessionCoordinator>,
     runtime: Arc<DeviceRuntime>,
     port: u16,
 }
@@ -413,6 +482,7 @@ pub struct HostEngine {
     /// Shared with the capture and audio backends.
     paused: Arc<AtomicBool>,
     last_error: Arc<Mutex<Option<String>>>,
+    send_target: Arc<Mutex<String>>,
 }
 
 #[uniffi::export]
@@ -425,7 +495,32 @@ impl HostEngine {
             viewers: Arc::new(AtomicUsize::new(0)),
             paused: Arc::new(AtomicBool::new(false)),
             last_error: Arc::new(Mutex::new(None)),
+            send_target: Arc::new(Mutex::new(String::new())),
         })
+    }
+
+    /// Offers files to the connected device, which saves them where its owner
+    /// finds them (Files on iPhone, Downloads on Android).
+    ///
+    /// Returns the device's name for "Sending to …"; the result arrives later
+    /// through [`HostEvents::files_sent`].
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::NoViewer`] when no paired device is connected, and
+    /// [`HostError::SendBusy`] while files are already on their way.
+    pub fn send_files(&self, paths: Vec<String>) -> Result<String, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let paths = paths.into_iter().map(PathBuf::from).collect();
+        match running.coordinator.send_files(paths) {
+            Ok(name) => {
+                (*lock(&self.send_target)).clone_from(&name);
+                Ok(name)
+            }
+            Err(oyna_host_engine::SendFilesError::NoSession) => Err(HostError::NoViewer),
+            Err(oyna_host_engine::SendFilesError::Busy) => Err(HostError::SendBusy),
+        }
     }
 
     /// Opens the shared identity and starts serving. Returns once the listener
@@ -478,7 +573,10 @@ impl HostEngine {
         backends.observer = Arc::new(EventBridge {
             foreign: events,
             viewers: Arc::clone(&self.viewers),
+            send_target: Arc::clone(&self.send_target),
         }) as Arc<dyn HostObserver>;
+        let coordinator = Arc::new(oyna_host_engine::SessionCoordinator::new());
+        backends.coordinator = Some(Arc::clone(&coordinator));
 
         let engine = EngineConfig {
             bind: "0.0.0.0".to_owned(),
@@ -534,6 +632,7 @@ impl HostEngine {
         *inner = Some(Running {
             shutdown,
             acceptor,
+            coordinator,
             runtime,
             port: config.port,
         });
@@ -679,12 +778,92 @@ impl HostEngine {
         Ok(())
     }
 
+    /// Removes a device while the host runs: a Saved one is dropped, one of
+    /// My Devices is revoked, and a session it has open ends within a second.
+    /// Returns `false` when the running host did not trust it.
+    ///
+    /// Use this, not a second store handle, while the engine runs: the engine
+    /// keeps its own copy of the trust store, so a change made beside it was
+    /// ignored and later written over.
+    pub fn forget_device(&self, public_key: Vec<u8>) -> Result<bool, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let key: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| HostError::Device("a device key is 32 bytes".to_owned()))?;
+        running
+            .runtime
+            .forget(&key)
+            .map_err(|error| HostError::Device(error.to_string()))
+    }
+
+    /// Changes what a trusted device may do while the host runs: `bits` is
+    /// view 1, control 2, clipboard 4, files 8. Applies from the device's next
+    /// session. Returns `false` when the running host does not trust it.
+    ///
+    /// Like [`Self::forget_device`], use this rather than a second store
+    /// handle while the engine runs, or the engine never sees the change and
+    /// later writes over it.
+    pub fn set_device_permissions(&self, public_key: Vec<u8>, bits: u8) -> Result<bool, HostError> {
+        let permissions = oyna_core::Permissions::from_bits(bits)
+            .ok_or_else(|| HostError::Device("unknown permission bits".to_owned()))?;
+        self.edit_trusted(public_key, |trust, key| {
+            trust.set_permissions(key, permissions)
+        })
+    }
+
+    /// Sets whether the host asks each time this device connects. Returns
+    /// `false` when the running host does not trust it.
+    pub fn set_device_ask_each_time(
+        &self,
+        public_key: Vec<u8>,
+        ask: bool,
+    ) -> Result<bool, HostError> {
+        self.edit_trusted(public_key, |trust, key| trust.set_ask_each_time(key, ask))
+    }
+
+    /// Sets or clears the local nickname for a device. Returns `false` when
+    /// the running host does not trust it.
+    pub fn set_device_nickname(
+        &self,
+        public_key: Vec<u8>,
+        nickname: Option<String>,
+    ) -> Result<bool, HostError> {
+        self.edit_trusted(public_key, |trust, key| trust.set_nickname(key, nickname))
+    }
+
     /// Revokes a trusted device by name.
     pub fn revoke_device(&self, name: String) -> Result<(), HostError> {
         let inner = lock(&self.inner);
         let running = inner.as_ref().ok_or(HostError::NotRunning)?;
         keystore::revoke_device(&running.runtime, &name).map_err(HostError::Device)?;
         Ok(())
+    }
+}
+
+impl HostEngine {
+    /// Runs `edit` on the running host's own trust store. `Ok(false)` when
+    /// the device is not trusted there.
+    fn edit_trusted(
+        &self,
+        public_key: Vec<u8>,
+        edit: impl FnOnce(&mut oyna_core::TrustStore, &[u8; 32]) -> Result<(), oyna_core::TrustError>,
+    ) -> Result<bool, HostError> {
+        let inner = lock(&self.inner);
+        let running = inner.as_ref().ok_or(HostError::NotRunning)?;
+        let key: [u8; 32] = public_key
+            .try_into()
+            .map_err(|_| HostError::Device("a device key is 32 bytes".to_owned()))?;
+        let mut trust = running
+            .runtime
+            .trust()
+            .lock()
+            .map_err(|_| HostError::Device("the trust store lock is poisoned".to_owned()))?;
+        match edit(&mut trust, &key) {
+            Ok(()) => Ok(true),
+            Err(oyna_core::TrustError::UnknownDevice) => Ok(false),
+            Err(error) => Err(HostError::Device(error.to_string())),
+        }
     }
 }
 

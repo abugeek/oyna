@@ -96,6 +96,12 @@ struct SessionView: View {
                         if session.files.phase != .idle {
                             FileTransferRow(transfer: session.files)
                         }
+                        if session.incoming.phase != .idle {
+                            IncomingFilesRow(incoming: session.incoming, onCancel: session.cancelIncomingFiles)
+                        }
+                        if session.copiedHere, session.clipboardSyncOffered {
+                            CopiedHereChip(session: session)
+                        }
                     }
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))

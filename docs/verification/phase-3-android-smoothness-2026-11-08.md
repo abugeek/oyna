@@ -7,7 +7,7 @@ from the PC, it is not smooth", and separately that the phone cannot use 5 GHz
 so 1080p should still be reachable on 2.4 GHz. This records what was actually
 wrong, in the order the measurements exposed it, and what is left.
 
-Rig `abupc` (Windows 11, RTX 5070) hosted; viewer was the TFY-LX1 (Android 13,
+Rig `win-pc` (Windows 11, RTX 5070) hosted; viewer was the TFY-LX1 (Android 13,
 1080x2388, 90 Hz panel, 2.4 GHz only, 802.11n, RSSI -59, channel 11). Motion
 source was a scrolling page in Chrome, so the capture had something to send.
 
@@ -237,8 +237,8 @@ The owner asked whether the Android trouble is the 2.4 GHz link and the device,
 or our connection algorithms. The iPhone answers it: same host, same code, same
 session, a different radio and decoder.
 
-Both devices were on the same subnet as the rig (`192.168.1.5`, Ethernet), the
-iPhone at `192.168.1.8` and the Android at `192.168.1.10`.
+Both devices were on the same subnet as the rig (`WIN_PC_IP`, Ethernet), the
+iPhone at `IPHONE_IP` and the Android at `PHONE_IP`.
 
 ### The network paths are not comparable
 
@@ -246,8 +246,8 @@ iPhone at `192.168.1.8` and the Android at `192.168.1.10`.
 
 | Path | p50 | p90 | p99 | max | over 100 ms |
 |---|---|---|---|---|---|
-| iPhone `192.168.1.8` | 2 ms | 4 ms | 8 ms | **8 ms** | 0 |
-| Android `192.168.1.10` | 8 ms | 14 ms | 333 ms | **333 ms** | 1 |
+| iPhone `IPHONE_IP` | 2 ms | 4 ms | 8 ms | **8 ms** | 0 |
+| Android `PHONE_IP` | 8 ms | 14 ms | 333 ms | **333 ms** | 1 |
 
 The iPhone's path is clean to within 8 ms. The Android's has the ~300 ms tail
 that this document already traced to the 2.4 GHz channel. The iPhone 15 Pro Max

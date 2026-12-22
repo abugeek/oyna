@@ -148,6 +148,8 @@ actor HostTransport {
         let resolvedTier: PairingChoice?
         let downgradedFromMine: Bool
         let peerKey: Data?
+        /// The name the host gave while pairing, if it sent one.
+        var peerName: String? = nil
     }
 
     /// Runs the pairing comparison after the host opens an offer.
@@ -169,7 +171,8 @@ actor HostTransport {
             return PairingOutcome(
                 resolvedTier: tls.resolvedPairingTier,
                 downgradedFromMine: tls.pairingDowngradedFromMine,
-                peerKey: tls.session.peerPublicKey()
+                peerKey: tls.session.peerPublicKey(),
+                peerName: tls.pairedPeerName
             )
         } catch {
             throw ClientError.authentication
@@ -195,7 +198,8 @@ actor HostTransport {
             return PairingOutcome(
                 resolvedTier: tls.resolvedPairingTier,
                 downgradedFromMine: tls.pairingDowngradedFromMine,
-                peerKey: tls.session.peerPublicKey()
+                peerKey: tls.session.peerPublicKey(),
+                peerName: tls.pairedPeerName
             )
         } catch {
             throw ClientError.authentication

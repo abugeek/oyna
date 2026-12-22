@@ -56,7 +56,7 @@ internal sealed class ViewerPairing
     /// <summary>Starts the native pairing; show <see cref="Sheet"/> right after.</summary>
     internal unsafe void Start()
     {
-        _sheet.ShowStatus($"Asking {_name} to show a code…");
+        _sheet.ShowStatus(Strings.Format("viewerpair.asking", _name));
         var onRequest = (IntPtr)(delegate* unmanaged[Cdecl]<void*, byte*, byte*, byte*, byte*, void>)&OnPairingRequest;
         var onResult = (IntPtr)(delegate* unmanaged[Cdecl]<void*, int, byte*, void>)&OnPairingResult;
         var handle = Native.oyna_pairing_start(
@@ -70,7 +70,7 @@ internal sealed class ViewerPairing
         if (handle == IntPtr.Zero)
         {
             Log.Write("pairing", $"start failed ({error}): {Native.LastError()}");
-            _sheet.Finish($"Couldn't reach {_name}. Make sure Oyna is open on it, then try again.");
+            _sheet.Finish(Strings.Format("viewerpair.unreachable", _name));
             _state.Complete();
             return;
         }
@@ -171,11 +171,11 @@ internal sealed class ViewerPairing
                 break;
             case Native.PairingDeclined:
                 Log.Write("pairing", $"declined: {detail}");
-                _sheet.Finish($"Not added. {_name} said no or the time ran out. Try again.");
+                _sheet.Finish(Strings.Format("viewerpair.refused", _name));
                 break;
             default:
                 Log.Write("pairing", $"failed: {detail}");
-                _sheet.Finish($"Couldn't add {_name}. Try again.");
+                _sheet.Finish(Strings.Format("viewerpair.failed", _name));
                 break;
         }
     }

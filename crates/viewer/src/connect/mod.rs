@@ -591,8 +591,16 @@ impl ViewerRuntime {
                 role_reverse = request.role_reverse,
                 "sending hello"
             );
+            // A one-off visitor is unknown to the host, so it says what it is
+            // called: the host's prompt can then name it instead of showing an
+            // address. A trusted device needs no name; the host has its record.
+            let name = if one_off {
+                self.device.as_ref().map(|device| device.device_name())
+            } else {
+                None
+            };
             write_half
-                .write_all(&hello.packet())
+                .write_all(&hello.packet_with_name(name.as_deref()))
                 .await
                 .map_err(|source| ViewerError::Connect {
                     address: address.to_string(),

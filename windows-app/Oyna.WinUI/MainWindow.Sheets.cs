@@ -100,8 +100,10 @@ public sealed partial class MainWindow
         {
             return;
         }
+        var turnedSharingOn = false;
         if (_host == IntPtr.Zero)
         {
+            turnedSharingOn = true;
             ShareToggle.IsOn = true;
             if (_host == IntPtr.Zero && !_shareBusy)
             {
@@ -116,7 +118,7 @@ public sealed partial class MainWindow
         }
         if (_host == IntPtr.Zero)
         {
-            ShowDevicesInfo("Couldn't turn on sharing to create a QR code. Try again from This PC.", InfoBarSeverity.Warning);
+            ShowDevicesInfo(Strings.Get("qr.sharing_failed"), InfoBarSeverity.Warning);
             return;
         }
         _ = Native.oyna_host_allow_pairing(_host);
@@ -124,7 +126,7 @@ public sealed partial class MainWindow
         var qr = QrCodeRenderer.RenderQrFromHost(_host);
         if (qr is null)
         {
-            ShowDevicesInfo("Couldn't create a pairing QR code right now. Try again in a moment.", InfoBarSeverity.Warning);
+            ShowDevicesInfo(Strings.Get("qr.create_failed"), InfoBarSeverity.Warning);
             return;
         }
 
@@ -135,7 +137,7 @@ public sealed partial class MainWindow
             Height = 200,
             Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, "Pairing QR code");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, Strings.Get("main.host_qr_a11y"));
 
         var qrBorder = new Border
         {
@@ -161,14 +163,45 @@ public sealed partial class MainWindow
             TextAlignment = TextAlignment.Center,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });
+        // A code needs this PC to be reachable. When showing it turned
+        // sharing on, say so instead of changing a setting quietly.
+        if (turnedSharingOn)
+        {
+            panel.Children.Add(new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Severity = InfoBarSeverity.Informational,
+                Message = Strings.Get("qr.sharing_turned_on"),
+            });
+        }
 
         var dialog = new ContentDialog
         {
             Title = Strings.Get("devices.qr_pair_title"),
             Content = panel,
-            CloseButtonText = "Done",
+            CloseButtonText = Strings.Get("common.done"),
+            // The code lasts two minutes; a fresh one is a click away instead
+            // of a dead picture that still looks scannable.
+            PrimaryButtonText = Strings.Get("qr.new_code"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
+        };
+        // Not "(_, args)": a lone _ is a named parameter there, so the
+        // discard below would assign to it.
+        dialog.PrimaryButtonClick += (sender, args) =>
+        {
+            args.Cancel = true;
+            if (_host == IntPtr.Zero)
+            {
+                return;
+            }
+            _ = Native.oyna_host_allow_pairing(_host);
+            var fresh = QrCodeRenderer.RenderQrFromHost(_host);
+            if (fresh is not null)
+            {
+                qrImage.Source = fresh;
+            }
         };
         await _dialogs.ShowAsync(dialog);
     }
@@ -326,10 +359,29 @@ public sealed partial class MainWindow
             switch (kind)
             {
                 case Native.PromptConsent:
-                    await ShowConsentAsync(id, peer);
+                    // ABI 19: `digits` carries the name the visitor gave itself.
+                    await ShowConsentAsync(id, peer, digits);
                     break;
                 case Native.PromptPairing:
                     await ShowHostPairingAsync(id, peer, digits, shapes, colors);
+                    break;
+                case Native.PromptRemember:
+                    await ShowYesNoPromptAsync(
+                        id,
+                        Strings.Get("prompt.remember_title"),
+                        Strings.Format("prompt.remember_body", DevicePresence.VisitorLabel(peer, digits)),
+                        list: null,
+                        Strings.Get("prompt.remember_yes"),
+                        Strings.Get("prompt.remember_no"));
+                    break;
+                case Native.PromptFiles:
+                    await ShowYesNoPromptAsync(
+                        id,
+                        Strings.Get("prompt.files_title"),
+                        Strings.Format("prompt.files_body", peer),
+                        list: digits,
+                        Strings.Get("prompt.files_yes"),
+                        Strings.Get("prompt.files_no"));
                     break;
                 default:
                     Log.Write("host", $"prompt {id}: unknown kind {kind}; refusing");
@@ -345,7 +397,7 @@ public sealed partial class MainWindow
     }
 
     /// F5: a full sheet in front of everything. The engine waits 25 s.
-    private async Task ShowConsentAsync(uint id, string address)
+    private async Task ShowConsentAsync(uint id, string address, string claimedName)
     {
         var wasVisible = AppWindow.IsVisible;
         var root = await EnsureShownAsync(toFront: true);
@@ -354,9 +406,10 @@ public sealed partial class MainWindow
             AnswerHostPrompt(id, Native.PromptDeny);
             return;
         }
-        // The engine passes no name: consent is only asked of devices this PC
-        // has not added (one-off access).
-        var sheet = new ConsentSheet(string.Empty, address, _memory.ShowDetails) { XamlRoot = root };
+        // Consent is only asked of devices this PC has not added (one-off
+        // access). Since ABI 19 a visitor may say what it is called; the sheet
+        // shows that as its own claim, never as one of this PC's devices.
+        var sheet = new ConsentSheet(claimedName, address, _memory.ShowDetails) { XamlRoot = root };
         _openPrompts[id] = sheet.Cancel;
         SetTopmost(true);
         try
@@ -388,7 +441,7 @@ public sealed partial class MainWindow
             AnswerHostPrompt(id, Native.PromptNo);
             return;
         }
-        var sheet = new PairingSheet(peer.Length > 0 ? peer : "a new device")
+        var sheet = new PairingSheet(peer.Length > 0 ? peer : Strings.Get("qr.a_new_device"))
         {
             XamlRoot = root,
             StaysOpenAfterAnswer = false,
@@ -424,4 +477,74 @@ public sealed partial class MainWindow
             ReturnToTrayIf(wasVisible);
         }
     }
+
+    /// Remember a visitor, or receive its files (ABI 17): a sheet in front of
+    /// everything with one yes and one no. The engine waits 25 s, and a
+    /// sheet closed without a yes counts as no.
+    private async Task ShowYesNoPromptAsync(
+        uint id,
+        string title,
+        string body,
+        string? list,
+        string yes,
+        string no)
+    {
+        var wasVisible = AppWindow.IsVisible;
+        var root = await EnsureShownAsync(toFront: true);
+        if (root is null || _cancelledPrompts.Remove(id))
+        {
+            AnswerHostPrompt(id, Native.PromptNo);
+            return;
+        }
+        var panel = new StackPanel { Spacing = 12, MaxWidth = 420 };
+        panel.Children.Add(new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrWhiteSpace(list))
+        {
+            panel.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 220,
+                Content = new TextBlock
+                {
+                    Text = list.TrimEnd(),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+                },
+            });
+        }
+        var cancelled = false;
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = panel,
+            PrimaryButtonText = yes,
+            CloseButtonText = no,
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = root,
+        };
+        _openPrompts[id] = () =>
+        {
+            cancelled = true;
+            dialog.Hide();
+        };
+        SetTopmost(true);
+        try
+        {
+            var result = await _dialogs.ShowAsync(dialog, () => !cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+            var answer = result == ContentDialogResult.Primary ? Native.PromptYes : Native.PromptNo;
+            Log.Write("host", $"prompt {id}: answer {answer}");
+            AnswerHostPrompt(id, answer);
+        }
+        finally
+        {
+            _openPrompts.Remove(id);
+            SetTopmost(false);
+            ReturnToTrayIf(wasVisible);
+        }
+    }
 }
+

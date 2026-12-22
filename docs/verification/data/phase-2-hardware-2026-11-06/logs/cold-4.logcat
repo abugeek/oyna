@@ -149,7 +149,7 @@
 11-07 11:01:18.140 I/ActivityTaskManager( 1529): executeRequest result:0
 11-07 11:01:18.140 I/Layer   ( 1387): [setLayer] [Task=881#3326] setlayer z = 3
 11-07 11:01:18.140 I/Layer   ( 1387): [setLayer] [splitScreenDividerAnchor#10] setlayer z = 30000
-11-07 11:01:18.142 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:01:18.142 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:01:18.142 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:01:18.142 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:01:18.142 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -578,7 +578,7 @@
 11-07 11:01:18.362 I/AGPService( 1607): GpuPolicyManager: m_currentPkgName - oyna.abugeek.android
 11-07 11:01:18.362 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 11:01:18.362 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 11:01:18.424 D/nativeloader( 6506): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:01:18.424 D/nativeloader( 6506): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:01:18.429 W/abugeek.android( 6506): ApkAssets1 has N = 0
 11-07 11:01:18.429 W/abugeek.android( 6506): ApkAssets1 has N = 0
 11-07 11:01:18.436 W/HwCust  ( 6506): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1032,7 +1032,7 @@
 11-07 11:01:18.852 E/WifiCHRStateManager( 3599): cannot handle the message1001
 11-07 11:01:18.856 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:01:18.856 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 11:01:18.923 D/nativeloader( 6506): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:01:18.923 D/nativeloader( 6506): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:01:19.012 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:01:19.014 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:01:19.016 D/keystore2(  623): keystore2::security_level: name="oyna.abugeek.android" in createOperation().
@@ -1053,8 +1053,8 @@
 11-07 11:01:19.083 W/VideoCapabilities( 6506): Unsupported mime image/vnd.android.heic
 11-07 11:01:19.136 W/VideoCapabilities( 6506): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:01:19.137 W/VideoCapabilities( 6506): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:01:19.160 D/nativeloader( 6506): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:01:19.191 I/Oyna    ( 6506): start 192.168.1.5:5901
+11-07 11:01:19.160 D/nativeloader( 6506): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:01:19.191 I/Oyna    ( 6506): start WIN_PC_IP:5901
 11-07 11:01:19.196 I/HwForceDarkManager( 6506): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:01:19.199 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:01:19.208 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1122,7 +1122,7 @@
 11-07 11:01:19.270 I/Oyna    ( 6506): ack kind=2 size=41
 11-07 11:01:19.271 I/Oyna    ( 6506): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 11:01:19.271 D/InputEventReceiver( 5032): dispatchInputInterval 0
-11-07 11:01:19.274 I/Oyna    ( 6506): OYN2 UDP punch sent to 192.168.1.5:39768 from 45184
+11-07 11:01:19.274 I/Oyna    ( 6506): OYN2 UDP punch sent to WIN_PC_IP:39768 from 45184
 11-07 11:01:19.274 V/InputMethodManagerService( 1529): Enabling: SessionState{uid 10248 pid 6506 method 849035a session aee0acf channel ClientState{9943a73 uid=10248 pid=6506 displayId=0} (server)}
 11-07 11:01:19.275 V/InputMethod( 5032): bindInput(): binding=InputBinding{android.os.BinderProxy@4ff29b6 / uid 10248 / pid 6506} ic=RemoteInputConnection{idHash=#81e66b7}
 11-07 11:01:19.275 I/Oyna    ( 6506): no trust records to send
@@ -1647,11 +1647,11 @@
 11-07 11:01:22.692 I/TrafficMonitor( 1529): count:321,rx_sum:827,tx_sum:5,rxBytes:935485,during_ms:2012,rx_speed:464952.7833001988,tx_speed:165.00994035785288,rto:165.4
 11-07 11:01:22.692 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 464952 ,tx_speed = 165 ,isSpeedOk = true ,mBestSpeedInPeriod = 464952
 11-07 11:01:22.926 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:01:22.936 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:01:22.936 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:01:22.937 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:22.980 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:01:22.980 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
-11-07 11:01:22.986 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:01:22.986 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:01:22.987 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:23.217 I/OynaStats( 6506): UDP media arr=32 key=0 src=31 vkbps=3114 akbps=0 gap=32.4/48.0/52.0 ptsgap=33.3/34.4/35.7 hskip=28 qdelay=10.5/16.1/19.8 fed=31 dec=32 drop=0/0/0/0 late=0:- a2r=37.4/45.9/46.9 dlat=14.9/17.0/19.2 pres=32 pgap=33.4/50.5/50.7 stutter=0 jb=38 aq=0 at=0 dq=0 udp dgram=468 nack=0 unack=0 rrtt=0 kreq=0
 11-07 11:01:23.313 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -59, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 4260718, currentTxPackets: 33525, currentTxFailed: 4, currentRxBytes: 639145411, currentRxPackets: 555698
@@ -1800,10 +1800,10 @@
 11-07 11:01:28.880 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 11:01:28.882 I/WifiHAL (24974): send gennl msg of len : 140 to apps
 11-07 11:01:29.000 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:01:29.028 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:01:29.028 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:01:29.028 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:29.052 I/keystore2(  623): keystore2::watchdog: Watchdog thread idle -> terminating. Have a great day.
-11-07 11:01:29.068 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:01:29.068 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:01:29.069 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:01:29.178 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:01:29.178 V/AudioManager(25544): getStreamMaxVolume  treamType: 3

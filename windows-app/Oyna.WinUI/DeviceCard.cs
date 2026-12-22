@@ -50,8 +50,6 @@ public sealed class DeviceCard
 
     public bool IsLoginScreen => Role == "loginwindow";
 
-    public bool IsRoomPanel => string.Equals(Role, "room", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>One line under the name, in the §3 words.</summary>
     public string StatusLine
     {
@@ -59,19 +57,15 @@ public sealed class DeviceCard
         {
             if (NeedsUpdate)
             {
-                return "Needs an Oyna update";
-            }
-            if (IsRoomPanel)
-            {
-                return IsNearby ? "Classroom panel · Click to cast" : "Not seen nearby";
+                return Strings.Get("card.needs_update");
             }
             if (!IsKnown)
             {
-                return "New device nearby · Click to add";
+                return Strings.Get("card.new_nearby");
             }
             var state = !IsNearby
-                ? "Not seen nearby"
-                : IsLoginScreen ? "At the login screen" : "Ready";
+                ? Strings.Get("card.not_seen")
+                : IsLoginScreen ? Strings.Get("card.login_screen") : Strings.Get("card.ready");
             var lastUsed = LastUsedText(LastUsedUnix, DateTimeOffset.UtcNow);
             return lastUsed.Length == 0 ? state : $"{state} · {lastUsed}";
         }
@@ -108,34 +102,63 @@ public sealed class DeviceCard
             ? Strings.Get("devices.tier_saved")
             : Strings.Get("devices.tier_mine");
 
-    public Visibility TierBadgeVisibility => Visibility.Visible;
+    /// <summary>
+    /// Every card sits under a section heading that already says which kind it
+    /// is (My devices, Saved, Nearby), so the corner badge would only repeat it.
+    /// </summary>
+    public Visibility TierBadgeVisibility => Visibility.Collapsed;
 
-    public SolidColorBrush StatusDotBrush
+    /// <summary>
+    /// The status dot uses the theme's own brushes so it matches light and dark
+    /// mode: caution for the login screen or an update, Firuza for a new device,
+    /// a neutral grey when away, and success when it's here and ready.
+    /// </summary>
+    public Brush StatusDotBrush
     {
         get
         {
             if (NeedsUpdate || IsLoginScreen)
             {
-                return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B));
+                return ThemeBrush("SystemFillColorCautionBrush", Windows.UI.Color.FromArgb(0xFF, 0x9D, 0x5D, 0x00));
             }
             if (!IsKnown)
             {
-                return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x55, 0xC6, 0xBE));
+                return ThemeBrush("OynaAccentBrush", Windows.UI.Color.FromArgb(0xFF, 0x0E, 0x78, 0x72));
             }
             if (!IsNearby)
             {
-                return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x94, 0x9E));
+                return ThemeBrush("SystemFillColorNeutralBrush", Windows.UI.Color.FromArgb(0xFF, 0x8A, 0x94, 0x9E));
             }
-            return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x22, 0xC5, 0x5E));
+            return ThemeBrush("SystemFillColorSuccessBrush", Windows.UI.Color.FromArgb(0xFF, 0x0F, 0x7B, 0x0F));
         }
+    }
+
+    private static Brush ThemeBrush(string key, Windows.UI.Color fallback)
+    {
+        if (Application.Current?.Resources.TryGetValue(key, out var value) == true && value is Brush brush)
+        {
+            return brush;
+        }
+        return new SolidColorBrush(fallback);
     }
 
     public string CardKey => string.IsNullOrEmpty(CanonicalName) ? Name : CanonicalName;
 
-    /// <summary>Nearby and not-seen cards are dimmed (§6 Nearby card).</summary>
-    public double CardOpacity => IsKnown && IsNearby ? 1.0 : 0.72;
+    /// <summary>
+    /// Your devices that aren't around right now have a faded picture (§6).
+    /// Only the picture fades: the name and status line stay at full contrast,
+    /// and a new device nearby is never faded because it's the one to act on.
+    /// </summary>
+    public double PictureOpacity => IsKnown && !IsNearby ? 0.6 : 1.0;
 
     public double ThumbnailOpacity => IsKnown ? 0.85 : 0.3;
+
+    /// <summary>
+    /// The live picture for cards in "My devices"; every other card keeps
+    /// <see cref="PreviewSlot.None"/> and its silhouette. Set by the page
+    /// before the card is shown, and not part of <see cref="SameAs"/>.
+    /// </summary>
+    public PreviewSlot Preview { get; set; } = PreviewSlot.None;
 
     /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
     public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
@@ -146,11 +169,9 @@ public sealed class DeviceCard
     /// <summary>One spoken label for the card: name first, then the status line.</summary>
     public string AccessibleName => $"{Name}, {StatusLine}";
 
-    public string AccessibleHint => IsRoomPanel
-        ? "Casts this PC to this classroom panel"
-        : IsKnown
-            ? "Opens this device in a window"
-            : "Adds this device after you compare a code";
+    public string AccessibleHint => IsKnown
+        ? Strings.Get("card.opens_hint")
+        : Strings.Get("card.adds_hint");
 
     internal bool SameAs(DeviceCard other) =>
         Name == other.Name && CanonicalName == other.CanonicalName &&

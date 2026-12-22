@@ -1,7 +1,6 @@
 import OynaStreamCore
 import SwiftUI
 import UIKit
-import UserNotifications
 
 /// Native SwiftUI onboarding flow driven by `steps.json` for iOS/iPadOS
 /// (`welcome`, `name`, `permissions`, `pair_first` — skipping `role`).
@@ -9,17 +8,18 @@ struct OnboardingView: View {
     @Bindable var session: ClientSession
     @Bindable var store: OnboardingStore
     var onOpenByAddress: () -> Void = {}
+    /// Opens the camera to scan the code another device shows.
+    var onScan: () -> Void = {}
 
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var stepIndex = 0
     @State private var deviceNameDraft = ""
     @State private var nameError: String?
-    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var localNetworkTriggered = false
+    @State private var showsLookingHelp = false
 
     private var steps: [OnboardingStepSpec] { store.iosSteps }
 
@@ -85,12 +85,6 @@ struct OnboardingView: View {
         .onAppear {
             deviceNameDraft = session.myDeviceName
             session.discovery.start()
-            Task { await refreshNotificationStatus() }
-        }
-        .onChange(of: scenePhase) {
-            if scenePhase == .active {
-                Task { await refreshNotificationStatus() }
-            }
         }
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: stepIndex)
     }
@@ -142,7 +136,7 @@ struct OnboardingView: View {
                        title: "Share clipboard and files",
                        detail: "Move text and files directly between your own devices.")
             featureRow(icon: "lock.shield",
-                       title: "Private and peer-to-peer",
+                       title: "Private, device to device",
                        detail: "No accounts, no cloud servers, and no data collection.")
         }
     }
@@ -189,7 +183,7 @@ struct OnboardingView: View {
                     OynaMarkView(size: 20)
                 }
                 .padding(14)
-                .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+                .background(Color.oynaSurface, in: .rect(cornerRadius: OynaRadius.panel))
             }
         }
     }
@@ -207,32 +201,16 @@ struct OnboardingView: View {
                 reason: "Find and connect to your devices on the same Wi-Fi.",
                 granted: session.discovery.localNetworkPermission == .granted,
                 denied: session.discovery.localNetworkPermission == .denied,
-                buttonTitle: session.discovery.localNetworkPermission == .denied ? "Open Settings" : (localNetworkTriggered ? "Open Settings" : "Allow")
+                // "Open Settings" only once iOS has really said no; while its
+                // own prompt is up, or after a yes, the button stays "Allow".
+                buttonTitle: session.discovery.localNetworkPermission == .denied ? "Open Settings" : "Allow"
             ) {
-                if session.discovery.localNetworkPermission == .denied || localNetworkTriggered {
+                if session.discovery.localNetworkPermission == .denied {
                     openAppSettings()
                 } else {
                     localNetworkTriggered = true
                     session.discovery.stop()
                     session.discovery.start()
-                }
-            }
-
-            permissionCard(
-                icon: "bell.badge",
-                title: "Notifications",
-                reason: "Show alerts when a connection or pairing request arrives.",
-                granted: notificationStatus == .authorized || notificationStatus == .provisional,
-                denied: notificationStatus == .denied,
-                buttonTitle: notificationStatus == .denied ? "Open Settings" : "Allow"
-            ) {
-                if notificationStatus == .denied {
-                    openAppSettings()
-                } else {
-                    Task {
-                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-                        await refreshNotificationStatus()
-                    }
                 }
             }
         }
@@ -241,14 +219,28 @@ struct OnboardingView: View {
     private var pairFirstStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             if session.discovery.hosts.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Looking for nearby hosts…")
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Looking for your devices…")
+                            .foregroundStyle(.secondary)
+                    }
+                    // After 15 s with nothing, say what usually fixes it.
+                    if showsLookingHelp {
+                        Text("Make sure Oyna is open on the other device and both are on the same Wi-Fi.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+                .background(Color.oynaSurface, in: .rect(cornerRadius: OynaRadius.panel))
+                .task {
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled else { return }
+                    withAnimation { showsLookingHelp = true }
+                }
             } else {
                 Text("Nearby")
                     .font(.headline)
@@ -281,19 +273,34 @@ struct OnboardingView: View {
                                 .foregroundStyle(Color.oynaAccent)
                         }
                         .padding(14)
-                        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+                        .background(Color.oynaSurface, in: .rect(cornerRadius: OynaRadius.panel))
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            Button {
-                store.completeOnboarding()
-                onOpenByAddress()
-            } label: {
-                Label("Open by address", systemImage: "network")
+            // Phones and tablets usually add a computer by scanning the code
+            // it shows. Typing an address is a developer tool, as on Devices.
+            if ScanSheet.isAvailable {
+                Button {
+                    store.completeOnboarding()
+                    onScan()
+                } label: {
+                    Label("Scan the code on the other device", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
-            .buttonStyle(.bordered)
+            if DeveloperMode.isOn {
+                Button {
+                    store.completeOnboarding()
+                    onOpenByAddress()
+                } label: {
+                    Label("Open by address", systemImage: "network")
+                }
+                .buttonStyle(.bordered)
+            }
         }
     }
 
@@ -378,11 +385,6 @@ struct OnboardingView: View {
         }
     }
 
-    private func refreshNotificationStatus() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationStatus = settings.authorizationStatus
-    }
-
     private func openAppSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         openURL(url)
@@ -405,7 +407,7 @@ struct OnboardingView: View {
         case "name":
             return "Choose the name your other devices see when you connect."
         case "permissions":
-            return "Allow these so Oyna can find your devices and let you know when they connect."
+            return "Allow this so Oyna can find your devices on the same Wi-Fi."
         case "pair_first":
             return "Open Oyna on another device on the same Wi-Fi, or skip and pair anytime later."
         default:
@@ -472,12 +474,11 @@ struct OnboardingView: View {
                 } else {
                     Button(buttonTitle, action: action)
                         .buttonStyle(.bordered)
-                        .controlSize(.small)
                 }
             }
         }
         .padding(14)
-        .background(Color.oynaSurface, in: .rect(cornerRadius: 14))
+        .background(Color.oynaSurface, in: .rect(cornerRadius: OynaRadius.panel))
     }
 }
 

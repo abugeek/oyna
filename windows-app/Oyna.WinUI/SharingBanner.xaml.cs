@@ -20,7 +20,7 @@ public sealed partial class SharingBanner : Window
     public SharingBanner()
     {
         InitializeComponent();
-        Title = "Oyna is sharing this PC";
+        Title = Strings.Get("sharebanner.title");
         var presenter = OverlappedPresenter.Create();
         presenter.IsAlwaysOnTop = true;
         presenter.IsResizable = false;

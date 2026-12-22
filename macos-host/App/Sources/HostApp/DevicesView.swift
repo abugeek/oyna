@@ -110,13 +110,13 @@ struct DevicesGrid: View {
     var body: some View {
         Group {
             if model.cards.isEmpty && !showsBanners {
-                EmptyDevicesView(looking: !model.hasScannedOnce)
+                EmptyDevicesView(looking: !model.hasScannedOnce, onAddDevice: { host.pairDevice() })
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         banners
                         if model.cards.isEmpty {
-                            EmptyDevicesView(looking: !model.hasScannedOnce)
+                            EmptyDevicesView(looking: !model.hasScannedOnce, onAddDevice: { host.pairDevice() })
                                 .frame(minHeight: 260)
                         } else {
                             section(L("devices.section_mine", "My Devices"), cards: model.cards.filter(\.isMine))
@@ -237,7 +237,7 @@ struct DevicesGrid: View {
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button(L("devices.dismiss", "Got it")) {
+                Button(L("hint.got_it", "Got it")) {
                     probe.markHintSeen("first_drop")
                 }
                 .oynaGlassButton()
@@ -257,7 +257,8 @@ struct DevicesGrid: View {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                     ForEach(cards) { card in
                         DeviceCardView(card: card, preview: model.previewImages[card.id],
-                                       justAdded: model.justAdded == card.id) {
+                                       justAdded: model.justAdded == card.id,
+                                       connectedNow: isConnectedNow(card)) {
                             model.activate(card)
                         }
                         .contextMenu { menu(for: card) }
@@ -265,6 +266,13 @@ struct DevicesGrid: View {
                 }
             }
         }
+    }
+
+    /// Whether this paired device has a session open on this Mac right now,
+    /// matched by its device key (names repeat; keys do not).
+    private func isConnectedNow(_ card: DeviceCard) -> Bool {
+        guard let key = card.stored?.publicKey else { return false }
+        return host.viewers.contains { $0.publicKey == key }
     }
 
     @ViewBuilder
@@ -406,6 +414,8 @@ struct DeviceCardView: View {
     /// The last still picture of this device's screen, for the person's own devices.
     var preview: NSImage? = nil
     let justAdded: Bool
+    /// It has a session open on this Mac right now (a phone using this Mac).
+    var connectedNow: Bool = false
     let onOpen: () -> Void
     @State private var hovering = false
     @State private var bloomScale: CGFloat = 1
@@ -415,25 +425,28 @@ struct DeviceCardView: View {
     var body: some View {
         Button(action: onOpen) {
             ZStack(alignment: .bottomLeading) {
+                // Only the picture fades for one of your devices that isn't
+                // around; the name plate keeps full contrast so it stays
+                // readable, and a new device nearby is never faded.
                 thumbnail
+                    .opacity(card.isKnown && !card.isNearby ? 0.6 : 1)
                 plate
             }
             .aspectRatio(16 / 10, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous)
                     .strokeBorder(card.isKnown ? Color.primary.opacity(0.08) : Color.secondary.opacity(0.5),
                                   style: StrokeStyle(lineWidth: 1, dash: card.isKnown ? [] : [5, 4]))
             }
             .shadow(color: .black.opacity(hovering ? 0.18 : 0.08), radius: hovering ? 14 : 6, y: hovering ? 6 : 2)
             .scaleEffect(hovering ? 1.02 : 1)
             .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous)
                     .strokeBorder(Color.oynaAccent, lineWidth: 3)
                     .opacity(bloomRing)
             }
             .scaleEffect(bloomScale)
-            .opacity(card.isKnown && card.isNearby ? 1 : 0.72)
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -445,7 +458,7 @@ struct DeviceCardView: View {
         .onChange(of: justAdded) { added in if added { playBloom() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.displayName)
-        .accessibilityValue(card.statusLine)
+        .accessibilityValue(statusText)
         .accessibilityHint(card.isKnown
                            ? L("card.hint_open", "Opens this device in a window")
                            : L("card.hint_add", "Adds this device after you compare a code"))
@@ -473,7 +486,8 @@ struct DeviceCardView: View {
                     .transition(.opacity)
                     .accessibilityHidden(true)
             } else {
-                Image(systemName: deviceSymbol(name: card.displayName, isLoginWindow: card.isLoginWindow))
+                Image(systemName: deviceSymbol(name: card.displayName, platform: card.stored?.platformRaw,
+                                               isLoginWindow: card.isLoginWindow))
                     .font(.system(size: 42, weight: .light))
                     .foregroundStyle(.white.opacity(0.85))
                     .offset(y: -14)
@@ -500,7 +514,7 @@ struct DeviceCardView: View {
                         .fill(statusDotColor)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
-                    Text(card.statusLine)
+                    Text(statusText)
                         .font(.caption)
                         .foregroundStyle(statusColor)
                         .lineLimit(2)
@@ -530,17 +544,37 @@ struct DeviceCardView: View {
         return .secondary
     }
 
+    /// Whether the card is resting, so a live state can replace its line.
+    private var isResting: Bool { card.phase == .idle || card.phase == .unreachable }
+
+    /// The line under the name. A device using this Mac says so; a paired
+    /// phone, which never shows up nearby, says when it last connected.
+    private var statusText: String {
+        guard isResting else { return card.statusLine }
+        if connectedNow { return L("card.connected_now", "Connected now") }
+        if card.opensThisMacOnly, let lastSeen = card.stored?.lastSeen, lastSeen > 0 {
+            var seen = card
+            seen.lastUsed = Date(timeIntervalSince1970: TimeInterval(lastSeen))
+            if let line = seen.lastUsedLine { return "\(card.statusLine) · \(line)" }
+        }
+        return card.statusLine
+    }
+
     private var statusDotColor: Color {
         if case .failed = card.phase { return .orange }
+        if connectedNow && isResting { return .green }
         if card.phase == .unreachable { return .secondary }
         if card.isLoginWindow { return .orange }
         if !card.isKnown { return Color.oynaAccent }
         return card.isNearby ? .green : .secondary
     }
 
-    private func deviceSymbol(name: String, isLoginWindow: Bool) -> String {
+    private func deviceSymbol(name: String, platform: Platform?, isLoginWindow: Bool) -> String {
         if isLoginWindow { return "lock.display" }
         let lower = name.lowercased()
+        if platform == .ios || platform == .android {
+            return lower.contains("ipad") || lower.contains("tab") ? "ipad" : "iphone"
+        }
         if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
             return "ipad"
         }
@@ -559,27 +593,48 @@ struct DeviceCardView: View {
 /// No devices yet: say what to do and keep watching (F1 step 2).
 struct EmptyDevicesView: View {
     let looking: Bool
+    var onAddDevice: (() -> Void)? = nil
+    @ObservedObject private var localNetwork = LocalNetworkProbe.shared
 
     var body: some View {
         VStack(spacing: 16) {
             OynaMark(size: 64)
             Text(L("devices.empty_title", "Open Oyna on your other device"))
                 .font(OynaFont.title2)
-            Text(L("devices.empty_body",
-                   "Both devices need to be on the same Wi-Fi. It will appear here by itself."))
+            Text(L("devices.empty_body_add",
+                   "Computers on the same Wi-Fi appear here by themselves. To add a phone or tablet, show it a code from this Mac."))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            if let onAddDevice {
+                Button(L("this_mac.add_device", "Add a device…"), action: onAddDevice)
+                    .oynaProminentButton()
+                    .controlSize(.large)
+            }
+            if localNetwork.access == .denied {
+                // A refused grant is not "nothing nearby": say so, and where.
+                VStack(spacing: 8) {
+                    Label(L("devices.local_network_off", "Local Network is off for Oyna, so nothing nearby can show here."),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                    Button(L("onboarding.open_settings", "Open Settings")) { localNetwork.openSettings() }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
+        // .contain, not .combine: the Add and Open Settings buttons must stay
+        // reachable as buttons with VoiceOver.
+        .accessibilityElement(children: .contain)
+        .onAppear { localNetwork.check() }
     }
 }
 
@@ -694,7 +749,7 @@ struct PairingSheet: View {
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 14) {
-                Text(grouped(prompt.digits))
+                Text(groupedPairingDigits(prompt.digits))
                     .font(OynaFont.digits(size: 52))
                     .tracking(4)
                     .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", prompt.digits))
@@ -703,12 +758,20 @@ struct PairingSheet: View {
             }
             .padding(.vertical, 20)
             .padding(.horizontal, 32)
-            .oynaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .oynaGlass(in: RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
 
             if typing {
                 TextField(L("pair_sheet.type_placeholder", "The six digits on the other screen"), text: $typed)
                     .textFieldStyle(.roundedBorder)
+                    .font(OynaFont.digits(size: 20))
+                    .multilineTextAlignment(.center)
                     .frame(width: 280)
+                    // Six digits, nothing else: spaces and letters drop out as
+                    // they're typed so the button only lights up when it can work.
+                    .onChange(of: typed) { value in
+                        let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                        if digits != value { typed = digits }
+                    }
             }
 
             if typing {
@@ -720,7 +783,7 @@ struct PairingSheet: View {
                         onAnswer(.enterCode(code: typed.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
                     .oynaProminentButton()
-                    .disabled(typed.count < 4)
+                    .disabled(typed.count != 6)
                     .keyboardShortcut(.defaultAction)
                 }
                 .controlSize(.large)
@@ -749,7 +812,7 @@ struct PairingSheet: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: OynaRadius.panel, style: .continuous))
                 }
 
                 HStack(spacing: 12) {
@@ -778,10 +841,12 @@ struct PairingSheet: View {
         .frame(width: 540)
     }
 
-    private func grouped(_ digits: String) -> String {
-        guard digits.count == 6 else { return digits }
-        return "\(digits.prefix(3)) \(digits.suffix(3))"
-    }
+}
+
+/// "123 456": the six pairing digits in two groups of three, the same on every screen.
+func groupedPairingDigits(_ digits: String) -> String {
+    guard digits.count == 6 else { return digits }
+    return "\(digits.prefix(3)) \(digits.suffix(3))"
 }
 
 /// Developer path (N6): open a device discovery cannot see.

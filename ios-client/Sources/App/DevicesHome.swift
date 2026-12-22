@@ -1,7 +1,6 @@
 import OynaStreamCore
 import SwiftUI
 import UIKit
-import UserNotifications
 
 /// The home of the app (§4): Devices, This device and Settings, the same
 /// three places on every platform. The tab bar on iPhone becomes a glass
@@ -100,8 +99,8 @@ struct DevicesPage: View {
     @State private var wakingID: String?
     @State private var wakeMessage: String?
     @State private var staleDevices: [TrustedDevice] = []
-    @State private var notificationsDenied = false
     @State private var actionError: String?
+    @State private var confirmingForget: DeviceCardModel?
     /// Live pictures of the person's own nearby devices (wire command 30).
     @State private var previews = CardPreviews()
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -151,22 +150,72 @@ struct DevicesPage: View {
         [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 220), spacing: 14)]
     }
 
+    // The compiler gives up on one long modifier chain, so the alerts live here.
+    private func alerts<V: View>(_ content: V) -> some View {
+        content
+        // Removing a device is a step back to pairing it again, so it asks
+        // first, the same as on This device.
+        .confirmationDialog(
+            "Remove \(confirmingForget?.name ?? "")?",
+            isPresented: Binding(
+                get: { confirmingForget != nil },
+                set: { if !$0 { confirmingForget = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: confirmingForget
+        ) { card in
+            Button("Remove", role: .destructive) {
+                if case .saved(let host, _) = card.kind {
+                    previews.forget(card.id)
+                    session.forgetHost(host)
+                }
+                confirmingForget = nil
+            }
+            Button("Cancel", role: .cancel) { confirmingForget = nil }
+        } message: { _ in
+            Text("To use it again, you'll pair it with a code.")
+        }
+        .alert("Couldn't update devices", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
+        .alert(
+            notSharingCard?.name ?? "",
+            isPresented: Binding(
+                get: { notSharingCard != nil },
+                set: { if !$0 { notSharingCard = nil } }
+            ),
+            presenting: notSharingCard
+        ) { card in
+            Button("OK", role: .cancel) {}
+            Button("Try anyway") { startOpening(card) }
+        } message: { card in
+            Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
+        }
+    }
+
     var body: some View {
         let all = cards
         let knownMine = all.filter { $0.isKnown && $0.isMine }
         let knownSaved = all.filter { $0.isKnown && !$0.isMine }
         let nearbyCards = all.filter { !$0.isKnown }
 
-        Group {
+        alerts(Group {
             if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
-                && session.discovery.localNetworkPermission != .denied && !notificationsDenied {
-                EmptyDevicesView(status: session.discovery.status)
+                && session.discovery.localNetworkPermission != .denied {
+                EmptyDevicesView(status: session.discovery.status, onScan: { showsScanner = true })
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         bannersView(hasKnownDevices: !knownMine.isEmpty || !knownSaved.isEmpty)
                         if all.isEmpty {
-                            EmptyDevicesView(status: session.discovery.status)
+                            EmptyDevicesView(status: session.discovery.status,
+                                             lookingIsOff: session.discovery.localNetworkPermission == .denied,
+                                             onScan: { showsScanner = true })
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 24)
                         } else {
@@ -203,39 +252,17 @@ struct DevicesPage: View {
         )) {
             Button("OK", role: .cancel) {}
         }
-        .alert("Couldn't update devices", isPresented: Binding(
-            get: { actionError != nil },
-            set: { if !$0 { actionError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(actionError ?? "")
-        }
-        .alert(
-            notSharingCard?.name ?? "",
-            isPresented: Binding(
-                get: { notSharingCard != nil },
-                set: { if !$0 { notSharingCard = nil } }
-            ),
-            presenting: notSharingCard
-        ) { card in
-            Button("OK", role: .cancel) {}
-            Button("Try anyway") { startOpening(card) }
-        } message: { card in
-            Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
-        }
+        )
         .onChange(of: session.isConnecting) { if !session.isConnecting { openingID = nil } }
         .onChange(of: session.pairedCount) { bloomID = openingID }
         .onChange(of: session.deviceRefreshToken) { reloadCoreState() }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 reloadCoreState()
-                Task { await refreshPermissions() }
             }
         }
         .task {
             reloadCoreState()
-            await refreshPermissions()
         }
         .task {
             // Each card is asked at most every 30 s; this only looks for cards that are due.
@@ -258,11 +285,11 @@ struct DevicesPage: View {
             )
         }
 
-        if session.discovery.localNetworkPermission == .denied || notificationsDenied {
+        if session.discovery.localNetworkPermission == .denied {
             NoticeBanner(
                 icon: "exclamationmark.triangle.fill",
                 tint: .orange,
-                message: String(localized: "Some permissions are off. Oyna needs Local Network and Notifications to find and connect to your devices."),
+                message: String(localized: "Local Network is off for Oyna, so it can't find or connect to your devices. Turn it on in Settings."),
                 primaryTitle: "Open Settings",
                 primaryAction: {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -316,10 +343,9 @@ struct DevicesPage: View {
                             if card.canWake {
                                 Button("Wake", systemImage: "power") { wake(card) }
                             }
-                            if case .saved(let host, _) = card.kind {
+                            if case .saved = card.kind {
                                 Button("Remove", systemImage: "trash", role: .destructive) {
-                                    previews.forget(card.id)
-                                    session.forgetHost(host)
+                                    confirmingForget = card
                                 }
                             }
                         } preview: {
@@ -372,7 +398,10 @@ struct DevicesPage: View {
             let sent = await Task.detached { (try? CoreDevice.shared.wake(publicKey: key)) != nil }.value
             guard sent else {
                 wakingID = nil
-                wakeMessage = String(localized: "Couldn't wake \(card.name).")
+                // iOS lets an app send the network-wide wake signal only once
+                // Apple grants it the multicast networking permission. Until
+                // the app is signed with it, sending fails here: say so plainly.
+                wakeMessage = String(localized: "This iPhone couldn't send the wake signal to \(card.name). iOS only lets Oyna do that once Apple grants it a network permission. For now, wake it from another of your devices or with its power button.")
                 return
             }
             for _ in 0..<30 {
@@ -395,11 +424,6 @@ struct DevicesPage: View {
         let my = (try? CoreDevice.shared.myDevices()) ?? []
         myDeviceKeys = Set(my.map(\.publicKey))
         staleDevices = (try? CoreDevice.shared.staleMyDevices()) ?? []
-    }
-
-    private func refreshPermissions() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationsDenied = settings.authorizationStatus == .denied
     }
 
     private func removeStaleDevices(_ devices: [TrustedDevice]) {
@@ -530,7 +554,8 @@ struct DeviceCardView: View {
                                 Image(systemName: deviceSymbol(name: card.name, platform: card.device?.platform,
                                                                isLoginWindow: card.isLoginWindow))
                                     .font(.system(size: min(symbolSize, 64), weight: .light))
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    // On a new device's pale card, white would vanish in light mode.
+                                    .foregroundStyle(card.isKnown ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(Color.oynaAccent))
                             }
                             if opening || waking {
                                 ProgressView()
@@ -540,6 +565,9 @@ struct DeviceCardView: View {
                         }
                         .offset(y: -16)
                     }
+                    // Only the picture fades for one of your devices that's away;
+                    // the name plate below keeps full contrast.
+                    .opacity(card.isKnown && !card.isNearby ? 0.6 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text(card.name).font(.headline).lineLimit(1)
@@ -580,7 +608,6 @@ struct DeviceCardView: View {
                     .strokeBorder(Color.oynaAccent, lineWidth: 3)
                     .opacity(bloomRing)
             }
-            .opacity(card.isKnown && !card.isNearby ? 0.7 : 1)
         }
         .scaleEffect(bloomScale)
         .onChange(of: bloom) { playBloom() }
@@ -657,6 +684,10 @@ struct CardPressStyle: ButtonStyle {
 /// No devices yet: say what to do and keep watching (F1 step 2).
 struct EmptyDevicesView: View {
     let status: String
+    /// Local Network is off: nothing can show up, so don't pretend to look.
+    var lookingIsOff = false
+    /// Opens the camera to scan the code the other device shows.
+    var onScan: (() -> Void)? = nil
 
     var body: some View {
         ContentUnavailableView {
@@ -668,9 +699,22 @@ struct EmptyDevicesView: View {
         } description: {
             Text("Both devices need to be on the same Wi-Fi. It will appear here by itself.")
         } actions: {
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("Looking nearby…").foregroundStyle(.secondary)
+            VStack(spacing: 14) {
+                if let onScan, ScanSheet.isAvailable {
+                    Button(action: onScan) {
+                        Label("Scan code to add", systemImage: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.oynaAccent)
+                    .controlSize(.large)
+                }
+                if !lookingIsOff {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Looking nearby…").foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
         }
     }
@@ -690,6 +734,7 @@ struct ThisDevicePage: View {
     @State private var editingDevice: TrustedDevice?
     @State private var nicknameDraft = ""
     @State private var confirmingRemoveMine: TrustedDevice?
+    @State private var confirmingRemoveSaved: TrustedDevice?
 
     private var visibleStaleDevices: [TrustedDevice] {
         staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
@@ -784,15 +829,12 @@ struct ThisDevicePage: View {
                     SavedDeviceRow(
                         device: device,
                         subtitle: deviceSubtitle(device),
-                        onSetAskEachTime: { ask in setAskEachTime(device, ask: ask) },
-                        onToggleClipboard: { enabled in setPermissions(device, clipboard: enabled, files: device.permissions.files) },
-                        onToggleFiles: { enabled in setPermissions(device, clipboard: device.permissions.clipboard, files: enabled) },
                         onPromoteToMine: { promoteToMine(device) },
                         onRename: {
                             editingDevice = device
                             nicknameDraft = device.nickname ?? ""
                         },
-                        onRemove: { removeSaved(device) }
+                        onRemove: { confirmingRemoveSaved = device }
                     )
                 }
             } header: {
@@ -818,6 +860,24 @@ struct ThisDevicePage: View {
             }
         } message: {
             Text("Only this device shows this nickname.")
+        }
+        .confirmationDialog(
+            "Remove \(confirmingRemoveSaved?.displayName ?? "")?",
+            isPresented: Binding(
+                get: { confirmingRemoveSaved != nil },
+                set: { if !$0 { confirmingRemoveSaved = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                if let device = confirmingRemoveSaved {
+                    removeSaved(device)
+                }
+                confirmingRemoveSaved = nil
+            }
+            Button("Cancel", role: .cancel) { confirmingRemoveSaved = nil }
+        } message: {
+            Text("To use it again, you'll pair it with a code.")
         }
         .confirmationDialog(
             "Remove \(confirmingRemoveMine?.displayName ?? "")?",
@@ -864,32 +924,6 @@ struct ThisDevicePage: View {
         } catch {
             loadError = String(localized: "The device list couldn't be read.")
         }
-    }
-
-    private func setAskEachTime(_ device: TrustedDevice, ask: Bool) {
-        do {
-            try CoreDevice.shared.setAskEachTime(device.publicKey, ask: ask)
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That setting couldn't be saved. Try again.")
-        }
-        load()
-    }
-
-    private func setPermissions(_ device: TrustedDevice, clipboard: Bool, files: Bool) {
-        let updated = Permissions(
-            view: device.permissions.view,
-            control: device.permissions.control,
-            clipboard: clipboard,
-            files: files
-        )
-        do {
-            try CoreDevice.shared.setPermissions(device.publicKey, permissions: updated)
-            loadError = nil
-        } catch {
-            loadError = String(localized: "Permissions couldn't be updated. Try again.")
-        }
-        load()
     }
 
     private func promoteToMine(_ device: TrustedDevice) {
@@ -969,9 +1003,6 @@ struct ThisDevicePage: View {
 private struct SavedDeviceRow: View {
     let device: TrustedDevice
     let subtitle: String
-    let onSetAskEachTime: (Bool) -> Void
-    let onToggleClipboard: (Bool) -> Void
-    let onToggleFiles: (Bool) -> Void
     let onPromoteToMine: () -> Void
     let onRename: () -> Void
     let onRemove: () -> Void
@@ -986,18 +1017,6 @@ private struct SavedDeviceRow: View {
                     .foregroundStyle(.secondary)
             }
 
-            Toggle("Ask me each time", isOn: Binding(
-                get: { device.askEachTime },
-                set: { onSetAskEachTime($0) }
-            ))
-            Toggle("Clipboard", isOn: Binding(
-                get: { device.permissions.clipboard },
-                set: { onToggleClipboard($0) }
-            ))
-            Toggle("Files", isOn: Binding(
-                get: { device.permissions.files },
-                set: { onToggleFiles($0) }
-            ))
 
             VStack(alignment: .leading, spacing: 8) {
                 Button("Make it my device", action: onPromoteToMine)
@@ -1086,6 +1105,10 @@ struct SettingsSheet: View {
                             UserDefaults.standard.set([selectedLanguage], forKey: "AppleLanguages")
                         }
                     }
+                    // iOS only reads the language at launch, so say when it applies.
+                    Text("Oyna switches language the next time you open it.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("How touch works") {
                     Text("Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom. Tap with three fingers to show the controls.")
@@ -1224,6 +1247,12 @@ struct AddressSheet: View {
 
 // MARK: - Pairing
 
+/// "123 456": the six pairing digits in two groups of three, the same on every screen.
+func groupedPairingDigits(_ digits: String) -> String {
+    guard digits.count == 6 else { return digits }
+    return "\(digits.prefix(3)) \(digits.suffix(3))"
+}
+
 /// F2: both screens show the same six digits and four emblems.
 struct PairingSheet: View {
     let prompt: PairingPrompt
@@ -1240,19 +1269,22 @@ struct PairingSheet: View {
                 OynaMarkView(size: 40)
                 VStack(spacing: 6) {
                     Text("Add \(prompt.peerName)?").font(OynaFont.title2)
-                    Text("Do the codes match?").foregroundStyle(.secondary)
+                    Text("Check that both screens show the same code.").foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
                 VStack(spacing: 16) {
-                    Text(prompt.digits)
+                    Text(groupedPairingDigits(prompt.digits))
                         .font(OynaFont.digits(size: 52))
                         .tracking(4)
+                        // Six digits stay on one line, even at the largest text sizes.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .accessibilityLabel(Text("Code \(prompt.digits)"))
                     EmblemShapesView(shapes: prompt.shapes, colors: prompt.colors)
                 }
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
-                .glassEffect(.regular, in: .rect(cornerRadius: 28))
+                .glassEffect(.regular, in: .rect(cornerRadius: OynaRadius.card))
 
                 // One question decides the trust level: mine, saved, or this visit only.
                 VStack(spacing: 10) {
@@ -1295,6 +1327,12 @@ struct PairingSheet: View {
                         .accessibilityHint("Lets it in this time only. Nothing is saved.")
                         .accessibilityIdentifier("pairOnceButton")
                 }
+
+                // A mismatch is the one answer that matters for safety, so it
+                // gets its own clear button rather than hiding behind Cancel.
+                Button("The codes don't match", role: .destructive) { finish(.reject) }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("pairRejectButton")
 
                 HStack(spacing: 16) {
                     Button("Can't see the other screen?") { finish(.showOnly) }

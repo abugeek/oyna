@@ -82,10 +82,15 @@ enum ForgetEverything {
         }
     }
 
+    /// Stops everything that holds the identity open (the host and the
+    /// viewer core). Set by the app delegate; runs after the unlock.
+    @MainActor static var beforeErase: (() -> Void)?
+
     /// Runs the unlock, then erases. Throws `Failure.cancelled` when the person
     /// dismisses the prompt, which is not an error worth an alert.
-    static func run() throws {
+    @MainActor static func run() throws {
         try unlock()
+        beforeErase?()
 
         var problems: [String] = []
         // The identity goes first: if anything after it fails, the app is
@@ -111,6 +116,22 @@ enum ForgetEverything {
         if !problems.isEmpty {
             throw Failure.partial(problems.joined(separator: "; "))
         }
+    }
+
+    /// Opens a fresh copy of Oyna and quits this one, so setup starts again
+    /// with a new identity instead of the one still held in memory.
+    @MainActor static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Wait for this process to exit, then open the app again.
+        task.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; open \"$0\"", path]
+        do {
+            try task.run()
+        } catch {
+            log("forget: could not schedule the relaunch: \(error)")
+        }
+        NSApp.terminate(nil)
     }
 
     /// Device-owner authentication: Touch ID, or the login password when the

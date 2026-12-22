@@ -18,7 +18,7 @@ Ctrl+Alt gives the mouse back.
 
 | Check | Where | Result |
 |---|---|---|
-| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj` | rig (`abupc`, Windows 11, RTX 5070) | succeeded, 0 warnings, 0 errors |
+| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj` | rig (`win-pc`, Windows 11, RTX 5070) | succeeded, 0 warnings, 0 errors |
 | `dotnet test Oyna.WinUI.Tests/Oyna.WinUI.Tests.csproj` | rig | 13 tests, 0 failures |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini (macOS 27.2, arm64) | 64 test binaries, 1010 tests, 0 failures |
 | `cargo fmt --all -- --check` | Mac mini | clean |

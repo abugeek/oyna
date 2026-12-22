@@ -19,7 +19,9 @@
  * Threading: discovery and session callbacks run on Rust threads; a UI must
  * marshal them to its own dispatcher. Every function may be called from any
  * thread except oyna_discovery_stop (joins the scan thread) and
- * oyna_session_free (call only after the session reported CLOSED or FAILED).
+ * oyna_session_free, which may be called at any time from a thread that is
+ * not inside a session callback: it starts no callback after it, not even
+ * CLOSED, and returns once the running ones have returned.
  */
 #ifndef OYNA_WIN_FFI_H
 #define OYNA_WIN_FFI_H
@@ -30,7 +32,7 @@
 extern "C" {
 #endif
 
-#define OYNA_WIN_FFI_ABI_VERSION 16u
+#define OYNA_WIN_FFI_ABI_VERSION 19u
 
 /* Controller driver state (ABI 10, OynaHostStatus.controller_driver). */
 #define OYNA_DRIVER_MISSING 0 /* not installed: offer the installer */
@@ -299,6 +301,20 @@ void *oyna_session_connect(const OynaConnectRequest *request,
 
 int32_t oyna_session_disconnect(void *session);
 void oyna_session_free(void *session);
+
+/* ABI 19: one still picture of a paired device for its card, as BGRA
+ * (top-down, opaque). Blocks up to a few seconds; call off the UI thread.
+ * request must use OYNA_AUTH_DEVICE; codec, size and transport are replaced
+ * (H.264 at 480x270 over TCP). Writes the size to out_width/out_height and
+ * width*height*4 bytes to out_bgra. Returns OYNA_ERROR_INVALID_ARGUMENT
+ * (size written) when capacity is too small, OYNA_ERROR_NOT_CONNECTED when
+ * no picture came, OYNA_ERROR_NOT_AVAILABLE off Windows. Sides are at most
+ * OYNA_THUMBNAIL_MAX_SIDE. */
+#define OYNA_THUMBNAIL_MAX_SIDE 1920u
+int32_t oyna_thumbnail_fetch(const OynaConnectRequest *request,
+                             const void *identity, uint8_t *out_bgra,
+                             uintptr_t capacity, uint32_t *out_width,
+                             uint32_t *out_height);
 int32_t oyna_session_state(const void *session);
 int32_t oyna_session_metrics(const void *session, OynaMetrics *out_metrics);
 int32_t oyna_session_media_path_stats(const void *session, OynaMediaPathStats *out_stats);
@@ -575,6 +591,26 @@ int32_t oyna_host_ack_files(const void *host);
 int32_t oyna_host_viewer_name(const void *host, char *buffer, uintptr_t capacity);
 /* ABI 16: empty the list of past sessions in <device_dir>/sessions.json. */
 int32_t oyna_host_clear_history(const void *host);
+/* ABI 19: whether the trusted device with this 32-byte public key is
+ * connected to this PC now; writes 1 or 0 to out_connected. A visitor
+ * without a trust record never counts. */
+int32_t oyna_host_device_connected(const void *host, const uint8_t *public_key,
+                                   uint8_t *out_connected);
+/* ABI 18: send files from this PC to the device connected now. paths holds
+ * count NUL-terminated UTF-8 paths (1 to 256). On OYNA_OK the device's name is
+ * written to name_buffer and the transfer runs in the session;
+ * OYNA_ERROR_NOT_CONNECTED means no device is connected, and
+ * OYNA_ERROR_NOT_AVAILABLE that a transfer is already running. */
+int32_t oyna_host_send_files(const void *host, const char *const *paths, uint32_t count,
+                             char *name_buffer, uintptr_t name_capacity);
+#define OYNA_SEND_NONE 0
+#define OYNA_SEND_DELIVERED 1
+#define OYNA_SEND_NOT_DELIVERED 2
+/* ABI 18: how the last transfer from this PC ended, once. out_state is one of
+ * OYNA_SEND_*; with a result, buffer gets one sentence for the banner and the
+ * result is forgotten. */
+int32_t oyna_host_send_result(const void *host, char *buffer, uintptr_t capacity,
+                              int32_t *out_state);
 /* NUL-terminated engine error for the latest failure; writes at most
  * capacity-1 bytes plus the terminator. */
 int32_t oyna_host_error(const void *host, char *buffer, uintptr_t capacity);
@@ -598,8 +634,13 @@ int32_t oyna_host_is_paused(const void *host, int32_t *out_paused);
 
 int32_t oyna_host_set_paused(const void *host, int32_t paused);
 
-#define OYNA_PROMPT_CONSENT 0   /* peer = address; digits, shapes, colors null */
+#define OYNA_PROMPT_CONSENT 0   /* peer = address; shapes, colors null; digits null
+                                   or (ABI 19) the name a visitor gave itself */
 #define OYNA_PROMPT_PAIRING 1   /* peer = name; digits = 6 ASCII; 4 shapes, 4 colors */
+#define OYNA_PROMPT_REMEMBER 2  /* ABI 17: peer = address; digits as for CONSENT;
+                                   rest null; YES remembers it */
+#define OYNA_PROMPT_FILES 3     /* ABI 17: peer = address; digits = file list, one per
+                                   line, "!!" lines mark risky ones; YES receives */
 
 #define OYNA_PROMPT_DENY 0      /* consent answers */
 #define OYNA_PROMPT_VIEW_ONLY 1

@@ -22,4 +22,8 @@ impl Clipboard for MacClipboard {
     fn write_text(&self, text: &str) -> bool {
         crate::ffi_clipboard::write_text(text)
     }
+
+    fn change_count(&self) -> Option<u64> {
+        Some(crate::ffi_clipboard::change_count())
+    }
 }

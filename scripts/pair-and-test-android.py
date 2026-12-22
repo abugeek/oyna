@@ -3,6 +3,10 @@ import subprocess
 import time
 import threading
 import xml.etree.ElementTree as ET
+import os
+import sys
+
+ANDROID_HOST = os.environ.get("OYNA_ANDROID_HOST") or sys.exit("Set OYNA_ANDROID_HOST to the Android phone's LAN address (see scripts/RIG.md).")
 
 ADB = "/Users/abugeek/Library/Android/sdk/platform-tools/adb"
 
@@ -38,8 +42,8 @@ if __name__ == "__main__":
     t = threading.Thread(target=auto_confirm, args=(stop_event,), daemon=True)
     t.start()
     
-    print("[PairTest] Running pair_remote against Android (192.168.1.10:5901)...")
-    cmd = ["cargo", "run", "-p", "oyna-device", "--example", "pair_remote", "--", "192.168.1.10", "5901"]
+    print(f"[PairTest] Running pair_remote against Android ({ANDROID_HOST}:5901)...")
+    cmd = ["cargo", "run", "-p", "oyna-device", "--example", "pair_remote", "--", ANDROID_HOST, "5901"]
     proc = subprocess.run(cmd, text=True)
     stop_event.set()
     sys_exit = proc.returncode

@@ -209,8 +209,8 @@ internal static unsafe class TrayIcon
         {
             var activeIcon = _sharing ? _icon : (_dimmedIcon != IntPtr.Zero ? _dimmedIcon : _icon);
             var tip = _sharing
-                ? (_paused ? "Oyna — Sharing paused" : "Oyna — Sharing is on")
-                : "Oyna — Sharing is off";
+                ? (_paused ? Strings.Get("tray.paused") : Strings.Get("tray.on"))
+                : Strings.Get("tray.off");
             return new NOTIFYICONDATAW
             {
                 cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
@@ -292,14 +292,14 @@ internal static unsafe class TrayIcon
                 {
                     _ = AppendMenuW(menu, MFSeparator, 0, null);
                 }
-                _ = AppendMenuW(menu, MFString, IDIOpen, "Open Oyna");
+                _ = AppendMenuW(menu, MFString, IDIOpen, Strings.Get("tray.open"));
                 if (_togglePause is not null)
                 {
                     var isPaused = _isPaused?.Invoke() ?? false;
-                    _ = AppendMenuW(menu, MFString, IDIPause, isPaused ? "Resume sharing" : "Pause sharing");
+                    _ = AppendMenuW(menu, MFString, IDIPause, isPaused ? Strings.Get("tray.resume") : Strings.Get("tray.pause"));
                 }
                 _ = AppendMenuW(menu, MFSeparator, 0, null);
-                _ = AppendMenuW(menu, MFString, IDIQuit, "Quit Oyna");
+                _ = AppendMenuW(menu, MFString, IDIQuit, Strings.Get("tray.quit"));
                 _ = GetCursorPos(out var point);
                 _ = SetForegroundWindow(hwnd);
                 _ = TrackPopupMenu(

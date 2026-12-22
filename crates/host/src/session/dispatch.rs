@@ -81,7 +81,7 @@ pub(super) async fn handle_packet(
     keys: MediaKeys<'_>,
     epoch_us: &Arc<AtomicU64>,
     visitor_files_ok: &mut bool,
-    upgrade_in_flight: &Arc<AtomicBool>,
+    extras: &mut super::extras::SessionExtras,
 ) {
     match kind {
         TYPE_MOUSE => {
@@ -173,7 +173,7 @@ pub(super) async fn handle_packet(
             // A viewer that speaks `udpInput` version 2 sends kind 5
             // instead; this stays for an older viewer and for the TCP
             // fallback.
-            if access.allows(HostAction::GamepadInput, Instant::now())
+            if super::helpers::pad_allowed(&backends.gamepads, *access, Instant::now())
                 && let Some(event) = GamepadEvent::parse(&payload)
             {
                 if log_input {
@@ -202,7 +202,7 @@ pub(super) async fn handle_packet(
             }
         }
         TYPE_PAD_ATTACH => {
-            if access.allows(HostAction::GamepadInput, Instant::now())
+            if super::helpers::pad_allowed(&backends.gamepads, *access, Instant::now())
                 && let Ok(attach) = oyna_protocol::PadAttach::decode(&payload)
             {
                 let assign = {
@@ -273,47 +273,17 @@ pub(super) async fn handle_packet(
             }
         }
         TYPE_TIER_UPGRADE_REQUEST => {
-            if let Some(trust) = trust
-                && let Ok(req) = oyna_core::TierUpgradeRequest::decode(&payload)
-                && !upgrade_in_flight.swap(true, Ordering::AcqRel)
-            {
-                let runtime = Arc::clone(&trust.runtime);
-                let peer_key = trust.peer_key;
-                let tx = packet_tx.clone();
-                let flag = Arc::clone(upgrade_in_flight);
-                tokio::spawn(async move {
-                    let result = tokio::task::spawn_blocking(move || {
-                        let res = runtime.promote_to_mine(&peer_key);
-                        (runtime, res)
-                    })
-                    .await;
-                    flag.store(false, Ordering::Release);
-                    match result {
-                        Ok((runtime, Ok(_))) => {
-                            let accept = oyna_core::TierUpgradeAccept::sign(
-                                runtime.identity(),
-                                &peer_key,
-                                req.nonce,
-                            );
-                            if let Err(error) = tx
-                                .send(protocol::packet(
-                                    TYPE_TIER_UPGRADE_ACCEPT,
-                                    0,
-                                    &accept.encode(),
-                                ))
-                                .await
-                            {
-                                tracing::debug!(?error, "failed to send tier upgrade accept");
-                            }
-                        }
-                        Ok((_, Err(error))) => {
-                            tracing::warn!(%error, %peer, "tier upgrade request declined or failed");
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, %peer, "tier upgrade task failed");
-                        }
-                    }
-                });
+            // Security invariant: a peer can never move itself into `My
+            // Devices`. A Saved device asking for it used to be promoted on
+            // the spot, and on hosts whose unlock prompt is a no-op (the CLI
+            // Mac host, Windows without Hello) nobody was asked at all. Only
+            // this device's own person promotes a device, from its own
+            // device list, behind the unlock prompt.
+            if trust.is_some() {
+                tracing::warn!(
+                    %peer,
+                    "refused a tier upgrade request; promote the device on this host instead"
+                );
             }
         }
         TYPE_TIER_UPGRADE_ACCEPT => {
@@ -368,6 +338,26 @@ pub(super) async fn handle_packet(
                                 }
                             }
                         }
+                    }
+                    oyna_protocol::CONTROL_CLIPBOARD_SYNC => {
+                        let on = event.value != 0;
+                        tracing::info!(%peer, on, "viewer set clipboard sync");
+                        if let Some(text) =
+                            extras.set_clipboard_sync(on, *access, backends.clipboard.as_ref())
+                        {
+                            let packet = protocol::clipboard_packet_with_flags(
+                                &text,
+                                protocol::CLIPBOARD_FLAG_SYNC,
+                            );
+                            if let Err(error) = packet_tx.send(packet).await {
+                                tracing::debug!(?error, "packet_tx.send failed");
+                            }
+                        }
+                    }
+                    oyna_protocol::CONTROL_RECEIVE_FILES => {
+                        let on = event.value != 0;
+                        tracing::info!(%peer, on, "viewer can receive files");
+                        extras.set_viewer_receives_files(on);
                     }
                     CONTROL_CLIPBOARD_READ if access.allows(HostAction::ClipboardRead, now) => {
                         let text = backends.clipboard.read_text().unwrap_or_default();
@@ -566,6 +556,13 @@ pub(super) async fn handle_packet(
                 }
             }
         }
+        oyna_protocol::TYPE_FILE_REPLY
+        | oyna_protocol::TYPE_FILE_CREDIT
+        | oyna_protocol::TYPE_FILE_DONE => {
+            // Only a transfer this computer started gets these from a viewer.
+            extras.route_file_packet(kind, &payload);
+        }
+        TYPE_FILE_CANCEL if extras.route_file_packet(kind, &payload) => {}
         TYPE_FILE_OFFER | TYPE_FILE_DATA | TYPE_FILE_CANCEL => {
             let now = Instant::now();
             let mut allowed = access.allows(HostAction::FileTransfer, now);
@@ -633,8 +630,7 @@ pub(super) async fn handle_packet(
                         if let Ok(done) = protocol::FileDone::decode(&packet.payload) {
                             let names = files
                                 .as_ref()
-                                .map(|session| session.saved_names().to_vec())
-                                .unwrap_or_default();
+                                .map_or_default(|session| session.saved_names().to_vec());
                             // Transfer id, status and counts only: names
                             // never reach a log line (plan 06 security
                             // checklist), but the observer is in-process.
@@ -731,6 +727,7 @@ pub(super) async fn handle_packet(
                 Ok(text) => {
                     if backends.clipboard.write_text(&text) {
                         tracing::info!(bytes = text.len(), "clipboard updated");
+                        extras.remember_clipboard(&text);
                     } else {
                         tracing::warn!("clipboard update failed");
                         if let Err(error) = packet_tx

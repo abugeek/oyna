@@ -4,10 +4,11 @@ import time
 import json
 import re
 import sys
+import os
 
 ADB = "/Users/abugeek/Library/Android/sdk/platform-tools/adb"
-WIN_HOST = "192.168.1.5"
-MAC_HOST = "192.168.1.3"
+WIN_HOST = os.environ.get("OYNA_WIN_HOST") or sys.exit("Set OYNA_WIN_HOST to the Windows PC's LAN address (see scripts/RIG.md).")
+MAC_HOST = os.environ.get("OYNA_MAC_HOST") or sys.exit("Set OYNA_MAC_HOST to the Mac's LAN address (see scripts/RIG.md).")
 PORT = 5901
 
 def run_cmd(cmd, timeout=15):
@@ -15,7 +16,7 @@ def run_cmd(cmd, timeout=15):
     return res.stdout.strip()
 
 def ssh_win(cmd, timeout=10):
-    return run_cmd(["ssh", "abupc", cmd], timeout=timeout)
+    return run_cmd(["ssh", os.environ.get("OYNA_WIN_SSH", "win-pc"), cmd], timeout=timeout)
 
 def test_host_stream(host_ip, host_name, duration_sec=8):
     print(f"\n>>> Testing {host_name} ({host_ip}:{PORT}) for {duration_sec}s motion stream...")
@@ -96,9 +97,9 @@ def main():
 
     # 4 alternating cycles: Windows -> Mac -> Windows -> Mac
     cycles = [
-        (WIN_HOST, "Windows Host (abupc - RTX 5070)"),
+        (WIN_HOST, "Windows Host (RTX 5070)"),
         (MAC_HOST, "Mac Host (Mac mini M4)"),
-        (WIN_HOST, "Windows Host (abupc - RTX 5070)"),
+        (WIN_HOST, "Windows Host (RTX 5070)"),
         (MAC_HOST, "Mac Host (Mac mini M4)"),
     ]
 

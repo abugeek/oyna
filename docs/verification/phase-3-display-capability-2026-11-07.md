@@ -20,7 +20,7 @@ arrived and every one of them was a late frame.
 |---|---|---|
 | `cargo fmt --all -- --check` | Mac mini (macOS 27.2, arm64) | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig (`abupc`, Windows 11, RTX 5070) | clean |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig (`win-pc`, Windows 11, RTX 5070) | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 64 test binaries, 1026 tests, 0 failures |
 | `cargo test -p oyna-windows-host` | rig | 28 tests, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |

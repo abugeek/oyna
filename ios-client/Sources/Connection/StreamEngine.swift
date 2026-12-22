@@ -310,6 +310,10 @@ actor StreamEngine {
             guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
             await callbacks.onFeatures(features)
             await callbacks.onFilesLimits(phoneFilesLimits(capabilities: packet.payload))
+            await callbacks.onOffers(
+                phoneClipboardSyncOffered(capabilities: packet.payload),
+                phoneSendFilesOffered(capabilities: packet.payload)
+            )
             let wakeInterfaces = HostWake.interfaces(fromCapabilities: packet.payload)
             if !wakeInterfaces.isEmpty, let peerKey = await transport.peerKey() {
                 // Only a paired host is kept, so a one-off visit leaves nothing behind.
@@ -332,7 +336,12 @@ actor StreamEngine {
             metrics.audioBuffers += 1
         case 14:
             guard packet.payload.count <= 65_536, let text = String(data: packet.payload, encoding: .utf8) else { throw WireError.malformed("clipboard text") }
-            await callbacks.onClipboard(text)
+            // Flag 0x01: pushed by clipboard sync, not an answer to Fetch.
+            if packet.flags & 0x01 != 0 {
+                await callbacks.onClipboardSync(text)
+            } else {
+                await callbacks.onClipboard(text)
+            }
         case 15:
             await callbacks.onNotice(String(decoding: packet.payload.prefix(2048), as: UTF8.self))
         case 17:
@@ -340,21 +349,49 @@ actor StreamEngine {
                 await callbacks.onNotice("Trust updated.")
             }
         case 18:
+            // A one-off access request: name the device asking and the device
+            // it wants before anything is signed. Never approve unseen. The
+            // answer waits on a person, so it runs beside the stream instead
+            // of holding up the packets behind it.
+            let requester: String
+            let host: String
             do {
-                let approval = try CoreDevice.shared.core.approve(
-                    request: packet.payload,
-                    permissions: Permissions(
-                        view: true, control: true, clipboard: true, files: true
-                    )
-                )
-                try await transport.send([OYN1Packet(kind: 19, payload: approval)])
+                let info = try CoreDevice.shared.core.describeApprovalRequest(request: packet.payload)
+                requester = info.requesterName
+                host = info.hostName
             } catch {
-                await callbacks.onNotice("Could not approve one-off access.")
+                await callbacks.onNotice("Could not read an access request.")
+                break
+            }
+            let request = packet.payload
+            let transport = self.transport
+            Task {
+                guard await callbacks.onApprovalRequest(requester, host) else { return }
+                do {
+                    let approval = try CoreDevice.shared.core.approve(
+                        request: request,
+                        permissions: Permissions(
+                            view: true, control: true, clipboard: true, files: true
+                        )
+                    )
+                    try await transport.send([OYN1Packet(kind: 19, payload: approval)])
+                } catch {
+                    await callbacks.onNotice("Could not approve one-off access.")
+                }
             }
         case 6:
             // A control command. `SET_MODE` is the only one the viewer acts on
             // here; the rest are the host's answers to things it asked for.
             if let command = packet.setMode { await callbacks.onMode(command) }
+        case 20, 22:
+            // Files the computer sends to this phone. The shared receiver
+            // checks names, sizes, order and free space; this only bounds the
+            // packet (a chunk is far below this).
+            guard packet.payload.count <= 1 << 20 else { throw WireError.malformed("incoming file length") }
+            await callbacks.onIncomingFilePacket(packet.kind, packet.payload)
+        case 24 where phoneFilePacketIsIncoming(kind: packet.kind, payload: packet.payload):
+            guard packet.payload.count <= 64 else { throw WireError.malformed("file cancel length") }
+            await callbacks.onIncomingFilePacket(packet.kind, packet.payload)
         case 21, 23, 24, 25:
             // Answers to a file transfer this phone started; bounded like any
             // control payload, and the shared sender checks the rest.

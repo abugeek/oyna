@@ -22,8 +22,8 @@ the arrangement is remembered per orientation.
 | `bash macos-host/build.sh` | Mac mini | Swift bindings regenerated, host builds |
 | `swift build` + `swift test` | Mac mini | 124 tests (71 swift-testing + 53 XCTest), 0 failures (16 new) |
 | `bash ios-client/build.sh` | Mac mini, iOS simulator | `** BUILD SUCCEEDED **` |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 980 tests, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 980 tests, 0 failures |
 
 The rig's `master` stayed at `c4d5038a`; the run used a detached worktree at
 `aa4005dc`.

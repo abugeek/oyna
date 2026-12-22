@@ -7,6 +7,7 @@ struct ClientRootView: View {
     @State private var onboarding = OnboardingStore()
     @State private var whatsNewEntry: WhatsNewEntry?
     @State private var showsAddressFromOnboarding = false
+    @State private var showsScannerFromOnboarding = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -22,12 +23,15 @@ struct ClientRootView: View {
         }
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.hasShownPicture)
         .sheet(isPresented: $onboarding.isPresentingOnboarding) {
-            OnboardingView(session: session, store: onboarding) {
-                showsAddressFromOnboarding = true
-            }
+            OnboardingView(session: session, store: onboarding,
+                           onOpenByAddress: { showsAddressFromOnboarding = true },
+                           onScan: { showsScannerFromOnboarding = true })
         }
         .sheet(isPresented: $showsAddressFromOnboarding) {
             AddressSheet(session: session)
+        }
+        .fullScreenCover(isPresented: $showsScannerFromOnboarding) {
+            ScanSheet { url in session.handleOpenUrl(url) }
         }
         .sheet(item: $whatsNewEntry) { entry in
             WhatsNewCardView(entry: entry) {
@@ -38,6 +42,16 @@ struct ClientRootView: View {
         .sheet(item: Binding(get: { session.pairingPrompt },
                              set: { if $0 == nil { session.answerPairing(.reject) } })) { prompt in
             PairingSheet(prompt: prompt) { session.answerPairing($0) }
+        }
+        .alert(
+            session.approvalAsk.map { String(localized: "Let \($0.requester) use \($0.host)?") } ?? "",
+            isPresented: Binding(get: { session.approvalAsk != nil },
+                                 set: { if !$0 { session.answerApproval(false) } })
+        ) {
+            Button("Don't Allow", role: .cancel) { session.answerApproval(false) }
+            Button("Allow") { session.answerApproval(true) }
+        } message: {
+            Text("It could see and control \(session.approvalAsk?.host ?? "that device") this time. Only allow a device you know.")
         }
         .alert("Couldn't open it", isPresented: Binding(get: { session.errorMessage != nil },
                                                         set: { if !$0 { session.errorMessage = nil } })) {

@@ -72,6 +72,12 @@ pub struct ViewerAccess {
     /// Defaults to `true` for legacy/pinned sessions; cleared for device
     /// sessions whose peer record omits [`oyna_core::Permissions::CLIPBOARD`].
     clipboard: bool,
+    /// Whether this session may fetch a device-card picture
+    /// ([`HostAction::Thumbnail`]). Defaults to `true` (the permission table
+    /// still limits it to devices with control); cleared for a trusted device
+    /// that is someone else's (Saved), so a live picture of this screen goes
+    /// only to the person's own devices.
+    thumbnails: bool,
 }
 
 impl ViewerAccess {
@@ -85,6 +91,7 @@ impl ViewerAccess {
             one_off: false,
             controller_only: false,
             clipboard: true,
+            thumbnails: true,
         }
     }
 
@@ -92,6 +99,18 @@ impl ViewerAccess {
     /// Personal device whose `CLIPBOARD` permission was revoked).
     pub fn deny_clipboard(&mut self) {
         self.clipboard = false;
+    }
+
+    /// Denies device-card pictures for this session: the peer is a trusted
+    /// device that belongs to someone else.
+    pub const fn deny_thumbnails(&mut self) {
+        self.thumbnails = false;
+    }
+
+    /// Whether this session may be sent a device-card picture at all.
+    #[must_use]
+    pub const fn thumbnails_granted(self) -> bool {
+        self.thumbnails
     }
 
     /// Whether clipboard access is granted by the peer's permission set.
@@ -433,6 +452,10 @@ where
             .contains(oyna_core::Permissions::CLIPBOARD)
     {
         access.deny_clipboard();
+    }
+    // Live device-card pictures are for the person's own devices only.
+    if trust.is_some_and(|t| !t.is_mine) {
+        access.deny_thumbnails();
     }
     if let Some(delay) = control_delay {
         access.delay_control(delay);

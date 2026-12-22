@@ -107,6 +107,7 @@ impl HostHistory {
         self.save();
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.history.newest_first().len()
     }

@@ -21,7 +21,7 @@ drive the Desk/Game switch. The Swift (UniFFI) and Android (JNI) halves of
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 64 test binaries, 1010 tests, 0 failures |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
-| `cargo test -p oyna-win-ffi` | rig (`abupc`, Windows 11, RTX 5070) | 28 tests, 0 failures |
+| `cargo test -p oyna-win-ffi` | rig (`win-pc`, Windows 11, RTX 5070) | 28 tests, 0 failures |
 | `dotnet build Oyna.WinUI/Oyna.WinUI.csproj` | rig | succeeded, 0 warnings, 0 errors |
 
 The rig run used a throwaway worktree at `D:/tmp/oyna-verify` on this branch,

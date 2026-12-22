@@ -229,6 +229,19 @@ const fn event_action(event: InputEvent) -> HostAction {
     }
 }
 
+/// Whether this session may use a pad now.
+///
+/// Where a pad types and clicks (the Mac), it also needs keyboard and pointer
+/// permission: a controller-only guest keeps its pads narrowed to pads.
+pub(super) fn pad_allowed(pads: &SharedPads, access: ViewerAccess, now: Instant) -> bool {
+    access.allows(HostAction::GamepadInput, now)
+        && (!lock_pads(pads).acts_as_keyboard() || pad_may_type(access, now))
+}
+
+fn pad_may_type(access: ViewerAccess, now: Instant) -> bool {
+    access.allows(HostAction::KeyInput, now) && access.allows(HostAction::PointerInput, now)
+}
+
 /// Applies one pad snapshot, logging the first time a pad is unknown.
 ///
 /// An unknown pad means the viewer sent a snapshot before its `PAD_ATTACH`
@@ -269,6 +282,8 @@ pub(crate) fn feed_input_batch(
     events: &[(u32, InputEvent)],
     now: Instant,
 ) -> Option<u32> {
+    // Read before the input lock: the slot map is never taken inside it.
+    let pads_type = lock_pads(pads).acts_as_keyboard();
     let mut guard = lock_input(input);
     let (sink, pipeline) = &mut *guard;
     let applied = pipeline.accept(events, now);
@@ -297,6 +312,9 @@ pub(crate) fn feed_input_batch(
     let mut logged_move = false;
     for event in applied.events {
         if !access.allows(event_action(event), now) {
+            continue;
+        }
+        if pads_type && matches!(event, InputEvent::Gamepad { .. }) && !pad_may_type(access, now) {
             continue;
         }
         if log_input {
@@ -363,6 +381,7 @@ pub(super) fn viewer_label(
     let guest = ViewerLabel {
         name: None,
         kind: SessionKind::Guest,
+        public_key: None,
     };
     if access.one_off() {
         return guest;
@@ -381,6 +400,7 @@ pub(super) fn viewer_label(
             } else {
                 SessionKind::Saved
             },
+            public_key: Some(trust.peer_key),
         };
     }
     let once = store
@@ -390,5 +410,6 @@ pub(super) fn viewer_label(
     ViewerLabel {
         name: once.as_ref().map(|device| device.display_name().to_owned()),
         kind: SessionKind::Once,
+        public_key: Some(trust.peer_key),
     }
 }

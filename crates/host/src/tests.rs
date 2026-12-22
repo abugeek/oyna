@@ -319,8 +319,7 @@ impl RecordingObserver {
     fn permission_problems(&self) -> Vec<String> {
         self.permission_problems
             .lock()
-            .map(|problems| problems.clone())
-            .unwrap_or_default()
+            .map_or_default(|problems| problems.clone())
     }
 }
 
@@ -441,6 +440,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        coordinator: None,
     }
 }
 
@@ -468,6 +468,7 @@ fn test_backends_with_files(
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        coordinator: None,
     }
 }
 
@@ -1942,8 +1943,7 @@ impl PipelineState {
     fn opened_displays(&self) -> Vec<usize> {
         self.opened
             .lock()
-            .map(|opened| opened.iter().map(|(display, _, _)| *display).collect())
-            .unwrap_or_default()
+            .map_or_default(|opened| opened.iter().map(|(display, _, _)| *display).collect())
     }
 
     fn last_fps(&self, display: usize) -> Option<u32> {
@@ -2159,6 +2159,7 @@ fn spawn_display_session_with(
         fullscreen: None,
         display_selector,
         cursor,
+        coordinator: None,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);
@@ -2191,10 +2192,7 @@ struct FakeSelector {
 
 impl FakeSelector {
     fn asked(&self) -> Vec<ViewerScreen> {
-        self.asked
-            .lock()
-            .map(|asked| asked.clone())
-            .unwrap_or_default()
+        self.asked.lock().map_or_default(|asked| asked.clone())
     }
 }
 
@@ -3444,7 +3442,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
     let coordinator = Arc::new(crate::takeover::SessionCoordinator::new());
     let resume_tokens = Arc::new(crate::resume::ResumeTokenStore::new());
 
-    // 1. First viewer connects (ABUPC)
+    // 1. First viewer connects (STUDIO-PC)
     let (mut client1, host_side1) = tokio::io::duplex(8_192);
     let slot1 = crate::admission::ViewerSlot::acquire(&active_viewers, 1).expect("slot");
 
@@ -3457,7 +3455,7 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
         let _slot = slot1;
         let c_backends = test_backends(&c_state, FakePrompter::control());
         let info = crate::takeover::ActiveSessionInfo {
-            peer_name: "ABUPC".to_string(),
+            peer_name: "STUDIO-PC".to_string(),
             peer_key: [1u8; 32],
             is_owner: true,
         };
@@ -3493,12 +3491,12 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
         oyna_protocol::header::PacketType::Capabilities.wire_id()
     );
 
-    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "ABUPC"
+    // 2. Second viewer (iPad) connects without takeover flag: gets in_use with "STUDIO-PC"
     let (mut client2, host_side2) = tokio::io::duplex(8_192);
     let slot2_attempt = crate::admission::ViewerSlot::acquire(&active_viewers, 1);
     assert!(
         slot2_attempt.is_none(),
-        "no slot available while ABUPC is streaming"
+        "no slot available while STUDIO-PC is streaming"
     );
 
     let c_coord = Arc::clone(&coordinator);
@@ -3539,10 +3537,10 @@ async fn session_takeover_in_use_ack_and_takeover_notice() {
     assert_eq!(ack2_type, oyna_protocol::TYPE_ACK);
     let ack2 = oyna_protocol::HelloAck::decode(&ack2_payload).expect("decode ack2");
     assert_eq!(ack2.status, oyna_protocol::ACK_STATUS_IN_USE);
-    assert_eq!(ack2.holder_name.as_deref(), Some("ABUPC"));
+    assert_eq!(ack2.holder_name.as_deref(), Some("STUDIO-PC"));
     let _ = server2.await;
 
-    // 3. Second viewer reconnects WITH takeover flag: takes over from ABUPC
+    // 3. Second viewer reconnects WITH takeover flag: takes over from STUDIO-PC
     let (mut client3, host_side3) = tokio::io::duplex(8_192);
     let c_coord = Arc::clone(&coordinator);
     let c_tokens = Arc::clone(&resume_tokens);
@@ -4040,6 +4038,22 @@ async fn a_one_off_visitor_gets_no_thumbnail_even_with_control() {
 }
 
 #[tokio::test]
+async fn someone_elses_saved_device_gets_no_thumbnail() {
+    let mut access = ViewerAccess::new(false, Instant::now());
+    // What admission does for a trusted device that is not the person's own.
+    access.deny_thumbnails();
+    assert!(
+        access.control_allowed(Instant::now()),
+        "it still has control"
+    );
+    let reply = preconnect_thumbnail_reply(access).await;
+    assert!(
+        reply.is_none(),
+        "a live picture of the screen goes only to the person's own devices"
+    );
+}
+
+#[tokio::test]
 async fn a_controller_only_guest_gets_no_thumbnail() {
     let mut access = ViewerAccess::new(false, Instant::now());
     access.mark_controller_only();
@@ -4399,9 +4413,9 @@ async fn saved_device_ask_each_time_prompts_before_serving_and_respects_deny_or_
 }
 
 #[tokio::test]
-async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrade_tier() {
+async fn saved_peer_does_not_receive_approval_requests_can_rename_and_cannot_upgrade_tier() {
     use oyna_core::testing::MemoryKeyStore;
-    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeAccept, TierUpgradeRequest};
+    use oyna_core::{DeviceKind, NameUpdate, Platform, TierUpgradeRequest};
 
     struct TempDir(std::path::PathBuf);
     impl TempDir {
@@ -4520,7 +4534,8 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .await
         .unwrap();
 
-    // Send a TierUpgradeRequest from peer and wait for TYPE_TIER_UPGRADE_ACCEPT.
+    // A Saved peer asks to be moved into My Devices. The host must refuse:
+    // only the host's own person promotes a device (security invariant).
     let req = TierUpgradeRequest { nonce: [0x11; 16] };
     client
         .write_all(&oyna_protocol::packet(
@@ -4531,22 +4546,18 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .await
         .unwrap();
 
-    let mut accept_payload = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut saw_accept = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok((pkt_type, payload))) =
+        if let Ok(Ok((pkt_type, _))) =
             tokio::time::timeout(Duration::from_millis(200), read_packet(&mut client)).await
             && pkt_type == oyna_protocol::TYPE_TIER_UPGRADE_ACCEPT
         {
-            accept_payload = Some(payload);
+            saw_accept = true;
             break;
         }
     }
-    let accept = TierUpgradeAccept::decode(&accept_payload.expect("expected TierUpgradeAccept"))
-        .expect("decode accept");
-    let mut host_key = [0u8; 32];
-    host_key.copy_from_slice(host_runtime.identity().public_key());
-    assert!(accept.verify(&host_key, &peer_key));
+    assert!(!saw_accept, "a peer's own request must not be accepted");
 
     let device = host_runtime
         .trust()
@@ -4556,7 +4567,7 @@ async fn saved_peer_does_not_receive_approval_requests_and_can_rename_and_upgrad
         .unwrap()
         .clone();
     assert_eq!(device.name, "Ali's Linux");
-    assert_eq!(device.kind, DeviceKind::Personal);
+    assert_eq!(device.kind, DeviceKind::Saved);
 
     drop(client);
     let _ = server.await;
@@ -4680,4 +4691,297 @@ async fn unsolicited_tier_upgrade_accept_cannot_self_promote_saved_peer() {
     let _ = server.await;
     let _ = std::fs::remove_dir_all(&host_path);
     let _ = std::fs::remove_dir_all(&peer_path);
+}
+
+#[derive(Debug, Default)]
+struct SentFilesObserver {
+    outcomes: Mutex<Vec<crate::SendFilesOutcome>>,
+}
+
+impl crate::observer::HostObserver for SentFilesObserver {
+    fn files_sent(&self, _peer: SocketAddr, outcome: &crate::SendFilesOutcome) {
+        if let Ok(mut outcomes) = self.outcomes.lock() {
+            outcomes.push(outcome.clone());
+        }
+    }
+}
+
+/// Reads until a packet of `kind` arrives, skipping media and pongs.
+async fn next_of_kind<S>(stream: &mut S, kind: u8) -> Vec<u8>
+where
+    S: AsyncRead + Unpin,
+{
+    loop {
+        let (got, payload) = next_packet(stream).await;
+        if got == kind {
+            return payload;
+        }
+    }
+}
+
+/// A paired device turns clipboard sync on, gets the host's text at once and
+/// every later copy, its own writes do not bounce back, and files picked on
+/// the host arrive through the receiver the phones use.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn a_paired_device_syncs_the_clipboard_and_receives_files() {
+    use oyna_core::Platform;
+    use oyna_core::testing::MemoryKeyStore;
+    use oyna_protocol::files::{FileReceiver, FileSink, SinkError};
+
+    #[derive(Debug, Default)]
+    struct Saved(Vec<(String, Vec<u8>)>);
+    impl FileSink for Saved {
+        fn begin(&mut self, _transfer: u32, _index: u16, name: &str) -> Result<(), SinkError> {
+            self.0.push((name.to_owned(), Vec::new()));
+            Ok(())
+        }
+        fn write(&mut self, _index: u16, bytes: &[u8]) -> Result<(), SinkError> {
+            if let Some((_, data)) = self.0.last_mut() {
+                data.extend_from_slice(bytes);
+            }
+            Ok(())
+        }
+        fn finish(&mut self, _index: u16, _size: u64) -> Result<String, SinkError> {
+            Ok(self
+                .0
+                .last()
+                .map_or_else(String::new, |(name, _)| name.clone()))
+        }
+        fn abort(&mut self) {}
+        fn free_bytes(&self) -> u64 {
+            u64::MAX / 2
+        }
+    }
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "oyna-host-test-sync-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let picked = dir.join("photo.jpg");
+    let photo: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&picked, &photo).unwrap();
+
+    let runtime = Arc::new(
+        oyna_device::DeviceRuntime::open(
+            &dir.join("host"),
+            Arc::new(MemoryKeyStore::new()),
+            "Host Mac",
+            Platform::MacOs,
+        )
+        .unwrap(),
+    );
+    let peer_key = [9u8; 32];
+    runtime
+        .remember_one_off(peer_key, "Abu's iPhone", Platform::Ios)
+        .unwrap();
+
+    let state = Arc::new(FakeState::default());
+    *state.clipboard.lock().unwrap() = "from the mac".to_owned();
+    let observer = Arc::new(SentFilesObserver::default());
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.observer = Arc::clone(&observer) as Arc<dyn crate::observer::HostObserver>;
+    let coordinator = Arc::new(crate::SessionCoordinator::new());
+    let config = test_config();
+    let (mut client, host_side) = tokio::io::duplex(1 << 20);
+    let server = tokio::spawn({
+        let runtime = Arc::clone(&runtime);
+        let coordinator = Arc::clone(&coordinator);
+        async move {
+            let trust = crate::session::TrustSync {
+                runtime,
+                peer_key,
+                approvals: None,
+                is_mine: true,
+                ask_each_time: false,
+            };
+            let mut access = ViewerAccess::new(false, Instant::now());
+            access.grant_files();
+            crate::session::serve_client_with_continuity(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                access,
+                MediaKeys::default(),
+                Some(&trust),
+                Some(&coordinator),
+                None,
+                Some(crate::takeover::ActiveSessionInfo {
+                    peer_name: "Abu's iPhone".to_owned(),
+                    peer_key,
+                    is_owner: true,
+                }),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.unwrap();
+    let caps = next_of_kind(
+        &mut client,
+        oyna_protocol::PacketType::Capabilities.wire_id(),
+    )
+    .await;
+    let caps = String::from_utf8(caps).unwrap();
+    assert!(caps.contains("\"clipboardSync\""), "{caps}");
+    assert!(caps.contains("\"sendFiles\""), "{caps}");
+
+    // Turning sync on sends what the host has now.
+    client
+        .write_all(&control(oyna_protocol::CONTROL_CLIPBOARD_SYNC, 1))
+        .await
+        .unwrap();
+    let frame = loop {
+        let (kind, payload) = next_packet(&mut client).await;
+        if kind == oyna_protocol::TYPE_CLIPBOARD {
+            break payload;
+        }
+    };
+    assert_eq!(frame, b"from the mac");
+
+    // A copy on the host follows by itself.
+    *state.clipboard.lock().unwrap() = "copied later".to_owned();
+    let frame = next_of_kind(&mut client, oyna_protocol::TYPE_CLIPBOARD).await;
+    assert_eq!(frame, b"copied later");
+
+    // The phone's own text lands and is not sent back.
+    client
+        .write_all(&oyna_protocol::clipboard_packet("from the phone"))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    client.write_all(&ping_packet(1)).await.unwrap();
+    loop {
+        let (kind, payload) = next_packet(&mut client).await;
+        assert_ne!(
+            (kind, payload.as_slice()),
+            (oyna_protocol::TYPE_CLIPBOARD, b"from the phone".as_slice()),
+            "the viewer's own text must not bounce back"
+        );
+        if kind == TYPE_PONG {
+            break;
+        }
+    }
+    assert_eq!(*state.clipboard.lock().unwrap(), "from the phone");
+
+    // Files are refused until the viewer says it can take them.
+    coordinator.send_files(vec![picked.clone()]).unwrap();
+    client.write_all(&ping_packet(2)).await.unwrap();
+    sync(&mut client).await;
+    assert_eq!(
+        observer.outcomes.lock().unwrap().as_slice(),
+        &[crate::SendFilesOutcome::Refused(
+            crate::SendRefusal::NotSupported
+        )]
+    );
+
+    client
+        .write_all(&control(oyna_protocol::CONTROL_RECEIVE_FILES, 1))
+        .await
+        .unwrap();
+    client.write_all(&ping_packet(3)).await.unwrap();
+    sync(&mut client).await;
+    let name = coordinator.send_files(vec![picked.clone()]).unwrap();
+    assert_eq!(name, "Abu's iPhone");
+
+    let mut receiver = FileReceiver::new(oyna_protocol::files::FileLimits::default());
+    let mut sink = Saved::default();
+    loop {
+        let (kind, payload) = next_packet(&mut client).await;
+        if !matches!(
+            kind,
+            oyna_protocol::TYPE_FILE_OFFER
+                | oyna_protocol::TYPE_FILE_DATA
+                | oyna_protocol::TYPE_FILE_CANCEL
+        ) {
+            continue;
+        }
+        let id = oyna_protocol::files::codec::peek_transfer_id(&payload).unwrap();
+        assert!(oyna_protocol::files::is_host_transfer(id));
+        let mut done = false;
+        for out in receiver.on_packet(kind, &payload, &mut sink) {
+            done |= out.kind == oyna_protocol::PacketType::FileDone;
+            client.write_all(&out.frame()).await.unwrap();
+        }
+        if done {
+            break;
+        }
+    }
+    assert_eq!(sink.0, vec![("photo.jpg".to_owned(), photo)]);
+    for _ in 0..50 {
+        if observer.outcomes.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        observer.outcomes.lock().unwrap().get(1),
+        Some(&crate::SendFilesOutcome::Sent { saved: 1, total: 1 })
+    );
+
+    drop(client);
+    let _ = server.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// On a Mac a pad types and clicks, so a controller-only guest's pad would be
+/// keyboard control by another name. The guest is offered no pad there and its
+/// snapshots are dropped, while a viewer with control plays as usual.
+#[test]
+fn a_pad_that_types_needs_keyboard_permission() {
+    use oyna_protocol::gamepad::{GamepadState, PAD_A};
+    use oyna_protocol::input_udp::InputEvent;
+
+    let feed = |access: ViewerAccess| {
+        let state = Arc::new(FakeState::default());
+        let input: crate::input_udp::SharedInput = Mutex::new((
+            Box::new(FakeInputSink(Arc::clone(&state))) as Box<dyn InputSink>,
+            crate::input_udp::InputPipeline::new(),
+        ));
+        let source = crate::pad_keys::KeyboardPads::new(Arc::new(FakeInput(Arc::clone(&state))));
+        let pads = crate::gamepad::gamepads_from(&source);
+        let now = Instant::now();
+        assert!(pads.lock().expect("pads").acts_as_keyboard());
+        pads.lock()
+            .expect("pads")
+            .attach(7, 0, oyna_protocol::PadKind::Touch, "touch", now);
+        let jump = GamepadState {
+            buttons: PAD_A,
+            ..GamepadState::neutral(0)
+        };
+        crate::session::feed_input_batch(
+            &input,
+            &pads,
+            &crate::input_tag::InputTag::new(),
+            7,
+            "127.0.0.1:0".parse().expect("peer"),
+            false,
+            access,
+            &[(0, InputEvent::Gamepad { state: jump })],
+            now,
+        );
+        state.keys.lock().expect("keys").clone()
+    };
+
+    let now = Instant::now();
+    let mut guest = ViewerAccess::new(false, now);
+    guest.mark_controller_only();
+    assert!(
+        feed(guest).is_empty(),
+        "a controller-only guest cannot type through a pad"
+    );
+    assert!(
+        !feed(ViewerAccess::new(false, now)).is_empty(),
+        "a viewer with control plays with its pad"
+    );
+    assert!(
+        feed(ViewerAccess::new(true, now)).is_empty(),
+        "a view-only viewer never plays"
+    );
 }

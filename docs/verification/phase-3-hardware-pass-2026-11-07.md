@@ -7,7 +7,7 @@ rig, and **not yet exercised on real hardware**. Each item says what to do, what
 should happen, and what would be a bug. Work down the list; the first four are
 the ones that would block a release.
 
-Devices: TFY-LX1 (Android 13, 60 Hz), iPad, Mac mini, rig `abupc` (Windows 11,
+Devices: TFY-LX1 (Android 13, 60 Hz), iPad, Mac mini, rig `win-pc` (Windows 11,
 RTX 5070).
 
 ---

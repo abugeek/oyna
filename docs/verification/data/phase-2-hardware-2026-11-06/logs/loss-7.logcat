@@ -156,7 +156,7 @@
 11-07 11:25:12.426 I/HwPCUtils( 1529): IS_PAD_ASYN_ASSIST_MODE is: false
 11-07 11:25:12.426 I/HwPCUtils( 1529): IS_PAD_ASYN_ASSIST_MODE is: false
 11-07 11:25:12.426 I/WindowManager( 1529): Virtual isVirtual can not dispatch to display, continue
-11-07 11:25:12.427 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:25:12.427 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:25:12.427 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:25:12.427 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:25:12.427 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -576,7 +576,7 @@
 11-07 11:25:12.642 I/AGPService( 1607): GpuPolicyManager: m_currentPkgName - oyna.abugeek.android
 11-07 11:25:12.642 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 11:25:12.642 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 11:25:12.705 D/nativeloader(12808): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:25:12.705 D/nativeloader(12808): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:25:12.711 W/abugeek.android(12808): ApkAssets1 has N = 0
 11-07 11:25:12.711 W/abugeek.android(12808): ApkAssets1 has N = 0
 11-07 11:25:12.719 W/HwCust  (12808): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1026,7 +1026,7 @@
 11-07 11:25:13.123 E/WifiCHRStateManager( 3599): cannot handle the message1001
 11-07 11:25:13.124 D/WifiHAL (24974): wifi_set_latency_mode: 1
 11-07 11:25:13.125 I/Oyna    (12808): low-latency Wi-Fi lock acquired
-11-07 11:25:13.196 D/nativeloader(12808): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:25:13.196 D/nativeloader(12808): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:25:13.213 I/AppEyeFwkBlock( 1529): do monitor
 11-07 11:25:13.285 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:25:13.287 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
@@ -1051,8 +1051,8 @@
 11-07 11:25:13.410 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:25:13.410 I/WifiScoreReport( 1529):  rawScore = 69, score = 60, wifiInfo.score = 60
 11-07 11:25:13.410 W/VideoCapabilities(12808): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:25:13.432 D/nativeloader(12808): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:25:13.463 I/Oyna    (12808): start 192.168.1.5:5901
+11-07 11:25:13.432 D/nativeloader(12808): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:25:13.463 I/Oyna    (12808): start WIN_PC_IP:5901
 11-07 11:25:13.469 I/HwForceDarkManager(12808): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:25:13.470 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
 11-07 11:25:13.481 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1098,7 +1098,7 @@
 11-07 11:25:13.538 E/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[12854] FAILED-NOT-TOP-APP!
 11-07 11:25:13.538 I/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[12878] Success!
 11-07 11:25:13.539 D/DecorView(12808): showOrHideHighlightView: hasFocus=true; winMode=1; isMrgNull=true
-11-07 11:25:13.540 I/Oyna    (12808): OYN2 UDP punch sent to 192.168.1.5:24097 from 48201
+11-07 11:25:13.540 I/Oyna    (12808): OYN2 UDP punch sent to WIN_PC_IP:24097 from 48201
 11-07 11:25:13.540 I/Oyna    (12808): no trust records to send
 11-07 11:25:13.544 I/AwareLog( 1682): IsSplashThread threadName[12808][abugeek.android]
 11-07 11:25:13.544 E/AwareLog( 1682): SetThreadToVipGroup:: iawared vipgroup set pid[12808] FAILED-NOT-TOP-APP!
@@ -1730,9 +1730,9 @@
 11-07 11:25:18.833 I/QosMonitor( 1529): resetRtt: rttType = 3
 11-07 11:25:18.834 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 8
 11-07 11:25:18.872 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:25:18.880 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:25:18.880 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:25:18.880 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:25:18.969 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:25:18.969 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:25:18.969 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:25:18.994 I/TrafficMonitor( 1529): update:rxPkts:3017,txPkts:12,rxBytes:3444805,txBytes:1602
 11-07 11:25:18.995 I/TrafficMonitor( 1529): gettimer:interval=2000
@@ -2186,9 +2186,9 @@
 11-07 11:25:25.005 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 11:25:25.015 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:25:25.015 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
-11-07 11:25:25.016 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:25:25.016 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:25:25.017 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:25:25.017 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:25:25.017 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:25:25.020 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:25:25.014 W/rot_commitq_0_0(  423): type=1400 audit(0.0:233721): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 11:25:25.032 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2589,13 +2589,13 @@
 11-07 11:25:31.064 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
 11-07 11:25:31.066 I/TrafficMonitor( 1529): update:rxPkts:2810,txPkts:90,rxBytes:3351603,txBytes:4728
 11-07 11:25:31.067 I/TrafficMonitor( 1529): gettimer:interval=2000
-11-07 11:25:31.075 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:25:31.075 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:25:31.075 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:25:31.103 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:25:31.104 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 11:25:31.138 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
 11-07 11:25:31.138 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
-11-07 11:25:31.154 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:25:31.154 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:25:31.154 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:25:31.173 I/HwPowerManagerServiceEx( 1529): no need to notifyScreenState, not registered
 11-07 11:25:31.178 W/rot_commitq_0_0(  423): type=1400 audit(0.0:233886): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process

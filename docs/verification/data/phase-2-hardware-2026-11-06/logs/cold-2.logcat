@@ -198,7 +198,7 @@
 11-07 11:00:50.593 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:00:50.593 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:00:50.593 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 11:00:50.594 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:00:50.594 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:00:50.594 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:00:50.594 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:00:50.594 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -628,7 +628,7 @@
 11-07 11:00:50.801 I/AGPService( 1607): GpuPolicyManager: m_currentPkgName - oyna.abugeek.android
 11-07 11:00:50.801 I/AGPService( 1607): RefreshRateReset isGame 0 subAction sceneCode 2900 priority 1 fps 60 lightEnabled 0 fpsHold 1 m_targetFps 90
 11-07 11:00:50.801 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
-11-07 11:00:50.881 D/nativeloader( 6207): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:00:50.881 D/nativeloader( 6207): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:00:50.887 W/abugeek.android( 6207): ApkAssets1 has N = 0
 11-07 11:00:50.887 W/abugeek.android( 6207): ApkAssets1 has N = 0
 11-07 11:00:50.895 W/HwCust  ( 6207): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1074,7 +1074,7 @@
 11-07 11:00:51.317 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3269 address = 0xb400007bb0b0d830
 11-07 11:00:51.317 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3269] address:0xb400007bb0b0d830 has destroyed
 11-07 11:00:51.332 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:00:51.382 D/nativeloader( 6207): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:00:51.382 D/nativeloader( 6207): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:00:51.472 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 11:00:51.473 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
 11-07 11:00:51.473 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
@@ -1098,8 +1098,8 @@
 11-07 11:00:51.551 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 359142 ,tx_speed = 2126 ,isSpeedOk = true ,mBestSpeedInPeriod = 359142
 11-07 11:00:51.596 W/VideoCapabilities( 6207): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:00:51.597 W/VideoCapabilities( 6207): Unrecognized profile/level 0/3 for video/mpeg2
-11-07 11:00:51.619 D/nativeloader( 6207): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
-11-07 11:00:51.651 I/Oyna    ( 6207): start 192.168.1.5:5901
+11-07 11:00:51.619 D/nativeloader( 6207): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 11:00:51.651 I/Oyna    ( 6207): start WIN_PC_IP:5901
 11-07 11:00:51.654 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:00:51.654 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:00:51.654 I/UseSceneManager( 1529): Call getCurrentScene
@@ -1141,7 +1141,7 @@
 11-07 11:00:51.711 I/Oyna    ( 6207): ack kind=2 size=41
 11-07 11:00:51.711 W/ScreemCommon( 1800): ProcessEntry, not beta version or commercial log off
 11-07 11:00:51.712 I/Oyna    ( 6207): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
-11-07 11:00:51.713 I/Oyna    ( 6207): OYN2 UDP punch sent to 192.168.1.5:18895 from 48407
+11-07 11:00:51.713 I/Oyna    ( 6207): OYN2 UDP punch sent to WIN_PC_IP:18895 from 48407
 11-07 11:00:51.716 I/Oyna    ( 6207): no trust records to send
 11-07 11:00:51.719 D/DeviceMonitorPowerKit( 3372): run, sCountNum is 1
 11-07 11:00:51.719 D/DeviceMonitorPowerKit( 3372): interval is 659973, ElapsedRealtime is 46747229, isNeedRepeat: false
@@ -1795,9 +1795,9 @@
 11-07 11:00:58.587 I/TrafficMonitor( 1529): during_ms:2011,period_ms:2000
 11-07 11:00:58.587 I/TrafficMonitor( 1529): count:309,rx_sum:983,tx_sum:8,rxBytes:1136856,during_ms:2011,rx_speed:565318.7468920934,tx_speed:262.5559423172551,rto:122.875
 11-07 11:00:58.588 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 565318 ,tx_speed = 262 ,isSpeedOk = true ,mBestSpeedInPeriod = 565318
-11-07 11:00:58.595 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:00:58.595 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:00:58.595 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 11:00:58.614 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:00:58.614 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:00:58.615 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:00:58.688 I/OynaStats( 6207): UDP media arr=31 key=0 src=29 vkbps=3075 akbps=0 gap=32.6/48.4/49.8 ptsgap=33.4/33.8/34.3 hskip=31 qdelay=10.5/16.1/17.4 fed=31 dec=30 drop=0/0/0/0 late=0:- a2r=38.6/47.5/47.5 dlat=15.0/16.6/17.8 pres=30 pgap=33.4/50.2/50.2 stutter=0 jb=36 aq=0 at=0 dq=1 udp dgram=456 nack=0 unack=0 rrtt=0 kreq=0
 11-07 11:00:58.730 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:framePending && frameMissed

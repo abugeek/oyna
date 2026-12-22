@@ -57,11 +57,17 @@ pub fn mac_backends_with_audio(
     audio: Option<Arc<dyn AudioSource>>,
     switches: PromptSwitches,
 ) -> Backends {
+    let gamepads = oyna_host_engine::gamepads_from(&oyna_host_engine::pad_keys::KeyboardPads::new(
+        Arc::clone(&input),
+    ));
     Backends {
         display,
         input,
-        // G1: game mode is Windows-only, so this host never advertises a pad.
-        gamepads: oyna_host_engine::no_gamepads(),
+        // A Mac has no virtual pad without an Apple-granted entitlement, so a
+        // viewer's pad types and clicks here (left stick WASD, right stick
+        // mouse). That needs keyboard and pointer permission, so a
+        // controller-only guest is not offered pads on this host.
+        gamepads,
         audio,
         audio_mute: Some(Arc::new(crate::audio_output::MacAudioOutputMute::new())),
         clipboard: Arc::new(MacClipboard),
@@ -92,6 +98,7 @@ pub fn mac_backends_with_audio(
         display_selector: None,
         // Plan 07 M6: the Mac host cannot read its own cursor yet.
         cursor: None,
+        coordinator: None,
     }
 }
 

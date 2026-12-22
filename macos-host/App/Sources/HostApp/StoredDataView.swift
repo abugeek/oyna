@@ -70,10 +70,11 @@ struct StoredDataView: View {
             forgetError = nil
             let done = NSAlert()
             done.messageText = L("stored.forgotten_title", "Everything forgotten")
-            done.informativeText = L("stored.forgotten_message",
-                                     "Quit and open Oyna again to set it up from scratch.")
+            done.informativeText = L("stored.forgotten_restart",
+                                     "Oyna opens again now, so you can set it up from scratch.")
             done.addButton(withTitle: L("stored.ok", "OK"))
             done.runModal()
+            ForgetEverything.relaunch()
         } catch ForgetEverything.Failure.cancelled {
             forgetError = nil
         } catch {

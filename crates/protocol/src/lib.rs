@@ -76,13 +76,17 @@ pub use capabilities::{
     capabilities_packet_with_extras, capabilities_packet_with_files,
     capabilities_packet_with_files_and_wake, capabilities_packet_with_options,
 };
-pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
+pub use clipboard::{
+    CLIPBOARD_FLAG_SYNC, CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet,
+    clipboard_packet_with_flags, notice_packet,
+};
 pub use control::{
-    AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_FALLBACK_TCP,
-    CONTROL_PAUSE, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY,
-    CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY, CONTROL_SET_FPS, CONTROL_SET_MODE,
-    CONTROL_SPEAKER_MUTE, CONTROL_THUMBNAIL, ControlCommand, ControlEvent, FeedbackEvent,
-    NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
+    AckStatus, CONTROL_ACTIVATE, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_CLIPBOARD_SYNC,
+    CONTROL_FALLBACK_TCP, CONTROL_PAUSE, CONTROL_RECEIVE_FILES, CONTROL_REQUEST_CAPABILITIES,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, CONTROL_SET_DISPLAY,
+    CONTROL_SET_FPS, CONTROL_SET_MODE, CONTROL_SPEAKER_MUTE, CONTROL_THUMBNAIL, ControlCommand,
+    ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet, nack_packet,
+    nack_payload,
 };
 pub use display::{DisplayCapability, SetDisplay};
 pub use files::{
@@ -104,8 +108,8 @@ pub use header::{
 };
 pub use hello::{
     ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_IN_USE, ACK_STATUS_UNSUPPORTED,
-    HELLO_ACK_UPLINK_OFFSET, Hello, HelloAck, SESSION_NONCE_LEN, codec_mask_from_hello, hello_ack,
-    hello_ack_in_use, hello_ack_with_nonce,
+    HELLO_ACK_UPLINK_OFFSET, Hello, HelloAck, MAX_HELLO_NAME_LEN, SESSION_NONCE_LEN,
+    codec_mask_from_hello, hello_ack, hello_ack_in_use, hello_ack_with_nonce, hello_device_name,
 };
 pub use input::{
     GamepadEvent, KeyEvent, MouseAction, MouseEvent, PEN_BUTTON_BARREL, PEN_BUTTON_ERASER,

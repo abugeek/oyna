@@ -239,6 +239,21 @@
 "Sharp" = "Чётко";
 "Reconnecting…" = "Переподключение…";
 "Connecting…" = "Подключение…";
+
+/* UI pass, Dec 2026 */
+"Allow this so Oyna can find your devices on the same Wi-Fi." = "Разрешите, чтобы Oyna находила ваши устройства в той же сети Wi-Fi.";
+"Check that both screens show the same code." = "Убедитесь, что на обоих экранах одинаковый код.";
+"Let %@ use %@?" = "Разрешить %@ использовать %@?";
+"Looking for your devices…" = "Ищем ваши устройства…";
+"Looking nearby…" = "Ищем рядом…";
+"Make sure Oyna is open on the other device and both are on the same Wi-Fi." = "Убедитесь, что Oyna открыта на другом устройстве и оба устройства в одной сети Wi-Fi.";
+"Oyna switches language the next time you open it." = "Oyna сменит язык при следующем запуске.";
+"Private, device to device" = "Приватно, напрямую между устройствами";
+"Remove %@?" = "Удалить %@?";
+"Scan code to add" = "Сканировать код, чтобы добавить";
+"Scan the code on the other device" = "Отсканируйте код на другом устройстве";
+"The codes don't match" = "Коды не совпадают";
+"To use it again, you'll pair it with a code." = "Чтобы снова им пользоваться, придётся подключить его по коду.";
 "Ready" = "Готово";
 "Nearby · Tap to add" = "Рядом · нажмите, чтобы добавить";
 "Not seen nearby" = "Не видно поблизости";
@@ -260,7 +275,6 @@
 "Opening…" = "Открывается…";
 "Open Oyna on your other device" = "Откройте Oyna на другом устройстве";
 "Both devices need to be on the same Wi-Fi. It will appear here by itself." = "Оба устройства должны быть в одной сети Wi-Fi. Оно появится здесь само.";
-"Looking nearby…" = "Поиск поблизости…";
 "Device" = "Устройство";
 "Language" = "Язык";
 "System default" = "Как в системе";
