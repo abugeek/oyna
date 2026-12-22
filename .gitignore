@@ -34,6 +34,8 @@ macos-host/.build/
 macos-host/build/
 macos-host/App/.build/
 macos-host/App/build/
+# Stray Clang index folders Xcode writes into the project when flags are misread as paths.
+macos-host/App/OynaHostApp.xcodeproj/-*/
 apple-client-core/.build/
 apple-client-core/build/
 *.xcuserdatad/
