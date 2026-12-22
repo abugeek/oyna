@@ -35,7 +35,7 @@
 //! | select display | | | ✓ | | ✓ | ✓ | |
 //! | set bitrate | | | ✓ | | ✓ | ✓ | |
 //! | set frame rate | | | ✓ | | ✓ | ✓ | |
-//! | request keyframe | | | ✓ | | ✓ | ✓ | |
+//! | request keyframe | ✓† | ✓† | ✓ | ✓† | ✓ | ✓ | ✓† |
 //! | read capabilities | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 //! | open display stream | | | ✓ | | ✓ | ✓ | |
 //! | close display stream | | | ✓ | | ✓ | ✓ | |
@@ -44,16 +44,23 @@
 //! require `control`; clipboard read and write require `control`; files need
 //! the `files` grant *and* control; view-only accepts none of them; a one-off
 //! visitor gets control only after [`crate::admission::ONE_OFF_CONTROL_DELAY`];
-//! capabilities may be read by any admitted viewer.
+//! any admitted viewer may read capabilities and request a keyframe.
 //!
 //! `*` A one-off visitor's transfer is allowed by the table once control
 //! starts, but the session asks the person at the host before accepting each
 //! transfer ([`crate::prompter::HostPrompter::confirm_files`]). The table says
 //! "may ask"; the prompt is the second, human gate.
 //!
+//! `†` Everyone who sees the picture has to be able to repair it after packet
+//! loss, or it stays frozen until the next periodic keyframe. The session
+//! answers a viewer that has no control at most twice a second
+//! ([`crate::control::KeyframeGate`]), so it cannot hold the encoder at
+//! keyframe-only.
+//!
 //! The seventh profile is a **controller-only guest** (Phase 3 plan 03, P3): a
 //! viewer that joined to play, not to drive the desktop. It may inject pads and
-//! send the sequenced batches those snapshots travel in, and nothing else. The
+//! send the sequenced batches those snapshots travel in; beyond that it has only
+//! what every admitted viewer has. The
 //! batch row is why the session filters a batch event by event: allowing the
 //! batch is what lets a pad snapshot through, and the filter is what keeps a
 //! pointer or key event inside the same batch from being applied.
@@ -163,7 +170,7 @@ pub struct PermissionRow {
     pub controller_only: bool,
 }
 
-/// Rows that need control: everything except reading capabilities.
+/// Rows that need control: everything but capabilities and keyframe requests.
 const WITH_CONTROL: PermissionRow = PermissionRow {
     view_only: false,
     one_off_waiting: false,
@@ -251,7 +258,7 @@ pub static PERMISSIONS: PermissionTable = PermissionTable([
     WITH_CONTROL,               // SelectDisplay
     WITH_CONTROL,               // SetBitrate
     WITH_CONTROL,               // SetFps
-    WITH_CONTROL,               // RequestKeyframe
+    ANY_ADMITTED,               // RequestKeyframe
     ANY_ADMITTED,               // ReadCapabilities
     WITH_CONTROL,               // OpenDisplayStream
     WITH_CONTROL,               // CloseDisplayStream
@@ -394,7 +401,7 @@ mod tests {
         ),
         (
             HostAction::RequestKeyframe,
-            [false, false, true, false, true, true, false],
+            [true, true, true, true, true, true, true],
         ),
         (
             HostAction::ReadCapabilities,
@@ -433,6 +440,14 @@ mod tests {
             (files, start),
             (controller, start),
         ]
+    }
+
+    /// Everything a viewer without any control may do.
+    const fn without_control(action: HostAction) -> bool {
+        matches!(
+            action,
+            HostAction::ReadCapabilities | HostAction::RequestKeyframe
+        )
     }
 
     /// Table position for each action, with no wildcard arm: a new action does
@@ -559,7 +574,7 @@ mod tests {
         for action in HostAction::ALL {
             assert_eq!(
                 access.allows(action, later),
-                action == HostAction::ReadCapabilities,
+                without_control(action),
                 "{action:?} is refused for a watch-only viewer"
             );
         }
@@ -602,12 +617,12 @@ mod tests {
         for action in HostAction::ALL {
             assert_eq!(
                 watch_only.allows(action, after_delay),
-                action == HostAction::ReadCapabilities,
+                without_control(action),
                 "{action:?} must remain refused when view_only + controller_only"
             );
             assert_eq!(
                 watch_only.may_eventually_allow(action),
-                action == HostAction::ReadCapabilities,
+                without_control(action),
                 "{action:?} must not be advertised when view_only + controller_only"
             );
         }
@@ -621,7 +636,7 @@ mod tests {
         for action in HostAction::ALL {
             assert_eq!(
                 one_off.allows(action, during_delay),
-                action == HostAction::ReadCapabilities,
+                without_control(action),
                 "{action:?} must remain blocked during one-off delay even with controller_only"
             );
             let allowed_after = matches!(
@@ -630,6 +645,7 @@ mod tests {
                     | HostAction::InputBatch
                     | HostAction::UdpInput
                     | HostAction::ReadCapabilities
+                    | HostAction::RequestKeyframe
             );
             assert_eq!(
                 one_off.allows(action, after_delay),

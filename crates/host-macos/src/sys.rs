@@ -1815,7 +1815,21 @@ fn configure_session(
         ok &= set_i64(session, keys.max_frame_delay_count, 0);
     }
     ok &= set_bool(session, keys.prioritize_encoding_speed, true);
-    ok &= set_i64(session, keys.expected_frame_rate, i64::from(fps));
+    // The hint also picks the encoder block's clock. At the true rate the named
+    // hardware encoder runs just fast enough and holds each frame most of an
+    // interval: 1080p60 HEVC on an M1 Pro (2026-12-22) took 12.2 ms at 60, and
+    // 6.4 ms at 180; 240 was no faster. Low-latency rate control budgets bits
+    // from this value, so there it stays the true rate.
+    let clock_factor = if rate_control == RateControl::Quality && !low_latency {
+        3
+    } else {
+        1
+    };
+    ok &= set_i64(
+        session,
+        keys.expected_frame_rate,
+        i64::from(fps) * clock_factor,
+    );
     // One IDR at the start, then every 10 s: TCP delivers every frame, so
     // periodic IDRs only create bitrate spikes and visible quality dips.
     ok &= set_i64(session, keys.max_keyframe_interval, i64::from(fps) * 10);

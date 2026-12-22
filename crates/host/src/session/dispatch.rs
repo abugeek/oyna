@@ -29,7 +29,9 @@ use crate::admission::ViewerAccess;
 use crate::audio_redundancy::AudioRedundancyTuner;
 use crate::backend::{Backends, CaptureHandle, CaptureTarget, MuteGuard};
 use crate::capabilities::Capabilities;
-use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+use crate::control::{
+    ControlLimits, EncoderTarget, KeyframeGate, handle_control, rfb_buttons, scaled_dimension,
+};
 use crate::display_policy::DisplayPolicy;
 use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, decline, refusal};
@@ -82,6 +84,7 @@ pub(super) async fn handle_packet(
     epoch_us: &Arc<AtomicU64>,
     visitor_files_ok: &mut bool,
     upgrade_in_flight: &Arc<AtomicBool>,
+    limited_keyframes: &mut KeyframeGate,
 ) {
     match kind {
         TYPE_MOUSE => {
@@ -504,6 +507,18 @@ pub(super) async fn handle_packet(
                                     tracing::warn!(%error, "failed to mute host audio output");
                                 }
                             }
+                        }
+                    }
+                    // The session loop's tick answers one that is held here.
+                    CONTROL_REQUEST_KEYFRAME
+                        if !access.control_allowed(now)
+                            && access.allows(HostAction::RequestKeyframe, now) =>
+                    {
+                        limited_keyframes.request();
+                        if limited_keyframes.take_due(now)
+                            && let Some(capture) = capture.as_deref_mut()
+                        {
+                            capture.request_keyframe();
                         }
                     }
                     command => {

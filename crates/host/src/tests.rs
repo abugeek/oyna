@@ -670,6 +670,83 @@ fn parity_only_abr_change_leaves_the_encoder_alone() {
 }
 
 #[test]
+fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).expect("bind");
+    let sender = Arc::new(
+        oyna_transport::ThreadedSender::new(oyna_transport::SenderConfig {
+            session_id: 1,
+            peer: socket.local_addr().expect("address"),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 10,
+            parity_shards: 1,
+            queue_frames: 1,
+            max_datagram_size: 1_200,
+            heartbeat_interval: Duration::from_mins(1),
+            delay_gradient: false,
+        })
+        .expect("sender"),
+    );
+    let force = Arc::new(AtomicBool::new(false));
+    let (tx, _rx) = mpsc::channel(8);
+    let sink = MediaSink::new(
+        Some(Arc::clone(&sender)),
+        tx,
+        Codec::H264.wire_id(),
+        Arc::clone(&force),
+        Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(crate::input_tag::InputTag::new()),
+    );
+    let mut queued = 0;
+    let mut encode = |keyframe, now_us, size| {
+        sink.on_encoded(EncodedFrame {
+            data: &vec![7; size],
+            keyframe,
+            pts_us: now_us,
+            capture_host_us: now_us,
+            send_host_us: now_us,
+        });
+        queued += 1;
+        queued
+    };
+    let dropped = || sender.stats().dropped_frames;
+
+    // Overflow the one-frame queue: the first drop asks at once.
+    while dropped() == 0 {
+        encode(false, 1_000_000, 60_000);
+    }
+    assert!(force.swap(false, Ordering::Relaxed));
+
+    // More drops 100 ms later are rate-limited.
+    let before = dropped();
+    let mut total = 0;
+    while dropped() == before {
+        total = encode(false, 1_100_000, 60_000);
+    }
+    assert!(!force.load(Ordering::Relaxed));
+
+    // Let the queue drain so the next frame adds no drop of its own.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sender.stats().frames_sent + dropped() < total {
+        assert!(Instant::now() < deadline, "the sender never drained");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let settled = dropped();
+    encode(false, 1_600_000, 100);
+    assert_eq!(dropped(), settled);
+    assert!(
+        force.swap(false, Ordering::Relaxed),
+        "the rate-limited drop was forgotten"
+    );
+
+    // The keyframe repairs it, so nothing more is asked for.
+    encode(true, 1_700_000, 100);
+    encode(false, 3_000_000, 100);
+    assert!(!force.load(Ordering::Relaxed) || dropped() > settled);
+}
+
+#[test]
 fn viewer_slots_cap_concurrency_and_free_on_drop() {
     let active = Arc::new(AtomicUsize::new(0));
     let first = ViewerSlot::acquire(&active, 2).expect("first slot");
@@ -1344,6 +1421,68 @@ async fn without_the_refresh_flag_the_requested_fps_stands() {
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 }
 
+/// How many keyframes a flood of requests from `access` causes at once, and
+/// after the held ones came due.
+async fn keyframes_from_a_flood(access: ViewerAccess) -> (usize, usize) {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    client.write_all(&hello_packet()).await.expect("hello");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+    let before = state.keyframes.load(Ordering::Relaxed);
+
+    for _ in 0..20 {
+        client
+            .write_all(&control(CONTROL_REQUEST_KEYFRAME, 0))
+            .await
+            .expect("keyframe");
+    }
+    client.write_all(&ping_packet(2)).await.expect("ping");
+    sync(&mut client).await;
+    let at_once = state.keyframes.load(Ordering::Relaxed) - before;
+    tokio::time::sleep(crate::control::LIMITED_KEYFRAME_INTERVAL * 3).await;
+    let settled = state.keyframes.load(Ordering::Relaxed) - before;
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    (at_once, settled)
+}
+
+#[tokio::test]
+async fn every_viewer_without_control_gets_rate_limited_keyframes() {
+    let now = Instant::now();
+    let mut waiting = ViewerAccess::new(false, now);
+    waiting.mark_one_off();
+    waiting.delay_control_at(now, ONE_OFF_CONTROL_DELAY);
+    let mut controller = ViewerAccess::new(false, now);
+    controller.mark_controller_only();
+
+    let (watching, waiting, controller, controlling) = tokio::join!(
+        keyframes_from_a_flood(ViewerAccess::new(true, now)),
+        keyframes_from_a_flood(waiting),
+        keyframes_from_a_flood(controller),
+        keyframes_from_a_flood(ViewerAccess::new(false, now)),
+    );
+    assert_eq!(watching, (1, 2), "watch-only");
+    assert_eq!(waiting, (1, 2), "one-off visitor before its delay ends");
+    assert_eq!(controller, (1, 2), "controller-only guest");
+    assert_eq!(controlling, (20, 20), "control is not limited");
+}
+
 #[tokio::test]
 async fn a_view_only_session_ignores_input_and_clipboard() {
     let state = Arc::new(FakeState::default());
@@ -1390,7 +1529,7 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
         .expect("clipboard write");
     // SEC3: control-driven actions are refused too, not just input and the
     // clipboard. A watch-only viewer must not retarget the encoder or switch
-    // the audio stream on.
+    // the audio stream on. It may ask for a keyframe, to repair its picture.
     let keyframes = state.keyframes.load(Ordering::Relaxed);
     let bitrate_bps = state.bitrate_bps.load(Ordering::Relaxed);
     let fps = state.fps.load(Ordering::Relaxed);
@@ -1421,8 +1560,8 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
     );
     assert_eq!(
         state.keyframes.load(Ordering::Relaxed),
-        keyframes,
-        "a watch-only viewer must not request an IDR"
+        keyframes + 1,
+        "a watch-only viewer may repair its picture"
     );
     assert_eq!(
         state.bitrate_bps.load(Ordering::Relaxed),

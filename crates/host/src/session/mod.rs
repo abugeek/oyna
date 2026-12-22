@@ -27,7 +27,7 @@ use crate::backend::{
     FrameSink, MuteGuard, ViewerScreen,
 };
 use crate::capabilities::Capabilities;
-use crate::control::EncoderTarget;
+use crate::control::{EncoderTarget, KeyframeGate};
 use crate::display_policy::DisplayPolicy;
 use crate::engine::EngineConfig;
 use crate::files::SessionFiles;
@@ -890,6 +890,7 @@ where
     cursor_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut cursor_captured = false;
     let upgrade_in_flight = Arc::new(AtomicBool::new(false));
+    let mut limited_keyframes = KeyframeGate::default();
     // Run `read_packet` in its own task so `tokio::select!` only polls a
     // cancel-safe `mpsc::Receiver`: firing `cursor_tick` or a notice mid-frame
     // can never cancel a partial `read_exact` and desynchronize OYN1 framing.
@@ -954,6 +955,11 @@ where
                 continue;
             }
             _ = cursor_tick.tick() => {
+                if limited_keyframes.take_due(Instant::now())
+                    && let Some(capture) = capture.as_mut()
+                {
+                    capture.request_keyframe();
+                }
                 // A viewer that stops sending mid-drag must not leave a button
                 // latched on the host: every later click would arrive as a drag.
                 {
@@ -1072,6 +1078,7 @@ where
             &epoch_us,
             &mut visitor_files_ok,
             &upgrade_in_flight,
+            &mut limited_keyframes,
         )
         .await;
     };

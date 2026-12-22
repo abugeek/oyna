@@ -77,6 +77,7 @@ pub(crate) struct MediaSink {
     /// frame so every codec recovers, even when AV1 hides the damage from the
     /// decoder.
     force_keyframe: Arc<AtomicBool>,
+    /// Sender drops already repaired by a keyframe.
     last_dropped_frames: AtomicU64,
     /// Host timestamp (µs) of the last drop-triggered keyframe request, used to
     /// rate-limit IDR recovery so a congested pacer never enters an IDR storm.
@@ -220,14 +221,22 @@ impl MediaSink {
         true
     }
 
-    fn note_sender_drops(&self, now_us: u64) {
+    /// Asks for an IDR while a sender-side drop has not been repaired by one.
+    ///
+    /// Call after queueing the frame. The queue evicts oldest first, so a
+    /// keyframe repairs every drop counted up to then. Until one is encoded the
+    /// drop stays outstanding: one inside the rate limit is retried when the
+    /// limit expires, not forgotten. A watch-only viewer cannot ask for a
+    /// keyframe itself, so a forgotten drop froze its picture.
+    fn note_sender_drops(&self, now_us: u64, keyframe: bool) {
         const MIN_DROP_KEYFRAME_INTERVAL_US: u64 = 500_000;
         let Some(sender) = &self.sender else {
             return;
         };
         let dropped = sender.stats().dropped_frames;
-        let previous = self.last_dropped_frames.swap(dropped, Ordering::Relaxed);
-        if dropped > previous {
+        if keyframe {
+            self.last_dropped_frames.store(dropped, Ordering::Relaxed);
+        } else if dropped > self.last_dropped_frames.load(Ordering::Relaxed) {
             let last = self.last_drop_keyframe_us.load(Ordering::Relaxed);
             if last == 0 || now_us.saturating_sub(last) >= MIN_DROP_KEYFRAME_INTERVAL_US {
                 self.last_drop_keyframe_us.store(now_us, Ordering::Relaxed);
@@ -268,13 +277,12 @@ impl FrameSink for MediaSink {
         let use_udp = self.sender.is_some() && !self.fallback_tcp.load(Ordering::Relaxed);
         if use_udp {
             if let Some(sender) = &self.sender {
-                self.note_sender_drops(frame.send_host_us);
                 if let Err(error) =
                     sender.send_frame_tagged(data, pts_u32, frame.keyframe, self.input_tag.get())
                 {
                     tracing::debug!(?error, "OYN2 sender queue rejected a frame");
                 }
-                self.note_sender_drops(frame.send_host_us);
+                self.note_sender_drops(frame.send_host_us, frame.keyframe);
             }
         } else if let Err(error) =
             self.write_tx

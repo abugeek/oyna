@@ -2,6 +2,7 @@
 //! conversions the session loop needs.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oyna_protocol::{CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent};
 use oyna_transport::ThreadedSender;
@@ -15,6 +16,40 @@ pub struct ControlLimits {
     pub fps: u32,
     /// Highest bitrate the host accepts (`--bitrate`).
     pub bitrate_kbps: u32,
+}
+
+/// Shortest gap between two keyframes a viewer without control can cause.
+pub const LIMITED_KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Rate-limits the keyframe requests of a viewer that has no control: a
+/// watcher, a controller-only guest, or a one-off visitor still waiting.
+///
+/// A request inside the interval is held, not refused: on a still screen the
+/// viewer may never repeat it, and its picture would stay broken.
+#[derive(Debug, Default)]
+pub struct KeyframeGate {
+    pending: bool,
+    last: Option<Instant>,
+}
+
+impl KeyframeGate {
+    /// Records a request; any number of them become one keyframe.
+    pub fn request(&mut self) {
+        self.pending = true;
+    }
+
+    /// Whether to encode a keyframe at `now`. Takes the request when it does.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let due = self.pending
+            && self.last.is_none_or(|last| {
+                now.saturating_duration_since(last) >= LIMITED_KEYFRAME_INTERVAL
+            });
+        if due {
+            self.pending = false;
+            self.last = Some(now);
+        }
+        due
+    }
 }
 
 /// The encoder target the engine believes is latched.
