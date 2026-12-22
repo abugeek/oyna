@@ -16,7 +16,7 @@
     <value>{0} qo'shilsinmi?</value>
   </data>
   <data name="pairing.instruction" xml:space="preserve">
-    <value>Ikkala ekranda ham bir xil kod ko'rinayotganini tekshiring.</value>
+    <value>Ikkala ekrandagi kod va shakllarni solishtiring. Farq bo‘lsa, bekor qiling.</value>
   </data>
   <data name="pairing.question" xml:space="preserve">
     <value>Ikkala ekranda bir xilmi?</value>
@@ -449,5 +449,20 @@
   </data>
   <data name="history.close" xml:space="preserve">
     <value>Yopish</value>
+  </data>
+  <data name="session.disconnect" xml:space="preserve">
+    <value>Uzish</value>
+  </data>
+  <data name="session.full_screen" xml:space="preserve">
+    <value>To‘liq ekran</value>
+  </data>
+  <data name="session.windowed" xml:space="preserve">
+    <value>To‘liq ekrandan chiqish</value>
+  </data>
+  <data name="session.disconnecting" xml:space="preserve">
+    <value>Uzilmoqda…</value>
+  </data>
+  <data name="devices.room_unavailable" xml:space="preserve">
+    <value>Bu versiyada sinf paneliga ekran uzatib bo‘lmaydi.</value>
   </data>
 </root>

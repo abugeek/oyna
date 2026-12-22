@@ -30,11 +30,12 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <ProgressBar
                     x:Name="StepProgress"
-                    Minimum="1"
+                    Minimum="0"
                     Maximum="6"
                     Value="1"
-                    Width="220"
-                    HorizontalAlignment="Left" />
+                    MaxWidth="220"
+                    Margin="0,0,20,0"
+                    HorizontalAlignment="Stretch" />
             </StackPanel>
             <ComboBox
                 x:Name="LanguageCombo"
@@ -50,18 +51,16 @@
         </Grid>
 
         <!-- Step content area -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel MaxWidth="560" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="20">
+        <ScrollViewer x:Name="StepScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="560" HorizontalAlignment="Stretch" VerticalAlignment="Center" Spacing="20">
                 <!-- Step 1: welcome -->
                 <StackPanel x:Name="WelcomePanel" Spacing="16" Visibility="Collapsed">
-                    <FontIcon
-                        Glyph="&#xE7F4;"
-                        FontSize="52"
-                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                        HorizontalAlignment="Left"
-                        AutomationProperties.AccessibilityView="Raw" />
+                    <Path Width="68" Height="68" Stretch="Uniform" HorizontalAlignment="Left"
+                          Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw"
+                          Data="M0,0 H112 V48 H48 V208 H112 V256 H0 Z M256,0 V256 H144 V208 H208 V48 H144 V0 Z M112,82.745 V173.255 A48,48 0 1 1 112,82.745 Z M144,82.745 A48,48 0 1 1 144,173.255 Z" />
                     <TextBlock
                         x:Name="WelcomeTitleText"
+                        AutomationProperties.HeadingLevel="Level1"
                         Style="{StaticResource OynaTitleLargeTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
@@ -73,8 +72,11 @@
 
                 <!-- Step 2: name -->
                 <StackPanel x:Name="NamePanel" Spacing="14" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE770;" FontSize="36" HorizontalAlignment="Left"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="NameTitleText"
+                        AutomationProperties.HeadingLevel="Level1"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
@@ -102,7 +104,11 @@
                                 x:Name="NamePreviewCaptionText"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="12" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
                                 <FontIcon
                                     x:Name="NamePreviewIcon"
                                     Glyph="&#xE7F4;"
@@ -110,18 +116,21 @@
                                     Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                     AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock
-                                    x:Name="NamePreviewText"
+                                    x:Name="NamePreviewText" Grid.Column="1"
                                     Style="{StaticResource SubtitleTextBlockStyle}"
                                     TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
                 <!-- Step 3: role -->
                 <StackPanel x:Name="RolePanel" Spacing="14" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE7F4;" FontSize="36" HorizontalAlignment="Left"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="RoleTitleText"
+                        AutomationProperties.HeadingLevel="Level1"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
@@ -155,8 +164,11 @@
 
                 <!-- Step 4: connections -->
                 <StackPanel x:Name="ConnectionsPanel" Spacing="12" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE8CE;" FontSize="36" HorizontalAlignment="Left"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="ConnectionsTitleText"
+                        AutomationProperties.HeadingLevel="Level1"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
@@ -185,8 +197,11 @@
 
                 <!-- Step 5: permissions -->
                 <StackPanel x:Name="PermissionsPanel" Spacing="14" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE72E;" FontSize="36" HorizontalAlignment="Left"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="PermissionsTitleText"
+                        AutomationProperties.HeadingLevel="Level1"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock
@@ -233,6 +248,7 @@
                         AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
                         x:Name="PairFirstTitleText"
+                        AutomationProperties.HeadingLevel="Level1"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         TextWrapping="Wrap" />
                     <TextBlock

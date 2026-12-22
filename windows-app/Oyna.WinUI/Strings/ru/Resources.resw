@@ -16,7 +16,7 @@
     <value>Добавить {0}?</value>
   </data>
   <data name="pairing.instruction" xml:space="preserve">
-    <value>Убедитесь, что на обоих экранах показан одинаковый код.</value>
+    <value>Сравните код и фигуры на обоих экранах. Если они различаются, отмените действие.</value>
   </data>
   <data name="pairing.question" xml:space="preserve">
     <value>На обоих экранах совпадает?</value>
@@ -449,5 +449,20 @@
   </data>
   <data name="history.close" xml:space="preserve">
     <value>Закрыть</value>
+  </data>
+  <data name="session.disconnect" xml:space="preserve">
+    <value>Отключиться</value>
+  </data>
+  <data name="session.full_screen" xml:space="preserve">
+    <value>На весь экран</value>
+  </data>
+  <data name="session.windowed" xml:space="preserve">
+    <value>Выйти из полноэкранного режима</value>
+  </data>
+  <data name="session.disconnecting" xml:space="preserve">
+    <value>Отключение…</value>
+  </data>
+  <data name="devices.room_unavailable" xml:space="preserve">
+    <value>В этой версии трансляция на панели в классе недоступна.</value>
   </data>
 </root>

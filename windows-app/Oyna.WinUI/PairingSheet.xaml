@@ -21,7 +21,7 @@
     PrimaryButtonClick="Sheet_PrimaryButtonClick"
     SecondaryButtonClick="Sheet_SecondaryButtonClick"
     Closed="Sheet_Closed">
-    <StackPanel MinWidth="380" Spacing="14">
+    <StackPanel Spacing="14">
         <TextBlock
             x:Name="InstructionText"
             Text="Check that both screens show the same code."
@@ -30,30 +30,34 @@
 
         <Border
             HorizontalAlignment="Center"
-            Padding="32,20"
-            CornerRadius="16"
+            Padding="18,20"
+            CornerRadius="20"
             BorderThickness="1"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            BorderBrush="{ThemeResource OynaAccentBrush}">
             <StackPanel Spacing="14">
-                <TextBlock
-                    x:Name="DigitsText"
-                    Text="––– –––"
-                    FontSize="52"
-                    FontFamily="{StaticResource OynaDisplayFontFamily}"
-                    FontWeight="SemiBold"
-                    CharacterSpacing="60"
-                    Typography.NumeralAlignment="Tabular"
-                    HorizontalAlignment="Center"
-                    IsTextScaleFactorEnabled="True"
-                    AutomationProperties.Name="Code"
-                    AutomationProperties.LiveSetting="Assertive" />
-                <Grid
-                    x:Name="EmblemHost"
-                    Height="54"
-                    HorizontalAlignment="Center"
-                    ColumnSpacing="10"
-                    AutomationProperties.Name="Four shapes" />
+                <Viewbox Stretch="Uniform" MaxWidth="292">
+                    <TextBlock
+                        x:Name="DigitsText"
+                        Text="––– –––"
+                        FontSize="52"
+                        FontFamily="{StaticResource OynaDisplayFontFamily}"
+                        FontWeight="SemiBold"
+                        CharacterSpacing="60"
+                        Typography.NumeralAlignment="Tabular"
+                        HorizontalAlignment="Center"
+                        IsTextScaleFactorEnabled="True"
+                        AutomationProperties.Name="Code"
+                        AutomationProperties.LiveSetting="Assertive" />
+                </Viewbox>
+                <Viewbox Stretch="Uniform" MaxWidth="292">
+                    <Grid
+                        x:Name="EmblemHost"
+                        Height="54"
+                        HorizontalAlignment="Center"
+                        ColumnSpacing="10"
+                        AutomationProperties.Name="Four shapes" />
+                </Viewbox>
             </StackPanel>
         </Border>
 

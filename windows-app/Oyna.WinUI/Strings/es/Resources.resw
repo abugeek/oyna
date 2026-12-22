@@ -16,7 +16,7 @@
     <value>¿Añadir {0}?</value>
   </data>
   <data name="pairing.instruction" xml:space="preserve">
-    <value>Comprueba que ambas pantallas muestran el mismo código.</value>
+    <value>Compara el código y las figuras en ambas pantallas. Cancela si algo no coincide.</value>
   </data>
   <data name="pairing.question" xml:space="preserve">
     <value>¿Es igual en ambas pantallas?</value>
@@ -449,5 +449,20 @@
   </data>
   <data name="history.close" xml:space="preserve">
     <value>Cerrar</value>
+  </data>
+  <data name="session.disconnect" xml:space="preserve">
+    <value>Desconectar</value>
+  </data>
+  <data name="session.full_screen" xml:space="preserve">
+    <value>Pantalla completa</value>
+  </data>
+  <data name="session.windowed" xml:space="preserve">
+    <value>Salir de pantalla completa</value>
+  </data>
+  <data name="session.disconnecting" xml:space="preserve">
+    <value>Desconectando…</value>
+  </data>
+  <data name="devices.room_unavailable" xml:space="preserve">
+    <value>Esta versión no permite transmitir a paneles de aula.</value>
   </data>
 </root>

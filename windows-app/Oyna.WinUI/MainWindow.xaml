@@ -58,8 +58,8 @@
             <DataTemplate x:Key="DeviceCardTemplate" x:DataType="local:DeviceCard">
                 <Grid
                     Width="248"
-                    Height="164"
-                    CornerRadius="12"
+                    Height="{x:Bind CardHeight}"
+                    CornerRadius="16"
                     Opacity="{x:Bind CardOpacity}"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -82,8 +82,8 @@
                     </Border>
                     <FontIcon
                         Glyph="{x:Bind Glyph}"
-                        FontSize="36"
-                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                        FontSize="{x:Bind ArtworkSize}"
+                        Foreground="{ThemeResource OynaAccentBrush}"
                         AutomationProperties.AccessibilityView="Raw" />
                     <Border
                         Visibility="{x:Bind TierBadgeVisibility}"
@@ -100,7 +100,7 @@
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Border>
-                    <Grid Grid.Row="1" Padding="12,9,8,9" ColumnSpacing="8">
+                    <Grid Grid.Row="1" Padding="14,12,8,12" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -120,10 +120,11 @@
                                 TextWrapping="NoWrap" />
                             <TextBlock
                                 Text="{x:Bind StatusLine}"
+                                MaxLines="2"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextTrimming="CharacterEllipsis"
-                                TextWrapping="NoWrap" />
+                                TextWrapping="Wrap" />
                             <TextBlock
                                 Text="{x:Bind Detail}"
                                 Visibility="{x:Bind DetailVisibility}"
@@ -506,7 +507,14 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="Share this PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE7F4;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" Text="Share this PC" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
                                 <TextBlock
                                     x:Name="ShareStatusText"
                                     Text="Off. Your other devices can't see this PC."
@@ -594,7 +602,14 @@
                                         FontSize="16"
                                         Visibility="Collapsed"
                                         AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="Controllers" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE7FC;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" Text="Controllers" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    </Grid>
                                 </StackPanel>
                                 <TextBlock
                                     x:Name="ControllerDriverText"
@@ -871,7 +886,14 @@
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock x:Name="DeviceNameLabel" Text="Device name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE770;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="DeviceNameLabel" Text="Device name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -931,6 +953,7 @@
                                 <ComboBoxItem Content="English" Tag="en" />
                                 <ComboBoxItem Content="O'zbekcha" Tag="uz" />
                                 <ComboBoxItem Content="Русский" Tag="ru" />
+                                <ComboBoxItem Content="Español" Tag="es" />
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -973,14 +996,21 @@
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Help" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE897;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" Text="Help" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
+                            <StackPanel Spacing="8">
+                                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                     x:Name="GetToKnowButton"
                                     Content="Get to know Oyna"
                                     Click="GetToKnow_Click"
                                     AutomationProperties.AutomationId="GetToKnowButton" />
-                                <Button
+                                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                     x:Name="ShowTourAgainButton"
                                     Content="Show the welcome tour again"
                                     Click="ShowTourAgain_Click"
@@ -1007,7 +1037,14 @@
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE946;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="VersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <ToggleSwitch
                                 x:Name="DetailsToggle"
@@ -1109,13 +1146,27 @@
                         AutomationProperties.HeadingLevel="Level1" />
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="KnowConnectionsTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE8CE;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="KnowConnectionsTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="KnowConnectionsBodyText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="KnowDropTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE8B7;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="KnowDropTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="KnowDropBodyText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
@@ -1127,7 +1178,14 @@
                     </Border>
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="KnowPrivacyTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE72E;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Grid.Column="1" AutomationProperties.HeadingLevel="Level2" TextWrapping="Wrap" x:Name="KnowPrivacyTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </Grid>
                             <TextBlock x:Name="KnowPrivacyBodyText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>

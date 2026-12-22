@@ -16,7 +16,7 @@
     <value>Add {0}?</value>
   </data>
   <data name="pairing.instruction" xml:space="preserve">
-    <value>Check that both screens show the same code.</value>
+    <value>Compare the code and shapes on both screens. Cancel if anything differs.</value>
   </data>
   <data name="pairing.question" xml:space="preserve">
     <value>Same on both screens?</value>
@@ -449,5 +449,20 @@
   </data>
   <data name="history.close" xml:space="preserve">
     <value>Close</value>
+  </data>
+  <data name="session.disconnect" xml:space="preserve">
+    <value>Disconnect</value>
+  </data>
+  <data name="session.full_screen" xml:space="preserve">
+    <value>Full screen</value>
+  </data>
+  <data name="session.windowed" xml:space="preserve">
+    <value>Exit full screen</value>
+  </data>
+  <data name="session.disconnecting" xml:space="preserve">
+    <value>Disconnecting…</value>
+  </data>
+  <data name="devices.room_unavailable" xml:space="preserve">
+    <value>Casting to classroom panels is unavailable in this version.</value>
   </data>
 </root>

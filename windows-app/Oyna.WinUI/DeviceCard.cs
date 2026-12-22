@@ -63,7 +63,7 @@ public sealed class DeviceCard
             }
             if (IsRoomPanel)
             {
-                return IsNearby ? "Classroom panel · Click to cast" : "Not seen nearby";
+                return Strings.Get("devices.room_unavailable");
             }
             if (!IsKnown)
             {
@@ -132,10 +132,14 @@ public sealed class DeviceCard
 
     public string CardKey => string.IsNullOrEmpty(CanonicalName) ? Name : CanonicalName;
 
-    /// <summary>Nearby and not-seen cards are dimmed (§6 Nearby card).</summary>
-    public double CardOpacity => IsKnown && IsNearby ? 1.0 : 0.72;
+    // Assigned before the card is published to the grid.
+    internal bool Featured { get; set; }
+    public double ArtworkSize => Featured ? 54 : 38;
+    public double CardHeight => IsKnown ? 174 : 132;
 
-    public double ThumbnailOpacity => IsKnown ? 0.85 : 0.3;
+    public double CardOpacity => IsKnown && !IsNearby ? 0.85 : 1.0;
+
+    public double ThumbnailOpacity => Featured ? 0.30 : 0.10;
 
     /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
     public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
@@ -147,7 +151,7 @@ public sealed class DeviceCard
     public string AccessibleName => $"{Name}, {StatusLine}";
 
     public string AccessibleHint => IsRoomPanel
-        ? "Casts this PC to this classroom panel"
+        ? Strings.Get("devices.room_unavailable")
         : IsKnown
             ? "Opens this device in a window"
             : "Adds this device after you compare a code";
@@ -159,5 +163,5 @@ public sealed class DeviceCard
         Role == other.Role && Security == other.Security &&
         IsKnown == other.IsKnown && Paired == other.Paired &&
         IsNearby == other.IsNearby && ShowDetails == other.ShowDetails &&
-        LastUsedUnix == other.LastUsedUnix;
+        Featured == other.Featured && LastUsedUnix == other.LastUsedUnix;
 }

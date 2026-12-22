@@ -16,9 +16,10 @@
     PrimaryButtonText="Use It"
     CloseButtonText="Keep This PC's Screen"
     DefaultButton="Primary">
-    <StackPanel MaxWidth="520" Spacing="16">
+    <StackPanel MaxWidth="480" Spacing="16">
         <TextBlock
             x:Name="DetailText"
+            Style="{StaticResource BodyLargeTextBlockStyle}"
             TextWrapping="Wrap"
             Text="The other device's screen is faster than this PC's, so Oyna can add a display shaped like theirs and use only that one." />
         <InfoBar

@@ -31,7 +31,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,4" MinHeight="36" SizeChanged="TopBar_SizeChanged">
+        <Border x:Name="TopBar" Grid.Row="0" Background="{ThemeResource OynaSessionBarBrush}" Padding="12,6" MinHeight="44" SizeChanged="TopBar_SizeChanged">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="0" />
@@ -40,7 +40,11 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
                     <Ellipse
                         x:Name="QualityDot"
                         Width="8"
@@ -49,7 +53,7 @@
                         VerticalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock
-                        x:Name="MetricsText"
+                        x:Name="MetricsText" Grid.Column="1"
                         VerticalAlignment="Center"
                         Foreground="#E6E6E6"
                         FontSize="12"
@@ -60,7 +64,7 @@
                         AutomationProperties.Name="Connection metrics"
                         AutomationProperties.LiveSetting="Off"
                         IsTextScaleFactorEnabled="True" />
-                </StackPanel>
+                </Grid>
                 <StackPanel
                     x:Name="FileStatusPanel"
                     Grid.Column="1"
@@ -164,11 +168,11 @@
                 <Button
                     x:Name="DisconnectButton"
                     Grid.Column="4"
-                    Content="End"
+                    Content="Disconnect"
                     Click="Disconnect_Click"
                     Padding="12,4"
                     FontSize="12"
-                    Style="{ThemeResource AccentButtonStyle}"
+                    Margin="6,0,0,0"
                     AutomationProperties.Name="End the session" />
                 <!-- State holders for the actions that live in More. They are
                      never shown; the menu reads and drives them so the session
@@ -231,24 +235,37 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Top" />
             </Grid>
+            <!-- Independent of the decoder and the native full-screen popup. -->
+            <Grid x:Name="OpeningCover" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="LeftShutter" Background="{ThemeResource OynaCanvasBrush}" />
+                <Border x:Name="RightShutter" Grid.Column="1" Background="{ThemeResource OynaCanvasBrush}" />
+            </Grid>
             <Border
                 x:Name="SessionVeilCard"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Padding="24,16"
-                CornerRadius="16"
+                Padding="28,22"
+                CornerRadius="20"
                 Background="#D9141414"
                 BorderBrush="#33FFFFFF"
                 BorderThickness="1"
                 IsHitTestVisible="False">
-                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <StackPanel Spacing="12" VerticalAlignment="Center">
                     <FontIcon
                         x:Name="VeilDeviceIcon"
                         Glyph="&#xE7F4;"
-                        FontSize="20"
+                        FontSize="36"
+                        HorizontalAlignment="Center"
                         Foreground="{ThemeResource OynaAccentBrush}"
                         VerticalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock x:Name="VeilName" Style="{StaticResource SubtitleTextBlockStyle}"
+                        MaxWidth="360" TextTrimming="CharacterEllipsis" TextAlignment="Center"
+                        Foreground="#F0F0F0" />
                     <ProgressRing
                         x:Name="VeilSpinner"
                         IsActive="True"

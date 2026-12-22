@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Graphics;
 using Windows.Networking.Connectivity;
 
 namespace Oyna.WinUI;
@@ -35,7 +34,7 @@ public sealed partial class OnboardingWindow : Window
         InitializeComponent();
         Title = "Oyna";
         WindowIcon.Apply(AppWindow);
-        AppWindow.Resize(new SizeInt32(720, 560));
+        WindowLayout.SetInitialSize(this, 720, 560);
 
         _updatingLanguage = true;
         var currentLang = Strings.Language;
@@ -134,6 +133,7 @@ public sealed partial class OnboardingWindow : Window
     {
         _stepIndex = Math.Clamp(index, 0, Math.Max(0, _steps.Count - 1));
         var step = _steps[_stepIndex];
+        StepScroll.ChangeView(null, 0.0, null, true);
         StepProgress.Value = _stepIndex + 1;
         StepCounterText.Text = $"{_stepIndex + 1} / {_steps.Count}";
 

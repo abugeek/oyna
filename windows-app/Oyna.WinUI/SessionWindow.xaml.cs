@@ -28,7 +28,7 @@ namespace Oyna.WinUI;
 /// </summary>
 public sealed partial class SessionWindow : Window
 {
-    private const int TopBarHeight = 36;
+    private const int TopBarHeight = 44;
 
     private readonly SessionOptions _options;
     private readonly object _presenterGate = new();
@@ -136,7 +136,7 @@ public sealed partial class SessionWindow : Window
             ? $"Oyna — {options.DisplayName}"
             : $"Oyna — {options.Host}:{options.Port}";
         WindowIcon.Apply(AppWindow);
-        AppWindow.Resize(new SizeInt32(1280, 800));
+        WindowLayout.SetInitialSize(this, 1280, 800);
         AppWindow.Changed += OnAppWindowChanged;
         Activated += OnActivated;
         Closed += OnClosed;
@@ -233,6 +233,10 @@ public sealed partial class SessionWindow : Window
         SendFilesButton.Content = Strings.Get("session.send_files");
         DetailsToggleButton.Content = Strings.Get("session.details_toggle");
         AutoHideButton.Content = Strings.Get("session.auto_hide");
+        DisconnectButton.Content = Strings.Get("session.disconnect");
+        AutomationProperties.SetName(DisconnectButton, Strings.Get("session.disconnect"));
+        UpdateScreenAction();
+        VeilName.Text = _options.DisplayName;
         VeilDeviceIcon.Glyph = ConsoleExperience.ClassifyDeviceGlyph(_options.DisplayName, "host");
         UpdateQualityIndicator(StreamQualityLevel.Connecting);
         MetricsText.Text = ConsoleExperience.FormatSessionStatusLine(
@@ -430,8 +434,13 @@ public sealed partial class SessionWindow : Window
     {
         // More is always there; on a narrow window it also takes the capsule's
         // own buttons so nothing has to scroll.
-        var narrow = e.NewSize.Width < 560;
+        var narrow = e.NewSize.Width < 680;
         TopBarActionsScroll.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        FileStatusText.MaxWidth = Math.Clamp(e.NewSize.Width - 440, 0, 320);
+        if (_isStreaming && e.NewSize.Height != e.PreviousSize.Height)
+        {
+            UpdatePresenterRect();
+        }
     }
 
     private void TopBarOverflow_Click(object sender, RoutedEventArgs e)
@@ -619,7 +628,21 @@ public sealed partial class SessionWindow : Window
         UpdatePresenterRect();
     }
 
-    private int CurrentTopBarHeight() => TopBar.Visibility == Visibility.Visible ? TopBarHeight : 0;
+    // XAML measures in DIPs. The native popup uses client pixels.
+    private int CurrentTopBarHeight()
+    {
+        if (TopBar.Visibility != Visibility.Visible) return 0;
+        var height = TopBar.ActualHeight > 0 ? TopBar.ActualHeight : TopBarHeight;
+        return (int)Math.Ceiling(height * (TopBar.XamlRoot?.RasterizationScale ?? 1.0));
+    }
+
+    private void UpdateScreenAction()
+    {
+        var label = Strings.Get(_fullscreen ? "session.windowed" : "session.full_screen");
+        FullScreenButton.Content = label;
+        AutomationProperties.SetName(FullScreenButton, label);
+        ToolTipService.SetToolTip(FullScreenButton, $"{label} (F11)");
+    }
 
     private void ShowVeil(string text, bool showSpinner = true)
     {
@@ -643,6 +666,31 @@ public sealed partial class SessionWindow : Window
         {
             ElementCompositionPreview.GetElementVisual(SessionVeilCard).Opacity = 1f;
         }
+    }
+
+    private void RevealPicture()
+    {
+        if (OpeningCover.Visibility != Visibility.Visible) return;
+        if (!new UISettings().AnimationsEnabled || OpeningCover.ActualWidth <= 0)
+        {
+            OpeningCover.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var compositor = ElementCompositionPreview.GetElementVisual(OpeningCover).Compositor;
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        foreach (var panel in new[] { LeftShutter, RightShutter })
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(panel);
+            var motion = compositor.CreateScalarKeyFrameAnimation();
+            motion.InsertKeyFrame(0f, 1f);
+            motion.InsertKeyFrame(1f, 0f);
+            motion.Duration = TimeSpan.FromMilliseconds(280);
+            visual.CenterPoint = new System.Numerics.Vector3(panel == LeftShutter ? 0f : (float)panel.ActualWidth, 0f, 0f);
+            visual.StartAnimation("Scale.X", motion);
+        }
+        batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() => OpeningCover.Visibility = Visibility.Collapsed);
+        batch.End();
     }
 
     private void HideVeil()
@@ -731,7 +779,10 @@ public sealed partial class SessionWindow : Window
             return;
         }
         _closeWhenClosed = true;
-        MetricsText.Text = "Disconnecting…";
+        _topBarHideTimer.Stop();
+        DisconnectButton.IsEnabled = false;
+        MetricsText.Text = Strings.Get("session.disconnecting");
+        ShowVeil(MetricsText.Text);
         _ = Native.oyna_session_disconnect(_session);
     }
 
@@ -916,7 +967,14 @@ public sealed partial class SessionWindow : Window
                 _reconnectGraceTimer.Stop();
                 _reconnectLongWaitTimer.Stop();
                 _isStreaming = true;
+                // A new link starts with video running. Preserve the user's
+                // pause choice so the picture and Resume button stay in sync.
+                if (_isReconnecting && _isPaused && _session != IntPtr.Zero)
+                {
+                    Native.oyna_session_set_paused(_session, 1);
+                }
                 _isReconnecting = false;
+                RevealPicture();
                 HideVeil();
                 // Ask for Opus; the C# player decodes it to the same 48 kHz
                 // stereo 16-bit frames and still accepts PCM from an older host.
@@ -958,6 +1016,7 @@ public sealed partial class SessionWindow : Window
                 _reconnectGraceTimer.Stop();
                 _reconnectLongWaitTimer.Stop();
                 _isStreaming = false;
+                DisconnectButton.IsEnabled = true;
                 _isReconnecting = false;
                 UpdateQualityIndicator(StreamQualityLevel.Disconnected);
                 var friendlyFailure = FriendlyConnectError(detail);
@@ -971,6 +1030,7 @@ public sealed partial class SessionWindow : Window
                 _reconnectGraceTimer.Stop();
                 _reconnectLongWaitTimer.Stop();
                 _isStreaming = false;
+                DisconnectButton.IsEnabled = true;
                 _isReconnecting = false;
                 UpdateQualityIndicator(StreamQualityLevel.Disconnected);
                 MetricsText.Text = ConsoleExperience.GetQualityWord(StreamQualityLevel.Disconnected);
@@ -2016,7 +2076,7 @@ public sealed partial class SessionWindow : Window
             Log.Write("session", $"full screen failed: {error.Message}");
             _fullscreen = false;
         }
-        FullScreenButton.Content = _fullscreen ? "Windowed" : "Full screen";
+        UpdateScreenAction();
         // Full screen always hides the bar; windowed goes back to the person's
         // own choice in More.
         _autoHideTopBar = _fullscreen || AutoHideButton.IsChecked == true;

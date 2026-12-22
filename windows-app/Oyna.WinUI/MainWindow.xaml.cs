@@ -12,7 +12,6 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
 using Windows.Storage.Pickers;
 using Windows.UI.ViewManagement;
 
@@ -85,7 +84,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppTitleText.Text = Title;
-        AppWindow.Resize(new SizeInt32(960, 680));
+        WindowLayout.SetInitialSize(this, 960, 680);
         YoursGrid.ItemsSource = _yours;
         SavedGrid.ItemsSource = _saved;
         NearbyGrid.ItemsSource = _nearby;
@@ -1087,6 +1086,14 @@ public sealed partial class MainWindow : Window
         yours.Sort(recentFirst);
         saved.Sort(recentFirst);
         nearby.Sort((left, right) => byName.Compare(left.Name, right.Name));
+        var featured = yours.Concat(saved)
+            .Where(card => card.IsNearby && !card.NeedsUpdate && !card.IsLoginScreen)
+            .OrderByDescending(card => card.LastUsedUnix)
+            .FirstOrDefault();
+        if (featured != null)
+        {
+            featured.Featured = true;
+        }
         Sync(_yours, yours);
         Sync(_saved, saved);
         Sync(_nearby, nearby);
@@ -1305,11 +1312,9 @@ public sealed partial class MainWindow : Window
         }
         if (card.IsRoomPanel)
         {
-            var target = card.Host.Contains(':')
-                ? $"[{card.Host}]:{card.Port}"
-                : $"{card.Host}:{card.Port}";
-            CastToRoom(card.Name, target);
-            ShowDevicesInfo($"Casting this PC to {card.Name}.", InfoBarSeverity.Success);
+            // The Windows host ABI removed reverse casting in version 14.
+            // A room is a viewer, so it cannot use the normal host-open path.
+            ShowDevicesInfo(Strings.Get("devices.room_unavailable"), InfoBarSeverity.Informational);
             return;
         }
         if (card.IsKnown)
@@ -2985,5 +2990,3 @@ public sealed record TrustedDeviceItem(
 
     public bool FilesEnabled => (PermissionsBits & Native.PermFiles) != 0;
 }
-
-public sealed record TrustedDeviceItem(string Name, string PermissionLabel, string PublicKeyHex);
