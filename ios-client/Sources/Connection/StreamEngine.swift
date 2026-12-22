@@ -18,6 +18,8 @@ actor StreamEngine {
     private var closed = false
     private var allowsReconfigure = false
     private var lastPacket = ProcessInfo.processInfo.systemUptime
+    private var watchdog = StreamWatchdog()
+    private var videoPaused = false
     private var lastVideo = ProcessInfo.processInfo.systemUptime
     private var lastKeyframeRequest: Double = 0
     private var lastDecoderReset: Double = 0
@@ -193,6 +195,7 @@ actor StreamEngine {
                         try Task.checkCancellation()
                         guard !closed else { throw CancellationError() }
                         while let batch = inbox.drain() {
+                            let snapshot = ProcessInfo.processInfo.systemUptime
                             if !batch.tcp.isEmpty {
                                 lastPacket = max(lastPacket, batch.tcp.last?.1 ?? lastPacket)
                                 metrics.receivedBytes += batch.tcpBytes
@@ -212,6 +215,7 @@ actor StreamEngine {
                                     receiver?.ingest(data)
                                 }
                                 await deliverUDPAudio(callbacks: callbacks)
+                                let batchDecoder = decoder
                                 let readyFrames = receiver?.frames() ?? []
                                 for frame in readyFrames {
                                     let urgentTCP = inbox.drainTCP()
@@ -222,13 +226,16 @@ actor StreamEngine {
                                             try await handle(packet, arrivedAt: arrivedAt, callbacks: callbacks)
                                         }
                                     }
+                                    // A display ACK can replace the decoder while draining
+                                    // this batch. Never feed old frames into the new decoder.
+                                    guard batchDecoder === decoder else { break }
                                     try await decode(frame, callbacks: callbacks)
                                 }
                             }
                             inboxUDPDrops = batch.udpDrops
                             metrics.udpQueueDrops = (udp?.drops.value ?? 0) + inboxUDPDrops
                             if batch.tick {
-                                try await tick(callbacks: callbacks)
+                                try await tick(snapshot: snapshot, callbacks: callbacks)
                             }
                         }
                     }
@@ -397,7 +404,7 @@ actor StreamEngine {
             consecutiveErrors += 1
             metrics.decoderResets += 1
             decoder.reset()
-            await callbacks.onNotice("Recovering video…")
+            await callbacks.onNotice(StreamCallbacks.recoveringVideo)
             try await requestKeyframe()
             // A burst of corrupt access units is normal when a few datagrams
             // are lost. Keep the session and keep asking for an IDR; only tear
@@ -421,27 +428,19 @@ actor StreamEngine {
         return sorted[min(max(position, 0), sorted.count - 1)]
     }
 
-    private func tick(callbacks: StreamCallbacks) async throws {
+    private func tick(snapshot: Double, callbacks: StreamCallbacks) async throws {
         let now = ProcessInfo.processInfo.systemUptime
-        // A 2.4 GHz burst normally clears in well under a second. Ask for an
-        // IDR quickly instead of letting a single lost reference freeze the
-        // view for several seconds; only escalate to a reconnect if the path
-        // stays dead through several keyframe attempts. Hosts that send idle
-        // heartbeats can legitimately have no video for a static screen, so use
-        // datagram liveness for those sessions instead of the video watchdog.
-        if now - lastPacket > 5 { throw ClientError.timeout }
-        // Heartbeats prove the UDP path is alive, not that the decoder is.
-        // Keep asking for a keyframe and rebuild a stale decoder before
-        // tearing down a healthy transport. A full reconnect is the last
-        // resort, not the first response to one rejected access unit.
-        let videoStalled = now - lastVideo
-        if videoStalled > 1 { try await requestKeyframe() }
-        if videoStalled > 3, now - lastDecoderReset > 3 {
-            lastDecoderReset = now
-            decoder?.reset()
-            await callbacks.onNotice("Recovering video…")
+        switch watchdog.check(snapshot: snapshot, lastPacket: lastPacket, lastVideo: lastVideo, paused: videoPaused) {
+        case .none: break
+        case .reconnect: throw ClientError.timeout
+        case .requestKeyframe:
+            try await requestKeyframe()
+            if snapshot - lastVideo > 3, snapshot - lastDecoderReset > 3 {
+                lastDecoderReset = now
+                decoder?.reset()
+                await callbacks.onNotice(StreamCallbacks.recoveringVideo)
+            }
         }
-        if videoStalled > 10 { throw ClientError.timeout }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
             let tcpControls = await sendUplink(controls, receiver: receiver)
@@ -578,6 +577,11 @@ actor StreamEngine {
         lastSentFPS = fps
         do { try await transport.send([.control(3, value: UInt32(fps))]) }
         catch { await close() }
+    }
+
+    func setVideoPaused(_ paused: Bool) {
+        videoPaused = paused
+        if !paused { lastVideo = ProcessInfo.processInfo.systemUptime }
     }
 
     func selectDisplay(_ id: UInt32) async throws {

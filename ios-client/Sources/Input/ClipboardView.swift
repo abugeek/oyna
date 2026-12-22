@@ -23,6 +23,12 @@ struct ClipboardView: View {
             } footer: {
                 Text("Clipboard transfers happen only when you choose an action. Text is limited to 64 KB.")
             }
+            // This sheet covers the session's message row.
+            if let message = session.message {
+                Section {} footer: {
+                    Text(verbatim: message).accessibilityIdentifier("clipboardMessage")
+                }
+            }
         }
         .tint(Color.oynaAccent)
         .navigationBarTitleDisplayMode(.inline)

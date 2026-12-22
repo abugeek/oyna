@@ -367,3 +367,26 @@
 "Pair this host first." = "Avval bu xost bilan juftlang.";
 "The host stopped responding." = "Xost javob bermay qo‘ydi.";
 "The secure connection was rejected. Check the pairing key and the host's security mode." = "Xavfsiz ulanish rad etildi. Juftlash kaliti va xostning xavfsizlik rejimini tekshiring.";
+
+/* Session messages */
+"Disconnected" = "Uzilgan";
+"Enter a valid host, port, and stream size." = "To‘g‘ri xost, port va oqim o‘lchamini kiriting.";
+"The stream ended." = "Oqim tugadi.";
+"Applying %@…" = "%@ qo‘llanmoqda…";
+"The host chose its own stream settings." = "Xost oqim sozlamalarini o‘zi tanladi.";
+"The host uses %@." = "Xost %@ ishlatmoqda.";
+"%@ isn't sharing right now. Turn on sharing there to connect." = "%@ hozir ulashmayapti. Ulanish uchun o‘sha qurilmada ulashishni yoqing.";
+"Audio output unavailable: %@" = "Ovoz chiqishi mavjud emas: %@";
+"Host clipboard received. Use Copy to put it on this device." = "Xost buferi olindi. Uni bu qurilmaga o‘tkazish uchun nusxalang.";
+"Recovering video…" = "Video tiklanmoqda…";
+"Trust updated." = "Ishonch yangilandi.";
+"Could not approve one-off access." = "Bir martalik ruxsatni tasdiqlab bo‘lmadi.";
+"Enter a valid host and port first." = "Avval to‘g‘ri xost va portni kiriting.";
+"Pairing…" = "Juftlanmoqda…";
+"Paired" = "Juftlangan";
+"Invalid pairing QR code: %@" = "Juftlash QR-kodi noto‘g‘ri: %@";
+"Clipboard sent to host." = "Bufer xostga yuborildi.";
+"Copied host clipboard." = "Xost buferi nusxalandi.";
+"Using a slower connection." = "Sekinroq ulanish ishlatilmoqda.";
+"Input connection ended. Reconnecting…" = "Boshqaruv aloqasi uzildi. Qayta ulanmoqda…";
+"Sound isn't working on this device right now." = "Hozir bu qurilmada ovoz ishlamayapti.";

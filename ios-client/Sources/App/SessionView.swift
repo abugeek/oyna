@@ -113,7 +113,11 @@ struct SessionView: View {
                     .padding(.top, barTop(in: geometry))
                     .transition(.move(edge: .top).combined(with: .opacity))
                 } else {
-                    handle
+                    VStack(spacing: 0) {
+                        handle
+                        // The bar hides on the next touch; a message stays its few seconds.
+                        messageRow
+                    }
                 }
 
                 if showsStats { stats }
@@ -150,6 +154,7 @@ struct SessionView: View {
         .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: controlsVisible)
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.isConnecting)
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: isDocked)
+        .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: session.message)
         // The session is dark in both modes: status bar, controls and sheets.
         .preferredColorScheme(.dark)
     }
@@ -247,6 +252,8 @@ struct SessionView: View {
             FileTransferRow(transfer: session.files)
         } else if let chip = session.modeChip {
             modeChip(chip)
+        } else if session.message != nil {
+            messageRow
         } else if let mismatch = session.tierMismatchNotice {
             noticeRow(Text(mismatch), button: "OK") { session.tierMismatchNotice = nil }
         } else if revealed, !isDocked, !onboarding.hasSeenHint("first_session_pill") {
@@ -259,6 +266,15 @@ struct SessionView: View {
                 togglePointerMode()
             }
             .onDisappear { onboarding.markHintSeen("pad_portrait_trackpad") }
+        }
+    }
+
+    @ViewBuilder private var messageRow: some View {
+        if let message = session.message {
+            noticeRow(Text(verbatim: message), button: "OK", action: session.dismissMessage)
+                .lineLimit(4)
+                .accessibilityIdentifier("sessionMessage")
+                .transition(.opacity)
         }
     }
 

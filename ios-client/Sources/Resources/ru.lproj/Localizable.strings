@@ -367,3 +367,26 @@
 "Pair this host first." = "Сначала выполните сопряжение с этим хостом.";
 "The host stopped responding." = "Хост перестал отвечать.";
 "The secure connection was rejected. Check the pairing key and the host's security mode." = "Безопасное подключение отклонено. Проверьте ключ сопряжения и режим безопасности хоста.";
+
+/* Session messages */
+"Disconnected" = "Отключено";
+"Enter a valid host, port, and stream size." = "Введите правильный хост, порт и размер потока.";
+"The stream ended." = "Поток прервался.";
+"Applying %@…" = "Применяем %@…";
+"The host chose its own stream settings." = "Хост выбрал свои настройки потока.";
+"The host uses %@." = "Хост использует %@.";
+"%@ isn't sharing right now. Turn on sharing there to connect." = "%@ сейчас не показывает экран. Чтобы подключиться, включите там показ.";
+"Audio output unavailable: %@" = "Вывод звука недоступен: %@";
+"Host clipboard received. Use Copy to put it on this device." = "Буфер обмена хоста получен. Скопируйте его, чтобы перенести на это устройство.";
+"Recovering video…" = "Восстанавливаем видео…";
+"Trust updated." = "Доверие обновлено.";
+"Could not approve one-off access." = "Не удалось одобрить разовый доступ.";
+"Enter a valid host and port first." = "Сначала введите правильный хост и порт.";
+"Pairing…" = "Сопряжение…";
+"Paired" = "Сопряжено";
+"Invalid pairing QR code: %@" = "Неверный QR-код сопряжения: %@";
+"Clipboard sent to host." = "Буфер обмена отправлен на хост.";
+"Copied host clipboard." = "Буфер обмена хоста скопирован.";
+"Using a slower connection." = "Используется более медленное подключение.";
+"Input connection ended. Reconnecting…" = "Соединение для управления прервалось. Переподключение…";
+"Sound isn't working on this device right now." = "Звук на этом устройстве сейчас не работает.";

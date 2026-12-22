@@ -365,3 +365,26 @@
 "Pair this host first." = "Empareja primero este anfitrión.";
 "The host stopped responding." = "El anfitrión dejó de responder.";
 "The secure connection was rejected. Check the pairing key and the host's security mode." = "Se rechazó la conexión segura. Comprueba la clave de emparejamiento y el modo de seguridad del anfitrión.";
+
+/* Session messages */
+"Disconnected" = "Desconectado";
+"Enter a valid host, port, and stream size." = "Introduce un anfitrión, un puerto y un tamaño de transmisión válidos.";
+"The stream ended." = "La transmisión terminó.";
+"Applying %@…" = "Aplicando %@…";
+"The host chose its own stream settings." = "El anfitrión eligió sus propios ajustes de transmisión.";
+"The host uses %@." = "El anfitrión usa %@.";
+"%@ isn't sharing right now. Turn on sharing there to connect." = "%@ no está compartiendo ahora. Activa el uso compartido allí para conectarte.";
+"Audio output unavailable: %@" = "Salida de audio no disponible: %@";
+"Host clipboard received. Use Copy to put it on this device." = "Portapapeles del anfitrión recibido. Usa Copiar para guardarlo en este dispositivo.";
+"Recovering video…" = "Recuperando vídeo…";
+"Trust updated." = "Confianza actualizada.";
+"Could not approve one-off access." = "No se pudo aprobar el acceso de una sola vez.";
+"Enter a valid host and port first." = "Introduce primero un anfitrión y un puerto válidos.";
+"Pairing…" = "Emparejando…";
+"Paired" = "Emparejado";
+"Invalid pairing QR code: %@" = "Código QR de emparejamiento no válido: %@";
+"Clipboard sent to host." = "Portapapeles enviado al anfitrión.";
+"Copied host clipboard." = "Portapapeles del anfitrión copiado.";
+"Using a slower connection." = "Usando una conexión más lenta.";
+"Input connection ended. Reconnecting…" = "La conexión de control terminó. Reconectando…";
+"Sound isn't working on this device right now." = "El sonido no funciona en este dispositivo ahora mismo.";

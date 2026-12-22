@@ -147,6 +147,9 @@ final class StreamingUITests: XCTestCase {
         waitForExpectations(timeout: 5)
         captureScreen("Clipboard")
         app.buttons["Copy to this device"].tap()
+        // By identifier: the technical details behind the sheet carry the same words.
+        XCTAssertTrue(app.staticTexts["clipboardMessage"].waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen("Clipboard copied")
         app.buttons["Paste text to host clipboard"].tap()
         app.buttons["Done"].tap()
         chooseControl(app, "Display", app.buttons["Mock secondary"])
