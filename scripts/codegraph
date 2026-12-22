@@ -1,0 +1,27 @@
+#!/bin/sh
+# Install once per machine on explicit init. Queries never invoke npm.
+set -eu
+cd "$(dirname "$0")/.."
+export CODEGRAPH_TELEMETRY=0 CODEGRAPH_NO_DOWNLOAD=1
+if [ "${1:-}" = focus ]; then
+  shift
+  exec node scripts/codegraph-focus.cjs "$@"
+fi
+if [ "${1:-}" = gather ]; then
+  shift
+  exec python3 -E -s -B scripts/codegraph-context.py "$@"
+fi
+version=1.6.7
+prefix="${XDG_CACHE_HOME:-$HOME/.cache}/codegraph-cli/$version"
+cli="$prefix/node_modules/.bin/codegraph"
+if [ "${1:-}" = init ]; then
+  if [ ! -x "$cli" ]; then
+    npm install --prefix "$prefix" --no-save --no-package-lock --ignore-scripts \
+      --no-audit --no-fund "@colbymchenry/codegraph@$version" >&2
+  fi
+  set -- "$@" --yes --local-only
+elif [ ! -x "$cli" ]; then
+  echo 'Run ./scripts/codegraph init from the project root first.' >&2
+  exit 1
+fi
+exec "$cli" "$@"

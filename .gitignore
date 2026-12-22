@@ -51,3 +51,8 @@ windows-driver/oyna-idd/build/
 
 # Frontend build output; node_modules is covered by the rule above.
 /ui/dist/
+
+# Local code navigation indexes
+/.codegraph/
+/.codegraph-wsl/
+/.spannercg/

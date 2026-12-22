@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "command": "sh",
+      "args": [
+        "scripts/codegraph",
+        "serve",
+        "--mcp"
+      ]
+    }
+  }
+}
