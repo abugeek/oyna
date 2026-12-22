@@ -14,9 +14,9 @@ enum ClientError: Error, LocalizedError, Sendable {
         switch self {
         case .message(let message): message
         case .video(let operation, let status): "\(operation) failed (\(status))."
-        case .pairing: "Pair this host first."
-        case .timeout: "The host stopped responding."
-        case .authentication: "The secure connection was rejected. Check the pairing key and the host's security mode."
+        case .pairing: String(localized: "Pair this host first.")
+        case .timeout: String(localized: "The host stopped responding.")
+        case .authentication: String(localized: "The secure connection was rejected. Check the pairing key and the host's security mode.")
         case .insecureHost: ViewerRefusal.hostTooOld.message
         }
     }

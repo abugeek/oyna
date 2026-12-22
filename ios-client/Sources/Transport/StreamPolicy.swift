@@ -16,10 +16,10 @@ enum StreamIntent: UInt8, CaseIterable, Identifiable, Sendable, Codable {
 
     var name: String {
         switch self {
-        case .saver: "Saver"
-        case .balanced: "Balanced"
-        case .quality: "Quality"
-        case .latency: "Latency"
+        case .saver: String(localized: "Saver")
+        case .balanced: String(localized: "Balanced")
+        case .quality: String(localized: "Quality")
+        case .latency: String(localized: "Latency")
         }
     }
 }
