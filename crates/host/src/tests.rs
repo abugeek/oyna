@@ -612,6 +612,16 @@ fn abr_resolution_ladder_matches_720p_rungs() {
     assert_eq!(scaled_dimension(720, 50), 360);
 }
 
+#[test]
+fn a_requested_size_is_a_box_and_never_changes_the_shape() {
+    // A MacBook screen on a phone that asks for 1080p: 16:9 would add bars.
+    assert_eq!(crate::fit_size(2056, 1328, 1920, 1080), (1672, 1080));
+    assert_eq!(crate::fit_size(1920, 1080, 1280, 720), (1280, 720));
+    // A portrait screen, and a screen smaller than the request.
+    assert_eq!(crate::fit_size(1080, 1920, 1920, 1080), (608, 1080));
+    assert_eq!(crate::fit_size(1280, 720, 3840, 2160), (1280, 720));
+}
+
 #[tokio::test]
 async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
     let (tx, mut rx) = mpsc::channel(8);

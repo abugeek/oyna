@@ -188,6 +188,44 @@ pub fn set_fps(
     fps
 }
 
+/// Fits a requested maximum into the display's native pixel size.
+///
+/// A zero cap means "native display size". The result is always even and at
+/// most the native size: 1440p content must come from a 1440p desktop, never
+/// from stretched 1080p pixels.
+#[must_use]
+// Both dimensions are positive and the ratio of two positive sizes is
+// positive, so the rounded result can never be negative.
+#[allow(clippy::cast_sign_loss)]
+pub fn fit_size(
+    pixel_width: u32,
+    pixel_height: u32,
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32) {
+    let pixel_width = pixel_width.max(2);
+    let pixel_height = pixel_height.max(2);
+    let cap_width = if max_width > 0 {
+        max_width.min(pixel_width)
+    } else {
+        pixel_width
+    };
+    let cap_height = if max_height > 0 {
+        max_height.min(pixel_height)
+    } else {
+        pixel_height
+    };
+    let mut width = cap_width.max(2);
+    let mut height =
+        (f64::from(width) * f64::from(pixel_height) / f64::from(pixel_width)).round() as u32;
+    if height > cap_height {
+        height = cap_height.max(2);
+        width =
+            (f64::from(height) * f64::from(pixel_width) / f64::from(pixel_height)).round() as u32;
+    }
+    (width.max(2) & !1, height.max(2) & !1)
+}
+
 /// Scales a negotiated dimension by an ABR rung while keeping it even.
 pub fn scaled_dimension(base: u32, percent: u8) -> u32 {
     let percent = u32::from(percent.clamp(50, 100));

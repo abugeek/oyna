@@ -69,7 +69,9 @@ pub use backend::{
     WakeSource,
 };
 pub use capabilities::Capabilities;
-pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+pub use control::{
+    ControlLimits, EncoderTarget, fit_size, handle_control, rfb_buttons, scaled_dimension,
+};
 pub use display_policy::{DisplayPolicy, MAX_FPS};
 pub use encoder_change::{EncoderChange, EncoderSettings, RebuildReason};
 pub use engine::{

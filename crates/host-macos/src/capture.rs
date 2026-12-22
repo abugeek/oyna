@@ -315,6 +315,27 @@ struct SessionShared {
     signatures: Mutex<FrameSignatures>,
 }
 
+impl SessionShared {
+    fn signatures(&self) -> std::sync::MutexGuard<'_, FrameSignatures> {
+        self.signatures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Encodes the newest complete frame again, as a keyframe when one is
+    /// pending.
+    fn encode_cached(&self, signatures: &mut FrameSignatures) {
+        let cached = self.last_frame.lock().ok().and_then(|frame| frame.clone());
+        let encoder = self.encoder.lock().ok().and_then(|slot| slot.clone());
+        if let (Some((buffer, pts_us)), Some(encoder)) = (cached, encoder) {
+            let force = self.force_keyframe.swap(false, Ordering::Relaxed);
+            let now_us = sys::monotonic_now_us();
+            signatures.sent(now_us);
+            encoder.encode(&buffer.0, pts_us, now_us, force);
+        }
+    }
+}
+
 /// Commands the capture thread applies between frames.
 enum Command {
     Stop,
@@ -337,12 +358,24 @@ const SIGNATURE_BLOCK: usize = 8;
 /// differs by ~15, uniform wallpaper drift by 1.
 const UNCHANGED_DIFF: u32 = 4;
 
+/// Longest a skipped frame may stay unsent.
+///
+/// The thumbnail reads about one pixel in twelve, so a typed letter can miss
+/// it entirely and no threshold finds it. Sending the newest skipped frame at
+/// this pace keeps the viewer current whatever the thumbnail misses, and holds
+/// a drifting wallpaper to about ten frames a second.
+const CATCH_UP: Duration = Duration::from_millis(100);
+
 /// Swap the two thumbnails only when the frame goes to the encoder. Changes
 /// below the threshold must accumulate against the last encoded picture.
 #[derive(Default)]
 struct FrameSignatures {
     previous: Vec<u8>,
     scratch: Vec<u8>,
+    /// Whether the newest complete frame was skipped, so the viewer is behind.
+    behind: bool,
+    /// When a frame last went to the encoder.
+    sent_us: u64,
 }
 
 impl FrameSignatures {
@@ -357,6 +390,26 @@ impl FrameSignatures {
             std::mem::swap(&mut self.previous, &mut self.scratch);
         }
         unchanged
+    }
+
+    fn catch_up_due(&self, now_us: u64) -> bool {
+        u128::from(now_us.saturating_sub(self.sent_us)) >= CATCH_UP.as_micros()
+    }
+
+    /// Whether the cached frame must go out because no newer one came.
+    fn take_overdue(&mut self, now_us: u64) -> bool {
+        let overdue = self.behind && self.catch_up_due(now_us);
+        if overdue {
+            self.sent(now_us);
+            // `scratch` is the thumbnail of that cached frame.
+            std::mem::swap(&mut self.previous, &mut self.scratch);
+        }
+        overdue
+    }
+
+    fn sent(&mut self, now_us: u64) {
+        self.behind = false;
+        self.sent_us = now_us;
     }
 }
 
@@ -428,35 +481,18 @@ impl sys::CaptureDelegate for FrameDelegate {
         // static screen must still get its first frame. Idle samples usually
         // have no image buffer, so re-encode the last complete frame.
         if sys::frame_status(sample) != Some(sys::SCFrameStatus::Complete) {
-            if !self.shared.force_keyframe.load(Ordering::Relaxed) {
-                return;
+            if self.shared.force_keyframe.load(Ordering::Relaxed) {
+                self.shared.encode_cached(&mut self.shared.signatures());
             }
-            let cached = self
-                .shared
-                .last_frame
-                .lock()
-                .ok()
-                .and_then(|frame| frame.clone());
-            let Some((buffer, pts_us)) = cached else {
-                return;
-            };
-            let encoder = self
-                .shared
-                .encoder
-                .lock()
-                .ok()
-                .and_then(|encoder| encoder.clone());
-            let Some(encoder) = encoder else {
-                return;
-            };
-            let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
-            encoder.encode(&buffer.0, pts_us, sys::monotonic_now_us(), force);
             return;
         }
         let Some(buffer) = sys::image_buffer(sample) else {
             return;
         };
         let pts_us = sys::sample_pts_us(sample);
+        // Held until this frame is sent or skipped, so the capture thread's
+        // catch-up cannot send an older picture after it.
+        let mut signatures = self.shared.signatures();
         if let Ok(mut frame) = self.shared.last_frame.lock() {
             *frame = Some((sys::RetainedBuffer(buffer.clone()), pts_us));
         }
@@ -478,11 +514,12 @@ impl sys::CaptureDelegate for FrameDelegate {
         let Some(encoder) = encoder else {
             return;
         };
-        let force = self.shared.force_keyframe.load(Ordering::Relaxed);
-        let unchanged = self.shared.signatures.lock().is_ok_and(|mut signatures| {
+        let now_us = sys::monotonic_now_us();
+        let send =
+            self.shared.force_keyframe.load(Ordering::Relaxed) || signatures.catch_up_due(now_us);
+        let unchanged =
             sys::pixel_buffer_signature::<SIGNATURE_WIDTH>(&buffer, signatures.prepare())
-                && signatures.unchanged(force)
-        });
+                && signatures.unchanged(send);
         if !unchanged {
             self.shared
                 .stats
@@ -490,14 +527,15 @@ impl sys::CaptureDelegate for FrameDelegate {
                 .fetch_add(1, Ordering::Relaxed);
             self.shared.motion_frames.fetch_add(1, Ordering::Relaxed);
         }
-        if !force && unchanged {
-            // Keep the cached frame (a later keyframe re-encodes it) but do not
-            // spend a frame on identical pixels.
+        if !send && unchanged {
+            // Keep the cached frame: a later keyframe or the catch-up sends it.
+            signatures.behind = true;
             self.shared.stats.unchanged.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        signatures.sent(now_us);
         let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
-        encoder.encode(&buffer, pts_us, sys::monotonic_now_us(), force);
+        encoder.encode(&buffer, pts_us, now_us, force);
         self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -601,20 +639,17 @@ fn run_capture(
                 // next callback re-encoded the cached frame. Encoding here
                 // bounds the refinement (and a viewer's keyframe request) by
                 // STOP_POLL plus the encode.
-                if shared.force_keyframe.swap(false, Ordering::Relaxed) {
-                    let cached = shared
-                        .last_frame
-                        .lock()
-                        .ok()
-                        .and_then(|frame| frame.clone());
-                    let encoder = shared
-                        .encoder
-                        .lock()
-                        .ok()
-                        .and_then(|encoder| encoder.clone());
-                    if let (Some((buffer, pts_us)), Some(encoder)) = (cached, encoder) {
-                        encoder.encode(&buffer.0, pts_us, sys::monotonic_now_us(), true);
-                    }
+                // The same goes for a small change that was the last one before
+                // the screen went still.
+                let mut signatures = shared.signatures();
+                let paused = shared
+                    .pause
+                    .as_ref()
+                    .is_some_and(|pause| pause.load(Ordering::Relaxed));
+                if shared.force_keyframe.load(Ordering::Relaxed)
+                    || (!paused && signatures.take_overdue(sys::monotonic_now_us()))
+                {
+                    shared.encode_cached(&mut signatures);
                 }
             }
             Ok(Command::Bitrate(bitrate_bps)) => {
@@ -925,6 +960,27 @@ mod tests {
         let current = signatures.prepare();
         *current.last_mut().unwrap() = 255;
         assert!(!signatures.unchanged(false));
+    }
+
+    #[test]
+    fn a_change_the_thumbnail_misses_is_sent_within_the_catch_up_time() {
+        let limit = u64::try_from(super::CATCH_UP.as_micros()).unwrap();
+        let mut signatures = super::FrameSignatures::default();
+        signatures.prepare().fill(0);
+        assert!(!signatures.unchanged(false));
+        signatures.sent(1_000);
+        assert!(
+            !signatures.take_overdue(1_000 + limit),
+            "nothing was skipped"
+        );
+
+        // The screen changed by less than the thumbnail can see, then stopped.
+        signatures.prepare().fill(1);
+        assert!(signatures.unchanged(signatures.catch_up_due(2_000)));
+        signatures.behind = true;
+        assert!(!signatures.take_overdue(999 + limit), "too early");
+        assert!(signatures.take_overdue(1_000 + limit));
+        assert!(!signatures.take_overdue(1_000 + 2 * limit), "sent once");
     }
 
     #[test]

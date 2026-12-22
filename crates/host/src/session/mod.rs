@@ -214,8 +214,14 @@ where
     let display = backends.display.display(monitor)?;
     let width = display.width & !1;
     let height = display.height & !1;
-    let target_width = u32::from(hello.width).clamp(320, width) & !1;
-    let target_height = u32::from(hello.height).clamp(180, height) & !1;
+    // The request is a box to fit in, not a shape: clamping each side alone
+    // put black bars in the picture and moved every touch by their width.
+    let (target_width, target_height) = crate::control::fit_size(
+        width,
+        height,
+        u32::from(hello.width).max(320),
+        u32::from(hello.height).max(180),
+    );
     let fps = u32::from(hello.fps.max(1))
         .min(config.fps.max(1))
         .clamp(1, 240);
