@@ -1,6 +1,7 @@
 package oyna.abugeek.mobile
 
 import android.content.Context
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
@@ -276,6 +277,8 @@ object DeviceCore {
             Log.i(TAG, "forget everything cancelled: ${denied.message}")
             return false
         }
+        // Sharing keeps the keys in memory and writes the session list.
+        context.stopService(Intent(context, ScreenHostService::class.java))
         synchronized(this) {
             core = null
         }

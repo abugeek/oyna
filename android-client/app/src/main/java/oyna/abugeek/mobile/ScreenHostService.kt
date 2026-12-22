@@ -109,8 +109,8 @@ class ScreenHostService : Service() {
      */
     private val gop = ArrayList<Frame>()
 
-    /** Answers already given this sharing session, by viewer address, so a reconnect is not asked again. */
-    private val approvals = ConcurrentHashMap<String, String>()
+    /** Answers already given, by key or by address, so a reconnect is not asked again. */
+    private val approvals = GuestAnswers(VISIT_GRACE_MS) { SystemClock.elapsedRealtime() }
     private val consentIds = AtomicInteger(1)
     /** The pairing sheet a device adding this phone is answering, ended after the exchange. */
     @Volatile private var hostPairingSheet: PairingSheet? = null
@@ -231,7 +231,7 @@ class ScreenHostService : Service() {
         val option = prefs.getBoolean(HostActivity.KEY_VIEW_ONLY, true)
         synchronized(clientLock) {
             client?.let { live ->
-                live.viewOnly = option || approvals[live.address] == "watch"
+                live.viewOnly = option || live.mayOnlyWatch
                 Log.i(TAG, "watch only ${if (live.viewOnly) "on" else "off"} for the connected viewer")
                 if (viewerName != null) viewerControls = !live.viewOnly
             }
@@ -558,6 +558,8 @@ class ScreenHostService : Service() {
         var onceKey: ByteArray? = null
         var onceHeld = false
         var onceTimer: java.util.Timer? = null
+        // Whose answer in [approvals] this session is using.
+        var visitor: String? = null
         var input: InputStream = socket.getInputStream()
         var output: OutputStream = socket.getOutputStream()
         var trustedViewOnly = false
@@ -615,18 +617,20 @@ class ScreenHostService : Service() {
                 val consent = settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true)
                 val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
                 // A viewer reconnects when its quality settles; one answer covers
-                // this requester until sharing stops, so the person is asked once.
+                // the visit, so the person is asked once.
                 val approvalKey = key?.joinToString("") { "%02x".format(it) }?.let { "once:$it" }
                 val answer = if (consent) {
-                    approvalKey?.let { approvals[it] } ?: askOwner(null, isOneOff = true)
+                    approvalKey?.let { approvals[it] } ?: askOwner(null, isOneOff = true).also { given ->
+                        if (given != ANSWER_REFUSE && approvalKey != null) approvals.allow(approvalKey, given)
+                    }
                 } else {
                     if (globalViewOnly) ANSWER_WATCH else ANSWER_CONTROL
                 }
-                if (answer != ANSWER_REFUSE && approvalKey != null) approvals[approvalKey] = answer
                 if (answer == ANSWER_REFUSE) {
                     Log.w(TAG, "owner refused one-off access from $peer")
                     return
                 }
+                visitor = approvalKey
                 oneOffControl = answer == ANSWER_CONTROL || answer == ANSWER_REMEMBER
                 oneOffRemember = answer == ANSWER_REMEMBER
                 if (oneOffRemember) {
@@ -668,12 +672,14 @@ class ScreenHostService : Service() {
                 }
                 if (onceKey == null && trusted.kind == DeviceKind.SAVED && trusted.askEachTime) {
                     val approvalKey = key.joinToString("") { "%02x".format(it) }.let { "saved:$it" }
-                    val answer = approvals[approvalKey] ?: askOwner(displayName, isOneOff = false)
+                    val known = approvals[approvalKey]
+                    val answer = known ?: askOwner(displayName, isOneOff = false)
                     if (answer == ANSWER_REFUSE) {
                         Log.w(TAG, "owner refused saved device $displayName at $peer")
                         return
                     }
-                    approvals[approvalKey] = answer
+                    if (known == null) approvals.allow(approvalKey, answer)
+                    visitor = approvalKey
                     if (answer == ANSWER_WATCH) trustedViewOnly = true
                 }
                 ownDevice = onceKey == null && trusted.kind == DeviceKind.PERSONAL
@@ -701,13 +707,15 @@ class ScreenHostService : Service() {
             this.mediaSecret = mediaSecret
             this.mediaNonce = mediaNonce
             val globalViewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
-            viewOnly = globalViewOnly || trustedViewOnly || (oneOff && !oneOffControl)
+            mayOnlyWatch = trustedViewOnly || (oneOff && !oneOffControl)
+            viewOnly = globalViewOnly || mayOnlyWatch
             mayFetchThumbnail = ownDevice && !oneOff
             if (oneOffControl) {
                 controlAt = 0L
             }
         }
         try {
+            visitor?.let(approvals::began)
             onceKey?.let { key ->
                 val left = deviceCore?.let { runCatching { it.beginOnce(key) }.getOrNull() }
                 if (left == null) {
@@ -749,15 +757,21 @@ class ScreenHostService : Service() {
             }
             if (trustedName == null) {
                 if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) && !oneOff) {
-                    val answer = approvals[address] ?: askOwner(null)
+                    val known = approvals[address]
+                    val answer = known ?: askOwner(null)
                     if (answer == "refuse") {
                         session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
                         socket.close()
                         Log.w(TAG, "owner refused $peer")
                         return
                     }
-                    approvals[address] = answer
-                    if (answer == "watch") session.viewOnly = true
+                    if (known == null) approvals.allow(address, answer)
+                    visitor = address
+                    approvals.began(address)
+                    if (answer == "watch") {
+                        session.mayOnlyWatch = true
+                        session.viewOnly = true
+                    }
                 }
             } else {
                 Log.i(TAG, "trusted device $trustedName at $peer connected")
@@ -908,6 +922,7 @@ class ScreenHostService : Service() {
         } catch (error: Exception) {
             Log.i(TAG, "client $peer ended: ${error.message}")
         } finally {
+            visitor?.let(approvals::ended)
             onceTimer?.cancel()
             historyId?.let { id ->
                 runCatching { HostSessionHistory.end(this, id) }
@@ -1511,6 +1526,8 @@ class ScreenHostService : Service() {
     ) {
         @Volatile var ready = false
         @Volatile var viewOnly = false
+        /** The owner's answer or the device's own permission: no option may lift it. */
+        @Volatile var mayOnlyWatch = false
         /** One-off control becomes available after this uptime; 0 means now. */
         @Volatile var controlAt = 0L
 
@@ -1649,6 +1666,8 @@ class ScreenHostService : Service() {
             private set
         @Volatile var viewerControls = false
             private set
+        /** How long an answer outlives the visit it was given for. */
+        private const val VISIT_GRACE_MS = 2 * 60_000L
         const val ACTION_STOP = "oyna.abugeek.mobile.STOP_HOST"
         const val ACTION_PAUSE = "oyna.abugeek.mobile.PAUSE_HOST"
         const val ACTION_RESUME = "oyna.abugeek.mobile.RESUME_HOST"
