@@ -4,6 +4,7 @@ import Foundation
 import Metal
 import OynaRender
 import QuartzCore
+import Synchronization
 import UIKit
 
 /// Draws decoded frames on a `CAMetalLayer`.
@@ -22,29 +23,37 @@ import UIKit
 @MainActor
 final class VideoPresenter {
     let layer = CAMetalLayer()
-    private let presenter: MetalPresenter?
+    /// Draws off the main actor: waiting for a drawable must not hold up decode.
+    private let drawing: LatestFrameQueue<DecodedFrame>?
     /// Asks the panel for the stream's rate. Without it a ProMotion display
     /// sits at 60 Hz (plan 08-M4).
     private let cadence: DisplayCadence?
     /// The host PTS of the frame currently on screen, for the metrics overlay.
-    private var shownPtsUs: UInt64?
-    private var frames: UInt64 = 0
-    private var dropped: UInt64 = 0
+    private let shownPtsUs = SharedPts()
     private(set) var videoSize: CGSize = .zero
     var onVideoSizeChanged: ((CGSize) -> Void)?
 
     init() {
         layer.framebufferOnly = true
-        layer.maximumDrawableCount = 2
-        layer.allowsNextDrawableTimeout = false
         layer.isOpaque = true
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
         layer.contentsGravity = .resizeAspect
         do {
-            presenter = try MetalPresenter()
-            presenter?.attach(layer)
+            // Used only on the drawing queue once attached.
+            nonisolated(unsafe) let presenter = try MetalPresenter()
+            presenter.attach(layer)
+            nonisolated(unsafe) let layer = layer
+            let shown = shownPtsUs
+            drawing = LatestFrameQueue { frame in
+                guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix) else { return }
+                let isFirst = shown.value.withLock { value in
+                    defer { value = frame.ptsMicroseconds }
+                    return value == nil
+                }
+                if isFirst { DebugLog.write("video: first picture pts=\(frame.ptsMicroseconds)") }
+            }
         } catch {
-            presenter = nil
+            drawing = nil
             DebugLog.write("video: no Metal presenter (\(error))")
         }
         cadence = DisplayCadence(layer: layer)
@@ -67,9 +76,9 @@ final class VideoPresenter {
     /// What the display is doing, for the stats overlay.
     var cadenceReport: DisplayCadence.Report? { cadence?.report }
 
-    /// Draws one decoded frame.
+    /// Shows one decoded frame, or a newer one if the display is still busy.
     func display(_ frame: DecodedFrame) throws {
-        guard let presenter else { throw ClientError.message("No Metal device for video.") }
+        guard let drawing else { throw ClientError.message("No Metal device for video.") }
         let frameSize = CGSize(
             width: CVPixelBufferGetWidth(frame.image.buffer),
             height: CVPixelBufferGetHeight(frame.image.buffer)
@@ -78,18 +87,7 @@ final class VideoPresenter {
             videoSize = frameSize
             onVideoSizeChanged?(frameSize)
         }
-        // No drawable means the compositor has not released the previous frame
-        // yet. That is the normal way to drop a frame when presenting on
-        // arrival, not an error.
-        guard presenter.present(pixelBuffer: frame.image.buffer, on: layer, matrix: frame.matrix) else {
-            dropped += 1
-            return
-        }
-        shownPtsUs = frame.ptsMicroseconds
-        frames += 1
-        if frames == 1 {
-            DebugLog.write("video: first picture pts=\(frame.ptsMicroseconds)")
-        }
+        drawing.submit(frame)
     }
 
     /// Host PTS of the frame on screen.
@@ -98,11 +96,17 @@ final class VideoPresenter {
     /// last frame handed to the layer is the one showing until the next
     /// arrives.
     func ptsOnScreen(now: CFTimeInterval) -> UInt64? {
-        shownPtsUs
+        shownPtsUs.value.withLock { $0 }
     }
 
     func reset() {
-        shownPtsUs = nil
+        drawing?.clear()
+        shownPtsUs.value.withLock { $0 = nil }
         videoSize = .zero
     }
+}
+
+/// The PTS on screen, written by the drawing queue and read by the main actor.
+private final class SharedPts: Sendable {
+    let value = Mutex<UInt64?>(nil)
 }

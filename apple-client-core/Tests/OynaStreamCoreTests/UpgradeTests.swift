@@ -71,6 +71,9 @@ import Testing
     let udp = OYN1Packet.hello(codec: .h264, width: 1280, height: 720, fps: 60, bitrate: 20_000, udpPort: 5555, sessionID: 123)
     #expect(udp.payload.count == 21 && udp.payload[3] == 2)
     #expect(udp.payload[14] == 72)
+    let keyed = OYN1Packet.hello(codec: .h264, width: 1280, height: 720, fps: 60, bitrate: 20_000, udpPort: 5555,
+                                 sessionID: 123, flags: OYN1Packet.helloSessionKeys)
+    #expect(keyed.payload[3] == 6)
     #expect(udp.payload.unsignedBE(15, as: UInt16.self) == 5555)
     #expect(udp.payload.unsignedBE(17, as: UInt32.self) == 123)
     #expect(OYN1Packet.control(22, value: 2).payload == Data([22, 0, 0, 0, 2]))

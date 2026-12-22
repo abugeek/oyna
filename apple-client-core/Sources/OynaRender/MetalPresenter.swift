@@ -76,14 +76,21 @@ public final class MetalPresenter {
     /// Configures a layer to be drawn into.
     ///
     /// `maximumDrawableCount = 2` is the smallest pool that lets one frame be on
-    /// screen while the next is drawn; a third only adds latency. Sync is off
+    /// screen while the next is drawn; on the Mac a third only adds latency. An
+    /// iPhone's compositor holds one a refresh longer, so two draw only every
+    /// other refresh: 30 fps of a 60 fps stream, against 50-55 with three
+    /// (iPhone 15 Pro Max while mirrored, 2026-12-22). Sync is off
     /// because presentation happens on arrival and the latest frame wins — the
     /// display link is for telemetry, not for pacing.
     public func attach(_ layer: CAMetalLayer) {
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
+        #if os(iOS)
+        layer.maximumDrawableCount = 3
+        #else
         layer.maximumDrawableCount = 2
+        #endif
         #if os(macOS)
         // macOS only. On iOS the display link owns the cadence and the layer
         // follows the screen.

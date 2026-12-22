@@ -141,7 +141,10 @@ actor StreamEngine {
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
-                codecMask: settings.codec.mask)])
+                codecMask: settings.codec.mask,
+                // The receiver above is keyed with the session nonce, so the
+                // host has to seal with it too.
+                flags: udpPort != 0 && mediaNonce != nil ? OYN1Packet.helloSessionKeys : 0)])
             DebugLog.write("hello sent \(settings.width)x\(settings.height)@\(settings.fps)")
             let connectedAt = ProcessInfo.processInfo.systemUptime
             lastPacket = connectedAt
