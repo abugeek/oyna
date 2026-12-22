@@ -16,17 +16,20 @@ actor HostTransport {
     private var timedOut = false
     private let paired: Bool
     private let legacyCode: String?
+    /// Asks a person at a host outside the trusted group for a one-time visit.
+    private let oneOff: Bool
     private var link: AsyncCoreTls?
     private var pinnedLegacyToken: Data?
     private var prefetchedRaw = Data()
 
-    init(settings: ConnectionSettings, legacyCode: String? = nil) throws {
+    init(settings: ConnectionSettings, legacyCode: String? = nil, oneOff: Bool = false) throws {
         guard settings.isValid, NWEndpoint.Port(rawValue: UInt16(settings.port)) != nil else {
             throw ClientError.message("Enter a host and a port from 1 to 65535.")
         }
         self.settings = settings
         self.paired = settings.paired
         self.legacyCode = legacyCode
+        self.oneOff = oneOff
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         self.connection = Self.makeConnection(settings: settings, parameters: NWParameters(tls: nil, tcp: tcp))
@@ -91,13 +94,14 @@ actor HostTransport {
                     try await openPinnedLegacyOPA1(credential: credential)
                 }
             case .deviceTLS:
-                link = try await AsyncCoreTls.connect(
-                    core: CoreDevice.shared,
-                    readRecord: { [weak self] in
+                let start = oneOff ? AsyncCoreTls.connectOnce : AsyncCoreTls.connect
+                link = try await start(
+                    CoreDevice.shared,
+                    { [weak self] in
                         guard let self else { throw CancellationError() }
                         return try await self.receiveRecord()
                     },
-                    writeRecord: { [weak self] data in
+                    { [weak self] data in
                         guard let self else { throw CancellationError() }
                         try await self.sendRaw(data)
                     }

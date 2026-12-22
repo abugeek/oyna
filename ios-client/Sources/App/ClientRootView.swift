@@ -12,7 +12,9 @@ struct ClientRootView: View {
 
     var body: some View {
         ZStack {
-            if session.hasShownPicture {
+            if session.isForgotten {
+                ForgottenView()
+            } else if session.hasShownPicture {
                 SessionView(session: session, onboarding: onboarding)
                     .transition(.opacity)
             } else {

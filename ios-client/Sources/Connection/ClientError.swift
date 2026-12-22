@@ -9,6 +9,8 @@ enum ClientError: Error, LocalizedError, Sendable {
     case authentication
     /// The host offers no authenticated transport (plan 13 SEC1).
     case insecureHost
+    /// A one-time visit ended before the other person let it in.
+    case notAllowed
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +20,7 @@ enum ClientError: Error, LocalizedError, Sendable {
         case .timeout: String(localized: "The host stopped responding.")
         case .authentication: String(localized: "The secure connection was rejected. Check the pairing key and the host's security mode.")
         case .insecureHost: ViewerRefusal.hostTooOld.message
+        case .notAllowed: String(localized: "They didn't allow it.")
         }
     }
 }

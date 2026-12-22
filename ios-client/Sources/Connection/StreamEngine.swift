@@ -40,6 +40,7 @@ actor StreamEngine {
     private var pingAnswered = true
     private var lastMissedFrames = 0
     private let reconnecting: Bool
+    private let oneOff: Bool
     private var audioEnabled: Bool
     private var speakerMuteHost: Bool
     private var hostAudioCodecs: [String]?
@@ -63,10 +64,12 @@ actor StreamEngine {
     init(settings: ConnectionSettings, legacyCode: String? = nil,
          policyCapabilities: PolicyCapabilities? = nil,
          policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
-         policyStartMode: PolicyMode? = nil, reconnecting: Bool = false) throws {
+         policyStartMode: PolicyMode? = nil, reconnecting: Bool = false,
+         oneOff: Bool = false) throws {
         self.settings = settings
         self.reconnecting = reconnecting
-        transport = try HostTransport(settings: settings, legacyCode: legacyCode)
+        self.oneOff = oneOff
+        transport = try HostTransport(settings: settings, legacyCode: legacyCode, oneOff: oneOff)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audioOutput.playsOnClient
         speakerMuteHost = settings.audioOutput.mutesHost
@@ -253,6 +256,10 @@ actor StreamEngine {
                     if let summary = pendingManualReconnect {
                         throw ManualReconnect(summary: summary)
                     }
+                    // Reached, but closed before it answered: the person there said no.
+                    if oneOff, streamDescription == nil, !(error is CancellationError), !(error is WireError) {
+                        throw ClientError.notAllowed
+                    }
                     throw error
                 }
                 await close()
@@ -438,6 +445,11 @@ actor StreamEngine {
 
     private func tick(snapshot: Double, callbacks: StreamCallbacks) async throws {
         let now = ProcessInfo.processInfo.systemUptime
+        if oneOff, streamDescription == nil {
+            // A person is being asked; hosts give them two minutes at most.
+            if now - lastPacket > 150 { throw ClientError.timeout }
+            return
+        }
         switch watchdog.check(snapshot: snapshot, lastPacket: lastPacket, lastVideo: lastVideo, paused: videoPaused) {
         case .none: break
         case .reconnect: throw ClientError.timeout

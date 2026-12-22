@@ -123,6 +123,11 @@ final class ClientSession {
     @ObservationIgnored private var initialDisplayApplied = false
     /// The host entry let in for "Just this visit"; it must never be saved.
     @ObservationIgnored private var oneTimeVisitID: UUID?
+    /// The visit whose person has to say yes each time ("Help someone once").
+    @ObservationIgnored private var askOnceID: UUID?
+    private var asksOnce: Bool { askOnceID == settings.id }
+    /// The person chose Send files on a card: show the picker once it is open.
+    var filesAfterOpening = false
     @ObservationIgnored private var lastPairingChoice: CorePairingChoice = .acceptSaved
     @ObservationIgnored private let logger = Logger(subsystem: "oyna.abugeek.mobile", category: "stream")
 
@@ -172,7 +177,8 @@ final class ClientSession {
                 do {
                     attempt.audio = settings.audio
                     attempt.audioOutput = settings.audioOutput
-                    status = retries == 0 ? String(localized: "Connecting…") : String(localized: "Reconnecting…")
+                    status = retries > 0 ? String(localized: "Reconnecting…")
+                        : asksOnce ? String(localized: "Waiting for \(deviceName) to allow it…") : String(localized: "Connecting…")
                     let arguments = ProcessInfo.processInfo.arguments
                     let automatic = settings.automaticQuality && policyEnabled
                     let policyRequested = automatic || arguments.contains("--policy-shadow")
@@ -197,7 +203,8 @@ final class ClientSession {
                                                   policyIntent: settings.intent,
                                                   policyActive: automatic,
                                                   policyStartMode: policyStartMode,
-                                                  reconnecting: hasShownPicture)
+                                                  reconnecting: hasShownPicture,
+                                                  oneOff: asksOnce)
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
                     throw ClientError.message(String(localized: "The stream ended."))
@@ -260,14 +267,16 @@ final class ClientSession {
                     // Busy or temporarily unavailable capture can recover after unlock.
                     case WireError.rejected(1), WireError.rejected(3): permanent = false
                     case ClientError.pairing, ClientError.authentication,
-                         ClientError.insecureHost, WireError.rejected:
+                         ClientError.insecureHost, ClientError.notAllowed, WireError.rejected:
                         permanent = true
                     default: permanent = false
                     }
                     logger.error("Stream attempt ended: \(error.localizedDescription)")
                     DebugLog.write("attempt ended: \(error) permanent=\(permanent) retries=\(retries)")
                     saveErrorDiagnostics(error)
-                    if permanent || !settings.automaticReconnect || !wantsConnection {
+                    // Asking again by itself would nag the person there.
+                    let asking = asksOnce && !hasShownPicture
+                    if permanent || asking || !settings.automaticReconnect || !wantsConnection {
                         disconnect()
                         errorMessage = error.localizedDescription
                         return
@@ -442,6 +451,10 @@ final class ClientSession {
         }, onFilesLimits: { [weak self] limits in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.filesLimits = limits
+            if limits == nil, self.filesAfterOpening {
+                self.filesAfterOpening = false
+                self.tell(String(localized: "\(self.deviceName) can't take files right now."))
+            }
         }, onFilePacket: { [weak self] kind, payload in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             self.files.receive(kind: kind, payload: payload)
@@ -739,6 +752,16 @@ final class ClientSession {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    /// Opens the selected device for one visit: the person there is asked, only
+    /// watching is asked for, and nothing about it is saved.
+    func visitOnce() {
+        settings.paired = true
+        pairingCode = ""
+        oneTimeVisitID = settings.id
+        askOnceID = settings.id
+        connect()
+    }
+
     /// Pairs this phone with the host that just opened an offer. The host and
     /// this screen show the same code and emblem; the person confirms both.
     func pair() {
@@ -876,6 +899,7 @@ final class ClientSession {
     func disconnect() {
         SessionActivityController.shared.end()
         hasShownPicture = false
+        filesAfterOpening = false
         wantsConnection = false
         resumeRequested = false
         releaseInput()
@@ -984,6 +1008,36 @@ final class ClientSession {
             if settings.id == host.id { disconnect() }
             try library.remove(host.id)
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    /// True once everything is erased; the app then only asks to be reopened.
+    private(set) var isForgotten = false
+
+    func forgetEverything() throws {
+        disconnect()
+        discovery.stop()
+        try StoredData.erase()
+        isForgotten = true
+    }
+
+    /// Gives a paired device a name only this one shows; empty goes back to its own.
+    func rename(_ key: Data, to name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try CoreDevice.shared.setDeviceNickname(key, nickname: trimmed.isEmpty ? nil : trimmed)
+        refreshDeviceState()
+    }
+
+    /// Removes a paired device everywhere this one keeps it. One of My Devices
+    /// is removed from all of them.
+    func removeDevice(_ device: TrustedDevice) async throws {
+        let key = device.publicKey
+        if device.kind == .personal {
+            _ = try await Task.detached { try CoreDevice.shared.revoke(key) }.value
+        } else {
+            try CoreDevice.shared.removeSavedDevice(key)
+        }
+        for host in library.hosts where host.publicKey == key { forgetHost(host) }
+        refreshDeviceState()
     }
 
     func updateConstraints() {

@@ -171,12 +171,13 @@ struct DeviceCardModel: Identifiable {
             if let match { usedDiscovery.insert(match.id) }
             let resolvedIsMine = (host.publicKey.map { trust.mine.contains($0) } ?? false)
                 || (match?.resolvedKind == .personal)
-            let displayName = match?.resolvedName ?? host.name
+            let device = host.publicKey.flatMap { trust.byKey[$0] }
+            let displayName = device?.nickname ?? match?.resolvedName ?? host.name
             result.append(DeviceCardModel(id: host.id.uuidString, name: displayName,
                                           kind: .saved(host, isMine: resolvedIsMine),
                                           isNearby: match != nil,
                                           isLoginWindow: match?.advertisement.isLoginWindow ?? false,
-                                          device: host.publicKey.flatMap { trust.byKey[$0] },
+                                          device: device,
                                           lastUsed: host.lastUsed))
         }
         // Prefer a reachable device, then the most recently used one.
@@ -186,10 +187,11 @@ struct DeviceCardModel: Identifiable {
             return left != right ? left > right : a.offset < b.offset
         }.map(\.element)
         for host in nearby where !usedDiscovery.contains(host.id) {
-            result.append(DeviceCardModel(id: host.id, name: host.displayName,
+            let device = host.resolvedKey.flatMap { trust.byKey[$0] }
+            result.append(DeviceCardModel(id: host.id, name: device?.nickname ?? host.displayName,
                                           kind: host.paired ? .trustedNearby(host) : .nearby(host),
                                           isNearby: true, isLoginWindow: host.advertisement.isLoginWindow,
-                                          device: host.resolvedKey.flatMap { trust.byKey[$0] }))
+                                          device: device))
         }
         return result
     }
@@ -226,8 +228,11 @@ struct DevicesPage: View {
     @Bindable var onboarding: OnboardingStore
     @Binding var requestedID: String?
     @State private var notSharingCard: DeviceCardModel?
-    @State private var showsAddress = false
-    @State private var showsScanner = false
+    @State private var adds = false
+    @State private var renaming: DeviceCardModel?
+    @State private var nickname = ""
+    @State private var accessCard: DeviceCardModel?
+    @State private var removing: DeviceCardModel?
     @State private var openingID: String?
     @State private var bloomID: String?
     @State private var trust = DeviceTrust()
@@ -263,14 +268,13 @@ struct DevicesPage: View {
         Group {
             if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
                 && session.discovery.localNetworkPermission != .denied && !notificationsDenied {
-                EmptyDevicesView(scan: { showsScanner = true }, address: { showsAddress = true })
+                EmptyDevicesView { adds = true }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         bannersView()
                         if all.isEmpty {
-                            EmptyDevicesView(scan: { showsScanner = true }, address: { showsAddress = true },
-                                             canDiscover: session.discovery.localNetworkPermission != .denied)
+                            EmptyDevicesView(canDiscover: session.discovery.localNetworkPermission != .denied) { adds = true }
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 24)
                         } else {
@@ -300,21 +304,42 @@ struct DevicesPage: View {
         }
         .navigationTitle("Devices")
         .toolbar {
-            if !all.isEmpty {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Open by address", systemImage: "network") { showsAddress = true }
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add a device", systemImage: "plus") { adds = true }
+                    .accessibilityIdentifier("addDevice")
             }
-            if !all.isEmpty && ScanSheet.isAvailable {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Scan to add", systemImage: "qrcode.viewfinder") { showsScanner = true }
-                        .accessibilityIdentifier("scanToAdd")
+        }
+        .sheet(isPresented: $adds) {
+            AddDeviceSheet(session: session, nearby: nearbyCards, add: open)
+        }
+        .sheet(item: $accessCard) { card in
+            NavigationStack {
+                if let key = card.device?.publicKey {
+                    DeviceAccessView(session: session, key: key)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { accessCard = nil } }
+                        }
                 }
             }
         }
-        .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
-        .fullScreenCover(isPresented: $showsScanner) {
-            ScanSheet { url in session.handleOpenUrl(url, scanned: true) }
+        .alert("Rename on this device", isPresented: Binding(
+            get: { renaming != nil },
+            set: { if !$0 { renaming = nil } }
+        ), presenting: renaming) { card in
+            TextField("Nickname", text: $nickname)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { rename(card) }
+        } message: { _ in
+            Text("Only this device shows this nickname.")
+        }
+        .alert("Remove \(removing?.name ?? "")?", isPresented: Binding(
+            get: { removing != nil },
+            set: { if !$0 { removing = nil } }
+        ), presenting: removing) { card in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) { remove(card) }
+        } message: { card in
+            Text(card.isMine ? "Removes it from all your devices" : "You'll need to add it again to open it.")
         }
         .alert(wakeMessage ?? "", isPresented: Binding(
             get: { wakeMessage != nil },
@@ -445,23 +470,77 @@ struct DevicesPage: View {
                             open(card)
                         }
                         .contextMenu {
-                            Button(card.isKnown ? "Open" : "Add", systemImage: "play.rectangle") { open(card) }
-                            if card.canWake {
-                                Button("Wake", systemImage: "power") { wake(card) }
-                            }
-                            if case .saved(let host, _) = card.kind {
-                                Button("Remove", systemImage: "trash", role: .destructive) {
-                                    previews.forget(card.id)
-                                    session.forgetHost(host)
-                                }
-                            }
+                            options(card)
                         } preview: {
                             DeviceCardView(card: card, opening: false, waking: false,
                                            preview: previews.images[card.id], bloom: 0) {}
                                 .frame(width: 300)
                         }
+                        .overlay(alignment: .bottomTrailing) {
+                            if card.isKnown {
+                                Menu { options(card) } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.body.weight(.semibold))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                                .tint(.secondary)
+                                .padding(16)
+                                .accessibilityLabel("Options for \(card.name)")
+                                .accessibilityIdentifier("deviceOptions")
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    /// The same list behind ⋯ and touch and hold, in the shared order (§4).
+    @ViewBuilder
+    private func options(_ card: DeviceCardModel) -> some View {
+        Button(card.isKnown ? "Open" : "Add", systemImage: card.isKnown ? "play.rectangle" : "plus") { open(card) }
+        if card.canWake {
+            Button("Wake", systemImage: "power") { wake(card) }
+        }
+        if card.isKnown {
+            if card.isNearby || card.canOpenDirectly {
+                Button("Send files", systemImage: "square.and.arrow.up") {
+                    guard !session.isConnecting, wakingID == nil else { return }
+                    startOpening(card)
+                    // Opening clears it, so it is set last.
+                    session.filesAfterOpening = true
+                }
+            }
+            if card.device != nil {
+                Button("Rename", systemImage: "pencil") {
+                    nickname = card.device?.nickname ?? ""
+                    renaming = card
+                }
+                Button("Access", systemImage: "slider.horizontal.3") { accessCard = card }
+            }
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = card }
+        }
+    }
+
+    private func rename(_ card: DeviceCardModel) {
+        guard let key = card.device?.publicKey else { return }
+        do { try session.rename(key, to: nickname) }
+        catch { actionError = String(localized: "That nickname couldn't be saved. Try again.") }
+    }
+
+    private func remove(_ card: DeviceCardModel) {
+        previews.forget(card.id)
+        Task {
+            do {
+                if let device = card.device { try await session.removeDevice(device) }
+                // An address that was never paired has no device record.
+                if case .saved(let host, _) = card.kind, session.library.hosts.contains(where: { $0.id == host.id }) {
+                    session.forgetHost(host)
+                }
+            } catch {
+                actionError = String(localized: "That device couldn't be removed. Try again.")
             }
         }
     }
@@ -686,11 +765,16 @@ struct DeviceCardView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: card.canWake && !card.canOpenDirectly ? "power" : (card.isKnown ? "play.fill" : "plus"))
-                        .font(.body.weight(.semibold)).foregroundStyle(Color.oynaAccent)
-                        .frame(width: 36, height: 36)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .background(Color.oynaAccent.opacity(0.12), in: .circle)
+                    if card.isKnown {
+                        // The options button sits here, on top of the card.
+                        Color.clear.frame(width: 44, height: 44)
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold)).foregroundStyle(Color.oynaAccent)
+                            .frame(width: 36, height: 36)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .background(Color.oynaAccent.opacity(0.12), in: .circle)
+                    }
                 }
                 .padding(16)
             }
@@ -760,9 +844,8 @@ struct CardPressStyle: ButtonStyle {
 
 /// No devices yet: say what to do and keep watching (F1 step 2).
 struct EmptyDevicesView: View {
-    let scan: () -> Void
-    let address: () -> Void
     var canDiscover = true
+    let add: () -> Void
 
     var body: some View {
         ContentUnavailableView {
@@ -775,14 +858,8 @@ struct EmptyDevicesView: View {
             if canDiscover { Text("Both devices need to be on the same Wi-Fi. It will appear here by itself.") }
         } actions: {
             VStack(spacing: 14) {
-                if ScanSheet.isAvailable {
-                    Button("Scan to add", systemImage: "qrcode.viewfinder", action: scan)
-                        .buttonStyle(.glassProminent).controlSize(.large)
-                    Button("Open by address", action: address)
-                } else {
-                    Button("Open by address", systemImage: "network", action: address)
-                        .buttonStyle(.glassProminent).controlSize(.large)
-                }
+                Button("Add a device", systemImage: "plus", action: add)
+                    .buttonStyle(.glassProminent).controlSize(.large)
                 if canDiscover {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -805,9 +882,6 @@ struct ThisDevicePage: View {
     @State private var savedDevices: [TrustedDevice] = []
     @State private var staleDevices: [TrustedDevice] = []
     @State private var loadError: String?
-    @State private var editingDevice: TrustedDevice?
-    @State private var nicknameDraft = ""
-    @State private var confirmingRemoveMine: TrustedDevice?
 
     private var visibleStaleDevices: [TrustedDevice] {
         staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
@@ -862,34 +936,7 @@ struct ThisDevicePage: View {
                     Text("Devices in My Devices appear here.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(myDevices, id: \.publicKey) { device in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
-                            .font(.headline)
-                        Text(deviceSubtitle(device))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button("Rename on this device") {
-                                editingDevice = device
-                                nicknameDraft = device.nickname ?? ""
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                            Spacer()
-                            Button("Remove", role: .destructive) {
-                                confirmingRemoveMine = device
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                        }
-                        .padding(.top, 4)
-                    }
-                    .padding(.vertical, 4)
-                    .swipeActions {
-                        Button("Remove", role: .destructive) { confirmingRemoveMine = device }
-                    }
-                }
+                ForEach(myDevices, id: \.publicKey, content: row)
             } header: {
                 Text("My Devices")
             } footer: {
@@ -901,21 +948,7 @@ struct ThisDevicePage: View {
                     Text("Saved devices appear here.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(savedDevices, id: \.publicKey) { device in
-                    SavedDeviceRow(
-                        device: device,
-                        subtitle: deviceSubtitle(device),
-                        onSetAskEachTime: { ask in setAskEachTime(device, ask: ask) },
-                        onToggleClipboard: { enabled in setPermissions(device, clipboard: enabled, files: device.permissions.files) },
-                        onToggleFiles: { enabled in setPermissions(device, clipboard: device.permissions.clipboard, files: enabled) },
-                        onPromoteToMine: { promoteToMine(device) },
-                        onRename: {
-                            editingDevice = device
-                            nicknameDraft = device.nickname ?? ""
-                        },
-                        onRemove: { removeSaved(device) }
-                    )
-                }
+                ForEach(savedDevices, id: \.publicKey, content: row)
             } header: {
                 Text("Saved")
             } footer: {
@@ -925,38 +958,19 @@ struct ThisDevicePage: View {
         .navigationTitle(UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone")
         .task { load() }
         .onChange(of: session.deviceRefreshToken) { load() }
-        .alert("Rename on this device", isPresented: Binding(
-            get: { editingDevice != nil },
-            set: { if !$0 { editingDevice = nil } }
-        )) {
-            TextField("Nickname", text: $nicknameDraft)
-            Button("Cancel", role: .cancel) { editingDevice = nil }
-            Button("Save") {
-                if let device = editingDevice {
-                    saveNickname(device, nickname: nicknameDraft)
-                }
-                editingDevice = nil
+    }
+
+    /// A device and what it may use; a tap opens its name, access and Remove.
+    private func row(_ device: TrustedDevice) -> some View {
+        NavigationLink {
+            DeviceAccessView(session: session, key: device.publicKey)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
+                    .font(.headline)
+                Text(deviceSubtitle(device)).font(.caption).foregroundStyle(.secondary)
             }
-        } message: {
-            Text("Only this device shows this nickname.")
-        }
-        .confirmationDialog(
-            "Remove \(confirmingRemoveMine?.displayName ?? "")?",
-            isPresented: Binding(
-                get: { confirmingRemoveMine != nil },
-                set: { if !$0 { confirmingRemoveMine = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Remove", role: .destructive) {
-                if let device = confirmingRemoveMine {
-                    revoke(device)
-                }
-                confirmingRemoveMine = nil
-            }
-            Button("Cancel", role: .cancel) { confirmingRemoveMine = nil }
-        } message: {
-            Text("Removes it from all your devices")
+            .padding(.vertical, 4)
         }
     }
 
@@ -970,10 +984,13 @@ struct ThisDevicePage: View {
         case .ios: platformLabel = "iOS"
         case .unknown: platformLabel = String(localized: "Device")
         }
+        var parts = [platformLabel]
         if let nick = device.nickname, !nick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, nick != device.name {
-            return "\(platformLabel) · \(device.name)"
+            parts.append(device.name)
         }
-        return platformLabel
+        if device.permissions.clipboard { parts.append(String(localized: "Clipboard")) }
+        if device.permissions.files { parts.append(String(localized: "Files")) }
+        return parts.joined(separator: " · ")
     }
 
     private func load() {
@@ -984,87 +1001,6 @@ struct ThisDevicePage: View {
             loadError = nil
         } catch {
             loadError = String(localized: "The device list couldn't be read.")
-        }
-    }
-
-    private func setAskEachTime(_ device: TrustedDevice, ask: Bool) {
-        do {
-            try CoreDevice.shared.setAskEachTime(device.publicKey, ask: ask)
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That setting couldn't be saved. Try again.")
-        }
-        load()
-    }
-
-    private func setPermissions(_ device: TrustedDevice, clipboard: Bool, files: Bool) {
-        let updated = Permissions(
-            view: device.permissions.view,
-            control: device.permissions.control,
-            clipboard: clipboard,
-            files: files
-        )
-        do {
-            try CoreDevice.shared.setPermissions(device.publicKey, permissions: updated)
-            loadError = nil
-        } catch {
-            loadError = String(localized: "Permissions couldn't be updated. Try again.")
-        }
-        load()
-    }
-
-    private func promoteToMine(_ device: TrustedDevice) {
-        let key = device.publicKey
-        Task {
-            do {
-                _ = try await Task.detached {
-                    try CoreDevice.shared.promoteToMine(key)
-                }.value
-                session.refreshDeviceState()
-                loadError = nil
-            } catch {
-                loadError = String(localized: "That device couldn't be added to My Devices. Try again.")
-            }
-            load()
-        }
-    }
-
-    private func saveNickname(_ device: TrustedDevice, nickname: String) {
-        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try CoreDevice.shared.setDeviceNickname(device.publicKey, nickname: trimmed.isEmpty ? nil : trimmed)
-            session.refreshDeviceState()
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That nickname couldn't be saved. Try again.")
-        }
-        load()
-    }
-
-    private func removeSaved(_ device: TrustedDevice) {
-        do {
-            try CoreDevice.shared.removeSavedDevice(device.publicKey)
-            session.refreshDeviceState()
-            loadError = nil
-        } catch {
-            loadError = String(localized: "That device couldn't be removed. Try again.")
-        }
-        load()
-    }
-
-    private func revoke(_ device: TrustedDevice) {
-        let key = device.publicKey
-        Task {
-            do {
-                _ = try await Task.detached {
-                    try CoreDevice.shared.revoke(key)
-                }.value
-                session.refreshDeviceState()
-                loadError = nil
-            } catch {
-                loadError = String(localized: "That device couldn't be removed. Try again.")
-            }
-            load()
         }
     }
 
@@ -1087,62 +1023,6 @@ struct ThisDevicePage: View {
     }
 }
 
-private struct SavedDeviceRow: View {
-    let device: TrustedDevice
-    let subtitle: String
-    let onSetAskEachTime: (Bool) -> Void
-    let onToggleClipboard: (Bool) -> Void
-    let onToggleFiles: (Bool) -> Void
-    let onPromoteToMine: () -> Void
-    let onRename: () -> Void
-    let onRemove: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.displayName.isEmpty ? String(localized: "Unnamed device") : device.displayName)
-                    .font(.headline)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Toggle("Ask me each time", isOn: Binding(
-                get: { device.askEachTime },
-                set: { onSetAskEachTime($0) }
-            ))
-            Toggle("Clipboard", isOn: Binding(
-                get: { device.permissions.clipboard },
-                set: { onToggleClipboard($0) }
-            ))
-            Toggle("Files", isOn: Binding(
-                get: { device.permissions.files },
-                set: { onToggleFiles($0) }
-            ))
-
-            VStack(alignment: .leading, spacing: 8) {
-                Button("Make it my device", action: onPromoteToMine)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                HStack(spacing: 12) {
-                    Button("Rename on this device", action: onRename)
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                    Spacer()
-                    Button("Remove", role: .destructive, action: onRemove)
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                }
-            }
-            .padding(.top, 2)
-        }
-        .padding(.vertical, 6)
-        .swipeActions {
-            Button("Remove", role: .destructive, action: onRemove)
-        }
-    }
-}
-
 // MARK: - Settings
 
 /// Settings (§4): rare choices only. It is the third tab; `isTab` false keeps
@@ -1161,12 +1041,14 @@ struct SettingsSheet: View {
     @State private var deviceNameDraft = ""
     @State private var nameError: String?
     @State private var nameSaved = false
+    @State private var asksForget = false
+    @State private var forgetError: String?
     @State private var selectedLanguage = UserDefaults.standard.string(forKey: "oyna.language") ?? ""
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("This device") {
+                Section("General") {
                     HStack {
                         Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
                             .foregroundStyle(Color.oynaAccent)
@@ -1211,15 +1093,13 @@ struct SettingsSheet: View {
                         }
                     }
                 }
-                Section("How touch works") {
+                Section("In a session") {
                     NavigationLink {
                         List { GestureGuideRows(trackpadMode: session.trackpadMode) }
                             .navigationTitle("Gestures")
                     } label: {
                         Label("Gestures", systemImage: "hand.tap")
                     }
-                }
-                Section("Controllers") {
                     Toggle("On-screen gamepad", isOn: $touchPadOn)
                     Picker("Right side", selection: $rightSide) {
                         Text("Right stick").tag(RightSideModeFfi.rightStick)
@@ -1231,6 +1111,15 @@ struct SettingsSheet: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                }
+                Section("Privacy") {
+                    NavigationLink {
+                        StoredDataView()
+                    } label: {
+                        Label("What Oyna stores", systemImage: "internaldrive")
+                    }
+                    Button("Forget everything…", role: .destructive) { asksForget = true }
+                        .accessibilityIdentifier("forgetEverything")
                 }
                 Section("Help") {
                     NavigationLink {
@@ -1272,6 +1161,20 @@ struct SettingsSheet: View {
                 }
             }
             .onAppear { deviceNameDraft = session.myDeviceName }
+            .alert("Forget everything on this device?", isPresented: $asksForget) {
+                Button("Cancel", role: .cancel) {}
+                Button("Forget everything", role: .destructive) { forgetEverything() }
+            } message: {
+                Text("This deletes this device's Oyna name and keys, every device you added and all settings. Your other devices keep this one in their list until you remove it there.")
+            }
+            .alert("Some of it couldn't be deleted. Try again.", isPresented: Binding(
+                get: { forgetError != nil },
+                set: { if !$0 { forgetError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(forgetError ?? "")
+            }
             .onChange(of: touchPadOn) { TouchPadSetting.isOn = touchPadOn }
             .onChange(of: rightSide) { TouchPadLayoutStore.rightSide = rightSide }
             .onChange(of: largerControls) {
@@ -1287,6 +1190,14 @@ struct SettingsSheet: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
             }
+        }
+    }
+
+    private func forgetEverything() {
+        Task {
+            guard await StoredData.unlock() else { return }
+            do { try session.forgetEverything() }
+            catch { forgetError = error.localizedDescription }
         }
     }
 
@@ -1308,80 +1219,6 @@ struct SettingsSheet: View {
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-    }
-}
-
-/// Keep edits local until a connection is requested. Cancelling must not
-/// disconnect a session or replace the current device with a sample address.
-struct AddressSheet: View {
-    @Bindable var session: ClientSession
-    @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var port = String(ConnectionSettings.defaultPort)
-    @State private var code = ""
-
-    private var target: ConnectionSettings? {
-        let host = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.contains(where: { $0.isWhitespace }), let number = Int(port) else { return nil }
-        var settings = ConnectionSettings(arguments: [])
-        settings.host = host
-        settings.port = number
-        return settings.isValid ? settings : nil
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Remote address", text: $address)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .accessibilityIdentifier("hostAddress")
-                    LabeledContent("Port") {
-                        TextField("Port", text: $port)
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.numberPad)
-                            .accessibilityIdentifier("hostPort")
-                    }
-                } footer: {
-                    if !(1...65535).contains(Int(port) ?? 0) {
-                        Text("Enter a port between 1 and 65535.").foregroundStyle(.red)
-                    }
-                }
-                Section {
-                    SecureField("Long code from an older host", text: $code)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("pairingCode")
-                }
-                Section {
-                    Button("Pair with this host", systemImage: "person.badge.key") { open(pair: true) }
-                        .accessibilityIdentifier("pairDeviceButton")
-                    Button("Connect", systemImage: "play.fill") { open(pair: false) }
-                        .accessibilityIdentifier("addressConnectButton")
-                } footer: {
-                    Text("Pair the first time you open a device. If you’ve paired before, choose Connect.")
-                }
-                .disabled(target == nil)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .tint(Color.oynaAccent)
-            .navigationTitle("Open by address")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-        }
-    }
-
-    private func open(pair: Bool) {
-        guard let target else { return }
-        session.newHost()
-        session.settings = target
-        session.pairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        dismiss()
-        if pair { session.pair() } else { session.connect() }
     }
 }
 

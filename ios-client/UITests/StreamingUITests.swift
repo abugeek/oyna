@@ -36,7 +36,7 @@ final class StreamingUITests: XCTestCase {
         let settings = app.buttons.matching(NSPredicate(format: "label == %@", "Settings")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         captureScreen("Devices")
-        app.buttons["Open by address"].tap()
+        openAdd(app, "openByAddress")
         let address = app.textFields["hostAddress"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["addressConnectButton"].isEnabled)
@@ -44,7 +44,7 @@ final class StreamingUITests: XCTestCase {
         address.tap()
         address.typeText("127.0.0.1")
         XCTAssertTrue(app.buttons["addressConnectButton"].isEnabled)
-        app.buttons["Cancel"].tap()
+        closeAdd(app)
         let localDevice = app.buttons.matching(NSPredicate(format: "label IN %@", ["This iPad", "This iPhone"])).firstMatch
         XCTAssertTrue(localDevice.waitForExistence(timeout: 5))
         let deviceTitle = localDevice.label
@@ -57,6 +57,76 @@ final class StreamingUITests: XCTestCase {
         app.buttons["Gestures"].tap()
         XCTAssertTrue(app.navigationBars["Gestures"].waitForExistence(timeout: 5))
         captureScreen("Gestures")
+    }
+
+    private func openAdd(_ app: XCUIApplication, _ way: String) {
+        let add = app.buttons["Add a device"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+        add.tap()
+        let row = app.buttons[way].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen("Add a device")
+        row.tap()
+    }
+
+    private func closeAdd(_ app: XCUIApplication) {
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+    }
+
+    private func visitOnce(_ app: XCUIApplication, port: String) {
+        openAdd(app, "helpOnce")
+        let address = app.textFields["hostAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("127.0.0.1")
+        let field = app.textFields["hostPort"]
+        // At its right edge, so the cursor lands after the number.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + port)
+        captureScreen("Help someone once")
+        app.buttons["visitOnceButton"].tap()
+    }
+
+    /// "Help someone once": let in, it opens and leaves nothing behind; refused,
+    /// it says so and does not ask again. Then "Forget everything" erases all.
+    func testHelpOnceThenForgetEverything() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--skip-onboarding", "-AppleLanguages", "(en)"]
+        app.launch()
+        visitOnce(app, port: "15911")
+        XCTAssertTrue(app.buttons["endSession"].waitForExistence(timeout: 20), app.debugDescription)
+        captureScreen("One-time visit")
+        openMoreItem(app, "Gestures")
+        app.buttons["Done"].tap()
+        endSession(app)
+        XCTAssertFalse(app.buttons["connectButton"].waitForExistence(timeout: 3), "a one-time visit must not be saved")
+        visitOnce(app, port: "15912")
+        XCTAssertTrue(app.staticTexts["They didn't allow it."].waitForExistence(timeout: 20), app.debugDescription)
+        captureScreen("Refused visit")
+        app.buttons["OK"].tap()
+
+        app.buttons.matching(NSPredicate(format: "label == 'Settings'")).firstMatch.tap()
+        let stored = app.buttons["What Oyna stores"]
+        for _ in 0..<4 where !(stored.exists && stored.isHittable) { app.swipeUp() }
+        stored.tap()
+        XCTAssertTrue(app.staticTexts["This device's name and keys"].waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen("What Oyna stores")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["forgetEverything"].waitForExistence(timeout: 5))
+        app.buttons["forgetEverything"].tap()
+        captureScreen("Forget everything")
+        app.alerts.buttons["Forget everything"].tap()
+        // Erasing asks for the device's passcode. The simulator takes any.
+        let passcode = XCUIApplication(bundleIdentifier: "com.apple.springboard").secureTextFields.firstMatch
+        if passcode.waitForExistence(timeout: 5) { passcode.typeText("1234\n") }
+        XCTAssertTrue(app.descendants(matching: .any)["everythingForgotten"].waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.buttons["onboardingContinueButton"].waitForExistence(timeout: 12), "it must start from the beginning")
     }
 
     private func openMoreItem(_ app: XCUIApplication, _ title: String) {
@@ -113,7 +183,7 @@ final class StreamingUITests: XCTestCase {
         let serviceName = host.label.components(separatedBy: ",").first ?? ""
         XCTAssertFalse(serviceName.isEmpty)
         XCTAssertFalse(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Compatibility'")).firstMatch.exists)
-        app.buttons["Open by address"].tap()
+        openAdd(app, "openByAddress")
         let address = app.textFields["hostAddress"]
         XCTAssertTrue(address.waitForExistence(timeout: 3), app.debugDescription)
         XCTAssertTrue(app.buttons["Pair with this host"].waitForExistence(timeout: 3), app.debugDescription)
@@ -157,10 +227,10 @@ final class StreamingUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label BEGINSWITH 'Display 2'"), evaluatedWith: details)
         waitForExpectations(timeout: 10)
         let trackpad = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Trackpad mode'")).firstMatch
-        chooseControl(app, "Pointer controls", trackpad)
+        chooseControl(app, "Touch mode", trackpad)
         let video = app.otherElements["remoteDisplay"]
         video.swipeRight()
-        chooseControl(app, "Pointer controls", app.buttons["Scroll up"])
+        chooseControl(app, "Touch mode", app.buttons["Scroll up"])
         XCTAssertTrue(app.buttons["Scroll up"].waitForNonExistence(timeout: 5))
         video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7)
         video.pinch(withScale: 2, velocity: 1)

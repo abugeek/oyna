@@ -36,7 +36,7 @@ struct ViewerControls: View {
                 onCommand()
             }
         }
-        .navigationTitle("Pointer controls")
+        .navigationTitle("Touch mode")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

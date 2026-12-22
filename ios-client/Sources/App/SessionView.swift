@@ -14,7 +14,7 @@ struct SessionView: View {
     @Bindable var onboarding: OnboardingStore
     @State private var revealed = false
     private enum ControlSheet: String, Identifiable {
-        case displays, pointer, clipboard, gestures
+        case displays, touch, clipboard, gestures
         var id: String { rawValue }
     }
     @State private var controlSheet: ControlSheet?
@@ -22,6 +22,8 @@ struct SessionView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var showsKeyboard = false
     @State private var picksFiles = false
+    /// Send files was chosen in More: the picker opens once that sheet is gone.
+    @State private var picksFilesNext = false
     @State private var controlsVisible = true
     @State private var showsStats = DeveloperMode.isOn
     @State private var touchModeChosen = false
@@ -149,7 +151,19 @@ struct SessionView: View {
         .onDisappear { hideTask?.cancel() }
         .onChange(of: streamAspect, initial: true) { if let streamAspect { videoAspect = streamAspect } }
         .onChange(of: isDocked) { isDocked ? showControls() : scheduleHide() }
-        .sheet(isPresented: $showsMore) { sessionOptions }
+        .sheet(isPresented: $showsMore, onDismiss: {
+            if picksFilesNext { picksFiles = true }
+            picksFilesNext = false
+        }) { sessionOptions }
+        .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result, !urls.isEmpty { session.sendFiles(urls) }
+        }
+        .onChange(of: session.canSendFiles, initial: true) {
+            guard session.canSendFiles, session.filesAfterOpening else { return }
+            session.filesAfterOpening = false
+            picksFiles = true
+        }
         .onChange(of: session.isConnecting) { session.isConnecting ? showControls() : scheduleHide() }
         .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: controlsVisible)
         .animation(OynaMotion.pick(OynaMotion.glide, reduceMotion: reduceMotion), value: session.isConnecting)
@@ -296,41 +310,28 @@ struct SessionView: View {
     private var sessionOptions: some View {
         NavigationStack {
             List {
-                Button("Gestures", systemImage: "hand.tap") {
-                    session.releaseInput()
-                    controlSheet = .gestures
-                }
                 if !session.watchOnly {
-                    Button("Pointer controls", systemImage: "cursorarrow") {
-                        controlSheet = .pointer
+                    Button("Touch mode", systemImage: "cursorarrow") { controlSheet = .touch }
+                        .accessibilityIdentifier("touchMode")
+                }
+                if session.canSendFiles {
+                    Button("Send files", systemImage: "square.and.arrow.up") {
+                        picksFilesNext = true
+                        showsMore = false
                     }
-                    .accessibilityIdentifier("pointerControls")
+                    .disabled(session.files.isBusy)
+                    .accessibilityIdentifier("sendFilesButton")
                 }
                 if session.features.clipboard, !session.watchOnly {
                     Button("Clipboard", systemImage: "doc.on.clipboard") { controlSheet = .clipboard }
-                }
-                if session.canSendFiles {
-                    Button("Send files", systemImage: "square.and.arrow.up.on.square") { picksFiles = true }
-                        .disabled(session.files.isBusy)
-                        .accessibilityIdentifier("sendFilesButton")
                 }
                 if session.features.displays.count > 1, !session.watchOnly {
                     Button("Display", systemImage: "display.2") {
                         controlSheet = .displays
                     }
                 }
-                qualityMenu
-                Button(session.isPaused ? "Resume video" : "Pause video",
-                       systemImage: session.isPaused ? "play.fill" : "pause.fill") {
-                    session.togglePause()
-                    showsMore = false
-                }
-                Button("Use TCP connection", systemImage: "network") {
-                    session.triggerTcpFallback()
-                    showsMore = false
-                }
                 if session.features.audio, !session.watchOnly {
-                    Menu("Audio output", systemImage: "speaker.wave.2") {
+                    Menu("Sound", systemImage: "speaker.wave.2") {
                         ForEach(AudioOutputRoute.allCases) { route in
                             Button {
                                 session.setAudioOutput(route)
@@ -344,7 +345,22 @@ struct SessionView: View {
                         }
                     }
                 }
+                qualityMenu
+                if session.offersGameMode, !session.watchOnly { modeMenu }
+                Button("Gestures", systemImage: "hand.tap") {
+                    session.releaseInput()
+                    controlSheet = .gestures
+                }
+                Button(session.isPaused ? "Resume picture" : "Pause picture",
+                       systemImage: session.isPaused ? "play.fill" : "pause.fill") {
+                    session.togglePause()
+                    showsMore = false
+                }
                 if DeveloperMode.isOn {
+                    Button("Use TCP connection", systemImage: "network") {
+                        session.triggerTcpFallback()
+                        showsMore = false
+                    }
                     Button(showsStats ? "Hide details" : "Show details", systemImage: "chart.xyaxis.line") {
                         showsStats.toggle()
                         showsMore = false
@@ -362,7 +378,7 @@ struct SessionView: View {
                             .navigationTitle("Gestures")
                     case .clipboard:
                         ClipboardView(session: session)
-                    case .pointer:
+                    case .touch:
                         ViewerControls(session: session, togglePointerMode: togglePointerMode) {
                             showsMore = false
                             if !voiceOver && !session.isEditingTouchPad { controlsVisible = false }
@@ -395,10 +411,6 @@ struct SessionView: View {
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .presentationDetents([.height(540), .large])
         .presentationDragIndicator(.visible)
-        .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item],
-                      allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result, !urls.isEmpty { session.sendFiles(urls) }
-        }
     }
 
     private var sessionIdentity: some View {
@@ -421,7 +433,7 @@ struct SessionView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// name and quality · keyboard · touch mode · mode · more · end
+    /// name and quality · keyboard · touch mode · send files (iPad) · more · end (§4)
     private func sessionBar(compact: Bool) -> some View {
         HStack(spacing: 0) {
             sessionIdentity
@@ -446,7 +458,10 @@ struct SessionView: View {
                               session.trackpadMode ? "cursorarrow" : "hand.point.up.left",
                               id: "pointerModeButton", action: togglePointerMode)
                 }
-                if session.offersGameMode { modeButton }
+                if !compact, session.canSendFiles {
+                    barButton("Send files", "square.and.arrow.up", id: "sendFilesBarButton") { picksFiles = true }
+                        .disabled(session.files.isBusy)
+                }
             }
             Button {
                 showControls()
@@ -458,11 +473,6 @@ struct SessionView: View {
             }
             .accessibilityLabel("More")
             .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
-            if !isDocked {
-                barButton("Hide controls", "chevron.up", id: "hideControlsButton") {
-                    controlsVisible = false
-                }
-            }
             Button(role: .destructive, action: session.disconnect) {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.bold))
@@ -471,8 +481,8 @@ struct SessionView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Disconnect")
-            .accessibilityShowsLargeContentViewer { Label("Disconnect", systemImage: "xmark") }
+            .accessibilityLabel("End session")
+            .accessibilityShowsLargeContentViewer { Label("End session", systemImage: "xmark") }
             .accessibilityIdentifier("endSession")
             .padding(.horizontal, 4)
         }
@@ -487,12 +497,6 @@ struct SessionView: View {
         .simultaneousGesture(TapGesture().onEnded { hideTask?.cancel() })
     }
 
-    /// The Desk/Game/Auto switch, as one compact icon on a phone.
-    ///
-    /// The plan asks for a segmented control on a desktop and a compact icon on
-    /// a phone; the capsule has five controls already, so the icon opens the
-    /// three choices. "Auto" is the absence of a pin, which is why it is a
-    /// separate action rather than a third segment.
     private var qualityMenu: some View {
         let maxHz = max(30, Int(UIScreen.main.maximumFramesPerSecond))
         let fpsChoices = [30, 60, 90, 120].filter { $0 <= maxHz }
@@ -513,7 +517,7 @@ struct SessionView: View {
         let activeFps = session.settings.automaticQuality
             ? (session.stream.map { Int($0.fps) } ?? session.settings.fps)
             : session.settings.fps
-        return Menu("Quality", systemImage: "slider.horizontal.3") {
+        return Menu("Picture", systemImage: "slider.horizontal.3") {
             Menu("Auto profile") {
                 ForEach(StreamIntent.allCases) { intent in
                     Button {
@@ -582,8 +586,10 @@ struct SessionView: View {
         }
     }
 
-    private var modeButton: some View {
-        Menu {
+    /// Desk, Game or Auto. "Auto" is the absence of a pin, so it is an action
+    /// of its own rather than a third state.
+    private var modeMenu: some View {
+        Menu("Game mode", systemImage: session.mode == .game ? "gamecontroller.fill" : "gamecontroller") {
             Button {
                 session.setMode(.desk)
             } label: {
@@ -601,12 +607,7 @@ struct SessionView: View {
             } label: {
                 Label("Auto", systemImage: session.modePinned ? "wand.and.stars" : "checkmark")
             }
-        } label: {
-            Image(systemName: session.mode == .game ? "gamecontroller.fill" : "desktopcomputer")
-                .frame(width: 44, height: 44)
         }
-        .accessibilityLabel(session.mode == .game ? "Game mode" : "Desk mode")
-        .accessibilityHint("Choose Desk, Game or Auto")
         .accessibilityIdentifier("modeButton")
     }
 
