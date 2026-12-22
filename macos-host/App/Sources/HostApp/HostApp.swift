@@ -272,7 +272,12 @@ final class HostModel: ObservableObject {
     /// A wake-setting change is in flight.
     @Published private(set) var energyBusy = false
     @Published var port: String = String(EngineConfiguration.defaultPort) {
-        didSet { port = port.filter(\.isNumber) }
+        didSet {
+            // Assigning a `@Published` property here runs `didSet` again, so
+            // only assign when something changes.
+            let digits = port.filter(\.isNumber)
+            if digits != port { port = digits }
+        }
     }
     @Published private(set) var deviceName: String
 
