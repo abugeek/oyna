@@ -1,3 +1,4 @@
+import OynaHostKit
 import AppKit
 import CoreVideo
 import OynaHostFfi

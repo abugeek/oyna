@@ -180,3 +180,16 @@ fn every_step_has_localized_strings_in_all_four_apps() {
         }
     }
 }
+
+/// iOS bundles its own copy of the spec, so it can drift from the shared one.
+#[test]
+fn ios_copy_of_the_steps_matches() {
+    let read = |path: &str| -> serde_json::Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    assert_eq!(
+        read("../../ios-client/Sources/Resources/steps.json"),
+        read("../../docs/onboarding/steps.json")
+    );
+}

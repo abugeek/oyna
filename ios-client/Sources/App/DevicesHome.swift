@@ -150,13 +150,61 @@ struct DevicesPage: View {
         [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 220), spacing: 14)]
     }
 
+    // The compiler gives up on one long modifier chain, so the alerts live here.
+    private func alerts<V: View>(_ content: V) -> some View {
+        content
+        // Removing a device is a step back to pairing it again, so it asks
+        // first, the same as on This device.
+        .confirmationDialog(
+            "Remove \(confirmingForget?.name ?? "")?",
+            isPresented: Binding(
+                get: { confirmingForget != nil },
+                set: { if !$0 { confirmingForget = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: confirmingForget
+        ) { card in
+            Button("Remove", role: .destructive) {
+                if case .saved(let host, _) = card.kind {
+                    previews.forget(card.id)
+                    session.forgetHost(host)
+                }
+                confirmingForget = nil
+            }
+            Button("Cancel", role: .cancel) { confirmingForget = nil }
+        } message: { _ in
+            Text("To use it again, you'll pair it with a code.")
+        }
+        .alert("Couldn't update devices", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
+        .alert(
+            notSharingCard?.name ?? "",
+            isPresented: Binding(
+                get: { notSharingCard != nil },
+                set: { if !$0 { notSharingCard = nil } }
+            ),
+            presenting: notSharingCard
+        ) { card in
+            Button("OK", role: .cancel) {}
+            Button("Try anyway") { startOpening(card) }
+        } message: { card in
+            Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
+        }
+    }
+
     var body: some View {
         let all = cards
         let knownMine = all.filter { $0.isKnown && $0.isMine }
         let knownSaved = all.filter { $0.isKnown && !$0.isMine }
         let nearbyCards = all.filter { !$0.isKnown }
 
-        Group {
+        alerts(Group {
             if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
                 && session.discovery.localNetworkPermission != .denied {
                 EmptyDevicesView(status: session.discovery.status, onScan: { showsScanner = true })
@@ -204,49 +252,7 @@ struct DevicesPage: View {
         )) {
             Button("OK", role: .cancel) {}
         }
-        // Removing a device is a step back to pairing it again, so it asks
-        // first, the same as on This device.
-        .confirmationDialog(
-            "Remove \(confirmingForget?.name ?? "")?",
-            isPresented: Binding(
-                get: { confirmingForget != nil },
-                set: { if !$0 { confirmingForget = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: confirmingForget
-        ) { card in
-            Button("Remove", role: .destructive) {
-                if case .saved(let host, _) = card.kind {
-                    previews.forget(card.id)
-                    session.forgetHost(host)
-                }
-                confirmingForget = nil
-            }
-            Button("Cancel", role: .cancel) { confirmingForget = nil }
-        } message: { _ in
-            Text("To use it again, you'll pair it with a code.")
-        }
-        .alert("Couldn't update devices", isPresented: Binding(
-            get: { actionError != nil },
-            set: { if !$0 { actionError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(actionError ?? "")
-        }
-        .alert(
-            notSharingCard?.name ?? "",
-            isPresented: Binding(
-                get: { notSharingCard != nil },
-                set: { if !$0 { notSharingCard = nil } }
-            ),
-            presenting: notSharingCard
-        ) { card in
-            Button("OK", role: .cancel) {}
-            Button("Try anyway") { startOpening(card) }
-        } message: { card in
-            Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
-        }
+        )
         .onChange(of: session.isConnecting) { if !session.isConnecting { openingID = nil } }
         .onChange(of: session.pairedCount) { bloomID = openingID }
         .onChange(of: session.deviceRefreshToken) { reloadCoreState() }

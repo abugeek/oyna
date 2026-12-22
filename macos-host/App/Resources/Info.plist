@@ -43,5 +43,13 @@
 	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>Oyna</string>
+	<!-- Without these two, macOS silently blocks discovery and connections on
+	     the local network and the Devices list stays empty. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find your other devices and connect to them.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_oyna._tcp</string>
+	</array>
 </dict>
 </plist>
