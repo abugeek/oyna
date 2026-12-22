@@ -1206,7 +1206,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            launch {
+            // Off the main thread: a busy screen must not hold the sound back.
+            launch(Dispatchers.Default) {
                 for (packet in stream.audioPackets) {
                     player.submit(packet)
                 }

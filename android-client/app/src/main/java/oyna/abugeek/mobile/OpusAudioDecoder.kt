@@ -119,7 +119,6 @@ class OpusAudioDecoder(
         var timeout = firstTimeoutUs
         while (true) {
             val index = current.dequeueOutputBuffer(info, timeout)
-            timeout = 0
             when {
                 index >= 0 -> {
                     val buffer = current.getOutputBuffer(index)
@@ -130,6 +129,9 @@ class OpusAudioDecoder(
                         emit(info.presentationTimeUs, pcm)
                     }
                     current.releaseOutputBuffer(index, false)
+                    // Keep waiting while a frame is still inside, or a decoder
+                    // that once fell behind stays a frame late for good.
+                    if (pendingMeta.isEmpty()) timeout = 0
                 }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
                 else -> return
@@ -221,7 +223,11 @@ class OpusAudioDecoder(
     companion object {
         private const val TAG = "Oyna"
         private const val INPUT_TIMEOUT_US = 10_000L
-        private const val OUTPUT_TIMEOUT_US = 2_000L
+        /**
+         * Returns as soon as the frame is ready. One that misses this waits for
+         * the next packet to arrive, so it only has to stay below a 10 ms frame.
+         */
+        private const val OUTPUT_TIMEOUT_US = 8_000L
         private const val MAX_PENDING_META = 64
         private const val SEEK_PREROLL_NS = 80_000_000L
         private const val ENCODER_LOOKAHEAD_US = 6_500L
