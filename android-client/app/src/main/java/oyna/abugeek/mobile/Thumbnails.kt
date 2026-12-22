@@ -131,14 +131,18 @@ class ThumbnailReader {
 object ThumbnailFetcher {
     private const val TAG = "Oyna"
 
-    /** Blocks for up to [ThumbnailWire.TIMEOUT_MS]; call it off the main thread. */
-    fun fetch(core: Core, host: String, port: Int): ThumbnailPicture {
+    /**
+     * Blocks for up to [ThumbnailWire.TIMEOUT_MS]; call it off the main thread.
+     * Fails unless the device that answers holds [publicKey].
+     */
+    fun fetch(core: Core, host: String, port: Int, publicKey: ByteArray): ThumbnailPicture {
         Socket().use { raw ->
             raw.tcpNoDelay = true
             raw.connect(InetSocketAddress(host, port), 2_000)
             raw.soTimeout = ThumbnailWire.TIMEOUT_MS
             val started = SystemClock.elapsedRealtime()
             val tls = CoreTls.connect(core, raw, pairing = false)
+            if (!tls.peerPublicKey().contentEquals(publicKey)) throw IOException("another device answered")
             val output = TlsOutput(raw, tls)
             val input = DataInputStream(BufferedInputStream(TlsInput(raw, tls)))
             output.write(ThumbnailWire.hello())

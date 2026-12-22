@@ -87,10 +87,10 @@ class ConnectActivity : ComponentActivity() {
     private var openingId: String? = null
     /** The card whose wake packet went out, and when to give up on it. */
     private var wakingId: String? = null
-    /** Live pictures of the person's own nearby devices (wire command 30), by card id. */
-    private val previews = mutableMapOf<String, android.graphics.Bitmap>()
-    private val previewAskedAt = mutableMapOf<String, Long>()
-    private val previewsInFlight = mutableSetOf<String>()
+    /** Live pictures of the person's own nearby devices (wire command 30), by [Card.pictureKey]. */
+    private val previews = mutableMapOf<List<Byte>, android.graphics.Bitmap>()
+    private val previewAskedAt = mutableMapOf<List<Byte>, Long>()
+    private val previewsInFlight = mutableSetOf<List<Byte>>()
     private var visible = false
     private var wakingKey: ByteArray? = null
     /** A device a launcher shortcut asked for, until it can be opened. */
@@ -136,6 +136,13 @@ class ConnectActivity : ComponentActivity() {
         /** My Devices; every other known device is Saved. */
         val isMine: Boolean get() = known && device?.kind == uniffi.oyna_core_ffi.DeviceKind.PERSONAL
 
+        /**
+         * The device's own key when this card may have a screen picture: one of
+         * My Devices, nearby and not at its login window. Null for every other card.
+         */
+        val pictureKey: List<Byte>?
+            get() = device?.publicKey?.toList()?.takeIf { isMine && nearby != null && !nearby.isLoginWindow }
+
         val directAddress: String?
             get() = remembered?.takeIf { nearby == null && it.serviceName == null }?.host
         val host get() = nearby?.host ?: remembered?.host
@@ -146,7 +153,16 @@ class ConnectActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         DeviceCore.attach(this)
         remembered = RememberedDevices(this)
-        thisDevice = ThisDevicePage(this) { trusted = it; renderDevices(); tryPendingOpen() }
+        thisDevice = ThisDevicePage(this) {
+            trusted = it
+            // A device removed on any page, or no longer one of My Devices, loses its picture.
+            previews.keys.retainAll(
+                it.filter { device -> device.kind == uniffi.oyna_core_ffi.DeviceKind.PERSONAL }
+                    .map { device -> device.publicKey.toList() }.toSet(),
+            )
+            renderDevices()
+            tryPendingOpen()
+        }
         discovery = NearbyDiscovery(this) { hosts, failed ->
             nearby = hosts
             discoveryFailed = failed
@@ -457,7 +473,7 @@ class ConnectActivity : ComponentActivity() {
                     loginWindow = card.nearby?.isLoginWindow == true,
                     canWake = card.known && card.nearby == null && card.device?.canWake == true,
                     removable = card.remembered != null,
-                    preview = previews[card.id],
+                    preview = card.pictureKey?.let(previews::get),
                 )
             },
             discoveryFailed = discoveryFailed,
@@ -471,7 +487,8 @@ class ConnectActivity : ComponentActivity() {
      * Asks the person's own nearby devices for a picture, each at most every
      * 30 s, one at a time per card, and only while this page is on screen.
      * Same limits as the Mac and iPhone: My Devices only, paired, not at the
-     * login window. A failure leaves the icon in place and is tried again later.
+     * login window. A picture that arrives after that stopped being true is
+     * thrown away. A failure leaves the icon in place and is tried again later.
      */
     private fun refreshPreviews(all: List<Card>) {
         if (!visible) return
@@ -479,24 +496,23 @@ class ConnectActivity : ComponentActivity() {
         val now = android.os.SystemClock.elapsedRealtime()
         for (card in all) {
             val host = card.host ?: continue
-            if (!card.known || card.nearby == null || card.nearby.isLoginWindow) continue
-            if (!card.isMine) continue
-            if (card.id in previewsInFlight) continue
-            val last = previewAskedAt[card.id]
+            val key = card.pictureKey ?: continue
+            if (key in previewsInFlight) continue
+            val last = previewAskedAt[key]
             if (last != null && now - last < ThumbnailWire.REFRESH_INTERVAL_MS) continue
-            previewAskedAt[card.id] = now
-            previewsInFlight += card.id
+            previewAskedAt[key] = now
+            previewsInFlight.add(key)
             val id = card.id
             val port = card.port
             lifecycleScope.launch {
                 val bitmap = withContext(Dispatchers.IO) {
-                    runCatching { ThumbnailFetcher.decode(ThumbnailFetcher.fetch(core, host, port)) }
+                    runCatching { ThumbnailFetcher.decode(ThumbnailFetcher.fetch(core, host, port, key.toByteArray())) }
                         .onFailure { Log.i(TAG, "thumbnail for $id failed: ${it.message}") }
                         .getOrNull()
                 }
-                previewsInFlight -= id
-                if (bitmap != null) {
-                    previews[id] = bitmap
+                previewsInFlight.remove(key)
+                if (bitmap != null && cards().any { it.pictureKey == key }) {
+                    previews[key] = bitmap
                     renderDevices()
                 }
             }
@@ -553,7 +569,7 @@ class ConnectActivity : ComponentActivity() {
 
     private fun forget(card: Card) {
         card.remembered?.let(remembered::forget)
-        previews.remove(card.id)
+        card.device?.let { previews.remove(it.publicKey.toList()) }
         publishShortcuts()
         renderDevices()
     }
