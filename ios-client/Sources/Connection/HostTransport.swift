@@ -186,19 +186,31 @@ actor HostTransport {
     /// Runs scan-to-pair after scanning the host's QR code (Phase 2 N8).
     func pairScan(qrUrl: String) async throws -> PairingOutcome {
         try await waitReady()
+        // The host's person has to tap Add, so wait as long as the host does
+        // (PAIRING_TIMEOUT in crates/device). Closing the connection is what
+        // ends a pending read, for the deadline and for Cancel alike.
+        let deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(150)); await self?.expire() }
+            catch { return }
+        }
+        defer { deadline.cancel() }
         do {
-            let tls = try await AsyncCoreTls.pairScan(
-                qrUrl: qrUrl,
-                core: CoreDevice.shared,
-                readRecord: { [weak self] in
-                    guard let self else { throw CancellationError() }
-                    return try await self.receiveRecord()
-                },
-                writeRecord: { [weak self] data in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendRaw(data)
-                }
-            )
+            let tls = try await withTaskCancellationHandler {
+                try await AsyncCoreTls.pairScan(
+                    qrUrl: qrUrl,
+                    core: CoreDevice.shared,
+                    readRecord: { [weak self] in
+                        guard let self else { throw CancellationError() }
+                        return try await self.receiveRecord()
+                    },
+                    writeRecord: { [weak self] data in
+                        guard let self else { throw CancellationError() }
+                        try await self.sendRaw(data)
+                    }
+                )
+            } onCancel: {
+                Task { await self.close() }
+            }
             return PairingOutcome(
                 resolvedTier: tls.resolvedPairingTier,
                 downgradedFromMine: tls.pairingDowngradedFromMine,

@@ -314,7 +314,7 @@ struct DevicesPage: View {
         }
         .sheet(isPresented: $showsAddress) { AddressSheet(session: session) }
         .fullScreenCover(isPresented: $showsScanner) {
-            ScanSheet { url in session.handleOpenUrl(url) }
+            ScanSheet { url in session.handleOpenUrl(url, scanned: true) }
         }
         .alert(wakeMessage ?? "", isPresented: Binding(
             get: { wakeMessage != nil },

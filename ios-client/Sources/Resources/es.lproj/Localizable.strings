@@ -300,6 +300,7 @@
 "Pair with this host" = "Emparejar con este anfitrión";
 "Pair the first time you open a device. If you’ve paired before, choose Connect." = "Empareja la primera vez que abras un dispositivo. Si ya lo has emparejado, elige Conectar.";
 "Add %@?" = "¿Añadir %@?";
+"Add it only if you just scanned this code yourself." = "Añádelo solo si acabas de escanear este código tú mismo.";
 "Compare the code and shapes on both devices. Cancel if anything differs." = "Compara el código y las figuras en ambos dispositivos. Cancela si algo no coincide.";
 "Code %@" = "Código %@";
 "Open Device" = "Abrir dispositivo";

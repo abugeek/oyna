@@ -302,6 +302,7 @@
 "Pair with this host" = "Выполнить сопряжение с этим хостом";
 "Pair the first time you open a device. If you’ve paired before, choose Connect." = "При первом открытии устройства выполните сопряжение. Если вы уже это делали, выберите «Подключиться».";
 "Add %@?" = "Добавить %@?";
+"Add it only if you just scanned this code yourself." = "Добавляйте, только если вы сами только что отсканировали этот код.";
 "Compare the code and shapes on both devices. Cancel if anything differs." = "Сравните код и фигуры на обоих устройствах. Если что-то отличается, нажмите «Отмена».";
 "Code %@" = "Код %@";
 "Open Device" = "Открыть устройство";

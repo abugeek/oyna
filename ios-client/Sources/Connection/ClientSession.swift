@@ -43,6 +43,8 @@ final class ClientSession {
     @ObservationIgnored private var gradedReconnects = 0
     private(set) var clipboardText: String?
     var errorMessage: String?
+    /// A pairing link from outside the app, waiting for the person's yes.
+    var pairingLink: URL?
     /// The latest message of any kind; shown only with the technical details.
     var notice = ""
     /// A message for the person, shown for a few seconds. Set it with `tell`.
@@ -782,6 +784,9 @@ final class ClientSession {
                 deviceRefreshToken += 1
                 connect()
             } catch {
+                // Cancelled: disconnect() already reset the state, and a newer
+                // attempt may own it by now.
+                guard !Task.isCancelled else { return }
                 isConnecting = false
                 status = String(localized: "Disconnected")
                 errorMessage = String(localized: "Couldn't add it. Make sure Oyna is open on the other device, then try again.")
@@ -789,13 +794,17 @@ final class ClientSession {
         }
     }
 
-    /// Handles an incoming oyna:// deep link, e.g. from a camera scan of a QR code (Phase 2 N8).
     /// The name the Live Activity shows: the saved name, else the address.
     private var activityName: String {
         library.hosts.first(where: { $0.id == settings.id })?.name ?? settings.host
     }
 
-    func handleOpenUrl(_ url: URL) {
+    /// Handles an incoming oyna:// deep link, e.g. from a camera scan of a QR code (Phase 2 N8).
+    ///
+    /// `scanned` is true only for a code this app's own scanner just read: that
+    /// scan is the person's answer. Any app or web page can open the same link,
+    /// so a pairing link from outside waits in `pairingLink` for a yes.
+    func handleOpenUrl(_ url: URL, scanned: Bool = false) {
         if let id = SharedDevices.deviceToOpen(from: url) {
             DeviceOpenRequests.shared.pendingID = id
             return
@@ -804,6 +813,13 @@ final class ClientSession {
         if raw.hasPrefix("oyna://p#") || raw.contains("/p#") {
             do {
                 let parsed = try parseScanPayload(url: raw)
+                guard scanned else {
+                    pairingLink = url
+                    return
+                }
+                // A new entry: the code must not reuse the open device's
+                // Bonjour name or overwrite its saved address and key.
+                newHost()
                 if let first = parsed.addresses.first {
                     let parts = first.split(separator: ":")
                     if let host = parts.first {

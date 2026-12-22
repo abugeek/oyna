@@ -302,6 +302,7 @@
 "Pair with this host" = "Bu xost bilan juftlash";
 "Pair the first time you open a device. If you’ve paired before, choose Connect." = "Qurilmani birinchi marta ochganda juftlang. Avval juftlagan bo‘lsangiz, «Ulanish»ni tanlang.";
 "Add %@?" = "%@ qo‘shilsinmi?";
+"Add it only if you just scanned this code yourself." = "Bu kodni hozirgina o‘zingiz skanerlagan bo‘lsangizgina qo‘shing.";
 "Compare the code and shapes on both devices. Cancel if anything differs." = "Ikkala qurilmadagi kod va shakllarni solishtiring. Biror narsa farq qilsa, bekor qiling.";
 "Code %@" = "Kod %@";
 "Open Device" = "Qurilmani ochish";

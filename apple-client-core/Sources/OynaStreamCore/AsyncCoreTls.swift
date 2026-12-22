@@ -128,6 +128,9 @@ public final class AsyncCoreTls: @unchecked Sendable {
     }
 
     /// Runs the scan-to-pair exchange from the viewer side using the scanned QR payload URL (Phase 2 N8).
+    ///
+    /// The last read waits for the host's person, so the caller must make
+    /// `readRecord` fail once it has waited long enough.
     public static func pairScan(
         qrUrl: String,
         core: CoreDevice,
@@ -146,24 +149,15 @@ public final class AsyncCoreTls: @unchecked Sendable {
     }
 
     public func handshake() async throws {
-        var outgoing = try session.takeOutgoing()
-        while true {
-            if !outgoing.isEmpty {
-                try await writer.write(outgoing)
-                outgoing = Data()
-            }
-            if !session.isHandshaking() {
-                return
-            }
+        try await writer.write { try self.session.takeOutgoing() }
+        while session.isHandshaking() {
             let record = try await readRecord()
-            outgoing = try session.receive(bytes: record)
+            try await writer.write { try self.session.receive(bytes: record) }
         }
     }
 
     public func send(_ plaintext: Data) async throws {
-        let records = try session.send(plaintext: plaintext)
-        guard !records.isEmpty else { return }
-        try await writer.write(records)
+        try await writer.write { try self.session.send(plaintext: plaintext) }
     }
 
     public func readExactly(_ count: Int) async throws -> Data {
@@ -174,14 +168,12 @@ public final class AsyncCoreTls: @unchecked Sendable {
         return data
     }
 
-    public func read(max: Int = 64 * 1024) async throws -> Data {        while true {
+    public func read(max: Int = 64 * 1024) async throws -> Data {
+        while true {
             let plain = session.read(maxBytes: UInt32(max))
             if !plain.isEmpty { return plain }
             let record = try await readRecord()
-            let outgoing = try session.receive(bytes: record)
-            if !outgoing.isEmpty {
-                try await writer.write(outgoing)
-            }
+            try await writer.write { try self.session.receive(bytes: record) }
         }
     }
 
@@ -281,8 +273,30 @@ public final class AsyncCoreTls: @unchecked Sendable {
         )
         try await writeFrame(start.message)
         let response = try await readFrame()
-        if let confirm = try start.session.handleMessage(message: response) {
-            try await writeFrame(confirm)
+        guard let reveal = try start.session.handleMessage(message: response) else {
+            throw CoreDeviceError.pairing("the host sent no response")
+        }
+        // The core accepted this as a Response: version, tag, then the
+        // sender's 32-byte identity key. It must be the key TLS proved.
+        let hostKey = session.peerPublicKey()
+        guard hostKey != nil, response.dropFirst(2).prefix(32) == hostKey else {
+            throw CoreDeviceError.pairing("the response came from another device")
+        }
+        try await writeFrame(reveal)
+        guard let proof = try start.session.scanProofMessage() else {
+            throw CoreDeviceError.pairing("no scan proof")
+        }
+        try await writeFrame(proof)
+        // The host asks its person now; its confirm is their yes.
+        let answer = try await readFrame()
+        guard let confirm = try start.session.handleMessage(message: answer) else {
+            throw CoreDeviceError.pairing("the host did not add this device")
+        }
+        // A person who cancelled while waiting must not be paired by a late yes.
+        try Task.checkCancellation()
+        try await writeFrame(confirm)
+        guard try start.session.pairedPeer()?.publicKey == hostKey else {
+            throw CoreDeviceError.pairing("the scanned code belongs to another device")
         }
         localPairingTier = try? start.session.localTier()
         peerPairingTier = try? start.session.peerTier()
@@ -292,14 +306,28 @@ public final class AsyncCoreTls: @unchecked Sendable {
 }
 
 /// Serializes record writes from the handshake, media and control paths.
-private actor AsyncTlsWriter {
+actor AsyncTlsWriter {
+    private var tail: Task<Void, Error>?
     private let writeRecord: @Sendable (Data) async throws -> Void
 
     init(writeRecord: @escaping @Sendable (Data) async throws -> Void) {
         self.writeRecord = writeRecord
     }
 
-    func write(_ data: Data) async throws {
-        try await writeRecord(data)
+    func write(_ produce: @Sendable () throws -> Data) async throws {
+        // Producing a record advances the core's send sequence. Enqueue it
+        // before any suspension, including a hop to a different actor.
+        let data = try produce()
+        guard !data.isEmpty else { return }
+        // Actor isolation alone does not keep writes ordered across an await.
+        // Propagate a failed write to its successors rather than skipping a
+        // record. Reads that generate no output can still make progress.
+        let previous = tail
+        let next = Task { [writeRecord] in
+            try await previous?.value
+            try await writeRecord(data)
+        }
+        tail = next
+        try await next.value
     }
 }

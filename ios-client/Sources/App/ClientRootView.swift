@@ -14,7 +14,7 @@ struct ClientRootView: View {
         ZStack {
             if session.hasShownPicture {
                 SessionView(session: session, onboarding: onboarding)
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    .transition(.opacity)
             } else {
                 DevicesHome(session: session, onboarding: onboarding)
                     .transition(.opacity)
@@ -44,6 +44,14 @@ struct ClientRootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(session.errorMessage ?? "")
+        }
+        .alert("Add \(pairingLinkAddress)?", isPresented: Binding(get: { session.pairingLink != nil },
+                                                                 set: { if !$0 { session.pairingLink = nil } }),
+               presenting: session.pairingLink) { link in
+            Button("Add") { session.handleOpenUrl(link, scanned: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Add it only if you just scanned this code yourself.")
         }
         .task {
             if onboarding.shouldPresentOnLaunch {
@@ -92,6 +100,12 @@ struct ClientRootView: View {
 }
 
 extension ClientRootView {
+    /// The only thing an outside link says about its device. The core checked
+    /// that it parses before it got here.
+    fileprivate var pairingLinkAddress: String {
+        session.pairingLink.flatMap { try? parseScanPayload(url: $0.absoluteString).addresses.first } ?? ""
+    }
+
     /// The saved device the open session belongs to, if it is one.
     fileprivate var openHost: SavedHost? {
         session.library.hosts.first { $0.id == session.settings.id }
