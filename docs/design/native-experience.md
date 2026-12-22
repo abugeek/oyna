@@ -136,9 +136,9 @@ everywhere else.
 
 | App | Moves and removals | New work |
 |---|---|---|
-| Mac | Settings into the main window; trusted devices and Recent sessions onto This Mac; address button into Add a device | Help someone once |
-| Windows | Settings up to third place; three buttons into Add a device; filter box removed; tray menu in the shared order; "Disconnect" becomes "End session" | Live pictures on cards; What Oyna stores; Forget everything; Access in device options |
-| iPhone and iPad | Address and scan into Add a device; Game and Hide out of the bar; "Disconnect" becomes "End session" | Help someone once; What Oyna stores; Forget everything; Send files, Rename and Access in device options |
+| Mac | Settings into the main window; trusted devices and Recent sessions onto This Mac; address button into Add a device | Help someone once. In the code since 2026-12-22 |
+| Windows | Settings up to third place; three buttons into Add a device; filter box removed; tray menu in the shared order; "Disconnect" becomes "End session" | What Oyna stores; Forget everything; Access in device options. Written on 2026-12-22 without a Windows PC: not yet built or run. Live pictures on cards are left out, because the native library has no call for them |
+| iPhone and iPad | Address and scan into Add a device; Game and Hide out of the bar; "Disconnect" becomes "End session" | Help someone once; What Oyna stores; Forget everything; Send files, Rename and Access in device options. In the code since 2026-12-22 |
 | Android | "Your devices" split into My Devices and Saved; scan and address into Add a device; Game, Mouse and Hide out of the bar; quality word next to the dot | What Oyna stores; Use this device to (role) in Settings, which the tour already promises; Send files, Rename and Access in device options. In the code since 2026-12-22, except a live camera inside Add a device (it opens the full-screen scanner), a separate trackpad area under the picture, and Pause picture |
 
 ## 5. Flows

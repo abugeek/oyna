@@ -144,9 +144,6 @@ public sealed class DeviceCard
     /// <summary>Segoe Fluent Icons: Lock for the login screen, or device silhouette.</summary>
     public string Glyph => ConsoleExperience.ClassifyDeviceGlyph(Name, Role);
 
-    public bool MatchesFilter(string? query) =>
-        ConsoleExperience.MatchesDeviceFilter(query, Name, CanonicalName, StatusLine, Host, ShowDetails);
-
     /// <summary>One spoken label for the card: name first, then the status line.</summary>
     public string AccessibleName => $"{Name}, {StatusLine}";
 

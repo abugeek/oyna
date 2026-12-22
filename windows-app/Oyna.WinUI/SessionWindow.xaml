@@ -98,8 +98,8 @@
                     VerticalScrollMode="Disabled"
                     VerticalScrollBarVisibility="Disabled">
                     <!-- The capsule keeps what a person reaches for during a
-                         session: files, sound, full screen. Mode, mouse lock,
-                         pause and the technical extras live in More. -->
+                         session: files and full screen. Display, sound, game
+                         mode, pause and the technical extras live in More. -->
                     <StackPanel Orientation="Horizontal" Spacing="4">
                     <!-- Phase 3 plan 08 M3: full screen is what lets a VRR
                          panel follow our frames. The note says why tearing is
@@ -122,32 +122,6 @@
                         AutomationProperties.Name="Send files to the other device"
                         AutomationProperties.AutomationId="SendFilesButton" />
                     <Button
-                        x:Name="SoundButton"
-                        Padding="10,4"
-                        ToolTipService.ToolTip="Sound"
-                        AutomationProperties.Name="Sound">
-                        <FontIcon x:Name="SoundGlyph" Glyph="&#xE767;" FontSize="14" />
-                        <Button.Flyout>
-                            <Flyout Placement="Bottom">
-                                <StackPanel Spacing="8" MinWidth="200">
-                                    <ToggleButton
-                                        x:Name="MuteButton"
-                                        Content="Mute"
-                                        Click="Mute_Click"
-                                        HorizontalAlignment="Stretch"
-                                        AutomationProperties.Name="Mute the other device's sound" />
-                                    <Slider
-                                        x:Name="VolumeSlider"
-                                        Minimum="0"
-                                        Maximum="100"
-                                        Value="100"
-                                        ValueChanged="Volume_ValueChanged"
-                                        AutomationProperties.Name="Volume" />
-                                </StackPanel>
-                            </Flyout>
-                        </Button.Flyout>
-                    </Button>
-                    <Button
                         x:Name="FullScreenButton"
                         Content="Full screen"
                         Click="FullScreen_Click"
@@ -163,12 +137,31 @@
                     Padding="10,4"
                     ToolTipService.ToolTip="More"
                     AutomationProperties.Name="More session actions">
+                    <FlyoutBase.AttachedFlyout>
+                        <Flyout x:Name="SoundFlyout" Placement="Bottom">
+                            <StackPanel Spacing="8" MinWidth="200">
+                                <ToggleButton
+                                    x:Name="MuteButton"
+                                    Content="Mute"
+                                    Click="Mute_Click"
+                                    HorizontalAlignment="Stretch"
+                                    AutomationProperties.Name="Mute the other device's sound" />
+                                <Slider
+                                    x:Name="VolumeSlider"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    Value="100"
+                                    ValueChanged="Volume_ValueChanged"
+                                    AutomationProperties.Name="Volume" />
+                            </StackPanel>
+                        </Flyout>
+                    </FlyoutBase.AttachedFlyout>
                     <FontIcon Glyph="&#xE712;" FontSize="14" />
                 </Button>
                 <Button
                     x:Name="DisconnectButton"
                     Grid.Column="4"
-                    Content="Disconnect"
+                    Content="End session"
                     Click="Disconnect_Click"
                     Padding="12,4"
                     FontSize="12"
@@ -404,7 +397,7 @@
                     TextAlignment="Center"
                     Foreground="#E8E8E8"
                     FontSize="18"
-                    Text="Drop files to send them to this Mac" />
+                    Text="Drop files to send them to the other device" />
             </Border>
         </Grid>
     </Grid>

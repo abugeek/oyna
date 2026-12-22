@@ -5,7 +5,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI.ViewManagement;
 
 namespace Oyna.WinUI;
@@ -93,84 +92,57 @@ public sealed partial class MainWindow
         await _dialogs.ShowAsync(pairing.Sheet);
     }
 
-    private async Task ShowQuickQrPairAsync()
+    /// Device options, Access: what a saved device may use here. The switches
+    /// go through the same handlers as the ones on This PC.
+    private async Task EditAccessAsync(TrustedDeviceItem item)
     {
         var root = await EnsureShownAsync(toFront: false);
         if (root is null)
         {
             return;
         }
-        if (_host == IntPtr.Zero)
-        {
-            ShareToggle.IsOn = true;
-            if (_host == IntPtr.Zero && !_shareBusy)
-            {
-                await StartSharingAsync();
-            }
-            var waited = 0;
-            while (_shareBusy && _host == IntPtr.Zero && waited < 4000)
-            {
-                await Task.Delay(100);
-                waited += 100;
-            }
-        }
-        if (_host == IntPtr.Zero)
-        {
-            ShowDevicesInfo("Couldn't turn on sharing to create a QR code. Try again from This PC.", InfoBarSeverity.Warning);
-            return;
-        }
-        _ = Native.oyna_host_allow_pairing(_host);
-        RefreshShareStatus();
-        var qr = QrCodeRenderer.RenderQrFromHost(_host);
-        if (qr is null)
-        {
-            ShowDevicesInfo("Couldn't create a pairing QR code right now. Try again in a moment.", InfoBarSeverity.Warning);
-            return;
-        }
-
-        var qrImage = new Image
-        {
-            Source = qr,
-            Width = 200,
-            Height = 200,
-            Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qrImage, "Pairing QR code");
-
-        var qrBorder = new Border
-        {
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(12),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = qrImage,
-        };
-
-        var panel = new StackPanel { Spacing = 14, MaxWidth = 380 };
-        panel.Children.Add(qrBorder);
-        panel.Children.Add(new TextBlock
-        {
-            Text = App.DeviceName,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = Strings.Get("devices.qr_pair_body"),
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-        });
-
+        var panel = new StackPanel { Spacing = 12 };
         var dialog = new ContentDialog
         {
-            Title = Strings.Get("devices.qr_pair_title"),
+            Title = item.DisplayName,
             Content = panel,
-            CloseButtonText = "Done",
+            CloseButtonText = Strings.Get("ui.done"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
+        var promote = false;
+        if (item.Kind != Native.DeviceKindSaved)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = Strings.Get("devices.access_mine"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        else
+        {
+            void AddSwitch(string key, bool isOn, RoutedEventHandler toggled)
+            {
+                var toggle = new ToggleSwitch { Header = Strings.Get(key), IsOn = isOn, Tag = item.PublicKeyHex };
+                toggle.Toggled += toggled;
+                panel.Children.Add(toggle);
+            }
+            AddSwitch("devices.ask_each_time", item.AskEachTime, SavedAskEachTime_Toggled);
+            AddSwitch("devices.clipboard", item.ClipboardEnabled, SavedClipboard_Toggled);
+            AddSwitch("devices.files", item.FilesEnabled, SavedFiles_Toggled);
+            var makeMine = new Button { Content = Strings.Get("devices.make_mine") };
+            makeMine.Click += (_, _) =>
+            {
+                promote = true;
+                dialog.Hide();
+            };
+            panel.Children.Add(makeMine);
+        }
         await _dialogs.ShowAsync(dialog);
+        if (promote && FindTrustedItem(item.PublicKeyHex) is { } current)
+        {
+            await PromoteDeviceAsync(current);
+        }
     }
 
     /// The new card grows into place (Bloom), or fades in when animations are off.
@@ -321,6 +293,10 @@ public sealed partial class MainWindow
 
     private async void ShowHostPrompt(uint id, int kind, string peer, string digits, byte[] shapes, byte[] colors)
     {
+        // One sheet at a time: the Add sheet makes room for the question.
+        var adding = _addSheet;
+        _addSheet = null;
+        adding?.Hide();
         try
         {
             switch (kind)

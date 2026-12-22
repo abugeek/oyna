@@ -233,6 +233,7 @@ public sealed partial class SessionWindow : Window
         SendFilesButton.Content = Strings.Get("session.send_files");
         DetailsToggleButton.Content = Strings.Get("session.details_toggle");
         AutoHideButton.Content = Strings.Get("session.auto_hide");
+        PauseButton.Content = Strings.Get("session.pause_picture");
         DisconnectButton.Content = Strings.Get("session.disconnect");
         AutomationProperties.SetName(DisconnectButton, Strings.Get("session.disconnect"));
         UpdateScreenAction();
@@ -363,8 +364,7 @@ public sealed partial class SessionWindow : Window
         }
         _isPaused = !_isPaused;
         Native.oyna_session_set_paused(_session, _isPaused ? 1 : 0);
-        PauseButton.Content = _isPaused ? "Resume" : "Pause";
-        AutomationProperties.SetName(PauseButton, _isPaused ? "Resume the session" : "Pause the session");
+        PauseButton.Content = Strings.Get(_isPaused ? "session.resume_picture" : "session.pause_picture");
         if (_isPaused)
         {
             UpdateQualityIndicator(StreamQualityLevel.Paused);
@@ -449,32 +449,18 @@ public sealed partial class SessionWindow : Window
         var narrow = TopBarActionsScroll.Visibility != Visibility.Visible;
         if (narrow)
         {
-            var sendItem = new MenuFlyoutItem { Text = SendFilesButton.Content?.ToString() ?? "Send files…" };
-            sendItem.Click += (_, _) => SendFiles_Click(SendFilesButton, new RoutedEventArgs());
-            menu.Items.Add(sendItem);
-            var muteItem = new ToggleMenuFlyoutItem { Text = "Mute", IsChecked = MuteButton.IsChecked == true };
-            muteItem.Click += (_, _) =>
-            {
-                MuteButton.IsChecked = muteItem.IsChecked;
-                Mute_Click(MuteButton, new RoutedEventArgs());
-            };
-            menu.Items.Add(muteItem);
             var fsItem = new MenuFlyoutItem { Text = FullScreenButton.Content?.ToString() ?? "Full screen" };
             fsItem.Click += (_, _) => FullScreen_Click(FullScreenButton, new RoutedEventArgs());
             menu.Items.Add(fsItem);
-            menu.Items.Add(new MenuFlyoutSeparator());
-        }
-        if (ModeSwitch.Visibility == Visibility.Visible)
-        {
-            AddModeItem(menu, "Desk", DeskModeButton);
-            AddModeItem(menu, "Game", GameModeButton);
-            AddModeItem(menu, "Auto", AutoModeButton);
+            var sendItem = new MenuFlyoutItem { Text = SendFilesButton.Content?.ToString() ?? "Send files…" };
+            sendItem.Click += (_, _) => SendFiles_Click(SendFilesButton, new RoutedEventArgs());
+            menu.Items.Add(sendItem);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         var displays = ReadDisplays();
         if (displays.Count > 1)
         {
-            var displayMenu = new MenuFlyoutSubItem { Text = "Display" };
+            var displayMenu = new MenuFlyoutSubItem { Text = Strings.Get("session.display") };
             foreach (var (id, name) in displays)
             {
                 var item = new RadioMenuFlyoutItem
@@ -487,14 +473,22 @@ public sealed partial class SessionWindow : Window
                 displayMenu.Items.Add(item);
             }
             menu.Items.Add(displayMenu);
-            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        var soundItem = new MenuFlyoutItem { Text = Strings.Get("session.sound") };
+        // After this menu has closed, or closing it would close the slider too.
+        soundItem.Click += (_, _) => DispatcherQueue.TryEnqueue(() => SoundFlyout.ShowAt(TopBarOverflowButton));
+        menu.Items.Add(soundItem);
+        if (ModeSwitch.Visibility == Visibility.Visible)
+        {
+            var modeMenu = new MenuFlyoutSubItem { Text = Strings.Get("session.game_mode") };
+            AddModeItem(modeMenu, "Desk", DeskModeButton);
+            AddModeItem(modeMenu, "Game", GameModeButton);
+            AddModeItem(modeMenu, "Auto", AutoModeButton);
+            menu.Items.Add(modeMenu);
         }
         var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? "Lock mouse" };
         lockItem.Click += (_, _) => MouseLock_Click(MouseLockButton, new RoutedEventArgs());
         menu.Items.Add(lockItem);
-        var pauseItem = new MenuFlyoutItem { Text = PauseButton.Content?.ToString() ?? "Pause" };
-        pauseItem.Click += (_, _) => Pause_Click(PauseButton, new RoutedEventArgs());
-        menu.Items.Add(pauseItem);
         var autoHideItem = new ToggleMenuFlyoutItem { Text = "Hide this bar automatically", IsChecked = _autoHideTopBar };
         autoHideItem.Click += (_, _) =>
         {
@@ -502,6 +496,9 @@ public sealed partial class SessionWindow : Window
             AutoHide_Click(AutoHideButton, new RoutedEventArgs());
         };
         menu.Items.Add(autoHideItem);
+        var pauseItem = new MenuFlyoutItem { Text = PauseButton.Content?.ToString() ?? "Pause picture" };
+        pauseItem.Click += (_, _) => Pause_Click(PauseButton, new RoutedEventArgs());
+        menu.Items.Add(pauseItem);
         if (_developerExtras)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -561,7 +558,7 @@ public sealed partial class SessionWindow : Window
         }
     }
 
-    private static void AddModeItem(MenuFlyout menu, string text, RadioButton source)
+    private static void AddModeItem(MenuFlyoutSubItem menu, string text, RadioButton source)
     {
         var item = new RadioMenuFlyoutItem
         {
@@ -926,7 +923,6 @@ public sealed partial class SessionWindow : Window
     {
         _audio.SetVolume(VolumeSlider.Value / 100.0, MuteButton.IsChecked == true);
         MuteButton.Content = MuteButton.IsChecked == true ? "Unmute" : "Mute";
-        SoundGlyph.Glyph = MuteButton.IsChecked == true ? "\uE74F" : "\uE767";
     }
 
     /// Consumes the presenter's one-shot "decoder reset" flag. The presenter

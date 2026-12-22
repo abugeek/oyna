@@ -40,6 +40,15 @@ internal static unsafe class Log
         Write("app", $"started, ABI {Native.oyna_win_ffi_abi_version()}");
     }
 
+    /// Writes nothing more, so erased logs stay erased.
+    internal static void Stop()
+    {
+        lock (Gate)
+        {
+            _path = string.Empty;
+        }
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnPresenterLog(byte* message)
     {

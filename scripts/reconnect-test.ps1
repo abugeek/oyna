@@ -26,7 +26,7 @@ try {
     foreach ($w in $windows) {
         if ($w.Current.Name.StartsWith('Oyna') -and $w.Current.Name -ne 'Oyna') {
             Write-Log ("Closing existing session window: '{0}'" -f $w.Current.Name)
-            $disconnCond = New-Object System.Windows.Automation.PropertyCondition($name, 'Disconnect the session')
+            $disconnCond = New-Object System.Windows.Automation.PropertyCondition($name, 'End the session')
             $btn = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $disconnCond)
             if ($null -ne $btn) {
                 $pat = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
@@ -123,7 +123,7 @@ try {
         $disconnCond1 = New-Object System.Windows.Automation.PropertyCondition($id, 'DisconnectButton')
         $disconnBtn = $sessionWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $disconnCond1)
         if ($null -eq $disconnBtn) {
-            $disconnCond2 = New-Object System.Windows.Automation.PropertyCondition($name, 'Disconnect the session')
+            $disconnCond2 = New-Object System.Windows.Automation.PropertyCondition($name, 'End the session')
             $disconnBtn = $sessionWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $disconnCond2)
         }
 

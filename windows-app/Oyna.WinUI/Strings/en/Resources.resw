@@ -324,18 +324,6 @@
   <data name="quality.disconnected" xml:space="preserve">
     <value>Disconnected</value>
   </data>
-  <data name="devices.search_placeholder" xml:space="preserve">
-    <value>Filter devices or actions (Ctrl+K)…</value>
-  </data>
-  <data name="devices.qr_pair" xml:space="preserve">
-    <value>Pair with QR code</value>
-  </data>
-  <data name="devices.qr_pair_title" xml:space="preserve">
-    <value>Pair your phone or tablet</value>
-  </data>
-  <data name="devices.qr_pair_body" xml:space="preserve">
-    <value>Open Oyna on your phone or tablet and scan this QR code, or pick this PC from Nearby within two minutes.</value>
-  </data>
   <data name="devices.send_files" xml:space="preserve">
     <value>Send files…</value>
   </data>
@@ -347,9 +335,6 @@
   </data>
   <data name="devices.tier_nearby" xml:space="preserve">
     <value>Nearby</value>
-  </data>
-  <data name="devices.filter_empty" xml:space="preserve">
-    <value>No devices match "{0}".</value>
   </data>
   <data name="session.send_files" xml:space="preserve">
     <value>Send files…</value>
@@ -451,7 +436,7 @@
     <value>Close</value>
   </data>
   <data name="session.disconnect" xml:space="preserve">
-    <value>Disconnect</value>
+    <value>End session</value>
   </data>
   <data name="session.full_screen" xml:space="preserve">
     <value>Full screen</value>
@@ -460,9 +445,159 @@
     <value>Exit full screen</value>
   </data>
   <data name="session.disconnecting" xml:space="preserve">
-    <value>Disconnecting…</value>
+    <value>Ending…</value>
   </data>
   <data name="devices.room_unavailable" xml:space="preserve">
     <value>Casting to classroom panels is unavailable in this version.</value>
+  </data>
+  <data name="add.title" xml:space="preserve">
+    <value>Add a device</value>
+  </data>
+  <data name="add.show_code" xml:space="preserve">
+    <value>Show a code to scan</value>
+  </data>
+  <data name="add.scan_caption" xml:space="preserve">
+    <value>Scan this with Oyna on your phone or tablet</value>
+  </data>
+  <data name="add.share_first" xml:space="preserve">
+    <value>Sharing this PC has to be on for this.</value>
+  </data>
+  <data name="add.nobody" xml:space="preserve">
+    <value>No new devices nearby yet.</value>
+  </data>
+  <data name="add.other_ways" xml:space="preserve">
+    <value>Other ways</value>
+  </data>
+  <data name="add.help_once" xml:space="preserve">
+    <value>Help someone once</value>
+  </data>
+  <data name="add.help_once_detail" xml:space="preserve">
+    <value>View only, after they allow it</value>
+  </data>
+  <data name="add.by_address" xml:space="preserve">
+    <value>Open by address</value>
+  </data>
+  <data name="add.address" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="ui.add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="ui.open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="ui.cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="ui.done" xml:space="preserve">
+    <value>Done</value>
+  </data>
+  <data name="devices.access" xml:space="preserve">
+    <value>Access…</value>
+  </data>
+  <data name="devices.access_mine" xml:space="preserve">
+    <value>This is one of your own devices. It can view, control, and use the clipboard and files.</value>
+  </data>
+  <data name="settings.general" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="settings.in_session" xml:space="preserve">
+    <value>In a session</value>
+  </data>
+  <data name="settings.startup" xml:space="preserve">
+    <value>Startup</value>
+  </data>
+  <data name="settings.startup_body" xml:space="preserve">
+    <value>While sharing is on, Oyna starts and shares this PC again when you sign in.</value>
+  </data>
+  <data name="settings.privacy" xml:space="preserve">
+    <value>Privacy</value>
+  </data>
+  <data name="stored.title" xml:space="preserve">
+    <value>What Oyna stores</value>
+  </data>
+  <data name="stored.subtitle" xml:space="preserve">
+    <value>Nothing here leaves this PC unless you send it.</value>
+  </data>
+  <data name="stored.identity" xml:space="preserve">
+    <value>This device's name and keys</value>
+  </data>
+  <data name="stored.identity_detail" xml:space="preserve">
+    <value>How your other devices recognise this one.</value>
+  </data>
+  <data name="stored.devices" xml:space="preserve">
+    <value>My Devices and Saved</value>
+  </data>
+  <data name="stored.devices_detail" xml:space="preserve">
+    <value>The devices you added and what each may use.</value>
+  </data>
+  <data name="stored.sessions" xml:space="preserve">
+    <value>Recent sessions</value>
+  </data>
+  <data name="stored.sessions_detail" xml:space="preserve">
+    <value>Who was on this PC and when.</value>
+  </data>
+  <data name="stored.settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="stored.settings_detail" xml:space="preserve">
+    <value>Your choices and the addresses of devices you opened.</value>
+  </data>
+  <data name="stored.logs" xml:space="preserve">
+    <value>Connection log</value>
+  </data>
+  <data name="stored.logs_detail" xml:space="preserve">
+    <value>Technical details of recent connections, to find problems.</value>
+  </data>
+  <data name="stored.forget_button" xml:space="preserve">
+    <value>Forget everything…</value>
+  </data>
+  <data name="stored.forget_title" xml:space="preserve">
+    <value>Forget everything on this PC?</value>
+  </data>
+  <data name="stored.forget_message" xml:space="preserve">
+    <value>This deletes this PC's Oyna name and keys, every device you added, the list of recent sessions and all settings. Your other devices keep this PC in their list until you remove it there.</value>
+  </data>
+  <data name="stored.forget_confirm" xml:space="preserve">
+    <value>Forget everything</value>
+  </data>
+  <data name="stored.unlock_reason" xml:space="preserve">
+    <value>Erase this PC's Oyna name, keys and devices.</value>
+  </data>
+  <data name="stored.forgotten_title" xml:space="preserve">
+    <value>Everything forgotten</value>
+  </data>
+  <data name="stored.forgotten_message" xml:space="preserve">
+    <value>Oyna closes now. Open it again to set it up from the beginning.</value>
+  </data>
+  <data name="stored.partial" xml:space="preserve">
+    <value>Some of it couldn't be deleted. Try again.</value>
+  </data>
+  <data name="session.sound" xml:space="preserve">
+    <value>Sound</value>
+  </data>
+  <data name="session.display" xml:space="preserve">
+    <value>Display</value>
+  </data>
+  <data name="session.game_mode" xml:space="preserve">
+    <value>Game mode</value>
+  </data>
+  <data name="session.pause_picture" xml:space="preserve">
+    <value>Pause picture</value>
+  </data>
+  <data name="session.resume_picture" xml:space="preserve">
+    <value>Resume picture</value>
+  </data>
+  <data name="tray.share" xml:space="preserve">
+    <value>Share this PC</value>
+  </data>
+  <data name="tray.open" xml:space="preserve">
+    <value>Open Oyna</value>
+  </data>
+  <data name="tray.settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="tray.quit" xml:space="preserve">
+    <value>Quit Oyna</value>
   </data>
 </root>

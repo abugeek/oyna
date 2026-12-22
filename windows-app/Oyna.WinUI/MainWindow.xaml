@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The main window has two places, Devices and This PC, plus Settings
+    The main window has three places: Devices, This PC and Settings
     (docs/design/native-experience.md §4). The session is its own window
     (SessionWindow).
 -->
@@ -205,11 +205,6 @@
                     <InfoBadge x:Name="WatchingBadge" Visibility="Collapsed" />
                 </NavigationViewItem.InfoBadge>
             </NavigationViewItem>
-        </NavigationView.MenuItems>
-
-        <!-- Settings is a footer item rather than the built-in one so the
-             rig scripts can reach it by AutomationId. -->
-        <NavigationView.FooterMenuItems>
             <NavigationViewItem
                 x:Name="SettingsNav"
                 Content="Settings"
@@ -218,12 +213,9 @@
                     <FontIcon Glyph="&#xE713;" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
-        </NavigationView.FooterMenuItems>
+        </NavigationView.MenuItems>
 
         <Grid x:Name="RootGrid">
-            <Grid.KeyboardAccelerators>
-                <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="QuickFilterAccelerator_Invoked" />
-            </Grid.KeyboardAccelerators>
             <!-- ============ Devices ============ -->
             <ScrollViewer x:Name="DevicesPlace">
                 <StackPanel Padding="32,24,32,32" Spacing="14">
@@ -237,55 +229,18 @@
                             Style="{StaticResource OynaTitleTextBlockStyle}"
                             VerticalAlignment="Center"
                             AutomationProperties.HeadingLevel="Level1" />
-                        <TextBox
-                            x:Name="QuickFilterBox"
+                        <Button
+                            x:Name="AddDeviceButton"
                             Grid.Column="1"
-                            Width="240"
-                            PlaceholderText="Filter devices (Ctrl+K)…"
-                            TextChanged="QuickFilterBox_TextChanged"
-                            AutomationProperties.Name="Filter devices"
-                            AutomationProperties.AutomationId="QuickFilterBox" />
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="AddDevice_Click"
+                            AutomationProperties.AutomationId="AddDeviceButton">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE710;" FontSize="14" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="AddDeviceText" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
-
-                    <ScrollViewer
-                        HorizontalScrollMode="Auto"
-                        HorizontalScrollBarVisibility="Hidden"
-                        VerticalScrollMode="Disabled"
-                        VerticalScrollBarVisibility="Disabled">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button
-                                x:Name="QuickQrPairButton"
-                                Click="QuickQrPair_Click"
-                                AutomationProperties.Name="Pair with QR code"
-                                AutomationProperties.AutomationId="QuickQrPairButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xED14;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="QuickQrPairText" Text="Pair with QR code" />
-                                </StackPanel>
-                            </Button>
-                            <Button
-                                x:Name="HelpSomeoneButton"
-                                Click="HelpSomeone_Click"
-                                AutomationProperties.Name="Help someone"
-                                AutomationProperties.HelpText="See another person's screen once, view only, after they allow it"
-                                AutomationProperties.AutomationId="HelpSomeoneButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE716;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="Help someone" />
-                                </StackPanel>
-                            </Button>
-                            <Button
-                                x:Name="OpenByAddressButton"
-                                Click="OpenByAddress_Click"
-                                AutomationProperties.Name="Open a device by address"
-                                AutomationProperties.AutomationId="OpenByAddressButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE774;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="Open by address…" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                    </ScrollViewer>
 
                     <InfoBar
                         x:Name="StaleMyDevicesBanner"
@@ -387,18 +342,12 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                             <Button
-                                x:Name="EmptyQrPairButton"
+                                x:Name="EmptyAddButton"
                                 Style="{StaticResource AccentButtonStyle}"
                                 HorizontalAlignment="Center"
                                 Padding="18,10"
-                                Click="QuickQrPair_Click"
-                                AutomationProperties.Name="Pair with QR code"
-                                AutomationProperties.AutomationId="EmptyQrPairButton">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xED14;" FontSize="15" AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="EmptyQrPairText" Text="Pair with QR code" />
-                                </StackPanel>
-                            </Button>
+                                Click="AddDevice_Click"
+                                AutomationProperties.AutomationId="EmptyAddButton" />
                             <Border
                                 HorizontalAlignment="Center"
                                 CornerRadius="14"
@@ -418,19 +367,6 @@
                             </Border>
                         </StackPanel>
                     </Border>
-
-                    <StackPanel
-                        x:Name="FilterEmptyPanel"
-                        HorizontalAlignment="Center"
-                        Padding="0,32,0,0"
-                        Spacing="8"
-                        Visibility="Collapsed">
-                        <TextBlock
-                            x:Name="FilterEmptyText"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            HorizontalAlignment="Center"
-                            TextAlignment="Center" />
-                    </StackPanel>
 
                     <StackPanel x:Name="YoursSection" Spacing="10" Visibility="Collapsed">
                         <TextBlock
@@ -869,7 +805,7 @@
                     </Border>
 
                     <TextBlock
-                        Text="This PC asks you before anyone sees it. While sharing is on, Oyna shares this PC again when you sign in."
+                        Text="This PC asks you before anyone sees it."
                         TextWrapping="Wrap"
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -883,6 +819,13 @@
                         Text="Settings"
                         Style="{StaticResource OynaTitleTextBlockStyle}"
                         AutomationProperties.HeadingLevel="Level1" />
+
+                    <TextBlock
+                        x:Name="SettingsGeneralHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
 
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
@@ -958,6 +901,13 @@
                         </Grid>
                     </Border>
 
+                    <TextBlock
+                        x:Name="SettingsSessionHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
+
                     <Border Style="{StaticResource PlaceCardStyle}">
                         <StackPanel Spacing="8">
                             <Grid ColumnSpacing="16">
@@ -991,6 +941,41 @@
                                 TextWrapping="Wrap"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock
+                        x:Name="SettingsStartupHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <TextBlock
+                            x:Name="StartupText"
+                            TextWrapping="Wrap"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
+
+                    <TextBlock
+                        x:Name="SettingsPrivacyHeader"
+                        Margin="0,8,0,-6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        AutomationProperties.HeadingLevel="Level2" />
+
+                    <Border Style="{StaticResource PlaceCardStyle}">
+                        <StackPanel Spacing="8">
+                            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                x:Name="StoredDataButton"
+                                Click="StoredData_Click"
+                                AutomationProperties.AutomationId="StoredDataButton" />
+                            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                x:Name="ForgetEverythingButton"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Click="ForgetEverything_Click"
+                                AutomationProperties.AutomationId="ForgetEverythingButton" />
                         </StackPanel>
                     </Border>
 

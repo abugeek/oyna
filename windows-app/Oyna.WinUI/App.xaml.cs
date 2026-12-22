@@ -26,6 +26,14 @@ public partial class App : Application
 
     internal static string DeviceDirectory => Path.Combine(DataDirectory, "device");
 
+    /// <summary>Where versions before OynaData kept the keys; null for a separate data folder.</summary>
+    internal static string? OldDeviceDirectory =>
+        string.IsNullOrWhiteSpace(InstanceId) &&
+        string.Equals(DataDirectory, DefaultDataDirectory(), StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Oyna", "device")
+            : null;
+
     /// <summary>Stored/fallback device name without multi-instance suffix.</summary>
     internal static string BaseDeviceName { get; private set; } = DeviceNameHelper.GuessFriendlyName();
 
@@ -136,16 +144,11 @@ public partial class App : Application
             // Keep the identity outside the Velopack install root: an update
             // replaces everything under %LOCALAPPDATA%\Oyna, and losing the
             // device key would force a new pairing after every release.
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var deviceDirectory = DeviceDirectory;
-            if (string.IsNullOrWhiteSpace(InstanceId) &&
-                string.Equals(DataDirectory, DefaultDataDirectory(), StringComparison.OrdinalIgnoreCase))
+            if (OldDeviceDirectory is { } oldDirectory &&
+                !File.Exists(Path.Combine(deviceDirectory, "identity.sealed")))
             {
-                var legacyDirectory = Path.Combine(local, "Oyna", "device");
-                if (!File.Exists(Path.Combine(deviceDirectory, "identity.sealed")))
-                {
-                    MigrateDeviceData(legacyDirectory, deviceDirectory);
-                }
+                MigrateDeviceData(oldDirectory, deviceDirectory);
             }
             Directory.CreateDirectory(deviceDirectory);
             var fallbackName = BaseDeviceName;

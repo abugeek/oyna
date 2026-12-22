@@ -78,16 +78,6 @@ public sealed class ConsoleExperienceTests
     }
 
     [Fact]
-    public void Matches_device_filter_respects_name_status_and_details_toggle()
-    {
-        Assert.True(ConsoleExperience.MatchesDeviceFilter(null, "Mac mini", "Mac-mini", "Ready", "192.168.1.3", false));
-        Assert.True(ConsoleExperience.MatchesDeviceFilter("mac", "Mac mini", "Mac-mini", "Ready", "192.168.1.3", false));
-        Assert.True(ConsoleExperience.MatchesDeviceFilter("ready", "Mac mini", "Mac-mini", "Ready", "192.168.1.3", false));
-        Assert.False(ConsoleExperience.MatchesDeviceFilter("192.168", "Mac mini", "Mac-mini", "Ready", "192.168.1.3", showDetails: false));
-        Assert.True(ConsoleExperience.MatchesDeviceFilter("192.168", "Mac mini", "Mac-mini", "Ready", "192.168.1.3", showDetails: true));
-    }
-
-    [Fact]
     public void New_console_experience_keys_exist_in_all_three_languages()
     {
         string[] keys =
@@ -98,15 +88,10 @@ public sealed class ConsoleExperienceTests
             "quality.reconnecting",
             "quality.paused",
             "quality.disconnected",
-            "devices.search_placeholder",
-            "devices.qr_pair",
-            "devices.qr_pair_title",
-            "devices.qr_pair_body",
             "devices.send_files",
             "devices.tier_mine",
             "devices.tier_saved",
             "devices.tier_nearby",
-            "devices.filter_empty",
             "session.send_files",
             "session.details_toggle",
             "session.auto_hide",
