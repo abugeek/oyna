@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -27,6 +28,53 @@ data class NearbyHost(
 }
 
 /**
+ * The devices found so far. mDNS says when one is gone; a device found only by
+ * the UDP probe is dropped once it stops answering. Each change returns whether
+ * the list now differs. Main thread only.
+ */
+internal class NearbyList(private val now: () -> Long = SystemClock::elapsedRealtime) {
+    private val hosts = linkedMapOf<String, NearbyHost>()
+    /** When each UDP-only device last answered, by its key in [hosts]. */
+    private val answeredAt = mutableMapOf<String, Long>()
+
+    fun all(): List<NearbyHost> = hosts.values.toList()
+
+    /** A service mDNS resolved; it replaces the probe's entry for that address. */
+    fun resolved(found: NearbyHost) {
+        val key = udpKey(found.host, found.port)
+        hosts.remove(key)
+        answeredAt.remove(key)
+        hosts[found.serviceName] = found
+    }
+
+    fun lost(serviceName: String): Boolean = hosts.remove(serviceName) != null
+
+    /** A probe reply. mDNS knows more, so its entry for the same address stays. */
+    fun answered(found: NearbyHost): Boolean {
+        val key = found.serviceName
+        if (hosts.values.any { it.serviceName != key && it.host == found.host && it.port == found.port }) return false
+        answeredAt[key] = now()
+        val old = hosts.put(key, found) ?: return true
+        // A data class compares arrays by reference, so the rid is compared apart.
+        return old.copy(rid = null) != found.copy(rid = null) || !old.rid.contentEquals(found.rid)
+    }
+
+    /** Drops the UDP-only devices that stopped answering. */
+    fun expire(): Boolean {
+        val gone = answeredAt.filterValues { now() - it > UDP_EXPIRY_MS }.keys
+        answeredAt.keys.removeAll(gone)
+        return hosts.keys.removeAll(gone)
+    }
+
+    companion object {
+        /** Three missed probe rounds, each 3 to 3.7 s long. */
+        const val UDP_EXPIRY_MS = 10_000L
+
+        fun udpKey(host: String, port: Int) = "udp:$host:$port"
+    }
+}
+
+/**
  * Watches `_oyna._tcp` and keeps the list current: found devices appear, lost
  * ones disappear, so the Devices page never needs a Refresh button (§3).
  *
@@ -36,7 +84,7 @@ data class NearbyHost(
 class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>, Boolean) -> Unit) {
     private val manager = context.getSystemService(NsdManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private val hosts = linkedMapOf<String, NearbyHost>()
+    private val hosts = NearbyList()
     private val pending = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
     private var listener: NsdManager.DiscoveryListener? = null
@@ -54,7 +102,7 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
             }
             override fun onServiceLost(service: NsdServiceInfo) {
                 main.post {
-                    if (hosts.remove(service.serviceName) != null) publish()
+                    if (hosts.lost(service.serviceName)) publish()
                 }
             }
             override fun onDiscoveryStopped(serviceType: String) = Log.d(TAG, "discovery stopped").let { }
@@ -129,9 +177,8 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
                             val rid = json.optString("rid", "").takeIf { it.isNotEmpty() }?.let(::hexBytes)
                             val role = json.optString("role", "host")
                             val name = json.optString("name", "").trim().takeIf { it.isNotEmpty() }
-                            val key = "udp:$hostIp:$port"
                             val found = NearbyHost(
-                                serviceName = key,
+                                serviceName = NearbyList.udpKey(hostIp, port),
                                 host = hostIp,
                                 port = port,
                                 advertisedName = name,
@@ -139,16 +186,14 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
                                 isLoginWindow = role == "loginwindow",
                             )
                             main.post {
-                                if (listener != null && hosts.values.none { it.host == hostIp && it.port == port }) {
-                                    hosts[key] = found
-                                    publish()
-                                }
+                                if (listener != null && hosts.answered(found)) publish()
                             }
                         }
                     } catch (_: Exception) {
                         // Receive timeout or socket closed; continue until deadline.
                     }
                 }
+                main.post { if (listener != null && hosts.expire()) publish() }
                 if (broadcastRunning) runCatching { Thread.sleep(1_800L) }
             }
             runCatching { socket.close() }
@@ -185,8 +230,7 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
                 }
                 main.post {
                     if (found != null && listener != null) {
-                        hosts.remove("udp:${found.host}:${found.port}")
-                        hosts[found.serviceName] = found
+                        hosts.resolved(found)
                         publish()
                     }
                     resolving = false
@@ -196,7 +240,7 @@ class NearbyDiscovery(context: Context, private val onChange: (List<NearbyHost>,
         })
     }
 
-    private fun publish() = onChange(hosts.values.toList(), failed)
+    private fun publish() = onChange(hosts.all(), failed)
 
     private fun fail(reason: String) {
         Log.w(TAG, "discovery unavailable: $reason")
