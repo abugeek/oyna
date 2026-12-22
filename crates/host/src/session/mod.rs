@@ -580,6 +580,7 @@ where
     // 60 Hz PC is not asked for frames that never arrive.
     .with_max_fps(host_max_fps)
     .with_adv_key(trust.is_some())
+    .with_view_only(access.view_only())
     // Plan 07 M6: only a host that can read its own cursor advertises this.
     .with_cursor(
         backends

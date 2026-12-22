@@ -236,6 +236,8 @@
 "Fair connection" = "Aloqa o‘rtacha";
 "Slow connection" = "Aloqa sekin";
 "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help." = "Aloqa sekin. Yaqinroq Wi‑Fi yoki Sozlamalarda pastroq sifat yordam berishi mumkin.";
+"Watch only" = "Faqat ko‘rish";
+"You can watch this screen, but not control it." = "Bu ekranni ko‘rishingiz mumkin, lekin boshqara olmaysiz.";
 "Sharp" = "Aniq";
 "Reconnecting…" = "Qayta ulanmoqda…";
 "Connecting…" = "Ulanmoqda…";

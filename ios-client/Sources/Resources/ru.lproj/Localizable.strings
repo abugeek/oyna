@@ -236,6 +236,8 @@
 "Fair connection" = "Связь средняя";
 "Slow connection" = "Медленная связь";
 "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help." = "Связь медленная. Поможет Wi‑Fi поближе или качество пониже в настройках.";
+"Watch only" = "Только просмотр";
+"You can watch this screen, but not control it." = "Вы можете смотреть этот экран, но не управлять им.";
 "Sharp" = "Чётко";
 "Reconnecting…" = "Переподключение…";
 "Connecting…" = "Подключение…";

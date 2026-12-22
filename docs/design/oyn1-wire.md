@@ -402,6 +402,7 @@ of them sends exactly the version 1 document above.
 | `cursor` | `{"version": 1, "maxSide": 256}` | host cursor shapes |
 | `gamepad` | `{"version": 1, "maxPads": 4, "kinds": ["xbox360"]}` | virtual pads (Phase 3 plan 03) |
 | `game` | `{"version": 1}` | Desk/Game session mode (Phase 3 plan 02) |
+| `viewOnly` | `true` | this viewer may watch but not control; sent only then. A hint for the viewer's screen: the host refuses the input either way |
 
 An optional `files` object enables the file transfer of section 3.16:
 

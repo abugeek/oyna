@@ -197,7 +197,7 @@ struct SessionView: View {
     /// Docked only while the touches are a trackpad and the remote screen is
     /// wide; a tall remote screen, direct touch and the gamepad use it all.
     private var isDocked: Bool {
-        guard isUpright, session.trackpadMode, !session.showsTouchPad, !session.isEditingTouchPad,
+        guard isUpright, session.trackpadMode, !session.watchOnly, !session.showsTouchPad, !session.isEditingTouchPad,
               let videoAspect else { return false }
         return videoAspect >= 1.2
     }
@@ -260,7 +260,7 @@ struct SessionView: View {
             noticeRow(Text("Tap the handle or use three fingers to show controls."), button: "Got it") {
                 onboarding.markHintSeen("first_session_pill")
             }
-        } else if revealed, isPad, isUpright, !session.trackpadMode, !session.showsTouchPad,
+        } else if revealed, isPad, isUpright, !session.trackpadMode, !session.watchOnly, !session.showsTouchPad,
                   (videoAspect ?? 0) >= 1.2, !onboarding.hasSeenHint("pad_portrait_trackpad") {
             noticeRow(Text("The space below can be a trackpad."), button: "Trackpad") {
                 togglePointerMode()
@@ -300,11 +300,13 @@ struct SessionView: View {
                     session.releaseInput()
                     controlSheet = .gestures
                 }
-                Button("Pointer controls", systemImage: "cursorarrow") {
-                    controlSheet = .pointer
+                if !session.watchOnly {
+                    Button("Pointer controls", systemImage: "cursorarrow") {
+                        controlSheet = .pointer
+                    }
+                    .accessibilityIdentifier("pointerControls")
                 }
-                .accessibilityIdentifier("pointerControls")
-                if session.features.clipboard {
+                if session.features.clipboard, !session.watchOnly {
                     Button("Clipboard", systemImage: "doc.on.clipboard") { controlSheet = .clipboard }
                 }
                 if session.canSendFiles {
@@ -312,7 +314,7 @@ struct SessionView: View {
                         .disabled(session.files.isBusy)
                         .accessibilityIdentifier("sendFilesButton")
                 }
-                if session.features.displays.count > 1 {
+                if session.features.displays.count > 1, !session.watchOnly {
                     Button("Display", systemImage: "display.2") {
                         controlSheet = .displays
                     }
@@ -327,7 +329,7 @@ struct SessionView: View {
                     session.triggerTcpFallback()
                     showsMore = false
                 }
-                if session.features.audio {
+                if session.features.audio, !session.watchOnly {
                     Menu("Audio output", systemImage: "speaker.wave.2") {
                         ForEach(AudioOutputRoute.allCases) { route in
                             Button {
@@ -356,7 +358,7 @@ struct SessionView: View {
                 Group {
                     switch sheet {
                     case .gestures:
-                        List { GestureGuideRows(trackpadMode: session.trackpadMode) }
+                        List { GestureGuideRows(trackpadMode: session.trackpadMode, watchOnly: session.watchOnly) }
                             .navigationTitle("Gestures")
                     case .clipboard:
                         ClipboardView(session: session)
@@ -408,8 +410,13 @@ struct SessionView: View {
             HStack(spacing: 5) {
                 Circle().fill(opening ? .orange : session.qualityColor).frame(width: 7, height: 7)
                 Text(opening ? "Connecting…" : session.qualityWord)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if session.watchOnly {
+                    Label("Watch only", systemImage: "eye")
+                        .labelIconToTitleSpacing(3)
+                        .layoutPriority(1)
+                }
             }
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
     }
@@ -428,7 +435,7 @@ struct SessionView: View {
                 barButton("Done editing", "checkmark", id: "editPadButton") {
                     session.setEditingTouchPad(false)
                 }
-            } else {
+            } else if !session.watchOnly {
                 barButton("Keyboard", "keyboard", id: "keyboardButton", isOn: showsKeyboard, action: toggleKeyboard)
                 if session.showsTouchPad {
                     barButton("Edit layout", "pencil.tip", id: "editPadButton") {
@@ -790,12 +797,17 @@ private struct ShutterReveal: ViewModifier, @MainActor Animatable {
 
 struct GestureGuideRows: View {
     let trackpadMode: Bool
+    var watchOnly = false
 
     var body: some View {
-        Label(trackpadMode ? "Drag to move the pointer" : "Tap where you want to click", systemImage: "hand.point.up.left")
-        Label("Tap with two fingers to right-click", systemImage: "hand.tap")
+        if !watchOnly {
+            Label(trackpadMode ? "Drag to move the pointer" : "Tap where you want to click", systemImage: "hand.point.up.left")
+            Label("Tap with two fingers to right-click", systemImage: "hand.tap")
+        }
         Label("Pinch to zoom", systemImage: "arrow.up.left.and.arrow.down.right")
-        Label("Drag two fingers to scroll or pan while zoomed", systemImage: "arrow.up.and.down")
+        if !watchOnly {
+            Label("Drag two fingers to scroll or pan while zoomed", systemImage: "arrow.up.and.down")
+        }
         Label("Tap with three fingers to show controls", systemImage: "hand.raised")
     }
 }

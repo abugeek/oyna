@@ -234,6 +234,8 @@
 "Fair connection" = "Conexión regular";
 "Slow connection" = "Conexión lenta";
 "The connection is slow. A closer Wi-Fi or a lower quality in Settings can help." = "La conexión es lenta. Un wifi más cercano o una calidad más baja en Ajustes pueden ayudar.";
+"Watch only" = "Solo ver";
+"You can watch this screen, but not control it." = "Puedes ver esta pantalla, pero no controlarla.";
 "Sharp" = "Nítida";
 "Reconnecting…" = "Reconectando…";
 "Connecting…" = "Conectando…";

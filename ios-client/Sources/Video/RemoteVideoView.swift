@@ -35,12 +35,16 @@ struct RemoteVideoView: View {
                 .onKeyPress(phases: [.down, .up, .repeat], action: keyPressed)
                 .accessibilityElement()
                 .accessibilityLabel("Remote display")
-                .accessibilityHint("Tap to click, tap with two fingers to right-click, drag to move the remote pointer. Use Keyboard to type text.")
+                .accessibilityHint(session.watchOnly ? "You can watch this screen, but not control it." : "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. Use Keyboard to type text.")
                 .accessibilityIdentifier("remoteDisplay")
-                .accessibilityAction(named: Text("Left click")) { session.click() }
-                .accessibilityAction(named: Text("Right click")) { session.click(button: 2) }
-                .accessibilityAction(named: Text("Scroll up")) { session.scroll(CGSize(width: 0, height: 120)) }
-                .accessibilityAction(named: Text("Scroll down")) { session.scroll(CGSize(width: 0, height: -120)) }
+                .accessibilityActions {
+                    if !session.watchOnly {
+                        Button("Left click") { session.click() }
+                        Button("Right click") { session.click(button: 2) }
+                        Button("Scroll up") { session.scroll(CGSize(width: 0, height: 120)) }
+                        Button("Scroll down") { session.scroll(CGSize(width: 0, height: -120)) }
+                    }
+                }
                 .accessibilityAction(named: Text("Reset zoom"), interaction.resetZoom)
                 .overlay { pressRing }
                 .overlay(alignment: .topLeading) {
@@ -60,7 +64,7 @@ struct RemoteVideoView: View {
 
     /// A ring that grows and fades where a tap clicked; a right-click is tinted.
     @ViewBuilder private var pressRing: some View {
-        if let ring = interaction.ring {
+        if !session.watchOnly, let ring = interaction.ring {
             PressRingView(secondary: ring.secondary)
                 .position(ring.location)
                 .id(ring.id)

@@ -64,7 +64,6 @@ import java.util.Locale
 import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
 import uniffi.oyna_viewer_ffi.LinkGradeFfi
 import uniffi.oyna_viewer_ffi.LinkHealthHandle
-import uniffi.oyna_viewer_ffi.LinkSampleFfi
 import uniffi.oyna_viewer_ffi.ModePolicyHandle
 import uniffi.oyna_viewer_ffi.OrientationFfi
 import uniffi.oyna_viewer_ffi.ModeSourceFfi
@@ -2719,15 +2718,7 @@ class MainActivity : ComponentActivity() {
     private fun gradeLink(report: StreamTelemetry.Report) {
         val stream = client ?: return
         if (stream.phase.value != StreamClient.Phase.LIVE) return
-        val rtt = stream.policyRttMs()
-        val grade = linkHealth.sample(
-            LinkSampleFfi(
-                rttMs = if (rtt > 0) rtt.toDouble() else -1.0,
-                targetFps = currentHostFps.toDouble(),
-                presentedFps = report.presentedFps.toDouble(),
-                longestGapMs = report.maxGapMs.coerceAtLeast(0).toDouble(),
-            ),
-        )
+        val grade = linkHealth.sample(stream.takeLinkSample(report.presentedFps, report.droppedFrames))
         val hint = linkHealth.takeSlowHint()
         runOnUiThread {
             if (client !== stream) return@runOnUiThread

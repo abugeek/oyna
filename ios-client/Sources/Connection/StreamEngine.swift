@@ -37,6 +37,8 @@ actor StreamEngine {
     private var supportsFrameRateControl = false
     private var quality: QualityController
     private var lastPing: UInt64 = 0
+    private var pingAnswered = true
+    private var lastMissedFrames = 0
     private let reconnecting: Bool
     private var audioEnabled: Bool
     private var speakerMuteHost: Bool
@@ -314,6 +316,7 @@ actor StreamEngine {
         case 8:
             if let sent: UInt64 = packet.payload.unsignedBE(0), sent == lastPing {
                 let now = UInt64(arrivedAt * 1_000_000)
+                pingAnswered = true
                 if now >= sent { metrics.rttMilliseconds = Double(now - sent) / 1000 }
             }
         case 12:
@@ -471,6 +474,13 @@ actor StreamEngine {
         }
         metrics.udpQueueDrops = (udp?.drops.value ?? 0) + inboxUDPDrops
         metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
+        let missedFrames = metrics.droppedFrames + metrics.skippedFrames
+        // A new decoder restarts its skip count.
+        metrics.missedFPS = Double(max(0, missedFrames - lastMissedFrames)) / elapsed
+        lastMissedFrames = missedFrames
+        // Only a host that has answered before is late; an old one may never answer.
+        metrics.unansweredPingMilliseconds = pingAnswered || metrics.rttMilliseconds == 0
+            ? 0 : (now - Double(lastPing) / 1_000_000) * 1_000
         if settings.adaptiveQuality, !policyActive, let next = quality.update(
             decodeMilliseconds: metrics.decodeMilliseconds,
             fps: Int(streamDescription?.fps ?? 60),
@@ -521,6 +531,7 @@ actor StreamEngine {
         }
         await callbacks.onMetrics(metrics)
         lastPing = UInt64(now * 1_000_000)
+        pingAnswered = false
         var ping = Data(); ping.appendBE(lastPing)
         try await transport.send([OYN1Packet(kind: 7, payload: ping)])
         if let receiver, streamDescription?.transport == 1 {

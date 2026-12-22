@@ -46,6 +46,11 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var udpQueueDrops = 0
     /// Delta frames skipped while waiting for an IDR after a loss.
     var skippedFrames = 0
+    /// Frames lost or skipped in the last second; with `presentedFPS`, how much
+    /// of what the host sent was shown.
+    var missedFPS: Double = 0
+    /// Age of a ping the host has not answered, else 0.
+    var unansweredPingMilliseconds: Double = 0
     /// VideoToolbox sessions rebuilt after a decode error.
     var decoderResets = 0
     var transport = "TCP"

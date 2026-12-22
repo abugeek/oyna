@@ -15,11 +15,14 @@
 pub struct LinkSample {
     /// Round-trip time in milliseconds; `None` until a ping has returned.
     pub rtt_ms: Option<f64>,
-    /// The frame rate the session asked for.
+    /// Frames that should have been shown in the last second: what reached this
+    /// device or was lost on the way. A host sends nothing for a still screen,
+    /// so the requested rate alone makes a still screen look like a slow link.
     pub target_fps: f64,
     /// Frames shown in the last second.
     pub presented_fps: f64,
-    /// Longest gap between two shown frames in the last second, in ms.
+    /// Longest stall in the last second, in ms: how long a ping has gone
+    /// unanswered. Not the gap between frames, which a still screen also has.
     pub longest_gap_ms: f64,
 }
 
@@ -197,6 +200,22 @@ mod tests {
             ..good()
         };
         assert_eq!(classify(stall), LinkGrade::Fair);
+    }
+
+    #[test]
+    fn a_still_screen_is_good_but_an_unanswered_ping_is_not() {
+        let still = LinkSample {
+            target_fps: 1.0,
+            presented_fps: 1.0,
+            longest_gap_ms: 0.0,
+            ..good()
+        };
+        assert_eq!(classify(still), LinkGrade::Good);
+        let unanswered = LinkSample {
+            longest_gap_ms: 1_000.0,
+            ..still
+        };
+        assert_eq!(classify(unanswered), LinkGrade::Poor);
     }
 
     #[test]

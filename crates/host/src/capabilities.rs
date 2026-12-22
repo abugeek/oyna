@@ -14,6 +14,7 @@ use oyna_protocol::{
 pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
 
 /// What this host can do, as sent in the capabilities packet.
+#[allow(clippy::struct_excessive_bools)] // one flag per wire capability
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
     /// Native display width in pixels.
@@ -58,6 +59,9 @@ pub struct Capabilities {
     /// read its own cursor, so a viewer never waits for a `cursorUpdate` that
     /// will not come.
     pub cursor: Option<oyna_protocol::CursorCapability>,
+    /// The `viewOnly` flag: this viewer may watch but not control, so it can
+    /// say so instead of offering controls the host ignores.
+    pub view_only: bool,
 }
 
 impl Capabilities {
@@ -85,6 +89,7 @@ impl Capabilities {
             max_fps: None,
             adv_key: false,
             cursor: None,
+            view_only: false,
         }
     }
 
@@ -184,6 +189,14 @@ impl Capabilities {
         self
     }
 
+    /// Tells a watch-only viewer that it is one. Enforcement stays with
+    /// [`crate::ViewerAccess::allows`].
+    #[must_use]
+    pub const fn with_view_only(mut self, view_only: bool) -> Self {
+        self.view_only = view_only;
+        self
+    }
+
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
     pub fn packet(&self) -> Vec<u8> {
@@ -203,6 +216,7 @@ impl Capabilities {
                 max_fps: self.max_fps,
                 adv_key: self.adv_key,
                 cursor: self.cursor,
+                view_only: self.view_only,
                 ..CapabilityExtras::default()
             },
         )

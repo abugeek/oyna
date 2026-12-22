@@ -951,6 +951,19 @@ fn capabilities_advertise_the_host_frame_rate_ceiling() {
     }
 }
 
+/// `viewOnly` is additive and appears only for a watch-only viewer.
+#[test]
+fn capabilities_tell_a_watch_only_viewer_that_it_is_one() {
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.clone().with_view_only(false).payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&plain.with_view_only(true).payload()).expect("JSON");
+    assert_eq!(json["viewOnly"], true);
+}
+
 /// A host with no virtual pad never advertises one, so a viewer never attaches
 /// a pad that nothing would inject.
 #[test]

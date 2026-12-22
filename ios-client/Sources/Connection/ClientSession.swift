@@ -34,6 +34,8 @@ final class ClientSession {
     private(set) var decodedFrames = 0
     private(set) var reconnectCount = 0
     private(set) var features = HostFeatures()
+    /// The host lets this device watch but ignores its input.
+    var watchOnly: Bool { features.viewOnly == true }
     private(set) var metrics = StreamMetrics()
     /// How the link feels, graded in Rust so every app agrees (Good, Fair, Poor).
     private(set) var linkGrade: LinkGradeFfi = .good
@@ -117,6 +119,8 @@ final class ClientSession {
     @ObservationIgnored private var resumeRequested = false
     @ObservationIgnored private var didAutoConnect = false
     @ObservationIgnored private var initialDisplayApplied = false
+    /// The host entry let in for "Just this visit"; it must never be saved.
+    @ObservationIgnored private var oneTimeVisitID: UUID?
     @ObservationIgnored private var lastPairingChoice: CorePairingChoice = .acceptSaved
     @ObservationIgnored private let logger = Logger(subsystem: "oyna.abugeek.mobile", category: "stream")
 
@@ -360,7 +364,11 @@ final class ClientSession {
             if frame.count == 1 || frame.count % 30 == 0 { self.decodedFrames = frame.count }
         }, onFeatures: { [weak self] features in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
+            let toldWatchOnly = self.watchOnly
             self.features = features
+            if self.watchOnly, !toldWatchOnly {
+                self.tell(String(localized: "You can watch this screen, but not control it."))
+            }
             if !self.initialDisplayApplied, self.settings.displayID != 0,
                features.displays.contains(where: { $0.id == self.settings.displayID }) {
                 self.initialDisplayApplied = true
@@ -766,11 +774,8 @@ final class ClientSession {
                 if outcome.downgradedFromMine {
                     tierMismatchNotice = String(localized: "Saved. The other person did not add it to My Devices.")
                 }
-                if resolvedTier == .once {
-                    // One-time access stays ephemeral and is not saved to SavedHosts.
-                } else {
-                    try? saveCurrentHost(publicKey: outcome.peerKey)
-                }
+                oneTimeVisitID = resolvedTier == .once ? settings.id : nil
+                try? saveCurrentHost(publicKey: outcome.peerKey)
                 isConnecting = false
                 status = String(localized: "Paired")
                 pairedCount += 1
@@ -917,7 +922,9 @@ final class ClientSession {
         deviceRefreshToken += 1
     }
 
+    /// Keeps the current host in the list, unless this is a one-time visit.
     func saveCurrentHost(publicKey: Data? = nil) throws {
+        guard settings.id != oneTimeVisitID else { return }
         let existingKey = library.hosts.first(where: { $0.id == settings.id })?.publicKey
         try library.save(SavedHost(
             id: settings.id,
@@ -1270,13 +1277,11 @@ extension ClientSession {
             gradedReconnects = metrics.reconnectCount
             linkHealth.resetAfterReconnect()
         }
-        let target = Double(stream.map { Int($0.fps) } ?? settings.fps)
         let sample = LinkSampleFfi(
-            rttMs: metrics.rttMilliseconds > 0 ? metrics.rttMilliseconds : -1,
-            targetFps: target,
-            presentedFps: metrics.presentedFPS,
-            // Metrics come once a second; a second with no new picture is a stall.
-            longestGapMs: metrics.presentedFPS < 1 && !isPaused ? 1000 : 0
+            rttMs: metrics.rttMilliseconds,
+            shownFps: metrics.presentedFPS,
+            missedFps: metrics.missedFPS,
+            unansweredPingMs: metrics.unansweredPingMilliseconds
         )
         linkGrade = linkHealth.sample(sample: sample)
         if linkHealth.takeSlowHint(), message == nil {

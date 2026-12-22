@@ -33,6 +33,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 import java.security.SecureRandom
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -40,6 +41,7 @@ import javax.net.ssl.TrustManager
 import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import uniffi.oyna_viewer_ffi.LinkSampleFfi
 import uniffi.oyna_viewer_ffi.PhoneFilesLimits
 import uniffi.oyna_viewer_ffi.phoneFilesLimits
 import uniffi.oyna_core_ffi.Core
@@ -332,6 +334,20 @@ class StreamClient(
 
     /** True while receiver reports show enough loss/repair pressure to shed load. */
     fun networkConstrained(): Boolean = System.nanoTime() < networkConstrainedUntilNs
+
+    /** Fresh for each connection, so an old one's late ping says nothing about it. */
+    @Volatile private var linkPing = LinkPing()
+    private val lostFrames = AtomicInteger()
+
+    /** The last second for the shared link grader; also sends the next ping. */
+    fun takeLinkSample(presented: Int, dropped: Int): LinkSampleFfi {
+        val ping = linkPing
+        val nowUs = System.nanoTime() / 1_000L
+        val sample = ping.sample(presented, dropped + lostFrames.getAndSet(0), nowUs)
+        val stamp = ByteBuffer.allocate(8).putLong(ping.send(nowUs)).array()
+        enqueue(Packet(TYPE_PING, stamp))
+        return sample
+    }
 
     /** Smoothed UDP repair round trip, used by the shared stream policy. */
     fun policyRttMs(): Int = udpRepairRttMs
@@ -1196,6 +1212,7 @@ class StreamClient(
             udpPort = 0
             udpSessionId = 0
         }
+        linkPing = LinkPing()
         handshakeComplete = true
         hadSession = true
         outgoingSignal.trySend(Unit)
@@ -1238,6 +1255,9 @@ class StreamClient(
                             ),
                         )
                     }
+                }
+                TYPE_PONG -> if (packet.payload.size >= 8) {
+                    linkPing.onReply(readBeLong(packet.payload, 0), System.nanoTime() / 1_000L)
                 }
                 TYPE_CAPABILITIES -> applyCapabilities(packet.payload)
                 TYPE_FILE_REPLY, TYPE_FILE_CREDIT, TYPE_FILE_CANCEL, TYPE_FILE_DONE -> {
@@ -1740,6 +1760,7 @@ class StreamClient(
                 if (now - lastPoll >= 3_000_000L) {
                     if (receiver.poll()) {
                         udpKeyframeRequests++
+                        lostFrames.incrementAndGet()
                         requestKeyframe()
                     }
                     qualityFrames += drainUdpFrames(receiver)
@@ -2071,6 +2092,8 @@ class StreamClient(
         private const val TYPE_MOUSE = 4
         private const val TYPE_KEY = 5
         private const val TYPE_CONTROL = 6
+        private const val TYPE_PING = 7
+        private const val TYPE_PONG = 8
         private const val TYPE_NACK = 9
         private const val UPLINK_FLAGS_OFFSET = 24
         private const val UPLINK_NACK = 0x01
