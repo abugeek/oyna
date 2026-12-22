@@ -190,7 +190,8 @@ final class ClientSession {
                                                   policyCapabilities: policyCapabilities,
                                                   policyIntent: settings.intent,
                                                   policyActive: automatic,
-                                                  policyStartMode: policyStartMode)
+                                                  policyStartMode: policyStartMode,
+                                                  reconnecting: hasShownPicture)
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
                     throw ClientError.message(String(localized: "The stream ended."))

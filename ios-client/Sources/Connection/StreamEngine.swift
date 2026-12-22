@@ -37,6 +37,7 @@ actor StreamEngine {
     private var supportsFrameRateControl = false
     private var quality: QualityController
     private var lastPing: UInt64 = 0
+    private let reconnecting: Bool
     private var audioEnabled: Bool
     private var speakerMuteHost: Bool
     private var hostAudioCodecs: [String]?
@@ -60,8 +61,9 @@ actor StreamEngine {
     init(settings: ConnectionSettings, legacyCode: String? = nil,
          policyCapabilities: PolicyCapabilities? = nil,
          policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
-         policyStartMode: PolicyMode? = nil) throws {
+         policyStartMode: PolicyMode? = nil, reconnecting: Bool = false) throws {
         self.settings = settings
+        self.reconnecting = reconnecting
         transport = try HostTransport(settings: settings, legacyCode: legacyCode)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audioOutput.playsOnClient
@@ -111,7 +113,7 @@ actor StreamEngine {
     func run(callbacks: StreamCallbacks) async throws {
         DebugLog.write("engine run start")
         do {
-            try await transport.open()
+            try await transport.open(reconnecting: reconnecting)
             DebugLog.write("engine transport open")
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)

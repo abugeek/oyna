@@ -47,7 +47,11 @@ actor HostTransport {
         )
     }
 
-    func open() async throws {
+    /// `reconnecting`: this host already streamed to us over TLS in this session.
+    /// A line that drops during its handshake is then a host going away, not an
+    /// old host or a refused identity, so the caller may try again. Every try
+    /// still uses the same authenticated transport.
+    func open(reconnecting: Bool = false) async throws {
         let transport: ViewerTransport
         do {
             transport = try ViewerSecurity.transport(
@@ -101,11 +105,14 @@ actor HostTransport {
             @unknown default:
                 throw ClientError.insecureHost
             }
+        } catch let error as NWError where reconnecting {
+            DebugLog.write("transport lost during handshake: \(error)")
+            throw error
         } catch let error as ClientError {
             // A plaintext OYN1 listener reads the ClientHello as a bad header
             // and closes; that is the removed transport, not a transient
             // network error. Trust failures stay authentication errors.
-            if case .message(let text) = error,
+            if !reconnecting, case .message(let text) = error,
                text == "The host closed the stream." || text == "The host returned an empty read." {
                 throw ClientError.insecureHost
             }
