@@ -55,7 +55,7 @@ expectations = [
     ("macos-host/App/Sources/HostApp/DevicesView.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
     ("macos-host/App/Sources/HostApp/PromptPanel.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
     ("windows-app/Oyna.WinUI/PairingSheet.xaml", "type.pairing-digits", rf'FontSize="{digits}"'),
-    ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"textSize = {digits}f"),
+    ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"TextAutoSize\.StepBased\(\d+\.sp, {digits}\.sp\)"),
     ("ios-client/Sources/App/DevicesHome.swift", "radius.card", rf"cornerRadius: {card}\b"),
     ("android-client/app/src/main/java/oyna/abugeek/mobile/ConnectActivity.kt", "motion.wake-timeout",
      "WAKE_TIMEOUT_MS = " + f"{int(wake_ms):_}".replace("_", "_?") + "L"),

@@ -4,20 +4,19 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.core.widget.TextViewCompat
-import com.google.android.material.R as MaterialR
-import com.google.android.material.button.MaterialButton
-import kotlin.math.roundToInt
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
 
 /**
  * F5: someone asks to see this phone's screen (§6 "Consent sheet"). A full
@@ -26,14 +25,9 @@ import kotlin.math.roundToInt
  * [ScreenHostService], which keeps its own timeout.
  */
 class ConsentActivity : ComponentActivity() {
-    private val Int.dp: Int
-        get() = (this * resources.displayMetrics.density).roundToInt()
-
     private val main = Handler(Looper.getMainLooper())
     private var id = 0
-    private lateinit var controlButton: MaterialButton
-    private var saveButton: MaterialButton? = null
-    private lateinit var controlHint: TextView
+    private var controlReady by mutableStateOf(false)
 
     /** Closes the sheet when the request was answered elsewhere or timed out. */
     private val watch = object : Runnable {
@@ -60,92 +54,31 @@ class ConsentActivity : ComponentActivity() {
         val askedAt = intent.getLongExtra(EXTRA_ASKED_AT, SystemClock.elapsedRealtime())
         val isOneOff = intent.getBooleanExtra(EXTRA_ONE_OFF, false)
 
-        fun text(value: String, appearance: Int, color: Int) = TextView(this).apply {
-            text = value
-            gravity = Gravity.CENTER
-            TextViewCompat.setTextAppearance(this, appearance)
-            setTextColor(color)
-        }
-        fun wide(top: Int = 0) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = top }
-
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28.dp, 48.dp, 28.dp, 32.dp)
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_console_mark)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(56.dp, 56.dp))
-            addView(text(getString(R.string.consent_title, name), R.style.TextAppearance_Oyna_HeadlineMedium, ConsoleStyle.text(context)).apply {
-                setPadding(0, 24.dp, 0, 16.dp)
-                isAccessibilityHeading = true
-            }, wide())
-            // The warning line: the one sentence that stops a scam call.
-            addView(text(getString(R.string.consent_warning), MaterialR.style.TextAppearance_Material3_BodyLarge, ConsoleStyle.text(context)).apply {
-                setPadding(16.dp, 14.dp, 16.dp, 14.dp)
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = 16f * resources.displayMetrics.density
-                    setColor(ConsoleStyle.surface(context))
+        setContent {
+            OynaComposeTheme {
+                Box(Modifier.safeDrawingPadding()) {
+                    Form {
+                        Image(painterResource(R.drawable.ic_console_mark), null, Modifier.size(56.dp).align(Alignment.CenterHorizontally))
+                        Heading(getString(R.string.consent_title, name))
+                        Card {
+                            Text(getString(R.string.consent_warning), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                        }
+                        Action(R.string.consent_watch, true) { answer(ScreenHostService.ANSWER_WATCH) }
+                        if (controlReady) {
+                            Action(R.string.consent_control) { answer(ScreenHostService.ANSWER_CONTROL) }
+                            if (isOneOff) Action(R.string.consent_save_device) { answer(ScreenHostService.ANSWER_REMEMBER) }
+                        } else Text(getString(R.string.consent_control_wait))
+                        Action(R.string.consent_refuse) { answer(ScreenHostService.ANSWER_REFUSE) }
+                    }
                 }
-                setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_dialog_alert, 0, 0, 0)
-                compoundDrawableTintList = android.content.res.ColorStateList.valueOf(WARNING)
-                compoundDrawablePadding = 12.dp
-                gravity = Gravity.CENTER_VERTICAL
-            }, wide())
-            addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
-            addView(MaterialButton(context).apply {
-                text = getString(R.string.consent_watch)
-                ConsoleStyle.button(this, true)
-                minHeight = 56.dp
-                setOnClickListener { answer(ScreenHostService.ANSWER_WATCH) }
-            }, wide(32.dp))
-            controlButton = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                text = getString(R.string.consent_control)
-                isAllCaps = false
-                minHeight = 56.dp
-                visibility = View.GONE
-                setOnClickListener { answer(ScreenHostService.ANSWER_CONTROL) }
             }
-            addView(controlButton, wide(8.dp))
-            if (isOneOff) {
-                val save = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    text = getString(R.string.consent_save_device)
-                    isAllCaps = false
-                    minHeight = 56.dp
-                    visibility = View.GONE
-                    setOnClickListener { answer(ScreenHostService.ANSWER_REMEMBER) }
-                }
-                saveButton = save
-                addView(save, wide(8.dp))
-            }
-            controlHint = text(getString(R.string.consent_control_wait), MaterialR.style.TextAppearance_Material3_BodySmall, ConsoleStyle.muted(context)).apply {
-                setPadding(0, 8.dp, 0, 0)
-            }
-            addView(controlHint, wide())
-            addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-                text = getString(R.string.consent_refuse)
-                isAllCaps = false
-                minHeight = 56.dp
-                setOnClickListener { answer(ScreenHostService.ANSWER_REFUSE) }
-            }, wide(8.dp))
         }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            setBackgroundColor(ConsoleStyle.canvas(context))
-            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        }
-        setContentView(scroll)
-        ConsoleStyle.insets(this, scroll)
         // Back means no: leaving the sheet never lets anyone in.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = answer(ScreenHostService.ANSWER_REFUSE)
         })
         val wait = (askedAt + ScreenHostService.CONTROL_DELAY_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0)
-        main.postDelayed({
-            controlButton.visibility = View.VISIBLE
-            saveButton?.visibility = View.VISIBLE
-            controlHint.visibility = View.GONE
-        }, wait)
+        main.postDelayed({ controlReady = true }, wait)
         main.post(watch)
     }
 
@@ -164,7 +97,5 @@ class ConsentActivity : ComponentActivity() {
         const val EXTRA_NAME = "name"
         const val EXTRA_ASKED_AT = "askedAt"
         const val EXTRA_ONE_OFF = "oneOff"
-        /** Amber, as on the Mac's warning glyph; readable on both palettes. */
-        private const val WARNING = 0xFFE08A00.toInt()
     }
 }

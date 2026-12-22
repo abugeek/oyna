@@ -3,6 +3,12 @@ package oyna.abugeek.mobile
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.nativeCanvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
@@ -213,7 +219,7 @@ class TouchPadOverlay(
             rightSideMode = next.rightSide(),
         ).also { it.setViewport(width, height) }
         rebuildNodes()
-        invalidate()
+        redraw()
     }
 
     /**
@@ -237,7 +243,7 @@ class TouchPadOverlay(
             null
         }
         rebuildNodes()
-        invalidate()
+        redraw()
     }
 
     /** The control the editor has selected, or `null`. */
@@ -272,14 +278,14 @@ class TouchPadOverlay(
         val current = state ?: return false
         if (!current.press(control)) return false
         onReading(current.reading())
-        invalidate()
+        redraw()
         // The main looper rather than the view's own handler: a view that is
         // not attached yet queues its posts until it is, and a button held
         // down by a screen reader must not wait for that.
         Handler(Looper.getMainLooper()).postDelayed({
             if (current.releasePress()) {
                 onReading(current.reading())
-                invalidate()
+                redraw()
             }
         }, PRESS_MILLIS)
         return true
@@ -296,6 +302,7 @@ class TouchPadOverlay(
             editor = layout?.let { TouchPadEditor(HandleLayoutEdits(it), w, h) }
         }
         rebuildNodes()
+        redraw()
     }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean =
@@ -309,7 +316,31 @@ class TouchPadOverlay(
         explore.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
     }
 
-    override fun onDraw(canvas: Canvas) {
+    // The native input target keeps MotionEvent pointer IDs and TalkBack virtual
+    // nodes. Only the Compose draw phase observes high-frequency stick changes.
+    private val revision = mutableIntStateOf(0)
+    private val visible = mutableStateOf(false)
+
+    fun showControls(show: Boolean) {
+        visibility = if (show) VISIBLE else GONE
+        visible.value = show
+    }
+
+    private fun redraw() {
+        revision.intValue++
+    }
+
+    @Composable
+    fun Controls() {
+        if (visible.value) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                revision.intValue
+                drawControls(drawContext.canvas.nativeCanvas)
+            }
+        }
+    }
+
+    private fun drawControls(canvas: Canvas) {
         val current = state ?: return
         if (isEditing) {
             drawEditor(canvas, current)
@@ -467,7 +498,7 @@ class TouchPadOverlay(
         if (consumed) {
             onReading(current.reading())
             current.takeLookDelta()?.let { delta -> onLook?.invoke(delta.x, delta.y) }
-            invalidate()
+            redraw()
         }
         return consumed
     }
@@ -491,7 +522,7 @@ class TouchPadOverlay(
                     is EditHit.Body -> {
                         editor.grab(hit.control, event.x, event.y)
                         editPointer = event.getPointerId(0)
-                        invalidate()
+                        redraw()
                     }
                     null -> return false
                 }
@@ -519,7 +550,7 @@ class TouchPadOverlay(
                     if (index < 0) return false
                     editor.dragTo(event.getX(index), event.getY(index))
                 }
-                invalidate()
+                redraw()
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -552,7 +583,7 @@ class TouchPadOverlay(
     /** Tells the caller the layout changed, and redraws. */
     private fun changed() {
         onLayoutChanged?.invoke()
-        invalidate()
+        redraw()
     }
 
     /**
@@ -566,7 +597,7 @@ class TouchPadOverlay(
         val current = state ?: return
         current.releaseAll()
         onReading(current.reading())
-        invalidate()
+        redraw()
     }
 
     private companion object {

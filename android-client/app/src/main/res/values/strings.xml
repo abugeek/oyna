@@ -96,7 +96,7 @@
     <string name="session_needs_add">%1$s doesn\'t know this phone yet.</string>
     <string name="session_ended">The session ended.</string>
     <string name="add_title">Add %1$s?</string>
-    <string name="add_message">Check that both screens show the same code.</string>
+    <string name="add_message">Compare the code and shapes on both screens. Cancel if anything differs.</string>
     <string name="add_same">Same on both screens?</string>
     <string name="add_yes">Yes, trust it</string>
     <string name="add_no">No</string>
@@ -297,4 +297,9 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
+    <string name="watch_only">Watch only</string>
+    <string name="watch_only_hint">You can watch this screen, but not control it.</string>
+    <string name="session_gesture_guide_watch">Pinch to zoom.\n\nTap the handle or tap with three fingers to show controls.</string>
+    <string name="session_gestures">Gestures</string>
+    <string name="session_gesture_guide">Tap to click. Tap with two fingers to right-click.\n\nSlide two fingers to scroll. Pinch to zoom.\n\nTap the handle or tap with three fingers to show controls.</string>
 </resources>

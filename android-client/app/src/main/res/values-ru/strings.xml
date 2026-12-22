@@ -96,7 +96,7 @@
     <string name="session_needs_add">%1$s пока не знает этот телефон.</string>
     <string name="session_ended">Сеанс завершён.</string>
     <string name="add_title">Добавить %1$s?</string>
-    <string name="add_message">Убедитесь, что на обоих экранах один и тот же код.</string>
+    <string name="add_message">Сравните код и фигуры на обоих экранах. Если они различаются, отмените действие.</string>
     <string name="add_same">На обоих экранах одинаково?</string>
     <string name="add_yes">Да, доверять</string>
     <string name="add_no">Нет</string>
@@ -301,4 +301,9 @@
         <item quantity="many">%d мин</item>
         <item quantity="other">%d мин</item>
     </plurals>
+    <string name="watch_only">Только просмотр</string>
+    <string name="watch_only_hint">Вы можете смотреть этот экран, но не управлять им.</string>
+    <string name="session_gesture_guide_watch">Сведите или разведите два пальца для изменения масштаба.\n\nКоснитесь полоски вверху или экрана тремя пальцами для показа панели.</string>
+    <string name="session_gestures">Жесты</string>
+    <string name="session_gesture_guide">Касание — щелчок. Касание двумя пальцами — правый щелчок.\n\nПрокручивайте двумя пальцами. Сведите или разведите их для изменения масштаба.\n\nКоснитесь полоски вверху или экрана тремя пальцами для показа панели.</string>
 </resources>

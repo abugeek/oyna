@@ -92,7 +92,7 @@
     <string name="session_needs_add">%1$s aún no conoce este teléfono.</string>
     <string name="session_ended">La sesión terminó.</string>
     <string name="add_title">¿Añadir %1$s?</string>
-    <string name="add_message">Comprueba que ambas pantallas muestran el mismo código.</string>
+    <string name="add_message">Compara el código y las figuras en ambas pantallas. Cancela si algo no coincide.</string>
     <string name="add_same">¿Igual en ambas pantallas?</string>
     <string name="add_yes">Sí, confiar</string>
     <string name="add_no">No</string>
@@ -298,4 +298,9 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
+    <string name="watch_only">Solo ver</string>
+    <string name="watch_only_hint">Puedes ver esta pantalla, pero no controlarla.</string>
+    <string name="session_gesture_guide_watch">Pellizca para cambiar el zoom.\n\nToca la barra superior o la pantalla con tres dedos para mostrar los controles.</string>
+    <string name="session_gestures">Gestos</string>
+    <string name="session_gesture_guide">Toca para hacer clic. Toca con dos dedos para hacer clic derecho.\n\nDesliza dos dedos para desplazarte. Pellizca para cambiar el zoom.\n\nToca la barra superior o la pantalla con tres dedos para mostrar los controles.</string>
 </resources>

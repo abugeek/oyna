@@ -92,7 +92,7 @@
     <string name="session_needs_add">%1$s bu telefonni hali tanimaydi.</string>
     <string name="session_ended">Seans tugadi.</string>
     <string name="add_title">%1$s qo‘shilsinmi?</string>
-    <string name="add_message">Ikkala ekranda bir xil kod ko‘rsatilganini tekshiring.</string>
+    <string name="add_message">Ikkala ekrandagi kod va shakllarni solishtiring. Farq bo‘lsa, bekor qiling.</string>
     <string name="add_same">Ikkala ekranda bir xilmi?</string>
     <string name="add_yes">Ha, ishonaman</string>
     <string name="add_no">Yo‘q</string>
@@ -294,4 +294,9 @@
         <item quantity="one">%d daq</item>
         <item quantity="other">%d daq</item>
     </plurals>
+    <string name="watch_only">Faqat ko‘rish</string>
+    <string name="watch_only_hint">Bu ekranni ko‘rishingiz mumkin, lekin boshqara olmaysiz.</string>
+    <string name="session_gesture_guide_watch">Masshtabni o‘zgartirish uchun barmoqlarni yaqinlashtiring yoki uzoqlashtiring.\n\nBoshqaruv uchun yuqori chiziqqa yoki ekranga uch barmoq bilan teging.</string>
+    <string name="session_gestures">Imo-ishoralar</string>
+    <string name="session_gesture_guide">Bosish uchun teging. O‘ng tugma uchun ikki barmoq bilan teging.\n\nIkki barmoq bilan suring. Masshtabni o‘zgartirish uchun barmoqlarni yaqinlashtiring yoki uzoqlashtiring.\n\nBoshqaruv uchun yuqori chiziqqa yoki ekranga uch barmoq bilan teging.</string>
 </resources>

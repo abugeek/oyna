@@ -47,6 +47,7 @@ class VideoDecoder(
      * measurement. The caller records this so the policy never asks for frames
      * the decoder cannot keep up with.
      */
+    private val onFirstFrame: () -> Unit = {},
     private val onWarmUp: ((codec: VideoCodec, width: Int, height: Int, fps: Int) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -444,6 +445,7 @@ class VideoDecoder(
                         }
                         decoded++
                         if (decoded == 1L) {
+                            onFirstFrame()
                             // Rig instrumentation: marks the first presented frame so
                             // first-frame latency can be measured from logcat alone.
                             Log.i(TAG, "firstFrame pts=${info.presentationTimeUs}")

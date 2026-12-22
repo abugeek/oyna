@@ -122,6 +122,8 @@ class StreamClient(
          * nothing would answer is worse than no command.
          */
         val game: Boolean = false,
+        /** The host lets this device watch but ignores its input. */
+        val viewOnly: Boolean = false,
     )
 
     data class AudioPacket(
@@ -547,6 +549,7 @@ class StreamClient(
         wantsUdp = udpPreferred
         _phase.value = Phase.RECONNECTING
         _status.value = "network changed; reconnecting"
+        reconnectImmediately = true
         closeSocket()
     }
 
@@ -839,16 +842,13 @@ class StreamClient(
 
     private suspend fun writerLoop() {
         while (currentCoroutineContext().isActive) {
-            if (!handshakeComplete) {
-                // The hello is written directly so no queued control/report
-                // can reach the host before it; keep queued packets intact
-                // until handshakeComplete flips true and wakes us.
-                outgoingSignal.receive()
-                continue
-            }
-            val packet = outgoing.poll()
+            // The hello is sent directly. Leave queued packets intact until
+            // the handshake has finished and the connection wakes this writer.
+            val packet = if (handshakeComplete) outgoing.poll() else null
             if (packet == null) {
-                outgoingSignal.receive()
+                // stop() can close the channel before coroutine cancellation
+                // reaches a suspended receive. That is a normal disconnect.
+                if (outgoingSignal.receiveCatching().isClosed) return
                 continue
             }
             val stream = synchronized(lock) { output } ?: continue
@@ -1472,6 +1472,7 @@ class StreamClient(
             frameRateControl = json.optBoolean("frameRateControl", false),
             heartbeat = json.optBoolean("heartbeat", false),
             game = json.optJSONObject("game")?.optInt("version", 0) == 1,
+            viewOnly = json.optBoolean("viewOnly", false),
             audioCodecs = buildList {
                 val array = json.optJSONArray("audioCodecs") ?: return@buildList
                 for (index in 0 until minOf(8, array.length())) {
@@ -1482,7 +1483,7 @@ class StreamClient(
         Log.i(
             TAG,
             "capabilities audio=${updated.audio} clipboard=${updated.clipboard} " +
-                "displays=${displays.size} heartbeat=${updated.heartbeat} game=${updated.game} " +
+                "displays=${displays.size} heartbeat=${updated.heartbeat} game=${updated.game} viewOnly=${updated.viewOnly} " +
                 "audioCodecs=${updated.audioCodecs} opusDecoder=${opusDecoder != null}",
         )
         _features.value = updated
