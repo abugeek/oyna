@@ -59,9 +59,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.oyna_viewer_ffi.DecodeBudgetHandle
 import uniffi.oyna_viewer_ffi.LinkGradeFfi
 import uniffi.oyna_viewer_ffi.LinkHealthHandle
@@ -91,14 +93,15 @@ class MainActivity : ComponentActivity() {
     }
     private val hideStatus = Runnable { if (!developer) statusVisible = false }
     private val autoHideControls = Runnable {
-        if (client?.phase?.value == StreamClient.Phase.LIVE && !editingPad && !menuOpen) {
+        if (client?.phase?.value == StreamClient.Phase.LIVE && !editingPad && !menuOpen && !trackpadShowing()) {
             showControls(false)
         }
     }
     private lateinit var videoContainer: FrameLayout
     private lateinit var surfaceView: View
     private var linkColor by mutableIntStateOf(0xFFFF9F0A.toInt())
-    private var linkDescription by mutableStateOf("")
+    /** One word for the picture's quality; null until there is a live picture. */
+    private var linkWord by mutableStateOf<String?>(null)
     private var zoomLabel by mutableStateOf<String?>(null)
     private var statusText by mutableStateOf("")
     private var statusVisible by mutableStateOf(true)
@@ -108,8 +111,14 @@ class MainActivity : ComponentActivity() {
     private val pickFiles = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) files.send(uris, client?.filesLimits?.value, client)
+        // The picker covers this screen, which ends the session. The files wait
+        // for the next one, which starts as soon as this screen is back.
+        if (uris.isNotEmpty()) pendingFiles = uris
+        // Opened from a device card only to send files, and none were picked.
+        else if (intent.getBooleanExtra("sendFiles", false) && !hasBeenLive) finish()
     }
+    private var pendingFiles: List<android.net.Uri> = emptyList()
+    private var hasBeenLive = false
     private var statsVisible by mutableStateOf(false)
     private var statsText by mutableStateOf("waiting for stream...")
     private var modeLabel by mutableStateOf<String?>(null)
@@ -122,6 +131,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var touchPad: TouchPadOverlay
     private var controlsVisible by mutableStateOf(true)
     private var menuOpen = false
+    /** The rows of the open More sheet; null while it is closed. */
+    private var moreItems by mutableStateOf<List<MoreItem>?>(null)
+    private class MoreItem(val title: String, val value: String? = null, val action: () -> Unit)
     private var audioRoute = AudioOutputRoute.THIS_DEVICE
     private var scaleMode = DisplayScaleMode.FIT
     private var zoomScale = SessionViewport.MIN_ZOOM
@@ -326,6 +338,16 @@ class MainActivity : ComponentActivity() {
             ?.takeIf { it.isNotEmpty() }
         audioRoute = AudioOutputRoute.load(this)
         scaleMode = DisplayScaleMode.load(this)
+        if (!intent.getBooleanExtra("oneOff", false)) {
+            val touch = TouchMode.load(this)
+            trackpadMode = touch == TouchMode.TRACKPAD
+            relativeMode = touch == TouchMode.LOOK
+        }
+        // Only a yes or no: this activity is exported, so it never takes files
+        // from an intent. The person picks them here.
+        if (savedInstanceState == null && intent.getBooleanExtra("sendFiles", false)) {
+            pickFiles.launch(arrayOf("*/*"))
+        }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -513,48 +535,39 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (controlsVisible) {
+                    // The shared order (§4): name and quality, Keyboard, Touch mode, More, End session.
                     Row(Modifier.background(Glass, Pill).padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.padding(horizontal = 8.dp).size(8.dp)
-                                .background(androidx.compose.ui.graphics.Color(linkColor), Pill)
-                                .semantics { contentDescription = linkDescription })
-                            Text(deviceName, Modifier.widthIn(max = 104.dp).combinedClickable(
-                                onLongClick = { if (developer) statsVisible = !statsVisible },
-                                onClick = { bumpControlsAutoHide() }),
-                                color = Ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            if (watchOnly) Text(getString(R.string.watch_only), Modifier.padding(horizontal = 8.dp),
-                                color = Ink.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
-                            if (!oneOff && !watchOnly) {
-                                Tool(R.drawable.ic_sym_keyboard, getString(R.string.keyboard_description)) {
-                                    toggleKeyboard()
-                                    bumpControlsAutoHide()
-                                }
-                                val pointer = when {
-                                    trackpadMode -> R.drawable.ic_sym_mouse to R.string.pointer_trackpad
-                                    relativeMode -> R.drawable.ic_sym_stadia_controller to R.string.pointer_look
-                                    else -> R.drawable.ic_sym_touch_app to R.string.pointer_direct
-                                }
-                                Tool(pointer.first, getString(R.string.pointer_mode_description, getString(pointer.second)),
-                                    active = trackpadMode || relativeMode) { showPointerModeMenu() }
-                                if (gameAvailable) Tool(
-                                    if (game) R.drawable.ic_sym_stadia_controller else R.drawable.ic_sym_desktop_windows,
-                                    getString(if (game) R.string.mode_game_description else R.string.mode_desk_description),
-                                ) { showModeMenu() }
-                                if (pointerAvailable) Tool(
-                                    if (captured) R.drawable.ic_sym_mouse_lock else R.drawable.ic_sym_mouse_lock_off,
-                                    getString(if (captured) R.string.pointer_capture_on_description else R.string.pointer_capture_description),
-                                    active = captured,
-                                ) { togglePointerCapture(); bumpControlsAutoHide() }
-                                if (editingPad) {
-                                    Tool(R.drawable.ic_sym_check, getString(R.string.touch_edit_done)) { togglePadEditor() }
-                                    Tool(R.drawable.ic_sym_restart_alt, getString(R.string.touch_edit_reset)) { touchPad.resetLayout() }
-                                }
+                        Column(Modifier.weight(1f, fill = false).padding(start = 14.dp, end = 8.dp).combinedClickable(
+                            onLongClick = { if (developer) statsVisible = !statsVisible },
+                            onClick = { bumpControlsAutoHide() })
+                            .semantics(mergeDescendants = true) {}) {
+                            Text(deviceName, Modifier.widthIn(max = 160.dp), color = Ink, maxLines = 1,
+                                fontSize = 14.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            val quality = listOfNotNull(linkWord, if (watchOnly) getString(R.string.watch_only) else null)
+                            if (quality.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(8.dp).background(androidx.compose.ui.graphics.Color(linkColor), Pill))
+                                Text(quality.joinToString(" · "), color = Ink.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                        if (!oneOff && !watchOnly) {
+                            Tool(R.drawable.ic_sym_keyboard, getString(R.string.keyboard_description)) {
+                                toggleKeyboard()
+                                bumpControlsAutoHide()
+                            }
+                            Tool(when (touchMode()) {
+                                TouchMode.TRACKPAD -> R.drawable.ic_sym_mouse
+                                TouchMode.LOOK -> R.drawable.ic_sym_stadia_controller
+                                TouchMode.DIRECT -> R.drawable.ic_sym_touch_app
+                            }, getString(R.string.pointer_mode_description, getString(touchMode().label)),
+                                active = touchMode() != TouchMode.DIRECT) { showPointerModeMenu() }
+                            if (editingPad) {
+                                Tool(R.drawable.ic_sym_check, getString(R.string.touch_edit_done)) { togglePadEditor() }
+                                Tool(R.drawable.ic_sym_restart_alt, getString(R.string.touch_edit_reset)) { touchPad.resetLayout() }
                             }
                         }
                         Tool(R.drawable.ic_sym_more_horiz, getString(R.string.controls_more_description)) { showMoreMenu() }
-                        Tool(R.drawable.ic_sym_keyboard_arrow_up, getString(R.string.controls_hide_description)) { showControls(false) }
                         Tool(R.drawable.ic_sym_close, getString(R.string.console_disconnect), danger = true) { finish() }
                     }
                 } else {
@@ -587,8 +600,44 @@ class MainActivity : ComponentActivity() {
                 zoomLabel?.let { ChipText(it, Modifier.clickable { resetZoom() }) }
                 if (keysVisible) keyRow.Bar()
             }
+            moreItems?.let { MoreSheet(it) }
         }
     }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun MoreSheet(items: List<MoreItem>) {
+        fun close() {
+            moreItems = null
+            menuOpen = false
+            bumpControlsAutoHide()
+        }
+        ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                items.forEach { item ->
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { close(); item.action() }
+                        .heightIn(min = 48.dp).padding(horizontal = 24.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(item.title, Modifier.weight(1f))
+                        item.value?.let {
+                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun touchMode() = when {
+        trackpadMode -> TouchMode.TRACKPAD
+        relativeMode -> TouchMode.LOOK
+        else -> TouchMode.DIRECT
+    }
+
+    /** Held upright, a trackpad leaves room above the picture, so the bar stays (§4). */
+    private fun trackpadShowing() = trackpadMode && !watchOnly &&
+        resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
 
     private fun showControls(visible: Boolean) {
         controlsVisible = visible
@@ -597,11 +646,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun bumpControlsAutoHide() {
+        // The bar may have hidden while the mode list was open.
+        if (trackpadShowing()) controlsVisible = true
         root.removeCallbacks(autoHideControls)
         if (controlsVisible &&
             getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled != true &&
             !editingPad &&
             !menuOpen &&
+            !trackpadShowing() &&
             client?.phase?.value == StreamClient.Phase.LIVE
         ) {
             root.postDelayed(autoHideControls, AUTO_HIDE_CONTROLS_MS)
@@ -669,12 +721,6 @@ class MainActivity : ComponentActivity() {
         audioPlayer?.setEnabled(audioAvailable && next.playsOnClient)
     }
 
-    private fun audioRouteLabel(route: AudioOutputRoute): String = when (route) {
-        AudioOutputRoute.THIS_DEVICE -> getString(R.string.audio_output_client)
-        AudioOutputRoute.HOST -> getString(R.string.audio_output_host)
-        AudioOutputRoute.BOTH -> getString(R.string.audio_output_both)
-    }
-
     private fun showAudioOutputPicker() {
         val routes = AudioOutputRoute.entries
         val labels = arrayOf(
@@ -699,7 +745,17 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** Unified iOS-parity session controls menu (Audio output, Fit/Fill, Zoom, Quality, etc.). */
+    /** Sends what was picked once this session is live and the other device says what it takes. */
+    private suspend fun sendPendingFiles(stream: StreamClient) {
+        if (pendingFiles.isEmpty()) return
+        stream.phase.first { it == StreamClient.Phase.LIVE }
+        val limits = withTimeoutOrNull(FILE_LIMITS_WAIT_MS) { stream.filesLimits.filterNotNull().first() }
+        val picked = pendingFiles
+        pendingFiles = emptyList()
+        // No limits means the other device takes no files from this one; send() says so.
+        files.send(picked, limits, stream)
+    }
+
     /** The row under the session bar while files go to the other device. Tap: cancel or dismiss. */
     private fun showFilePhase(phase: PhoneFileTransfer.Phase) {
         val text = when (phase) {
@@ -720,126 +776,72 @@ class MainActivity : ComponentActivity() {
         if (text != null && !controlsVisible) showControls(true)
     }
 
+    /** The shared order of More (§4). What the other device does not offer is left out. */
     private fun showMoreMenu() {
         val stream = client
         val features = stream?.features?.value
-        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val items = mutableListOf<MoreItem>()
+        fun add(title: Int, value: String? = null, action: () -> Unit) { items += MoreItem(getString(title), value, action) }
 
-        actions.add(getString(R.string.session_gestures) to {
+        if (!watchOnly && !intent.getBooleanExtra("oneOff", false)) {
+            add(R.string.touch_mode, getString(touchMode().label)) { showPointerModeMenu() }
+        }
+        if (stream?.filesLimits?.value != null && !files.isBusy) {
+            add(R.string.files_send) { pickFiles.launch(arrayOf("*/*")) }
+        }
+        if (features?.clipboard == true && !watchOnly) add(R.string.clipboard_title) { showClipboard() }
+        if (features != null && features.displays.size > 1 && !watchOnly) {
+            add(R.string.more_display, features.displays.size.toString()) { showDisplays() }
+        }
+        val fits = scaleMode == DisplayScaleMode.FIT
+        add(R.string.more_screen, getString(if (fits) R.string.display_scale_fit else R.string.display_scale_fill)) {
+            setScaleMode(if (fits) DisplayScaleMode.FILL else DisplayScaleMode.FIT)
+        }
+        if (zoomScale > SessionViewport.ZOOM_EPSILON) {
+            items += MoreItem(getString(R.string.zoom_reset_row, String.format(Locale.US, "%.1f", zoomScale))) { resetZoom() }
+        }
+        if (features?.audio == true && !watchOnly) {
+            add(R.string.settings_sound, getString(audioRoute.label)) { showAudioOutputPicker() }
+        }
+        add(R.string.settings_picture, if (quality.automaticQuality) {
+            getString(R.string.quality_auto_button, getString(quality.intent.title))
+        } else {
+            "${quality.height}p @ ${quality.fps} · ${quality.bitrateKbps / 1000}M"
+        }) { showQuality() }
+        if (gameAvailable && !watchOnly) {
+            add(R.string.more_game_mode, getString(when {
+                !modePinned -> R.string.mode_auto
+                mode == SessionModeFfi.GAME -> R.string.mode_game
+                else -> R.string.mode_desk
+            })) { showModeMenu() }
+        }
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (touchLayout != null && landscape && !watchOnly) {
+            val padOn = TouchPadSetting.isOn(this)
+            add(if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show) { toggleTouchPadSetting() }
+            if (padOn) add(if (editingPad) R.string.touch_edit_done else R.string.touch_edit) { togglePadEditor() }
+        }
+        if (pointerAvailable && !watchOnly) {
+            add(if (captured) R.string.pointer_capture_on_description else R.string.pointer_capture_description) {
+                togglePointerCapture()
+            }
+        }
+        add(R.string.session_gestures) {
             OynaDialog(this)
                 .setTitle(R.string.session_gestures)
                 .setMessage(getString(if (watchOnly) R.string.session_gesture_guide_watch else R.string.session_gesture_guide))
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
-        })
-        if (features?.audio == true && !watchOnly) {
-            actions.add(
-                getString(R.string.audio_menu_row, audioRouteLabel(audioRoute)) to {
-                    showAudioOutputPicker()
-                },
-            )
         }
-
-        val scaleLabel = getString(
-            if (scaleMode == DisplayScaleMode.FILL) R.string.display_scale_fill else R.string.display_scale_fit,
-        )
-        actions.add(
-            getString(R.string.display_scale_row, scaleLabel) to {
-                setScaleMode(
-                    if (scaleMode == DisplayScaleMode.FIT) DisplayScaleMode.FILL else DisplayScaleMode.FIT,
-                )
-            },
-        )
-
-        if (zoomScale > SessionViewport.ZOOM_EPSILON) {
-            actions.add(
-                getString(R.string.zoom_reset_row, String.format(Locale.US, "%.1f", zoomScale)) to {
-                    resetZoom()
-                },
-            )
-        }
-
-        val qualityText = if (quality.automaticQuality) {
-            getString(R.string.quality_auto_button, quality.intent.label)
-        } else {
-            "${quality.height}p @ ${quality.fps} · ${quality.bitrateKbps / 1000}M"
-        }
-        actions.add(
-            getString(R.string.quality_menu_row, qualityText) to { showQuality() },
-        )
-
-        if (features != null && features.displays.size > 1 && !watchOnly) {
-            actions.add(
-                "${getString(R.string.display_title)} (${features.displays.size})" to { showDisplays() },
-            )
-        }
-
-        if (features?.clipboard == true && !watchOnly) {
-            actions.add(getString(R.string.clipboard_title) to { showClipboard() })
-        }
-
-        if (stream?.filesLimits?.value != null && !files.isBusy) {
-            actions.add(getString(R.string.files_send) to { pickFiles.launch(arrayOf("*/*")) })
-        }
-
-        val landscape = resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        if (touchLayout != null && landscape && !watchOnly) {
-            val padOn = TouchPadSetting.isOn(this)
-            actions.add(
-                getString(if (padOn) R.string.touch_pad_hide else R.string.touch_pad_show) to {
-                    toggleTouchPadSetting()
-                },
-            )
-            if (padOn) {
-                actions.add(
-                    getString(if (editingPad) R.string.touch_edit_done else R.string.touch_edit) to {
-                        togglePadEditor()
-                    },
-                )
-            }
-        }
-
-        if (hasPointer() && !watchOnly) {
-            actions.add(
-                getString(
-                    if (pointerCapture.isCaptured) {
-                        R.string.pointer_capture_on_description
-                    } else {
-                        R.string.pointer_capture_description
-                    },
-                ) to { togglePointerCapture() },
-            )
-        }
-
         if (developer) {
-            actions.add(
-                getString(
-                    if (statsVisible) {
-                        R.string.stats_toggle_hide
-                    } else {
-                        R.string.stats_toggle_show
-                    },
-                ) to {
-                    statsVisible = !statsVisible
-                },
-            )
-            actions.add(getString(R.string.pairing_title) to { showPairing() })
+            add(if (statsVisible) R.string.stats_toggle_hide else R.string.stats_toggle_show) { statsVisible = !statsVisible }
+            add(R.string.pairing_title) { showPairing() }
         }
 
         menuOpen = true
         root.removeCallbacks(autoHideControls)
-        OynaDialog(this)
-            .setTitle(R.string.controls_sheet_title)
-            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
-                actions[which].second.invoke()
-            }
-            .setNegativeButton(R.string.close, null)
-            .setOnDismissListener {
-                menuOpen = false
-                bumpControlsAutoHide()
-            }
-            .show()
+        moreItems = items
     }
 
     /**
@@ -1034,6 +1036,7 @@ class MainActivity : ComponentActivity() {
             launch {
                 stream.phase.collect { phase -> showPhase(stream, phase) }
             }
+            launch { sendPendingFiles(stream) }
             launch {
                 stream.failure.filterNotNull().collect { failure ->
                     // A typed refusal: show the exact message, keep the saved
@@ -1777,6 +1780,7 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         updateTouchPadVisibility()
+        bumpControlsAutoHide()
     }
 
     /**
@@ -2047,7 +2051,7 @@ class MainActivity : ComponentActivity() {
         var automatic by mutableStateOf(quality.automaticQuality)
         var respectBattery by mutableStateOf(quality.respectBatterySaver)
         val intentValues = StreamIntent.entries
-        val profile = QualityChoice(intentValues.map { it.label }, intentValues.indexOf(quality.intent))
+        val profile = QualityChoice(intentValues.map { getString(it.title) }, intentValues.indexOf(quality.intent))
         val resolutionChoice = QualityChoice(resolutionLabels, resolutionIndex)
         val fpsChoice = QualityChoice(fpsLabels, fpsValues.indexOf(selectedFps))
         val bitrateValues = (listOf(4_000, 8_000, 12_000, 20_000, 35_000, 50_000) + quality.bitrateKbps)
@@ -2203,6 +2207,14 @@ class MainActivity : ComponentActivity() {
         LinkGradeFfi.POOR -> 0xFFFF453A.toInt()
     }
 
+    private fun gradeWord(grade: LinkGradeFfi): String = getString(
+        when (grade) {
+            LinkGradeFfi.GOOD -> R.string.link_good
+            LinkGradeFfi.FAIR -> R.string.link_fair
+            LinkGradeFfi.POOR -> R.string.link_poor
+        },
+    )
+
     /** One second of numbers into the shared grader; the dot and a once-a-session hint follow it. */
     private fun gradeLink(report: StreamTelemetry.Report) {
         val stream = client ?: return
@@ -2215,13 +2227,7 @@ class MainActivity : ComponentActivity() {
             linkGrade = grade
             if (changed && stream.phase.value == StreamClient.Phase.LIVE) {
                 linkColor = gradeColor(grade)
-                linkDescription = getString(
-                    when (grade) {
-                        LinkGradeFfi.GOOD -> R.string.link_good
-                        LinkGradeFfi.FAIR -> R.string.link_fair
-                        LinkGradeFfi.POOR -> R.string.link_poor
-                    },
-                )
+                linkWord = gradeWord(grade)
             }
             if (hint) {
                 Toast.makeText(this, R.string.link_slow_hint, Toast.LENGTH_LONG).show()
@@ -2250,6 +2256,7 @@ class MainActivity : ComponentActivity() {
             StreamClient.Phase.ENDED -> 0xFFFF453A.toInt()
         }
         linkColor = dotColor
+        linkWord = if (phase == StreamClient.Phase.LIVE) gradeWord(linkGrade) else null
         if (phase != StreamClient.Phase.LIVE) {
             if (!controlsVisible) showControls(true)
             root.removeCallbacks(autoHideControls)
@@ -2258,6 +2265,7 @@ class MainActivity : ComponentActivity() {
         when (phase) {
             StreamClient.Phase.CONNECTING -> if (!developer) statusText = getString(R.string.session_opening, deviceName)
             StreamClient.Phase.LIVE -> {
+                hasBeenLive = true
                 if (developer) {
                     statusVisible = true
                 } else {
@@ -2303,7 +2311,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             statusVisible = true
             statusText = getString(R.string.add_waiting, deviceName)
-            val result = runCatching { stream.pairDevice { comparison -> askPairingComparison(comparison) } }
+            // A scanned code needs no digits compared, and a web page or another
+            // app can open the same link, so one from outside Oyna asks first.
+            val scanned = intent.getStringExtra("scanned")
+            if (scanned != null && !ScannedHere.has(scanned) && !confirmScanned()) return@launch finish()
+            val result = runCatching { stream.pairDevice(scanned) { comparison -> askPairingComparison(comparison) } }
             result.exceptionOrNull()?.let { Log.e("Oyna", "device pairing failed", it) }
             val outcome = result.getOrNull()
             val pairResult = outcome?.result
@@ -2352,6 +2364,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private suspend fun confirmScanned(): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        OynaDialog(this)
+            .setTitle(getString(R.string.add_title, deviceName))
+            .setMessage(R.string.add_scanned_message)
+            .setPositiveButton(R.string.card_add) { _, _ -> answer.complete(true) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { answer.complete(false) }
+            .show()
+        return answer.await()
     }
 
     /** Developer path: the pairing control in the session toolbar. */
@@ -2922,15 +2946,11 @@ class MainActivity : ComponentActivity() {
      * to toggle on its own.
      */
     private fun showPointerModeMenu() {
-        val selected = when {
-            trackpadMode -> 1
-            relativeMode -> 2
-            else -> 0
-        }
-        OynaDialog(this).setTitle(R.string.pointer_direct)
-            .setSingleChoiceItems(arrayOf(getString(R.string.pointer_direct), getString(R.string.pointer_trackpad),
-                getString(R.string.pointer_look)), selected) { _, index ->
-                setPointerMode(trackpad = index == 1, look = index == 2)
+        OynaDialog(this).setTitle(R.string.touch_mode)
+            .setSingleChoiceItems(TouchMode.entries.map { getString(it.label) }.toTypedArray(), touchMode().ordinal) { _, index ->
+                val next = TouchMode.entries[index]
+                TouchMode.save(this, next)
+                setPointerMode(trackpad = next == TouchMode.TRACKPAD, look = next == TouchMode.LOOK)
             }.setOnDismissListener { bumpControlsAutoHide() }.show()
     }
 
@@ -3123,39 +3143,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         return super.onKeyUp(keyCode, event)
-    }
-
-    private fun keysymFor(event: KeyEvent): Int {
-        val unicode = event.getUnicodeChar(event.metaState)
-        if (unicode > 0) {
-            return unicode
-        }
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_ENTER -> 0xFF0D
-            KeyEvent.KEYCODE_DEL -> 0xFF08
-            KeyEvent.KEYCODE_FORWARD_DEL -> 0xFFFF
-            KeyEvent.KEYCODE_ESCAPE -> 0xFF1B
-            KeyEvent.KEYCODE_TAB -> 0xFF09
-            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> 0xFFE1
-            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> 0xFFE3
-            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> 0xFFE9
-            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> 0xFFE7
-            KeyEvent.KEYCODE_DPAD_LEFT -> 0xFF51
-            KeyEvent.KEYCODE_DPAD_UP -> 0xFF52
-            KeyEvent.KEYCODE_DPAD_RIGHT -> 0xFF53
-            KeyEvent.KEYCODE_DPAD_DOWN -> 0xFF54
-            KeyEvent.KEYCODE_MOVE_HOME -> 0xFF50
-            KeyEvent.KEYCODE_MOVE_END -> 0xFF57
-            KeyEvent.KEYCODE_PAGE_UP -> 0xFF55
-            KeyEvent.KEYCODE_PAGE_DOWN -> 0xFF56
-            else -> {
-                if (event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
-                    0xFFBE + (event.keyCode - KeyEvent.KEYCODE_F1)
-                } else {
-                    0
-                }
-            }
-        }
     }
 
     override fun onResume() {
@@ -3369,7 +3356,8 @@ class MainActivity : ComponentActivity() {
         private const val DEFAULT_PORT = RememberedDevices.DEFAULT_PORT
         private const val RELATIVE_SENSITIVITY = 1.75f
         private const val GAMEPAD_SENSITIVITY = 14f
-        private const val AUTO_HIDE_CONTROLS_MS = 3_500L
+        private const val AUTO_HIDE_CONTROLS_MS = 2_000L
+        private const val FILE_LIMITS_WAIT_MS = 5_000L
         /**
          * Jitter buffer ceiling. It bounds added latency; outages longer than
          * this (e.g. Bluetooth coexistence slices) show as a brief hitch.
@@ -3377,5 +3365,43 @@ class MainActivity : ComponentActivity() {
         private const val COEX_STALL_MS = 150
         private const val COEX_WINDOW_SECONDS = 8
         private const val COEX_STALLED_SECONDS = 5
+    }
+}
+
+/** The X11 key code the hosts expect for a phone or hardware key, or 0. */
+internal fun keysymFor(event: KeyEvent): Int {
+    // Enter and Tab have control characters (10, 9) that no host knows, so
+    // only printable ones pass. With Ctrl, Alt or Meta held a letter has no
+    // character at all: send the plain letter, the host holds the modifier.
+    val shift = event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON)
+    val unicode = event.getUnicodeChar(event.metaState).takeIf { it != 0 } ?: event.getUnicodeChar(shift)
+    if (unicode >= 0x20) {
+        return unicode
+    }
+    return when (event.keyCode) {
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> 0xFF0D
+        KeyEvent.KEYCODE_DEL -> 0xFF08
+        KeyEvent.KEYCODE_FORWARD_DEL -> 0xFFFF
+        KeyEvent.KEYCODE_ESCAPE -> 0xFF1B
+        KeyEvent.KEYCODE_TAB -> 0xFF09
+        KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> 0xFFE1
+        KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> 0xFFE3
+        KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> 0xFFE9
+        KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> 0xFFE7
+        KeyEvent.KEYCODE_DPAD_LEFT -> 0xFF51
+        KeyEvent.KEYCODE_DPAD_UP -> 0xFF52
+        KeyEvent.KEYCODE_DPAD_RIGHT -> 0xFF53
+        KeyEvent.KEYCODE_DPAD_DOWN -> 0xFF54
+        KeyEvent.KEYCODE_MOVE_HOME -> 0xFF50
+        KeyEvent.KEYCODE_MOVE_END -> 0xFF57
+        KeyEvent.KEYCODE_PAGE_UP -> 0xFF55
+        KeyEvent.KEYCODE_PAGE_DOWN -> 0xFF56
+        else -> {
+            if (event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
+                0xFFBE + (event.keyCode - KeyEvent.KEYCODE_F1)
+            } else {
+                0
+            }
+        }
     }
 }

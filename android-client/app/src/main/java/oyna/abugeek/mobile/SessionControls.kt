@@ -21,6 +21,28 @@ internal val Glass = Color(0xE614171E)
 internal val Ink = Color.White
 internal val Pill = CircleShape
 
+internal val AudioOutputRoute.label: Int
+    get() = when (this) {
+        AudioOutputRoute.THIS_DEVICE -> R.string.audio_output_client
+        AudioOutputRoute.HOST -> R.string.audio_output_host
+        AudioOutputRoute.BOTH -> R.string.audio_output_both
+    }
+
+internal val StreamIntent.title: Int
+    get() = when (this) {
+        StreamIntent.SAVER -> R.string.intent_saver
+        StreamIntent.BALANCED -> R.string.intent_balanced
+        StreamIntent.QUALITY -> R.string.intent_quality
+        StreamIntent.LATENCY -> R.string.intent_latency
+    }
+
+internal val TouchMode.label: Int
+    get() = when (this) {
+        TouchMode.DIRECT -> R.string.pointer_direct
+        TouchMode.TRACKPAD -> R.string.pointer_trackpad
+        TouchMode.LOOK -> R.string.pointer_look
+    }
+
 @Composable
 internal fun OpeningCurtain(opening: Boolean) {
     val fraction by animateFloatAsState(if (opening) 0f else 1f, tween(280))

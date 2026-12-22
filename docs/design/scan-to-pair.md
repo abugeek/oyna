@@ -15,7 +15,10 @@ Context: [phase-0-core-and-trust.md](phase-0-core-and-trust.md) §2,
 2. On the phone or tablet, open Oyna (or the system camera) and point it at the
    code.
 3. The computer asks one question: **"Add Aziza's iPhone?"** with **Add** and
-   **Not now**. The phone asks nothing; scanning was its answer.
+   **Not now**. The phone asks nothing after a scan inside Oyna; scanning was
+   its answer. A link from outside Oyna, which includes the system camera, a
+   web page and other apps, asks on the phone first, because Oyna can't tell
+   who opened it (owner, 2026-12-22).
 4. Bloom and the dutar pluck on both. The phone joins your device group.
 
 No digits and no emblems to compare. Comparing and typing the code stay for
@@ -143,6 +146,7 @@ code for another phone. Laptop webcams don't scan in this version.
 | Someone photographs the QR from across the room | Within 30 s and on the same LAN, they could try first. The computer still shows **their** device name and needs **Add**. The rotation and single use limit the window. |
 | A scammer asks the victim to send a photo of the screen | The scammer must be on the victim's LAN (no relay pairing, §3.4) and still needs the victim to tap **Add** on a name they don't know. The Add sheet carries the same warning as consent: "Only add your own devices." |
 | A fake QR on someone else's screen | The phone pairs with the device whose screen it scanned, as with comparing codes on that screen. The phone shows the device's name on success, and the pairing can be removed from any device. |
+| A web page or another app opens a pairing link | The phone asks "Add …?" first and pairs only on **Add**. |
 | Brute force of the proof | 256-bit secret, 5 tries per 30 s. |
 | Linking a photographed QR to a device | Not possible: no name or id in the payload, and the key tag changes with every secret. |
 

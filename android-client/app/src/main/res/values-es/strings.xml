@@ -84,8 +84,7 @@
     <string name="session_firewall_or_unreachable">No se puede conectar con %1$s. Si ya está compartiendo, permite Oyna en el firewall de %1$s o comprueba que ambos dispositivos estén en la misma red.</string>
     <string name="session_try_anyway">Intentar de todos modos</string>
     <string name="scan_qr_button">Escanear QR</string>
-    <string name="scan_qr_code">Escanear código QR</string>
-    <string name="scan_qr_prompt">Escanea el código QR en tu PC o Mac</string>
+    <string name="scan_qr_prompt">Apunta la cámara al código de tu otro dispositivo</string>
     <string name="scan_qr_invalid">No es un código QR de vinculación de Oyna</string>
     <string name="settings_language">Idioma</string>
     <string name="language_system">Predeterminado del sistema</string>
@@ -140,9 +139,7 @@
     <string name="pair_type_unknown">Introduce los seis dígitos que muestra el otro dispositivo.</string>
     <string name="pair_cant_see_unknown">Puedes escribir aquí el código del otro dispositivo, o mostrar este código y escribirlo allí.</string>
     <string name="controls_more_description">Más controles de sesión</string>
-    <string name="controls_hide_description">Ocultar controles</string>
     <string name="controls_show_description">Mostrar controles de sesión</string>
-    <string name="controls_sheet_title">Controles de sesión</string>
     <string name="audio_output_title">Salida de audio</string>
     <string name="audio_output_client">Este dispositivo</string>
     <string name="audio_output_client_detail">Este dispositivo (silenciar host)</string>
@@ -152,12 +149,9 @@
     <string name="audio_output_both_detail">Ambos (este dispositivo y host)</string>
     <string name="display_scale_fit">Ajustar a pantalla</string>
     <string name="display_scale_fill">Llenar pantalla</string>
-    <string name="display_scale_row">Pantalla: %1$s</string>
     <string name="zoom_reset_chip">%1$s× · Restablecer</string>
     <string name="zoom_reset_row">Restablecer zoom (%1$s×)</string>
-    <string name="quality_menu_row">Calidad · %1$s</string>
     <string name="quality_bitrate_max">Tasa máxima de bits</string>
-    <string name="audio_menu_row">Audio · %1$s</string>
     <string name="stats_toggle_show">Mostrar estadísticas técnicas</string>
     <string name="stats_toggle_hide">Ocultar estadísticas técnicas</string>
     <string name="hint_three_finger_controls">Consejo: toca la barra superior o toca con tres dedos para los controles; pellizca para hacer zoom.</string>
@@ -180,7 +174,6 @@
     <string name="pair_my_devices_soft_cap">Ya tienes %1$d dispositivos en Mis dispositivos. ¿Todos son tuyos?</string>
     <string name="pair_downgraded_from_mine">Guardado. La otra persona no lo añadió a Mis dispositivos.</string>
     <string name="consent_save_device">Guardar este dispositivo</string>
-    <string name="device_name_edit">Cambiar el nombre de este dispositivo</string>
     <string name="device_name_edit_title">Nombre del dispositivo</string>
     <string name="stale_review_message">No visto en 90 días: %1$s. ¿Sigue siendo tuyo?</string>
     <string name="stale_keep">Conservar</string>
@@ -190,7 +183,6 @@
     <string name="my_device_remove_confirm_message">Lo elimina de todos tus dispositivos.</string>
     <string name="saved_devices_title">Guardados</string>
     <string name="saved_devices_empty">Los dispositivos guardados aparecen aquí.</string>
-    <string name="saved_devices_footer">Los dispositivos guardados se conectan uno a uno y nunca se unen a Mis dispositivos.</string>
     <string name="saved_ask_each_time">Preguntarme cada vez</string>
     <string name="saved_perm_clipboard">Portapapeles</string>
     <string name="saved_perm_files">Archivos</string>
@@ -198,7 +190,6 @@
     <string name="saved_make_mine_confirm_title">¿Añadir %1$s a Mis dispositivos?</string>
     <string name="saved_make_mine_error">No se pudo añadir este dispositivo a Mis dispositivos.</string>
     <string name="saved_update_error">No se pudo actualizar el ajuste del dispositivo.</string>
-    <string name="device_rename_local">Apodo</string>
     <string name="device_rename_local_title">Cambiar el nombre de %1$s en este dispositivo</string>
     <string name="device_rename_local_hint">Déjalo en blanco para usar %1$s</string>
     <string name="hint_first_session">Consejo: toca para hacer clic, desliza dos dedos para desplazarte, ⌨ para el teclado, ✕ para terminar.</string>
@@ -285,7 +276,6 @@
     <string name="host_notification_viewing_watch">Puede mirar pero no tocar. Toca Detener para terminar ahora.</string>
     <string name="host_history_guest">Invitado</string>
     <string name="host_history_title">Sesiones recientes</string>
-    <string name="host_history_open">Ver sesiones recientes</string>
     <string name="host_history_empty">Nadie se ha conectado a este teléfono todavía.</string>
     <string name="host_history_control">Usó toques y teclas</string>
     <string name="host_history_watch">Solo miró</string>

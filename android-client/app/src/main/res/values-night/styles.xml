@@ -41,6 +41,8 @@
   <item name="android:textColorPrimary">@color/m3_on_surface</item>
   <item name="android:textColorSecondary">@color/m3_on_surface_variant</item>
   <item name="android:fontFamily">sans</item>
+  <!-- Before Android 15 the bar is filled with the dark primary, which hides its icons. -->
+  <item name="android:statusBarColor">@color/m3_surface</item>
   <item name="android:windowLightStatusBar">false</item>
   <item name="android:windowLightNavigationBar">false</item>
  </style>

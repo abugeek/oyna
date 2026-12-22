@@ -84,8 +84,7 @@
     <string name="session_firewall_or_unreachable">%1$s qurilmasiga ulanib bo‘lmadi. Ulashish yoqilgan bo‘lsa, %1$s xavfsizlik devorida (Firewall) Oyna uchun ruxsat bering yoki ikkala qurilma bir tarmoqda ekanini tekshiring.</string>
     <string name="session_try_anyway">Baribir urinish</string>
     <string name="scan_qr_button">QR skanerlash</string>
-    <string name="scan_qr_code">QR-kodni skanerlash</string>
-    <string name="scan_qr_prompt">Kompyuter yoki Mac ekranidagi QR-kodni skanerlang</string>
+    <string name="scan_qr_prompt">Kamerani boshqa qurilmangizdagi kodga qarating</string>
     <string name="scan_qr_invalid">Bu Oyna ulanish QR-kodi emas</string>
     <string name="settings_language">Til</string>
     <string name="language_system">Tizim tili</string>
@@ -146,7 +145,6 @@
     <string name="pair_my_devices_soft_cap">Qurilmalarimda allaqachon %1$d ta qurilma bor. Ularning hammasi siznikimi?</string>
     <string name="pair_downgraded_from_mine">Saqlandi. Boshqa odam uni Qurilmalarimga qo‘shmadi.</string>
     <string name="consent_save_device">Ushbu qurilmani saqlash</string>
-    <string name="device_name_edit">Qurilma nomini o‘zgartirish</string>
     <string name="device_name_edit_title">Qurilma nomi</string>
     <string name="stale_review_message">90 kundan beri ko‘rinmadi: %1$s. Hali ham siznikimi?</string>
     <string name="stale_keep">Qoldirish</string>
@@ -156,7 +154,6 @@
     <string name="my_device_remove_confirm_message">Uni barcha qurilmalaringizdan olib tashlaydi.</string>
     <string name="saved_devices_title">Saqlangan</string>
     <string name="saved_devices_empty">Saqlangan qurilmalar shu yerda chiqadi.</string>
-    <string name="saved_devices_footer">Saqlangan qurilmalar yakka tartibda ulanadi va Qurilmalarimga kirmaydi.</string>
     <string name="saved_ask_each_time">Har safar mendan so‘rash</string>
     <string name="saved_perm_clipboard">Almashish buferi</string>
     <string name="saved_perm_files">Fayllar</string>
@@ -164,7 +161,6 @@
     <string name="saved_make_mine_confirm_title">%1$s Qurilmalarimga qo‘shilsinmi?</string>
     <string name="saved_make_mine_error">Ushbu qurilmani Qurilmalarimga qo‘shib bo‘lmadi.</string>
     <string name="saved_update_error">Qurilma sozlamasini yangilab bo‘lmadi.</string>
-    <string name="device_rename_local">Taxallus</string>
     <string name="device_rename_local_title">%1$s nomini shu qurilmada o‘zgartirish</string>
     <string name="device_rename_local_hint">%1$s nomini ishlatish uchun bo‘sh qoldiring</string>
     <string name="hint_first_session">Maslahat: bosish uchun teging, aylantirish uchun ikki barmoq bilan suring, klaviatura uchun ⌨, tugatish uchun ✕.</string>
@@ -226,9 +222,7 @@
     <string name="onboarding_pair_find_nearby">Yaqindagi qurilmalarni topish</string>
     <string name="onboarding_pair_open_offer">Qurilma bu telefonni qo‘shishini kutish</string>
     <string name="controls_more_description">Boshqa boshqaruvlar</string>
-    <string name="controls_hide_description">Panelni yashirish</string>
     <string name="controls_show_description">Boshqaruv panelini ko‘rsatish</string>
-    <string name="controls_sheet_title">Seans boshqaruvi</string>
     <string name="audio_output_title">Ovoz chiqishi</string>
     <string name="audio_output_client">Shu qurilma</string>
     <string name="audio_output_client_detail">Shu qurilma (kompyuter ovozsiz)</string>
@@ -238,12 +232,9 @@
     <string name="audio_output_both_detail">Ikkalasi (telefon va kompyuter)</string>
     <string name="display_scale_fit">Ekranga moslash</string>
     <string name="display_scale_fill">To‘liq ekran</string>
-    <string name="display_scale_row">Ekran: %1$s</string>
     <string name="zoom_reset_chip">%1$s× · Tiklash</string>
     <string name="zoom_reset_row">Masshtabni tiklash (%1$s×)</string>
-    <string name="quality_menu_row">Sifat · %1$s</string>
     <string name="quality_bitrate_max">Maks. bitreyt</string>
-    <string name="audio_menu_row">Ovoz · %1$s</string>
     <string name="stats_toggle_show">Texnik statistikani ko‘rsatish</string>
     <string name="stats_toggle_hide">Texnik statistikani yashirish</string>
     <string name="hint_three_finger_controls">Maslahat: boshqaruv uchun yuqori chiziqqa bosing yoki uch barmoq bilan teging; kattalashtirish uchun ikki barmoq bilan cho‘zing.</string>
@@ -281,7 +272,6 @@
     <string name="host_notification_viewing_watch">U ko‘ra oladi, lekin boshqara olmaydi. Hozir tugatish uchun To‘xtatishni bosing.</string>
     <string name="host_history_guest">Mehmon</string>
     <string name="host_history_title">So‘nggi seanslar</string>
-    <string name="host_history_open">So‘nggi seanslarni ko‘rish</string>
     <string name="host_history_empty">Bu telefonga hali hech kim ulanmagan.</string>
     <string name="host_history_control">Teginish va tugmalardan foydalandi</string>
     <string name="host_history_watch">Faqat kuzatdi</string>
@@ -299,4 +289,7 @@
     <string name="session_gesture_guide_watch">Masshtabni o‘zgartirish uchun barmoqlarni yaqinlashtiring yoki uzoqlashtiring.\n\nBoshqaruv uchun yuqori chiziqqa yoki ekranga uch barmoq bilan teging.</string>
     <string name="session_gestures">Imo-ishoralar</string>
     <string name="session_gesture_guide">Bosish uchun teging. O‘ng tugma uchun ikki barmoq bilan teging.\n\nIkki barmoq bilan suring. Masshtabni o‘zgartirish uchun barmoqlarni yaqinlashtiring yoki uzoqlashtiring.\n\nBoshqaruv uchun yuqori chiziqqa yoki ekranga uch barmoq bilan teging.</string>
+    <string name="forget_everything">Hammasini unutish…</string>
+    <string name="forget_everything_done">Hammasi unutildi</string>
+    <string name="forget_everything_cancelled">Hech narsa o‘chirilmadi</string>
 </resources>

@@ -160,10 +160,6 @@ class ScreenHostService : Service() {
         startForeground(NOTIFICATION_ID, sharingNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     }
 
-    /** Who is on this screen now, for the notification; null when no one is. */
-    @Volatile private var viewerName: String? = null
-    @Volatile private var viewerControls = false
-
     private fun refreshNotification() {
         if (!running.get()) return
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, sharingNotification())
@@ -1486,6 +1482,8 @@ class ScreenHostService : Service() {
     override fun onDestroy() {
         isSharing = false
         isPaused = false
+        viewerName = null
+        viewerControls = false
         running.set(false)
         releaseWifiLock()
         runCatching { broadcastSocket?.close() }
@@ -1645,6 +1643,11 @@ class ScreenHostService : Service() {
             private set
         /** True while viewers see a frozen picture (F10 Pause). */
         @Volatile var isPaused = false
+            private set
+        /** Who is on this screen now, for the notification and This phone; null when no one is. */
+        @Volatile var viewerName: String? = null
+            private set
+        @Volatile var viewerControls = false
             private set
         const val ACTION_STOP = "oyna.abugeek.mobile.STOP_HOST"
         const val ACTION_PAUSE = "oyna.abugeek.mobile.PAUSE_HOST"

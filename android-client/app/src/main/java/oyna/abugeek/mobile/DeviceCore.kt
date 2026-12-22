@@ -22,6 +22,8 @@ import uniffi.oyna_core_ffi.KeyStoreFailure
 import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.PlatformKeyStore
 
+private const val FORGET_REASON = "Forget everything"
+
 /**
  * The core's wrapping key in Android Keystore.
  *
@@ -57,6 +59,15 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     override fun authenticate(reason: String) = authenticate(reason, reuseGrace = true)
+
+    /** The core gives its reasons in English; what the person approves is shown in their language. */
+    private fun promptTitle(context: Context, reason: String): String = when (reason) {
+        "Add a device", "Save this device" -> context.getString(R.string.this_device_add)
+        "Add to My Devices" -> context.getString(R.string.saved_make_mine)
+        "Remove a device" -> context.getString(R.string.trusted_remove)
+        FORGET_REASON -> context.getString(R.string.forget_everything)
+        else -> reason
+    }
 
     /**
      * Asks for the unlock, or reuses a recent one.
@@ -99,8 +110,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         var verified = false
         val cancellation = CancellationSignal()
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle("Add a device")
-            .setSubtitle(reason)
+            .setTitle(promptTitle(activity, reason))
             .setAllowedAuthenticators(allowed)
             .build()
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -261,7 +271,7 @@ object DeviceCore {
     fun forgetEverything(context: Context): Boolean {
         val keyStore = AndroidPlatformKeyStore()
         try {
-            keyStore.authenticate("Forget this phone's Oyna identity, pairings and settings", reuseGrace = false)
+            keyStore.authenticate(FORGET_REASON, reuseGrace = false)
         } catch (denied: KeyStoreFailure) {
             Log.i(TAG, "forget everything cancelled: ${denied.message}")
             return false
@@ -274,7 +284,9 @@ object DeviceCore {
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             .takeIf { it.containsAlias("oyna-host-identity-v2") }
             ?.deleteEntry("oyna-host-identity-v2") }
-        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding")) {
+        HostSessionHistory.clear(context)
+        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing", "oyna_settings", "oyna_onboarding",
+            "session_controls", HostActivity.PREFS)) {
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
         unlockTimestamp = 0

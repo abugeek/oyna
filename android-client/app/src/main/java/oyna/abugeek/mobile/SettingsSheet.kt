@@ -2,7 +2,6 @@ package oyna.abugeek.mobile
 
 import android.content.Intent
 import android.util.Log
-import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -14,22 +13,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import uniffi.oyna_viewer_ffi.RightSideModeFfi
 
-class SettingsSheet(
-    private val activity: ConnectActivity,
-    private val showTrustedDevices: () -> Unit,
-) {
-    private var versionTaps = 0
+class SettingsSheet(private val activity: ConnectActivity) {
     private var developer by mutableStateOf(DeveloperMode.isOn(activity))
     private var name by mutableStateOf(DeviceCore.deviceName(activity))
-
-    @Composable
-    private fun Item(title: String, detail: String? = null, click: (() -> Unit)? = null) {
-        val target = if (click == null) Modifier else Modifier.clickable(onClick = click)
-        Column(Modifier.fillMaxWidth().then(target).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-            Text(title)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
-    }
 
     @Composable
     private fun Toggle(label: Int, initial: Boolean, detail: (Boolean) -> Int, update: (Boolean) -> Unit) {
@@ -40,87 +26,149 @@ class SettingsSheet(
         }
     }
 
+    /** A row that shows the current choice and opens the list to change it. */
     @Composable
-    fun Screen() = Form {
-        LaunchedEffect(Unit) { name = DeviceCore.deviceName(activity) }
-        Section(R.string.settings_name)
-        Item(name, stringResource(R.string.settings_name_detail)) { activity.editName { name = it } }
-        Section(R.string.settings_language)
-        Item(AppLanguage.label(activity)) { pickLanguage() }
-        Section(R.string.trusted_title)
-        Item(stringResource(R.string.settings_trusted_open), click = showTrustedDevices)
-        Section(R.string.settings_controllers)
-        Toggle(R.string.settings_touch_pad, TouchPadSetting.isOn(activity), { R.string.settings_touch_pad_detail }) {
-            TouchPadSetting.set(activity, it)
-        }
-        val modes = listOf(RightSideModeFfi.RIGHT_STICK, RightSideModeFfi.RELATIVE_MOUSE)
-        val choices = arrayOf(
-            activity.getString(R.string.settings_touch_right_side_stick),
-            activity.getString(R.string.settings_touch_right_side_mouse),
-        )
-        val modeTitle = activity.getString(R.string.settings_touch_right_side)
-        fun selectedMode() = modes.indexOf(TouchPadLayoutStore.rightSide(activity)).coerceAtLeast(0)
-        var selected by remember { mutableIntStateOf(selectedMode()) }
-        Item(modeTitle, choices[selected]) {
-            OynaDialog(activity).setTitle(modeTitle).setSingleChoiceItems(choices, selected) { _, index ->
-                TouchPadLayoutStore.setRightSide(activity, modes[index])
+    private fun Choice(title: Int, labels: List<String>, initial: Int, unset: String = "", choose: (Int) -> Unit) {
+        var selected by remember { mutableIntStateOf(initial) }
+        RowItem(stringResource(title), value = labels.getOrElse(selected) { unset }) {
+            OynaDialog(activity).setTitle(title).setSingleChoiceItems(labels.toTypedArray(), selected) { _, index ->
+                choose(index)
                 selected = index
             }.setNegativeButton(android.R.string.cancel, null).show()
         }
-        Toggle(R.string.settings_touch_larger, TouchPadLayoutStore.scale(activity) > 100,
-            { if (it) R.string.settings_touch_larger_on else R.string.settings_touch_larger_off }) {
-            TouchPadLayoutStore.setScale(activity, if (it) 150 else 100)
+    }
+
+    @Composable
+    fun Screen() = Form {
+        LaunchedEffect(Unit) { name = DeviceCore.deviceName(activity) }
+        Section(R.string.settings_general)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_name), value = name) { activity.editName { name = it } }
+            RowItem(stringResource(R.string.settings_language), value = AppLanguage.label(activity)) { pickLanguage() }
+            val roles = listOf(OnboardingPrefs.ROLE_BOTH, OnboardingPrefs.ROLE_VIEW, OnboardingPrefs.ROLE_SHARE)
+            Choice(R.string.settings_role, listOf(
+                stringResource(R.string.settings_role_both),
+                stringResource(R.string.onboarding_role_view_title),
+                stringResource(R.string.onboarding_role_share_title),
+            ), roles.indexOf(OnboardingPrefs.role(activity))) { OnboardingPrefs.setRole(activity, roles[it]) }
         }
-        Toggle(R.string.settings_controller_mouse, ControllerMouseMode.isOn(activity),
-            { R.string.settings_controller_mouse_detail }) { ControllerMouseMode.set(activity, it) }
+        Section(R.string.settings_in_session)
+        RowGroup {
+            val quality = remember { StreamQuality.load(activity) }
+            Choice(R.string.settings_picture,
+                StreamIntent.entries.map { stringResource(R.string.quality_auto_button, stringResource(it.title)) },
+                if (quality.automaticQuality) quality.intent.ordinal else -1,
+                unset = stringResource(R.string.quality_custom)) {
+                StreamQuality.save(activity, StreamQuality.load(activity)
+                    .copy(automaticQuality = true, intent = StreamIntent.entries[it]))
+            }
+            Choice(R.string.settings_sound, AudioOutputRoute.entries.map { stringResource(it.label) },
+                AudioOutputRoute.load(activity).ordinal) { AudioOutputRoute.save(activity, AudioOutputRoute.entries[it]) }
+            Choice(R.string.touch_mode, TouchMode.entries.map { stringResource(it.label) },
+                TouchMode.load(activity).ordinal) { TouchMode.save(activity, TouchMode.entries[it]) }
+            RowItem(stringResource(R.string.settings_controllers)) { showControllers() }
+        }
+        Section(R.string.settings_privacy)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_stored)) { showStored() }
+            RowItem(stringResource(R.string.forget_everything), danger = true) { confirmForgetEverything() }
+        }
         Section(R.string.settings_help)
-        Item(stringResource(R.string.settings_get_to_know)) { showGetToKnowOyna() }
-        Item(stringResource(R.string.settings_replay_onboarding)) {
-            activity.startActivity(Intent(activity, OnboardingActivity::class.java).putExtra(OnboardingActivity.EXTRA_REPLAY, true))
-        }
-        Item(stringResource(R.string.settings_touch_help))
-        if (developer) {
-            Section(R.string.settings_developer)
-            Item(stringResource(R.string.settings_open_address)) { openByAddress() }
-            Item(stringResource(R.string.settings_sharing_options)) {
-                activity.startActivity(Intent(activity, HostActivity::class.java))
+        RowGroup {
+            RowItem(stringResource(R.string.settings_get_to_know)) { showGetToKnowOyna() }
+            RowItem(stringResource(R.string.settings_replay_onboarding)) {
+                activity.startActivity(Intent(activity, OnboardingActivity::class.java).putExtra(OnboardingActivity.EXTRA_REPLAY, true))
             }
-            Item(stringResource(R.string.settings_developer_off)) {
-                developer = false
-                DeveloperMode.set(activity, false)
-            }
+            RowItem(stringResource(R.string.settings_report)) { sendReport() }
         }
         Section(R.string.settings_about)
-        Item(stringResource(R.string.settings_version), versionName()) {
-            if (++versionTaps >= 5) {
-                versionTaps = 0
-                activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                developer = !developer
-                DeveloperMode.set(activity, developer)
+        RowGroup {
+            RowItem(stringResource(R.string.settings_version), value = versionName())
+            RowSwitch(stringResource(R.string.settings_show_developer), developer) {
+                developer = it
+                DeveloperMode.set(activity, it)
+            }
+            if (developer) RowItem(stringResource(R.string.settings_sharing_options)) {
+                activity.startActivity(Intent(activity, HostActivity::class.java))
             }
         }
-        TextButton({ confirmForgetEverything() }) {
-            Text(stringResource(R.string.forget_everything), color = MaterialTheme.colorScheme.error)
-        }
+    }
+
+    private fun showControllers() {
+        OynaDialog(activity).setTitle(R.string.settings_controllers).content {
+            Toggle(R.string.settings_touch_pad, TouchPadSetting.isOn(activity), { R.string.settings_touch_pad_detail }) {
+                TouchPadSetting.set(activity, it)
+            }
+            Toggle(R.string.settings_touch_larger, TouchPadLayoutStore.scale(activity) > 100,
+                { if (it) R.string.settings_touch_larger_on else R.string.settings_touch_larger_off }) {
+                TouchPadLayoutStore.setScale(activity, if (it) 150 else 100)
+            }
+            Toggle(R.string.settings_controller_mouse, ControllerMouseMode.isOn(activity),
+                { R.string.settings_controller_mouse_detail }) { ControllerMouseMode.set(activity, it) }
+            val modes = listOf(RightSideModeFfi.RIGHT_STICK, RightSideModeFfi.RELATIVE_MOUSE)
+            Choice(R.string.settings_touch_right_side, listOf(
+                stringResource(R.string.settings_touch_right_side_stick),
+                stringResource(R.string.settings_touch_right_side_mouse),
+            ), modes.indexOf(TouchPadLayoutStore.rightSide(activity)).coerceAtLeast(0)) {
+                TouchPadLayoutStore.setRightSide(activity, modes[it])
+            }
+        }.setPositiveButton(R.string.close, null).show()
+    }
+
+    /** Everything this app keeps on the phone. [DeviceCore.forgetEverything] deletes the same list. */
+    private fun showStored() {
+        OynaDialog(activity).setTitle(R.string.settings_stored).setMessage(R.string.stored_subtitle).content {
+            listOf(
+                R.string.stored_identity to R.string.stored_identity_detail,
+                R.string.trusted_title to R.string.stored_devices_detail,
+                R.string.stored_opened to R.string.stored_opened_detail,
+                R.string.host_history_title to R.string.stored_history_detail,
+                R.string.settings_title to R.string.stored_settings_detail,
+            ).forEach { (title, detail) ->
+                Section(title)
+                Text(stringResource(detail))
+            }
+        }.setPositiveButton(R.string.close, null).show()
+    }
+
+    /** Opens the share sheet with what helps to answer a problem; no names, addresses or keys. */
+    private fun sendReport() {
+        val report = "Oyna ${versionName()}\n" +
+            "Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.VERSION.SDK_INT})\n" +
+            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n" +
+            "Picture: ${StreamQuality.load(activity).summary}\n"
+        activity.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report),
+            activity.getString(R.string.settings_report),
+        ))
     }
 
     private fun versionName(): String =
         runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull() ?: "?"
 
-    /** Shared by the empty device list and technical settings. */
-    fun openByAddress() {
+    /** Another person's device, for one visit: view only until they allow more, and nothing is saved. */
+    fun helpOnce(nearby: List<Pair<String, () -> Unit>>) = openByAddress(oneOff = true, nearby)
+
+    fun openByAddress(oneOff: Boolean = false, nearby: List<Pair<String, () -> Unit>> = emptyList()) {
         val prefs = activity.getSharedPreferences(RememberedDevices.PREFS, android.content.Context.MODE_PRIVATE)
         val host = FormField(prefs.getString(RememberedDevices.KEY_HOST, "").orEmpty())
         val port = FormField(prefs.getInt(RememberedDevices.KEY_PORT, RememberedDevices.DEFAULT_PORT).toString())
         val code = FormField()
-        var getHelp by mutableStateOf(false)
-        val created = OynaDialog(activity).setTitle(R.string.settings_open_address)
+        val created = OynaDialog(activity).setTitle(if (oneOff) R.string.add_help_once else R.string.settings_open_address)
+        if (oneOff) created.setMessage(R.string.add_help_once_detail)
+        created
             .content {
+                if (nearby.isNotEmpty()) {
+                    Section(R.string.devices_nearby)
+                    RowGroup { nearby.forEach { (name, open) -> RowItem(name) { created.dismiss(); open() } } }
+                    Section(R.string.settings_open_address)
+                }
                 host.Input(stringResource(R.string.console_address_hint))
                 port.Input(stringResource(R.string.console_port), numeric = true)
-                code.Input(stringResource(R.string.console_pairing), secret = true)
-                Text(stringResource(R.string.console_pairing_hint))
-                Option(stringResource(R.string.console_one_off), getHelp) { getHelp = it }
+                if (!oneOff) {
+                    code.Input(stringResource(R.string.console_pairing), secret = true)
+                    Text(stringResource(R.string.console_pairing_hint))
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
         created.validate(R.string.console_connect) {
@@ -140,7 +188,7 @@ class SettingsSheet(
                 invite.getQueryParameter("code")?.let { pairing = it }
             }
             when {
-                address.isEmpty() || address.any { it.isWhitespace() } -> host.error = activity.getString(R.string.console_address_error)
+                address.isEmpty() || address.any { it.isWhitespace() || it == '/' } -> host.error = activity.getString(R.string.console_address_error)
                 number == null || number !in 1..65535 -> port.error = activity.getString(R.string.console_port_error)
                 else -> {
                     prefs.edit().putString(RememberedDevices.KEY_HOST, address).putInt(RememberedDevices.KEY_PORT, number).apply()
@@ -149,7 +197,7 @@ class SettingsSheet(
                         .putExtra("port", number)
                         .putExtra("name", address)
                     if (pairing.isNotEmpty()) launch.putExtra("pairing", pairing)
-                    if (getHelp) launch.putExtra("oneOff", true)
+                    if (oneOff) launch.putExtra("oneOff", true)
                     created.dismiss()
                     activity.startActivity(launch)
                 }
@@ -164,6 +212,7 @@ class SettingsSheet(
                 R.string.onboarding_conn_saved_title to R.string.get_to_know_saved,
                 R.string.onboarding_conn_mine_title to R.string.get_to_know_mine,
                 R.string.get_to_know_sharing_title to R.string.get_to_know_sharing,
+                R.string.session_gestures to R.string.session_gesture_guide,
             )
             for ((titleRes, detailRes) in sections) {
                 Section(titleRes)

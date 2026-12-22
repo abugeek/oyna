@@ -69,6 +69,7 @@ data class PairingComparison(
  */
 internal object CoreTls {
     private const val BUFFER = 16 * 1024
+    private const val SCAN_ANSWER_TIMEOUT_MS = 120_000
 
     fun connect(core: Core, socket: Socket, pairing: Boolean): TlsSession {
         val session = core.startClientSession(pairing)
@@ -216,6 +217,32 @@ internal object CoreTls {
     }
 
     /**
+     * Pairs with the computer whose code this phone scanned. The code carries
+     * the proof, so nobody compares digits here; the person at the computer
+     * still says yes, and that is what the last read waits for.
+     */
+    fun pairScan(core: Core, socket: Socket, payload: String): PairOutcome {
+        val session = connect(core, socket, pairing = true)
+        val input = TlsInput(socket, session)
+        val output = TlsOutput(socket, session)
+        val start = core.beginPairingScanInitiator(session.pairingBinding(), payload)
+        writeFrame(output, start.message)
+        val reveal = start.session.handleMessage(readFrame(input))
+            ?: throw IOException("the host did not send a pairing response")
+        writeFrame(output, reveal)
+        writeFrame(output, start.session.scanProofMessage() ?: throw IOException("no scan proof"))
+        socket.soTimeout = SCAN_ANSWER_TIMEOUT_MS
+        val confirm = start.session.handleMessage(readFrame(input))
+            ?: throw IOException("the host did not add this device")
+        writeFrame(output, confirm)
+        val peer = start.session.pairedPeer()
+        if (peer == null || !peer.publicKey.contentEquals(session.peerPublicKey())) {
+            throw IOException("the scanned code belongs to another device")
+        }
+        return finishPairing(core, start.session)
+    }
+
+    /**
      * Answers a viewer's pairing request on this device's host. The caller
      * shows [PairingComparison] and returns the person's answer.
      */
@@ -299,6 +326,10 @@ internal object CoreTls {
                 }
             }
         }
+        return finishPairing(core, pairingSession)
+    }
+
+    private fun finishPairing(core: Core, pairingSession: uniffi.oyna_core_ffi.PairingHandle): PairOutcome {
         val tier = pairingSession.tier()
         val localTier = pairingSession.localTier()
         val peerTier = pairingSession.peerTier()

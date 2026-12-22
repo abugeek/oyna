@@ -40,6 +40,32 @@ enum class AudioOutputRoute(
     }
 }
 
+/** What one finger does on the picture. */
+enum class TouchMode(val prefValue: String) {
+    /** A tap clicks where it lands. */
+    DIRECT("direct"),
+    /** One finger moves the pointer. */
+    TRACKPAD("trackpad"),
+    /** Dragging looks around, for games. */
+    LOOK("look");
+
+    companion object {
+        private const val PREFS = "session_controls"
+        private const val KEY_TOUCH_MODE = "touch_mode"
+
+        fun fromPref(value: String?): TouchMode = entries.firstOrNull { it.prefValue == value } ?: DIRECT
+
+        fun load(context: Context): TouchMode =
+            fromPref(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TOUCH_MODE, null))
+
+        fun save(context: Context, mode: TouchMode) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_TOUCH_MODE, mode.prefValue)
+                .apply()
+        }
+    }
+}
+
 /** How the remote desktop fills the phone/tablet viewport (parity with iOS). */
 enum class DisplayScaleMode(val prefValue: String) {
     /** Show the entire remote frame with black bars if aspect ratios differ. */

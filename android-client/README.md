@@ -25,14 +25,16 @@ virtual controls, pointer capture and the remote keyboard connection.
 
 ## App shape
 
-**Devices** (`ConnectActivity`) shows your devices and nearby ones as cards.
-Tap a card to open it or a nearby one to add it. Both screens compare a code.
-The **Session** runs in `MainActivity`. **This phone** (`ThisDevicePage`) has
-the share switch, Add a device and the trusted devices list. **Settings**
-(`SettingsSheet`) is the third tab. Tap the version five
-times to show technical details: Open by address (address, port, long code,
-Get help), Sharing options (`HostActivity`), and in sessions the pairing and
-Stream quality buttons plus the technical status line.
+The layout is the one every Oyna app shares (`docs/design/native-experience.md`
+§4). **Devices** (`ConnectActivity`) lists My Devices, Saved and Nearby. Tap a
+card to open it or a nearby one to add it; both screens compare a code. ⋯ on a
+card, or touch and hold, has Send files, Rename, Access and Remove. **+** holds
+every way to add a device: scan its code, Nearby, Help someone once, Open by
+address, and Show my code. The **Session** runs in `MainActivity`. **This
+phone** (`ThisDevicePage`) has the share switch, who is watching now, both
+device lists and recent sessions. **Settings** (`SettingsSheet`) is the third
+tab. Settings → About → Show technical details adds Sharing options
+(`HostActivity`), and in sessions the pairing row and the technical status line.
 
 Adding a device (F2) uses `PairingSheet`, a bottom sheet with the six digits
 and four emblems, in both directions: in the session when this phone adds a

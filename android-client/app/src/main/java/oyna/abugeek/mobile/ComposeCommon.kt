@@ -9,7 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,55 @@ internal fun Option(label: String, checked: Boolean, detail: String? = null, ena
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall)
         }
         Switch(checked, null, enabled = enabled)
+    }
+}
+
+/** Rows that belong together, on one card with a thin line between them. */
+@Composable
+internal fun RowGroup(content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.background(MaterialTheme.colorScheme.outlineVariant),
+            verticalArrangement = Arrangement.spacedBy(1.dp), content = content)
+    }
+}
+
+/** One row of a [RowGroup]: what it is, what it is set to, and where it leads. */
+@Composable
+internal fun RowItem(
+    title: String,
+    detail: String? = null,
+    value: String? = null,
+    icon: Int? = null,
+    danger: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    click: (() -> Unit)? = null,
+) {
+    val target = if (click == null) Modifier else Modifier.clickable(role = Role.Button, onClick = click)
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest).then(target)
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        icon?.let { Icon(painterResource(it), null, tint = MaterialTheme.colorScheme.primary) }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
+        }
+        value?.let {
+            Text(it, Modifier.weight(1f, fill = false), color = quiet, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        if (trailing != null) trailing()
+        else if (click != null && !danger) Icon(painterResource(R.drawable.ic_chevron_right), null, tint = quiet)
+    }
+}
+
+/** A switch as one row of a [RowGroup]. */
+@Composable
+internal fun RowSwitch(label: String, checked: Boolean, detail: String? = null, change: (Boolean) -> Unit) {
+    Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Option(label, checked, detail, change = change)
     }
 }
 

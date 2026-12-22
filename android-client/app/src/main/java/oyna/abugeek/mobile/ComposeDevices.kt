@@ -13,27 +13,35 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -60,7 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-enum class DeviceAction { Open, Wake, Remove }
+enum class DeviceAction { Open, Wake, SendFiles, Rename, Access, Remove }
 
 data class DevicesUi(
     val cards: List<DeviceCardUi> = emptyList(),
@@ -74,6 +83,10 @@ data class DeviceCardUi(
     val name: String,
     val status: String,
     val known: Boolean,
+    /** One of the person's own devices (My Devices); a known one that is not is Saved. */
+    val mine: Boolean,
+    /** In the trust store, so it has a nickname, access and files. */
+    val paired: Boolean,
     val handheld: Boolean,
     val busy: Boolean,
     val online: Boolean,
@@ -93,8 +106,11 @@ fun DevicesScreen(
     onReview: () -> Unit,
     onAction: (String, DeviceAction) -> Unit,
 ) {
-    val (yours, nearby) = state.cards.partition { it.known }
-    val yoursTitle = stringResource(R.string.devices_yours)
+    val (known, nearby) = state.cards.partition { it.known }
+    val (mine, saved) = known.partition { it.mine }
+    val featured = (mine + saved).firstOrNull()?.id
+    val mineTitle = stringResource(R.string.my_devices_title)
+    val savedTitle = stringResource(R.string.saved_devices_title)
     val nearbyTitle = stringResource(R.string.devices_nearby)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 220.dp),
@@ -113,8 +129,9 @@ fun DevicesScreen(
                 EmptyDevices(state.discoveryFailed, onScan, onAddress)
             }
         } else {
-            section(yoursTitle, yours, onAction)
-            section(nearbyTitle, nearby, onAction)
+            section(mineTitle, mine, featured, onAction)
+            section(savedTitle, saved, featured, onAction)
+            section(nearbyTitle, nearby, featured, onAction)
         }
     }
 }
@@ -151,24 +168,89 @@ private fun EmptyDevices(failed: Boolean, onScan: () -> Unit, onAddress: () -> U
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
-        Button(onClick = onScan) { Text(stringResource(R.string.scan_qr_code)) }
+        Button(onClick = onScan) { Text(stringResource(R.string.add_scan)) }
+        if (!failed) LookingNearby()
         TextButton(onClick = onAddress) { Text(stringResource(R.string.settings_open_address)) }
-        if (!failed) {
-            Row(
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text(stringResource(R.string.empty_looking))
+    }
+}
+
+@Composable
+private fun LookingNearby() {
+    Row(
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        Text(stringResource(R.string.empty_looking))
+    }
+}
+
+/** Every way to add or reach a device, behind the one + on Devices (§4). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddDeviceSheet(
+    nearby: List<DeviceCardUi>,
+    onClose: () -> Unit,
+    onScan: () -> Unit,
+    onAdd: (String) -> Unit,
+    onHelpOnce: () -> Unit,
+    onAddress: () -> Unit,
+    onShowCode: () -> Unit,
+) {
+    fun closing(action: () -> Unit): () -> Unit = { onClose(); action() }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Heading(stringResource(R.string.this_device_add))
+            Button(closing(onScan), Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Icon(painterResource(R.drawable.ic_qr_scanner), null, Modifier.padding(end = 8.dp))
+                Text(stringResource(R.string.add_scan))
+            }
+            Text(
+                stringResource(R.string.scan_qr_prompt),
+                Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Section(R.string.devices_nearby)
+            if (nearby.isEmpty()) LookingNearby()
+            else RowGroup {
+                nearby.forEach { card ->
+                    val add = closing { onAdd(card.id) }
+                    RowItem(
+                        card.name,
+                        icon = if (card.handheld) R.drawable.ic_place_this_device else R.drawable.ic_place_devices,
+                        trailing = { AddButton(add) },
+                        click = add,
+                    )
+                }
+            }
+            Section(R.string.add_other_ways)
+            RowGroup {
+                RowItem(stringResource(R.string.add_help_once), stringResource(R.string.add_help_once_detail),
+                    icon = R.drawable.ic_group, click = closing(onHelpOnce))
+                RowItem(stringResource(R.string.settings_open_address), icon = R.drawable.ic_public, click = closing(onAddress))
+                RowItem(stringResource(R.string.add_show_code), stringResource(R.string.add_show_code_detail),
+                    icon = R.drawable.ic_place_this_device, click = closing(onShowCode))
             }
         }
     }
 }
 
+/** The visible half of a row that is itself the button, so TalkBack stops once. */
+@Composable
+private fun AddButton(click: () -> Unit) {
+    FilledTonalButton(click, Modifier.clearAndSetSemantics {}) { Text(stringResource(R.string.card_add)) }
+}
+
 private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
     title: String,
     cards: List<DeviceCardUi>,
+    featured: String?,
     onAction: (String, DeviceAction) -> Unit,
 ) {
     if (cards.isEmpty()) return
@@ -184,24 +266,35 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
     }
     items(cards, key = { it.id }) { card ->
         var expanded by remember { mutableStateOf(false) }
-        Box {
-            DeviceCard(
-                card,
-                featured = card.known && card.id == cards.first().id,
-                onOpen = { onAction(card.id, DeviceAction.Open) },
-                onMenu = { expanded = true },
-            )
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                @Composable
-                fun action(label: Int, action: DeviceAction) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
-                        onClick = { expanded = false; onAction(card.id, action) },
-                    )
+        DeviceCard(
+            card,
+            featured = card.id == featured,
+            onOpen = { onAction(card.id, DeviceAction.Open) },
+            onMenu = { expanded = true },
+        ) {
+            // The menu opens from the button, whichever way it was asked for.
+            Box {
+                IconButton({ expanded = true }, Modifier.clearAndSetSemantics {}) {
+                    Icon(painterResource(R.drawable.ic_sym_more_horiz), null)
                 }
-                action(if (card.known) R.string.card_open else R.string.card_add, DeviceAction.Open)
-                if (card.canWake) action(R.string.card_wake, DeviceAction.Wake)
-                if (card.removable) action(R.string.card_remove, DeviceAction.Remove)
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    @Composable
+                    fun action(label: Int, action: DeviceAction) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(label)) },
+                            onClick = { expanded = false; onAction(card.id, action) },
+                        )
+                    }
+                    action(R.string.card_open, DeviceAction.Open)
+                    if (card.canWake) action(R.string.card_wake, DeviceAction.Wake)
+                    if (card.paired && card.online && !card.loginWindow) action(R.string.files_send, DeviceAction.SendFiles)
+                    if (card.paired) {
+                        action(R.string.card_rename, DeviceAction.Rename)
+                        action(R.string.card_access, DeviceAction.Access)
+                    }
+                    if (card.paired) action(R.string.card_remove_device, DeviceAction.Remove)
+                    else if (card.removable) action(R.string.card_remove, DeviceAction.Remove)
+                }
             }
         }
     }
@@ -209,8 +302,14 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DeviceCard(card: DeviceCardUi, featured: Boolean, onOpen: () -> Unit, onMenu: () -> Unit) {
-    val openLabel = androidx.compose.ui.res.stringResource(R.string.card_action_open)
+private fun DeviceCard(
+    card: DeviceCardUi,
+    featured: Boolean,
+    onOpen: () -> Unit,
+    onMenu: () -> Unit,
+    menu: @Composable () -> Unit,
+) {
+    val openLabel = stringResource(if (card.known) R.string.card_action_open else R.string.card_add)
     val moreLabel = androidx.compose.ui.res.stringResource(R.string.card_action_more)
     val busyLabel = androidx.compose.ui.res.stringResource(R.string.card_state_busy)
     // One TalkBack stop per card: its name and status are read together, a
@@ -222,12 +321,12 @@ private fun DeviceCard(card: DeviceCardUi, featured: Boolean, onOpen: () -> Unit
         .alpha(if (card.online) 1f else 0.75f)
         .combinedClickable(
             onClick = onOpen,
-            onLongClick = onMenu,
+            onLongClick = if (card.known) onMenu else null,
             onClickLabel = openLabel,
-            onLongClickLabel = moreLabel,
+            onLongClickLabel = if (card.known) moreLabel else null,
         )
         .semantics(mergeDescendants = true) {
-            customActions = listOf(
+            if (card.known) customActions = listOf(
                 androidx.compose.ui.semantics.CustomAccessibilityAction(moreLabel) {
                     onMenu()
                     true
@@ -235,7 +334,7 @@ private fun DeviceCard(card: DeviceCardUi, featured: Boolean, onOpen: () -> Unit
             )
             if (card.busy) stateDescription = busyLabel
         }
-    val body: @Composable () -> Unit = { CardBody(card, featured) }
+    val body: @Composable () -> Unit = { CardBody(card, featured) { if (card.known) menu() else AddButton(onOpen) } }
     if (card.known) {
         ElevatedCard(modifier = clicks) { body() }
     } else {
@@ -244,7 +343,7 @@ private fun DeviceCard(card: DeviceCardUi, featured: Boolean, onOpen: () -> Unit
 }
 
 @Composable
-private fun CardBody(card: DeviceCardUi, featured: Boolean) {
+private fun CardBody(card: DeviceCardUi, featured: Boolean, trailing: @Composable () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     val picture: @Composable () -> Unit = {
         Box(
@@ -275,13 +374,9 @@ private fun CardBody(card: DeviceCardUi, featured: Boolean) {
             }
         }
     }
-    val label: @Composable () -> Unit = {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(card.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!card.known) Text(stringResource(R.string.devices_nearby_tag), style = MaterialTheme.typography.labelSmall)
-            }
+    val label: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(card.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val dot = when {
                 card.loginWindow -> Color(0xFFF59E0B)
                 !card.known -> Color(0xFF55C6BE)
@@ -295,12 +390,17 @@ private fun CardBody(card: DeviceCardUi, featured: Boolean) {
             }
         }
     }
+    val end = Modifier.padding(end = 8.dp)
     if (featured) {
-        Column { picture(); label() }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
+        Column {
             picture()
-            label()
+            Row(end, verticalAlignment = Alignment.CenterVertically) { label(Modifier.weight(1f)); trailing() }
+        }
+    } else {
+        Row(end.padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            picture()
+            label(Modifier.weight(1f))
+            trailing()
         }
     }
 }

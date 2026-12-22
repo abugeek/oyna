@@ -509,7 +509,10 @@ class StreamClient(
      * offer open (its person pressed "Add a device"). Says whether the person
      * declined, trusted the host, or let it in just this once.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): PairOutcome =
+    suspend fun pairDevice(
+        scanned: String? = null,
+        confirm: suspend (PairingComparison) -> PairingChoice,
+    ): PairOutcome =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)
@@ -521,7 +524,7 @@ class StreamClient(
             try {
                 val pairedNow = // No name here: the address is not a name. The sheet falls back to the
                 // card the person tapped ("Mac · F7WE") when the host sends none.
-                CoreTls.pair(core, raw, "", confirm)
+                if (scanned != null) CoreTls.pairScan(core, raw, scanned) else CoreTls.pair(core, raw, "", confirm)
                 if (pairedNow.result != PairResult.DECLINED) {
                     _status.value = "paired with $host"
                     Log.i(TAG, "device paired with $host (${pairedNow.result.name.lowercase()})")
@@ -888,8 +891,14 @@ class StreamClient(
                     _status.value = "disconnected; reconnecting"
                 }
             } catch (refused: java.net.ConnectException) {
-                Log.i(TAG, "host port closed (sharing off): ${refused.message}")
-                if (currentCoroutineContext().isActive) {
+                // Only a refusal comes from the other device. Anything else here,
+                // such as ENETUNREACH, means this phone has no route to it.
+                unreachable = refused.message?.contains("ECONNREFUSED") != true
+                Log.i(TAG, "connect failed (${if (unreachable) "no route" else "sharing off"}): ${refused.message}")
+                if (unreachable && currentCoroutineContext().isActive) {
+                    _phase.value = if (!connected) Phase.UNREACHABLE else Phase.RECONNECTING
+                    _status.value = "no route to $host; reconnecting"
+                } else if (currentCoroutineContext().isActive) {
                     _phase.value = Phase.SHARING_OFF
                     _status.value = "sharing is off on $host; waiting"
                 }

@@ -88,8 +88,7 @@
     <string name="session_firewall_or_unreachable">Не удаётся подключиться к %1$s. Если общий доступ уже включён, разрешите Oyna в брандмауэре на %1$s или проверьте, что оба устройства в одной сети.</string>
     <string name="session_try_anyway">Всё равно попробовать</string>
     <string name="scan_qr_button">Сканировать QR</string>
-    <string name="scan_qr_code">Сканировать QR-код</string>
-    <string name="scan_qr_prompt">Наведите камеру на QR-код на вашем ПК или Mac</string>
+    <string name="scan_qr_prompt">Наведите камеру на код на другом устройстве</string>
     <string name="scan_qr_invalid">Это не QR-код для подключения Oyna</string>
     <string name="settings_language">Язык</string>
     <string name="language_system">Как в системе</string>
@@ -149,7 +148,6 @@
     <string name="pair_my_devices_soft_cap">В разделе «Мои устройства» уже %1$d устройств. Все ли они ваши?</string>
     <string name="pair_downgraded_from_mine">Сохранено. Другой человек не добавил его в «Мои устройства».</string>
     <string name="consent_save_device">Сохранить это устройство</string>
-    <string name="device_name_edit">Переименовать устройство</string>
     <string name="device_name_edit_title">Имя устройства</string>
     <string name="stale_review_message">Не появлялось 90 дней: %1$s. Всё ещё ваше?</string>
     <string name="stale_keep">Оставить</string>
@@ -159,7 +157,6 @@
     <string name="my_device_remove_confirm_message">Удалит устройство со всех ваших устройств.</string>
     <string name="saved_devices_title">Сохранённые</string>
     <string name="saved_devices_empty">Здесь появятся сохранённые устройства.</string>
-    <string name="saved_devices_footer">Сохранённые устройства подключаются один на один и не попадают в «Мои устройства».</string>
     <string name="saved_ask_each_time">Спрашивать каждый раз</string>
     <string name="saved_perm_clipboard">Буфер обмена</string>
     <string name="saved_perm_files">Файлы</string>
@@ -167,7 +164,6 @@
     <string name="saved_make_mine_confirm_title">Добавить %1$s в «Мои устройства»?</string>
     <string name="saved_make_mine_error">Не удалось добавить это устройство в «Мои устройства».</string>
     <string name="saved_update_error">Не удалось обновить настройку устройства.</string>
-    <string name="device_rename_local">Псевдоним</string>
     <string name="device_rename_local_title">Переименовать %1$s на этом устройстве</string>
     <string name="device_rename_local_hint">Оставьте пустым, чтобы использовать %1$s</string>
     <string name="hint_first_session">Подсказка: касайтесь для клика, прокручивайте двумя пальцами, ⌨ — клавиатура, ✕ — выход.</string>
@@ -229,9 +225,7 @@
     <string name="onboarding_pair_find_nearby">Найти устройства рядом</string>
     <string name="onboarding_pair_open_offer">Ждать добавления этого телефона</string>
     <string name="controls_more_description">Ещё настройки сеанса</string>
-    <string name="controls_hide_description">Скрыть панель</string>
     <string name="controls_show_description">Показать панель управления</string>
-    <string name="controls_sheet_title">Управление сеансом</string>
     <string name="audio_output_title">Вывод звука</string>
     <string name="audio_output_client">Это устройство</string>
     <string name="audio_output_client_detail">Это устройство (выключить на ПК)</string>
@@ -241,12 +235,9 @@
     <string name="audio_output_both_detail">Оба (телефон и хост)</string>
     <string name="display_scale_fit">По размеру экрана</string>
     <string name="display_scale_fill">На весь экран</string>
-    <string name="display_scale_row">Экран: %1$s</string>
     <string name="zoom_reset_chip">%1$s× · Сброс</string>
     <string name="zoom_reset_row">Сбросить масштаб (%1$s×)</string>
-    <string name="quality_menu_row">Качество · %1$s</string>
     <string name="quality_bitrate_max">Макс. битрейт</string>
-    <string name="audio_menu_row">Звук · %1$s</string>
     <string name="stats_toggle_show">Показать тех. статистику</string>
     <string name="stats_toggle_hide">Скрыть тех. статистику</string>
     <string name="hint_three_finger_controls">Подсказка: нажмите на верхнюю полоску или коснитесь тремя пальцами для меню, сведите/разведите два пальца для масштаба.</string>
@@ -286,7 +277,6 @@
     <string name="host_notification_viewing_watch">Может смотреть, но не управлять. Нажмите «Стоп», чтобы завершить сейчас.</string>
     <string name="host_history_guest">Гость</string>
     <string name="host_history_title">Недавние сеансы</string>
-    <string name="host_history_open">Показать недавние сеансы</string>
     <string name="host_history_empty">К этому телефону ещё никто не подключался.</string>
     <string name="host_history_control">Управлял касаниями и клавишами</string>
     <string name="host_history_watch">Только смотрел</string>

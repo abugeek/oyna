@@ -1,12 +1,16 @@
 # Native experience: flows, components and platform availability
 
-Status: **draft for the owner, 2026-11-04.** Companion to
+Status: **draft for the owner, 2026-11-04; shared layout (§4) approved
+2026-12-22.** Companion to
 [phase-2-effortless-connection.md](phase-2-effortless-connection.md). Scope is
 the native apps only: WinUI 3 on Windows, SwiftUI on macOS, iOS and iPadOS, and
 Android. The Tauri app is out of scope and gets no new UI. Visual wireframes
 (one tab per platform plus classroom):
 [Oyna native wireframes](https://claude.ai/artifact/1NxURWVbcBEQqHDsqffhg8),
-private to the owner until shared.
+private to the owner until shared. The approved screens for all five platforms
+are in [Oyna — one app, five native platforms](https://claude.ai/artifact/99yv5P59Qp7rdSPxr6jTyz),
+also private to the owner. Where an older flow or table below disagrees with
+§4, §4 wins.
 
 ## 1. Why this exists
 
@@ -87,17 +91,55 @@ Settings → About (tap the version five times on mobile).
 
 ## 4. Shape of every app
 
-Every app has the same three places. Nothing else is top level.
+Approved by the owner on 2026-12-22. Places, order, words, gestures and
+features are the same everywhere. Buttons, sheets, materials and motion come
+from each platform's own controls.
 
-1. **Devices** (home). Your devices as live cards, nearby devices you haven't
-   paired yet, and rooms you can cast to. One primary action per card: open it.
-2. **Session.** The other device's screen, edge to edge, with one small control
-   that hides itself.
-3. **This device.** Whether this device is shared, with whom, and one switch.
-   On desktop it lives in the tray or menu bar; on mobile it is a tab.
+**Three places, in this order.** A sidebar (or Android rail) on wide windows, a
+bottom bar on phones. Nothing else is top level.
 
-Settings is a sheet, not a place: name, appearance, start with the computer,
-trusted devices, help, about.
+1. **Devices** (home): My Devices with live pictures, then Saved, then Nearby.
+   On phones the first device is large and the rest are rows.
+2. **This device** (This Mac, This PC, This iPad, This iPhone, This phone): the
+   share switch, Watching now with Pause and Stop, My Devices, Saved, Recent
+   sessions. iPhone and iPad say that they can't be opened, and leave out the
+   sharing parts.
+3. **Settings**, in the main window on every platform: General, In a session,
+   Startup (computers), Privacy, Help, About.
+
+**Add a device** is one button at the top right of Devices. It holds, in order:
+scan or show a code, Nearby, Help someone once, Open by address. Android also
+has Show my code, because it can be opened.
+
+**A session** opens from a device card. Its bar sits at the top centre, hides
+itself after 2 s, and keeps one order: name and quality · Keyboard · Touch mode
+(touch) · Send files · Full screen (computers) · More · End session. What does
+not apply is left out; on phones Send files is in More. More has one order too:
+Touch mode or Full screen, Send files, Clipboard, Display, Sound, Picture, Game
+mode, Gestures or Shortcuts, Pause picture.
+
+**Device options** are behind a visible ⋯ on every card, and on right-click or
+touch and hold: Open, Wake, Send files, Rename, Access, Remove.
+
+**Outside the app**, the Mac menu bar and the Windows tray show the same list:
+share switch, Watching now, My Devices, Open Oyna, Settings, Quit. Android uses
+its sharing notification with Pause and Stop.
+
+**The welcome tour** has the steps in `docs/onboarding/steps.json`: welcome,
+name, role (not on iPhone and iPad), permissions, first device. "Three ways to
+connect" moves to Settings → Help → Get to know Oyna.
+
+**Order of two buttons** follows the platform: primary first on Windows, last
+everywhere else.
+
+### What each app has to change
+
+| App | Moves and removals | New work |
+|---|---|---|
+| Mac | Settings into the main window; trusted devices and Recent sessions onto This Mac; address button into Add a device | Help someone once |
+| Windows | Settings up to third place; three buttons into Add a device; filter box removed; tray menu in the shared order; "Disconnect" becomes "End session" | Live pictures on cards; What Oyna stores; Forget everything; Access in device options |
+| iPhone and iPad | Address and scan into Add a device; Game and Hide out of the bar; "Disconnect" becomes "End session" | Help someone once; What Oyna stores; Forget everything; Send files, Rename and Access in device options |
+| Android | "Your devices" split into My Devices and Saved; scan and address into Add a device; Game, Mouse and Hide out of the bar; quality word next to the dot | What Oyna stores; Use this device to (role) in Settings, which the tour already promises; Send files, Rename and Access in device options. In the code since 2026-12-22, except a live camera inside Add a device (it opens the full-screen scanner), a separate trackpad area under the picture, and Pause picture |
 
 ## 5. Flows
 
@@ -141,7 +183,7 @@ back.
 
 ### F4. Help someone (≤ 3 steps)
 
-1. Devices → **Help someone**. Shows a six-digit code and a link to share.
+1. Devices → **Add a device** → **Help someone once**. Shows a six-digit code and a link to share.
 2. The other person opens Oyna (or the link) and enters the code.
 3. Their screen asks first (F5). You see their screen, view only. Control
    arrives after their consent and a ten-second wait. A one-hour limit is
@@ -167,8 +209,7 @@ back.
 
 - One **session control**: a small capsule at the top edge that hides after
   2 s and comes back on a hover at the edge, a three-finger tap on touch, or a
-  shortcut. It holds: device name and quality dot · keyboard · display switch ·
-  files · more (⋯) · end.
+  shortcut. What it holds, and in which order, is in §4.
 - Quality is automatic. The quality dot is green, amber or grey, with a word
   ("Sharp", "Adjusting for Wi-Fi", "Paused"). Details open a small panel with
   plain numbers on request.
@@ -211,7 +252,7 @@ means WinUI 3 on the Windows App SDK (Mica, Acrylic, `TitleBar`,
 
 | Component | Purpose | Windows (WinUI 3) | macOS (SwiftUI) | iPhone and iPad (SwiftUI) | Android (Compose, M3E) |
 |---|---|---|---|---|---|
-| **App shell** | Window frame | Mica Alt backdrop, `TitleBar` with the 24-px mark | `NavigationSplitView`, glass sidebar, unified toolbar | iPad: `NavigationSplitView` with glass sidebar; iPhone: `TabView` (Devices, This device) with the tab bar that minimises on scroll | `NavigationSuiteScaffold`: bottom bar on phones, rail on tablets and panels |
+| **App shell** | Window frame | Mica Alt backdrop, `TitleBar` with the 24-px mark | `NavigationSplitView`, glass sidebar, unified toolbar | iPad: `NavigationSplitView` with glass sidebar; iPhone: `TabView` (Devices, This device, Settings) with the tab bar that minimises on scroll | `NavigationSuiteScaffold`: bottom bar on phones, rail on tablets and panels |
 | **Device card** | One of your devices, live | `ItemsView` card: live thumbnail, name, status line; hover = pre-connect; reveal highlight | Grid card in a `LazyVGrid`, glass label plate over the thumbnail | Same as macOS; context menu with preview | `ElevatedCard` with an expressive shape that morphs on press; long-press menu |
 | **Nearby card** | Unpaired device found | Dimmed card, "Nearby" tag | Dimmed card | Dimmed card | Outlined card |
 | **Room card** | A classroom panel you can cast to | Card with a cast glyph | Card with a cast glyph | Not shown (iOS can't cast) | Card with a cast glyph |
@@ -225,7 +266,7 @@ means WinUI 3 on the Windows App SDK (Mica, Acrylic, `TitleBar`,
 | **Connect progress** | Waiting honestly | `ProgressRing` on the card, label "Waking…" | Same | Same | `LoadingIndicator` (morphing shape) on the card |
 | **Empty state** | No devices yet | QR code plus short link, watches for devices | Same | Same plus "Scan with your camera" | Same |
 | **Files** | Drop and progress | Drag onto the window; `InfoBar` progress | Drag; progress in the session control | Share sheet "Send to Oyna"; Files app | Share target; progress notification |
-| **Settings** | Rare choices | `SettingsCard` and `SettingsExpander` (Windows Community Toolkit) | `Settings` scene, `Form` | `Form` in a sheet | `ListItem` groups in a full-screen dialog |
+| **Settings** | Rare choices | `SettingsCard` and `SettingsExpander` (Windows Community Toolkit) | Third place in the main window, `Form` | Third place, `Form` | Third place, `ListItem` groups |
 | **Room idle screen** | Panel waiting for a cast | — | — | — | Full-screen: room name, "Cast from Oyna on your laptop", nothing else |
 
 Motion uses the three brand springs (Snap, Glide, Bloom) mapped to each
@@ -391,7 +432,9 @@ These were missing from the first draft.
       native apps use `#0E7872` / `#55C6BE`; the sage/olive in `DESIGN.md`
       stays only for the Tauri app until it is retired.
 - [ ] **N2** The word list in §3 is binding, checked in review.
-- [ ] **N3** Three places only (Devices, Session, This device); Settings is a sheet.
+- [x] **N3 One shared layout** (owner, 2026-12-22): three places (Devices, This
+      device, Settings) and the rest of §4. Replaces the earlier proposal that
+      made Session a place and Settings a sheet.
 - [ ] **N4** Android moves to Jetpack Compose with Material 3 Expressive.
 - [ ] **N5** System fonts for body text, Onest for the wordmark and titles.
 - [ ] **N6** Developer details hidden behind Option-click and a developer toggle.

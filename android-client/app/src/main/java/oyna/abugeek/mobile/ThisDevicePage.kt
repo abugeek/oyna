@@ -22,8 +22,8 @@ import androidx.compose.ui.unit.dp
 import uniffi.oyna_core_ffi.TrustedDevice
 
 /**
- * "This device" (§4): whether this phone is shared, its chosen name, and the
- * **My Devices** / **Saved** lists (Task 27 & Task 28).
+ * "This phone" (§4): the share switch, who is watching now, the **My Devices** /
+ * **Saved** lists with what each may do, and recent sessions.
  */
 class ThisDevicePage(
     private val activity: ConnectActivity,
@@ -43,6 +43,7 @@ class ThisDevicePage(
     fun Screen() {
         var sharing by remember { mutableStateOf(ScreenHostService.isSharing) }
         var paused by remember { mutableStateOf(ScreenHostService.isPaused) }
+        var watching by remember { mutableStateOf(ScreenHostService.viewerName) }
         var control by remember { mutableStateOf(touchControlEnabled()) }
         LaunchedEffect(Unit) {
             var ticks = 0
@@ -50,28 +51,45 @@ class ThisDevicePage(
                 if (sharing && !ScreenHostService.isSharing) notice = null
                 sharing = ScreenHostService.isSharing
                 paused = sharing && ScreenHostService.isPaused
+                watching = ScreenHostService.viewerName
                 control = touchControlEnabled()
                 if (ticks++ % 3 == 0) reload()
                 kotlinx.coroutines.delay(1000)
             }
         }
         Form {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Heading(currentDeviceName)
-                    TextButton({ activity.editName { reload() } }) { Text(string(R.string.device_name_edit)) }
-                    val status = when {
-                        paused -> R.string.this_device_paused
-                        sharing -> R.string.this_device_shared
-                        else -> R.string.this_device_not_shared
+            RowGroup {
+                val status = when {
+                    paused -> R.string.this_device_paused
+                    sharing -> R.string.this_device_shared
+                    else -> R.string.this_device_not_shared
+                }
+                RowSwitch(string(R.string.this_device_share), sharing, string(status)) {
+                    if (it) startSharing() else stopSharing()
+                }
+                if (!control) RowItem(string(R.string.this_device_control_turn_on), string(R.string.this_device_control_off)) {
+                    explainTouchControl()
+                }
+            }
+            notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            if (sharing && (watching != null || paused)) {
+                Section(R.string.watching_now)
+                RowGroup {
+                    RowItem(
+                        watching ?: string(R.string.watching_no_one),
+                        watching?.let { string(if (ScreenHostService.viewerControls) R.string.access_control else R.string.watch_only) },
+                    )
+                    // On their own line: with longer words they would push the name out.
+                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton({ tellHost(if (paused) ScreenHostService.ACTION_RESUME else ScreenHostService.ACTION_PAUSE) },
+                            Modifier.weight(1f)) {
+                            Text(string(if (paused) R.string.sharing_resume else R.string.sharing_pause))
+                        }
+                        FilledTonalButton(::stopSharing, Modifier.weight(1f)) {
+                            Text(string(R.string.sharing_stop), color = MaterialTheme.colorScheme.error)
+                        }
                     }
-                    Option(string(R.string.this_device_share), sharing, string(status)) {
-                        if (it) startSharing() else stopSharing()
-                    }
-                    Text(string(if (control) R.string.this_device_control_on else R.string.this_device_control_off))
-                    if (!control) Action(R.string.this_device_control_turn_on) { explainTouchControl() }
-                    if (sharing) Action(R.string.this_device_add, true) { openAddOffer() }
-                    notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }
             val stale = visibleStaleDevices()
@@ -83,54 +101,59 @@ class ThisDevicePage(
                     staleMyDevices = emptyList()
                 }
                 Action(R.string.trusted_remove) {
-                    if (stale.size == 1) confirmRemoveMyDevice(stale.first(), names)
+                    if (stale.size == 1) confirmRemove(stale.first())
                     else confirmRemoveStaleDevices(stale, names)
                 }
             }
-            Section(R.string.my_devices_title)
-            if (myDevices.isEmpty()) Text(loadError ?: string(R.string.my_devices_empty))
-            myDevices.forEach { Device(it, false) }
-            Text(string(R.string.my_devices_footer), style = MaterialTheme.typography.bodySmall)
-            Section(R.string.saved_devices_title)
-            if (savedDevices.isEmpty()) Text(loadError ?: string(R.string.saved_devices_empty))
-            savedDevices.forEach { Device(it, true) }
-            Text(string(R.string.saved_devices_footer), style = MaterialTheme.typography.bodySmall)
-            Section(R.string.host_history_title)
-            Action(R.string.host_history_open) { showHistory() }
+            Devices(R.string.my_devices_title, myDevices, R.string.my_devices_empty)
+            Devices(R.string.saved_devices_title, savedDevices, R.string.saved_devices_empty)
+            RowGroup { RowItem(string(R.string.host_history_title)) { showHistory() } }
         }
     }
 
     @Composable
-    private fun Device(device: TrustedDevice, saved: Boolean) {
-        val shown = displayName(device)
+    private fun Devices(title: Int, devices: List<TrustedDevice>, empty: Int) {
+        Section(title)
+        if (devices.isEmpty()) Text(loadError ?: string(empty))
+        else RowGroup { devices.forEach { RowItem(displayName(it), accessSummary(it)) { showAccess(it) } } }
+    }
+
+    /** "Can control · Clipboard · Files", or that a Saved device asks first. */
+    private fun accessSummary(device: TrustedDevice): String = listOfNotNull(
+        if (isSaved(device) && device.askEachTime) R.string.access_asks else null,
+        if (device.permissions.control) R.string.access_control else R.string.watch_only,
+        if (device.permissions.clipboard) R.string.saved_perm_clipboard else null,
+        if (device.permissions.files) R.string.saved_perm_files else null,
+    ).joinToString(" · ") { string(it) }
+
+    private fun isSaved(device: TrustedDevice) = device.kind != uniffi.oyna_core_ffi.DeviceKind.PERSONAL
+
+    /** What one device may do here. Opened from This phone and from the device's ⋯ on Devices. */
+    fun showAccess(opened: TrustedDevice) {
+        val dialog = OynaDialog(activity).setTitle(displayName(opened))
         fun updated(ok: Boolean) {
             if (!ok) Toast.makeText(activity, R.string.saved_update_error, Toast.LENGTH_SHORT).show()
             reload()
         }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(shown, style = MaterialTheme.typography.titleMedium)
-                if (device.name.isNotBlank() && shown != device.name) Text(device.name)
-                if (saved) {
-                    Option(string(R.string.saved_ask_each_time), device.askEachTime) {
-                        activity.setAskEachTime(device, it, ::updated)
-                    }
-                    Option(string(R.string.saved_perm_clipboard), device.permissions.clipboard) {
-                        activity.setDevicePermissions(device, device.permissions.copy(clipboard = it), ::updated)
-                    }
-                    Option(string(R.string.saved_perm_files), device.permissions.files) {
-                        activity.setDevicePermissions(device, device.permissions.copy(files = it), ::updated)
-                    }
-                    Action(R.string.saved_make_mine) { confirmPromoteToMine(device, shown) }
-                } else Text(string(if (device.permissions.control) R.string.trusted_can_control else R.string.trusted_can_view))
-                TextButton({ promptEditNickname(device, shown) }) { Text(string(R.string.device_rename_local)) }
-                TextButton({
-                    if (saved) confirmRemoveSavedDevice(device, shown) else confirmRemoveMyDevice(device, shown)
-                }, Modifier.semantics { contentDescription = string(R.string.trusted_remove_description, shown) }) {
-                    Text(string(R.string.trusted_remove), color = MaterialTheme.colorScheme.error)
+        dialog.content {
+            val device = (myDevices + savedDevices).firstOrNull { it.publicKey.contentEquals(opened.publicKey) } ?: opened
+            if (displayName(device) != device.name && device.name.isNotBlank()) Text(device.name)
+            Text(string(if (device.permissions.control) R.string.trusted_can_control else R.string.trusted_can_view))
+            if (isSaved(device)) {
+                Option(string(R.string.saved_ask_each_time), device.askEachTime) {
+                    activity.setAskEachTime(device, it, ::updated)
                 }
-            }
-        }
+                Option(string(R.string.saved_perm_clipboard), device.permissions.clipboard) {
+                    activity.setDevicePermissions(device, device.permissions.copy(clipboard = it), ::updated)
+                }
+                Option(string(R.string.saved_perm_files), device.permissions.files) {
+                    activity.setDevicePermissions(device, device.permissions.copy(files = it), ::updated)
+                }
+                Action(R.string.saved_make_mine) { confirmPromoteToMine(device, displayName(device)) }
+            } else Text(string(R.string.my_devices_footer))
+            Action(R.string.card_rename) { dialog.dismiss(); rename(device) }
+            Action(R.string.card_remove_device) { dialog.dismiss(); confirmRemove(device) }
+        }.setPositiveButton(R.string.close, null).show()
     }
 
     fun dispose() = main.removeCallbacksAndMessages(null)
@@ -223,12 +246,18 @@ class ThisDevicePage(
     }
 
     /** F10: stopping is never behind a confirmation. */
-    private fun stopSharing() {
-        activity.startService(Intent(activity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
+    private fun stopSharing() = tellHost(ScreenHostService.ACTION_STOP)
+
+    private fun tellHost(action: String) {
+        activity.startService(Intent(activity, ScreenHostService::class.java).setAction(action))
     }
 
-    /** Opens a two-minute window in which another device can add this one (F2). */
-    private fun openAddOffer() {
+    /**
+     * Opens a two-minute window in which another device can add this one (F2);
+     * both screens then show the same code. Only a phone that is shared can be found.
+     */
+    fun showMyCode() {
+        if (!ScreenHostService.isSharing) return show(string(R.string.add_show_code_share_first))
         Thread({
             val opened = runCatching {
                 DeviceCore.get(activity).openPairingOffer()
@@ -272,7 +301,8 @@ class ThisDevicePage(
             .show()
     }
 
-    private fun promptEditNickname(device: TrustedDevice, shown: String) {
+    fun rename(device: TrustedDevice) {
+        val shown = displayName(device)
         val input = FormField(device.nickname.orEmpty())
         OynaDialog(activity)
             .setTitle(string(R.string.device_rename_local_title, shown))
@@ -304,33 +334,18 @@ class ThisDevicePage(
             .show()
     }
 
-    private fun confirmRemoveMyDevice(device: TrustedDevice, name: String) {
+    fun confirmRemove(device: TrustedDevice, onRemoved: () -> Unit = {}) {
+        val saved = isSaved(device)
+        fun done(removed: Boolean) {
+            if (removed) onRemoved()
+            else Toast.makeText(activity, R.string.trusted_remove_error, Toast.LENGTH_LONG).show()
+            reload()
+        }
         OynaDialog(activity)
-            .setTitle(string(R.string.trusted_remove_confirm, name))
-            .setMessage(R.string.my_device_remove_confirm_message)
+            .setTitle(string(R.string.trusted_remove_confirm, displayName(device)))
+            .setMessage(if (saved) R.string.trusted_footer else R.string.my_device_remove_confirm_message)
             .setPositiveButton(R.string.trusted_remove) { _, _ ->
-                activity.revoke(device) { removed ->
-                    if (!removed) {
-                        Toast.makeText(activity, R.string.trusted_remove_error, Toast.LENGTH_LONG).show()
-                    }
-                    reload()
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun confirmRemoveSavedDevice(device: TrustedDevice, name: String) {
-        OynaDialog(activity)
-            .setTitle(string(R.string.trusted_remove_confirm, name))
-            .setMessage(R.string.saved_devices_footer)
-            .setPositiveButton(R.string.trusted_remove) { _, _ ->
-                activity.removeSavedDevice(device) { removed ->
-                    if (!removed) {
-                        Toast.makeText(activity, R.string.trusted_remove_error, Toast.LENGTH_LONG).show()
-                    }
-                    reload()
-                }
+                if (saved) activity.removeSavedDevice(device, ::done) else activity.revoke(device, ::done)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

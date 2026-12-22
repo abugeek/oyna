@@ -29,12 +29,29 @@ import uniffi.oyna_core_ffi.Platform
 import uniffi.oyna_core_ffi.TrustedDevice
 
 /**
+ * The code this app's own scanner read last. Scanning is the person's yes; the
+ * same link from a web page or another app is not. It lives in memory because
+ * [MainActivity] is exported, so an extra saying "scanned here" could be forged.
+ */
+internal object ScannedHere {
+    @Volatile private var code: String? = null
+
+    fun mark(scanned: String) {
+        code = scanned
+    }
+
+    fun has(scanned: String): Boolean = scanned == code
+}
+
+/**
  * The home of the app (native-experience.md §4): Devices and This device, with
  * Settings as the third tab. The Session is [MainActivity]. Bottom bar on phones, a
  * rail on tablets.
  */
 class ConnectActivity : ComponentActivity() {
     private var place by mutableIntStateOf(R.id.place_devices)
+    /** Whether the Add a device sheet is open. */
+    private var adding by mutableStateOf(false)
     private val content get() = window.decorView
     private lateinit var discovery: NearbyDiscovery
     private lateinit var remembered: RememberedDevices
@@ -45,6 +62,7 @@ class ConnectActivity : ComponentActivity() {
     private val scanQrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim() ?: return@registerForActivityResult
         if (raw.startsWith("oyna://")) {
+            ScannedHere.mark(raw)
             openFromLink(android.net.Uri.parse(raw))
         } else {
             Toast.makeText(this, getString(R.string.scan_qr_invalid), Toast.LENGTH_SHORT).show()
@@ -114,6 +132,9 @@ class ConnectActivity : ComponentActivity() {
                 else -> listOf("iphone", "ipad", "phone", "tablet", "android", "galaxy", "pixel", "redmi", "honor", "xiaomi", "oneplus")
                     .any { name.lowercase().contains(it) }
             }
+
+        /** My Devices; every other known device is Saved. */
+        val isMine: Boolean get() = known && device?.kind == uniffi.oyna_core_ffi.DeviceKind.PERSONAL
 
         val directAddress: String?
             get() = remembered?.takeIf { nearby == null && it.serviceName == null }?.host
@@ -217,13 +238,14 @@ class ConnectActivity : ComponentActivity() {
         var host = ""
         var port = RememberedDevices.DEFAULT_PORT
         var pairing: String? = null
+        var scanned: String? = null
         if (raw.startsWith("oyna://p#") || raw.contains("/p#")) {
             try {
                 val address = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses.firstOrNull() ?: return
                 val parts = address.split(':')
                 host = parts[0]
                 if (parts.size > 1) port = parts[1].toIntOrNull() ?: RememberedDevices.DEFAULT_PORT
-                pairing = raw
+                scanned = raw
             } catch (e: Exception) {
                 Log.w(TAG, "Could not parse the scanned link: $e")
                 return
@@ -239,6 +261,7 @@ class ConnectActivity : ComponentActivity() {
             .putExtra("port", port)
             .putExtra("add", pairing == null)
         if (pairing != null) launch.putExtra("pairing", pairing)
+        if (scanned != null) launch.putExtra("scanned", scanned)
         startActivity(launch)
     }
 
@@ -293,7 +316,7 @@ class ConnectActivity : ComponentActivity() {
         renderDevices()
     }
 
-    private val settings by lazy { SettingsSheet(this) { show(R.id.place_this_device) } }
+    private val settings by lazy { SettingsSheet(this) }
     fun openSettings() = show(R.id.place_settings)
 
     @Composable
@@ -304,6 +327,7 @@ class ConnectActivity : ComponentActivity() {
             Triple(R.id.place_this_device, R.drawable.ic_place_this_device, thisDeviceTitle()),
             Triple(R.id.place_settings, R.drawable.ic_settings, getString(R.string.settings_title)),
         )
+        if (adding && place == R.id.place_devices) AddSheet()
         Row(Modifier.fillMaxSize().safeDrawingPadding()) {
             if (wide) NavigationRail(windowInsets = WindowInsets(0)) {
                 tabs.forEach { (id, icon, label) ->
@@ -311,14 +335,14 @@ class ConnectActivity : ComponentActivity() {
                 }
             }
             Column(Modifier.weight(1f)) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 8.dp, bottom = 8.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 20.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.ic_console_mark), null, Modifier.size(28.dp))
                     Text(tabs.first { it.first == place }.third,
-                        Modifier.weight(1f).padding(horizontal = 12.dp).semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge)
-                    IconButton(::startQrScan) {
-                        Icon(painterResource(R.drawable.ic_qr_scanner), getString(R.string.scan_qr_code))
+                        Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.headlineMedium)
+                    if (place == R.id.place_devices) FilledTonalIconButton({ adding = true }, Modifier.size(48.dp),
+                        shape = MaterialTheme.shapes.large) {
+                        Icon(painterResource(R.drawable.ic_add), getString(R.string.this_device_add))
                     }
                 }
                 Box(Modifier.weight(1f)) {
@@ -328,7 +352,7 @@ class ConnectActivity : ComponentActivity() {
                         else -> DevicesScreen(
                             devices,
                             onScan = ::startQrScan,
-                            onAddress = settings::openByAddress,
+                            onAddress = { settings.openByAddress() },
                             onDismiss = {
                                 OnboardingPrefs.setPermissionsBannerDismissed(this@ConnectActivity, true)
                                 renderDevices()
@@ -350,6 +374,22 @@ class ConnectActivity : ComponentActivity() {
             }
         }
     }
+
+    @Composable
+    private fun AddSheet() = AddDeviceSheet(
+        nearby = devices.cards.filterNot { it.known },
+        onClose = { adding = false },
+        onScan = ::startQrScan,
+        onAdd = { handleDeviceAction(it, DeviceAction.Open) },
+        onHelpOnce = {
+            settings.helpOnce(cardsById.values.filterNot { it.known }.map { card -> card.name to { launchSession(card, "oneOff") } })
+        },
+        onAddress = { settings.openByAddress() },
+        onShowCode = {
+            show(R.id.place_this_device)
+            thisDevice.showMyCode()
+        },
+    )
 
     // MARK: Devices
 
@@ -409,6 +449,8 @@ class ConnectActivity : ComponentActivity() {
                     name = card.name,
                     status = statusLine(card),
                     known = card.known,
+                    mine = card.isMine,
+                    paired = card.known && card.device != null,
                     handheld = card.isHandheld,
                     busy = openingId == card.id || wakingId == card.id,
                     online = card.nearby != null,
@@ -438,7 +480,7 @@ class ConnectActivity : ComponentActivity() {
         for (card in all) {
             val host = card.host ?: continue
             if (!card.known || card.nearby == null || card.nearby.isLoginWindow) continue
-            if (card.device?.kind != uniffi.oyna_core_ffi.DeviceKind.PERSONAL) continue
+            if (!card.isMine) continue
             if (card.id in previewsInFlight) continue
             val last = previewAskedAt[card.id]
             if (last != null && now - last < ThumbnailWire.REFRESH_INTERVAL_MS) continue
@@ -466,7 +508,7 @@ class ConnectActivity : ComponentActivity() {
             openingId == card.id -> return getString(R.string.card_opening)
             wakingId == card.id -> return getString(R.string.card_waking)
             card.nearby?.isLoginWindow == true -> getString(R.string.card_login_window)
-            !card.known -> return getString(R.string.card_tap_to_add)
+            !card.known -> return getString(R.string.devices_nearby_tag)
             card.nearby != null -> getString(R.string.card_ready)
             card.directAddress != null -> return card.directAddress.orEmpty()
             card.device?.canWake == true -> getString(R.string.card_tap_to_wake)
@@ -500,13 +542,20 @@ class ConnectActivity : ComponentActivity() {
                 open(card)
             }
             DeviceAction.Wake -> wake(card)
-            DeviceAction.Remove -> card.remembered?.let {
-                remembered.forget(it)
-                previews.remove(id)
-                publishShortcuts()
-                renderDevices()
-            }
+            DeviceAction.SendFiles -> launchSession(card, "sendFiles")
+            DeviceAction.Rename -> card.device?.let(thisDevice::rename)
+            DeviceAction.Access -> card.device?.let(thisDevice::showAccess)
+            // A paired device is asked about first and leaves the trust store;
+            // an address opened before is only a line in this list.
+            DeviceAction.Remove -> if (card.device != null) thisDevice.confirmRemove(card.device) { forget(card) } else forget(card)
         }
+    }
+
+    private fun forget(card: Card) {
+        card.remembered?.let(remembered::forget)
+        previews.remove(card.id)
+        publishShortcuts()
+        renderDevices()
     }
 
     /** One primary action per card: open a known device, add a nearby one (F2, F3). */
@@ -576,7 +625,8 @@ class ConnectActivity : ComponentActivity() {
         wakingKey = null
     }
 
-    private fun launchSession(card: Card) {
+    /** [purpose] is a yes/no extra of [MainActivity]: "oneOff" to help someone once, "sendFiles" to pick files first. */
+    private fun launchSession(card: Card, purpose: String? = null) {
         val host = card.host ?: return
         val serviceName = card.nearby?.serviceName ?: card.remembered?.serviceName
         openingId = card.id
@@ -591,7 +641,8 @@ class ConnectActivity : ComponentActivity() {
                 .putExtra("port", card.port)
                 .putExtra("name", card.name)
                 .putExtra("serviceName", serviceName)
-                .putExtra("add", !card.known),
+                .putExtra("add", !card.known)
+                .apply { if (purpose != null) putExtra(purpose, true) },
         )
     }
 
