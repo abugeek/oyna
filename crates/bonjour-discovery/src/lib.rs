@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent};
+use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
 use oyna_core::{neutral_label, rid_from_hex};
 use serde::{Deserialize, Serialize};
 
@@ -321,7 +321,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                     let remote_addrs: Vec<IpAddr> = info
                         .get_addresses()
                         .iter()
-                        .copied()
+                        .map(mdns_sd::ScopedIp::to_ip_addr)
                         .filter(|ip| allow_localhost || !local_ips.contains(ip))
                         .collect();
                     let Some(ip) = pick_primary_ip(&remote_addrs) else {
@@ -345,7 +345,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned);
-                    let instance = clean_service_fullname(info.get_fullname());
+                    let instance = instance_name_unescaped(info.get_fullname());
                     let name = advertised_name.unwrap_or_else(|| {
                         if instance.is_empty() {
                             scanned_name(rid.as_ref(), "Oyna")
