@@ -877,10 +877,89 @@ pub struct DiscoveredHost {
     pub paired: bool,
 }
 
-/// One mDNS scan round. Blocks for `timeout_ms` (1.4 s is the app default).
+/// An already resolved service from the system Bonjour browser or Oyna UDP.
+/// The Mac never parses raw mDNS packets or probes a subnet for TCP listeners.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NearbyService {
+    pub name: String,
+    pub addresses: Vec<String>,
+    pub port: u16,
+    pub role: String,
+    pub security: String,
+    pub rid: Option<String>,
+}
+
+/// Limited fallback for networks that block Bonjour. Runs off the UI thread.
 #[uniffi::export]
-pub fn discover_hosts(timeout_ms: u64) -> Vec<DiscoveredHost> {
-    let mut hosts = oyna_bonjour_discovery::scan_oyna_hosts(timeout_ms.clamp(200, 10_000));
+pub fn probe_broadcast_services() -> Vec<NearbyService> {
+    let local = oyna_bonjour_discovery::get_local_ip_set();
+    oyna_bonjour_discovery::probe_broadcast(Duration::from_millis(500), &local)
+        .into_iter()
+        .map(|host| NearbyService {
+            name: host.name,
+            addresses: vec![host.ip],
+            port: host.port,
+            role: host.role,
+            security: host.security,
+            rid: host.rid,
+        })
+        .collect()
+}
+
+/// Bonjour precedes the fallback, so it wins when both saw the same endpoint.
+fn merge_services(
+    services: Vec<NearbyService>,
+    local: &std::collections::HashSet<std::net::IpAddr>,
+) -> Vec<OynaHost> {
+    let mut hosts: Vec<OynaHost> = Vec::new();
+    for service in services {
+        if service.port == 0 || service.name.trim().is_empty() {
+            continue;
+        }
+        let Some(ip) =
+            oyna_bonjour_discovery::service_address(&service.addresses, service.port, local)
+        else {
+            continue;
+        };
+        let ip = ip.to_string();
+        let rid = service
+            .rid
+            .as_deref()
+            .and_then(oyna_core::rid_from_hex)
+            .map(|id| oyna_core::rid_hex(&id));
+        if hosts
+            .iter()
+            .any(|h| (h.ip == ip && h.port == service.port) || (rid.is_some() && h.rid == rid))
+        {
+            continue;
+        }
+        hosts.push(OynaHost {
+            name: service.name,
+            ip,
+            port: service.port,
+            role: service.role,
+            paired: service.security == "pinned-tls13",
+            security: service.security,
+            rid,
+            state: None,
+            features: Vec::new(),
+            codecs: Vec::new(),
+            device_id: None,
+        });
+    }
+    hosts
+}
+
+/// Keep address selection and trusted advertising ID resolution in the core.
+#[uniffi::export]
+pub fn resolve_nearby_hosts(services: Vec<NearbyService>) -> Vec<DiscoveredHost> {
+    if services.is_empty() {
+        return Vec::new();
+    }
+    let mut hosts = merge_services(services, &oyna_bonjour_discovery::get_local_ip_set());
+    if hosts.iter().all(|host| host.rid.is_none()) {
+        return hosts.into_iter().map(DiscoveredHost::from).collect();
+    }
     let trusted: Vec<_> = {
         let runtimes = runtime_map();
         runtimes
@@ -1205,6 +1284,45 @@ impl ViewerPairing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bonjour_wins_over_broadcast_and_invalid_endpoints_are_ignored() {
+        let service = NearbyService {
+            name: "Studio".into(),
+            addresses: vec!["bad".into(), "2001:db8::4".into(), "192.0.2.7".into()],
+            port: 5901,
+            role: "loginwindow".into(),
+            security: "unknown".into(),
+            rid: Some("0123456789ABCDEF".into()),
+        };
+        let hosts = merge_services(
+            vec![
+                NearbyService {
+                    port: 0,
+                    ..service.clone()
+                },
+                NearbyService {
+                    addresses: vec!["invalid".into(), "0.0.0.0".into()],
+                    ..service.clone()
+                },
+                service.clone(),
+                NearbyService {
+                    addresses: vec!["192.0.2.8".into()],
+                    rid: Some("0123456789abcdef".into()),
+                    ..service.clone()
+                },
+                NearbyService {
+                    rid: None,
+                    ..service
+                },
+            ],
+            &std::collections::HashSet::new(),
+        );
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0].ip, "192.0.2.7");
+        assert_eq!(hosts[0].role, "loginwindow");
+        assert!(!hosts[0].paired);
+    }
 
     #[test]
     fn opus_packets_become_interleaved_pcm() {

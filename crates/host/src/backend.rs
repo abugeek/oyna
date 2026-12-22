@@ -615,8 +615,6 @@ pub struct AdvertiseInfo<'a> {
     pub host_uuid: &'a str,
     /// Platform tag in the TXT record (`windows`, `macos`).
     pub platform: &'a str,
-    /// Comma-separated hardware encoders, as `CodecSet::txt_list` prints them.
-    pub codecs_txt: &'a str,
     /// Advertised default frame rate.
     pub fps: u32,
     /// Whether the host requires pairing or a trusted device.

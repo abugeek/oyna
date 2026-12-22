@@ -112,7 +112,7 @@ pub async fn run(config: EngineConfig, backends: Backends) -> Result<(), String>
     run_with_shutdown(config, backends, rx).await
 }
 
-/// Runs the host until `shutdown_rx` becomes `true`.
+/// Runs the host until `shutdown_rx` becomes `true` or its owner goes away.
 ///
 /// # Errors
 ///
@@ -179,8 +179,7 @@ pub async fn run_with_shutdown(
         );
     }
 
-    // Probe before advertising so the mDNS record reflects the real encoders.
-    let advertised_codecs = backends.display.codecs().txt_list();
+    // Discovery carries no codec list. Probe hardware only during negotiation.
     let host_uuid = format!(
         "{}-{}",
         config.platform,
@@ -199,7 +198,6 @@ pub async fn run_with_shutdown(
             port: config.port,
             host_uuid: &host_uuid,
             platform: &config.platform,
-            codecs_txt: &advertised_codecs,
             fps: config.fps,
             paired: pairing.is_some() || config.device.is_some(),
             rid,
@@ -259,7 +257,9 @@ pub async fn run_with_shutdown(
                 });
             }
             change = shutdown_rx.changed() => {
-                if change.is_ok() && *shutdown_rx.borrow() {
+                // A closed watch channel stays ready forever. Stop instead of
+                // spinning if the owner was dropped without an explicit stop.
+                if change.is_err() || *shutdown_rx.borrow() {
                     tracing::info!("Host shutdown signal received; stopping listener");
                     break Ok(());
                 }

@@ -405,14 +405,19 @@ the display mode for everyone, so keep the limit low on a base-model Mac.
 
 ## Discovery
 
-The host publishes `_oyna._tcp` with Bonjour (`NetService`) and these
-TXT keys: `name`, `codec=h264,hevc`, `ver=1`, `path=oynastream`. The Windows
-viewer's **Scan** browses that service and fills in the address and port.
-**Auto-connect** is on by default, so opening the OynaStream panel connects
-as soon as a Mac is known; the checkbox disables it, and the manual
-**Scan → Connect** flow still works. A typed IP works if multicast DNS is
-blocked. This service is separate from macOS Screen Sharing's `_rfb._tcp`;
-This is the only streaming path; RFB support was removed.
+The Mac host publishes `_oyna._tcp` through Bonjour. Its TXT record includes
+a neutral display label, role, state and protocol version. A rotating `rid`
+lets trusted devices recognize the host when its advertising key is available.
+
+The Mac viewer shares one system Bonjour browser between **Devices** and the
+menu-bar device list. It also sends an Oyna UDP discovery query on port 5909
+when browsing starts and about every 15 seconds while a list is visible.
+Closing both lists stops browsing. A pending **Wake** request can keep
+discovery active for up to 30 seconds and checks more frequently.
+
+The Mac viewer no longer tries a TCP connection to every address on the
+subnet. If a host supports neither discovery method or the network blocks
+both, use **Open by address…**.
 
 ## Protocol
 

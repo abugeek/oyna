@@ -1,3 +1,4 @@
+import OynaStreamCore
 import SwiftUI
 
 /// "What's stored": every item this app keeps, its size, and where it lives.
@@ -10,8 +11,8 @@ struct StoredDataView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("stored.title", "What Oyna stores on this Mac"))
-                .font(.title3.bold())
+            Label(L("stored.title", "What Oyna stores on this Mac"), systemImage: "internaldrive")
+                .font(OynaFont.title2)
             Text(L("stored.subtitle", "Nothing here leaves this Mac unless you send it."))
                 .foregroundStyle(.secondary)
 

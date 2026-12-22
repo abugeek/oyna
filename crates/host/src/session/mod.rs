@@ -496,20 +496,26 @@ where
     let epoch_us = Arc::new(AtomicU64::new(backends.clock.now_us()));
     let audio_bitrate_bps = i32::try_from(config.audio_bitrate_kbps.saturating_mul(1_000))
         .unwrap_or(DEFAULT_AUDIO_BITRATE_BPS);
-    let audio_started = backends.audio.as_ref().map(|audio| {
-        audio.start(AudioConfig {
-            output: AudioOutput {
-                packet_tx: audio_tx.clone(),
-                sender: sender.clone(),
-            },
-            mode: Arc::clone(&audio_mode),
-            game: Arc::clone(&audio_game),
-            stop: Arc::clone(&audio_stop),
-            epoch_us: Arc::clone(&epoch_us),
-            bitrate_bps: audio_bitrate_bps,
-            redundancy: config.audio_redundancy,
-        })
-    });
+    // Keep audio ready for delayed control grants. A permanently watch-only
+    // session can never select audio, so it needs no system capture stream.
+    let audio_started = backends
+        .audio
+        .as_ref()
+        .filter(|_| access.may_eventually_allow(HostAction::AudioControl))
+        .map(|audio| {
+            audio.start(AudioConfig {
+                output: AudioOutput {
+                    packet_tx: audio_tx.clone(),
+                    sender: sender.clone(),
+                },
+                mode: Arc::clone(&audio_mode),
+                game: Arc::clone(&audio_game),
+                stop: Arc::clone(&audio_stop),
+                epoch_us: Arc::clone(&epoch_us),
+                bitrate_bps: audio_bitrate_bps,
+                redundancy: config.audio_redundancy,
+            })
+        });
     let audio_capture = match audio_started {
         Some(Ok(capture)) => Some(capture),
         Some(Err(error)) => {
@@ -646,7 +652,7 @@ where
         EncoderTarget::new(target_width, target_height, target_bitrate_bps, fps);
     let mut audio_redundancy = AudioRedundancyTuner::new(config.audio_redundancy);
     // One injector and one input sequencer shared by the TCP loop and the UDP
-    // poll task: whichever path delivers a sequence first applies it, and the
+    // input task: whichever path delivers a sequence first applies it, and the
     // other copy is dropped (plan 10 M2).
     let input: Arc<SharedInput> = Arc::new(Mutex::new((
         backends.input.open(width, height),
@@ -674,7 +680,7 @@ where
         tracing::info!(%peer, "input diagnostics enabled for this session");
     }
     let mut mouse_events = 0u64;
-    // The UDP path has no TCP wakeup, so it is polled on its own small tick.
+    // Sleep until the UDP uplink delivers input, even during a busy stream.
     // The sender's uplink thread has already authenticated and de-duplicated
     // the datagram; this task only orders and applies what it hands over.
     let udp_input_task = sender
@@ -685,37 +691,33 @@ where
             let pads = Arc::clone(&pads);
             let input_tag = Arc::clone(&input_tag);
             tokio::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_millis(1));
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 let mut malformed = 0u64;
-                loop {
-                    ticker.tick().await;
-                    while let Some(payload) = sender.poll_input() {
-                        let now = Instant::now();
-                        if !access.allows(HostAction::UdpInput, now) {
-                            continue;
+                while let Some(payload) = sender.receive_input().await {
+                    tokio::task::consume_budget().await;
+                    let now = Instant::now();
+                    if !access.allows(HostAction::UdpInput, now) {
+                        continue;
+                    }
+                    let Ok(batch) = InputBatch::decode(&payload) else {
+                        malformed = malformed.saturating_add(1);
+                        if malformed <= 5 {
+                            tracing::warn!(%peer, "malformed UDP input batch");
                         }
-                        let Ok(batch) = InputBatch::decode(&payload) else {
-                            malformed = malformed.saturating_add(1);
-                            if malformed <= 5 {
-                                tracing::warn!(%peer, "malformed UDP input batch");
-                            }
-                            continue;
-                        };
-                        if let Some(ack) = feed_input_batch(
-                            &input,
-                            &pads,
-                            &input_tag,
-                            viewer_id,
-                            peer,
-                            log_input,
-                            access,
-                            &batch.events,
-                            now,
-                        ) && sender.input_ack(ack).is_err()
-                        {
-                            return;
-                        }
+                        continue;
+                    };
+                    if let Some(ack) = feed_input_batch(
+                        &input,
+                        &pads,
+                        &input_tag,
+                        viewer_id,
+                        peer,
+                        log_input,
+                        access,
+                        &batch.events,
+                        now,
+                    ) && sender.input_ack(ack).is_err()
+                    {
+                        return;
                     }
                 }
             })

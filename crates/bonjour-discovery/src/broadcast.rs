@@ -247,9 +247,6 @@ pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
     if let Err(e) = socket.set_broadcast(true) {
         tracing::debug!(?e, "failed to enable socket broadcast");
     }
-    if let Err(e) = socket.set_read_timeout(Some(Duration::from_millis(50))) {
-        tracing::debug!(?e, "failed to set read timeout on probe socket");
-    }
 
     let mut destinations = Vec::new();
     if allow_localhost {
@@ -276,7 +273,17 @@ pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
     let mut found = Vec::new();
     let mut buf = [0u8; 1024];
 
-    while Instant::now() < deadline {
+    // Sleep until a reply or the deadline instead of waking every 50 ms.
+    // Bound retained responses even on a noisy network.
+    while found.len() < 256 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        if let Err(error) = socket.set_read_timeout(Some(remaining)) {
+            tracing::debug!(?error, "failed to set read timeout on probe socket");
+            break;
+        }
         match socket.recv_from(&mut buf) {
             Ok((len, peer)) => {
                 let peer_is_local = peer.ip().is_loopback() || local_ips.contains(&peer.ip());

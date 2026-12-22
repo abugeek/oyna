@@ -16,8 +16,7 @@ public enum OynaRole: String, CaseIterable, Codable, Sendable {
 }
 
 /// Reads the two grants the host needs. Both probes are preflight calls: they
-/// never prompt, so the onboarding window can poll them once a second and pick
-/// up a grant the moment the person returns from System Settings.
+/// never prompt. Onboarding refreshes them on return from System Settings.
 public struct PermissionState: Equatable {
     public var screenRecording: Bool
     public var accessibility: Bool
@@ -64,7 +63,6 @@ public final class PermissionProbe: ObservableObject {
     private static let whatsNewShownKey = "oyna.abugeek.macos.lastWhatsNewShown"
 
     private let defaults: UserDefaults
-    private var timer: Timer?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -128,26 +126,6 @@ public final class PermissionProbe: ObservableObject {
         if next != state { state = next }
     }
 
-    /// Polls while onboarding is on screen and stops as soon as both grants
-    /// are in place, so the app is idle after the first run.
-    public func startPolling(every interval: TimeInterval = 1) {
-        stopPolling()
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.refresh()
-                if self.state.isReady { self.stopPolling() }
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    public func stopPolling() {
-        timer?.invalidate()
-        timer = nil
-    }
-
     public func requestScreenRecording() {
         requested = true
         guideDrag(title: L("onboarding.screen_recording", "Screen Recording")) { $0.screenRecording }
@@ -155,10 +133,12 @@ public final class PermissionProbe: ObservableObject {
         // Settings itself here: that window lands on top of the box and the
         // person never sees the question (the first-run bug of 2026-11-08).
         // `CGRequestScreenCaptureAccess` can block until answered, so it runs
-        // off the main thread; the one-second poll picks up the answer.
-        DispatchQueue.global(qos: .userInitiated).async {
+        // off the main thread. Refresh even if Oyna never lost focus.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             _ = CGRequestScreenCaptureAccess()
-            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { _, _ in }
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] _, _ in
+                Task { @MainActor in self?.refresh() }
+            }
         }
     }
 

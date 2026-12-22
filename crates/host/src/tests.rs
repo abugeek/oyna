@@ -92,6 +92,7 @@ impl std::fmt::Debug for SinkSlot {
 
 #[derive(Debug, Default)]
 struct FakeState {
+    codec_probes: AtomicUsize,
     opened: AtomicUsize,
     keyframes: AtomicUsize,
     reconfigured: AtomicUsize,
@@ -113,6 +114,7 @@ struct FakeDisplay(Arc<FakeState>);
 
 impl DisplaySource for FakeDisplay {
     fn codecs(&self) -> CodecSet {
+        self.0.codec_probes.fetch_add(1, Ordering::Relaxed);
         CodecSet::EMPTY.with(Codec::H264)
     }
 
@@ -471,6 +473,23 @@ fn test_backends_with_files(
     }
 }
 
+#[tokio::test]
+async fn idle_listener_skips_media_and_stops_when_its_owner_is_dropped() {
+    let state = Arc::new(FakeState::default());
+    let backends = test_backends(&state, FakePrompter::control());
+    let (owner, shutdown) = tokio::sync::watch::channel(false);
+    drop(owner);
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        crate::engine::run_with_shutdown(test_config(), backends, shutdown),
+    )
+    .await
+    .expect("listener stopped when the owner exited")
+    .expect("listener ran on an ephemeral loopback port");
+    assert_eq!(state.codec_probes.load(Ordering::Relaxed), 0);
+    assert_eq!(state.opened.load(Ordering::Relaxed), 0);
+}
+
 /// Two grants missing, for the startup probe test.
 #[derive(Debug)]
 struct TwoMissingPermissions;
@@ -642,34 +661,6 @@ async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
 }
 
 #[test]
-fn parity_only_abr_change_leaves_the_encoder_alone() {
-    let state = Arc::new(FakeState::default());
-    let mut capture = FakeCapture(Arc::clone(&state));
-    let mut target = EncoderTarget::new(1280, 720, 8_000_000, 30);
-
-    assert!(!target.store(1280, 720, 8_000_000), "nothing changed");
-    assert!(target.store(1280, 720, 6_800_000), "new bitrate");
-    assert_eq!(target.bitrate_bps(), 6_800_000);
-    assert!(target.store(960, 540, 6_800_000), "new size");
-    assert_eq!(target.width(), 960);
-    assert_eq!(target.fps(), 30, "ABR never touches the frame rate");
-
-    // The session only calls interrupt-free reconfigures for a real change, and
-    // a reconfigure never requests an IDR: the encoder restart does.
-    capture.reconfigure(CaptureTarget {
-        width: 960,
-        height: 540,
-        bitrate_bps: 6_800_000,
-    });
-    assert_eq!(state.reconfigured.load(Ordering::Relaxed), 1);
-    assert_eq!(
-        state.keyframes.load(Ordering::Relaxed),
-        0,
-        "the encoder restart, not the ABR handler, sends the IDR"
-    );
-}
-
-#[test]
 fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
     let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).expect("bind");
     let sender = Arc::new(
@@ -744,6 +735,34 @@ fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
     encode(true, 1_700_000, 100);
     encode(false, 3_000_000, 100);
     assert!(!force.load(Ordering::Relaxed) || dropped() > settled);
+}
+
+#[test]
+fn parity_only_abr_change_leaves_the_encoder_alone() {
+    let state = Arc::new(FakeState::default());
+    let mut capture = FakeCapture(Arc::clone(&state));
+    let mut target = EncoderTarget::new(1280, 720, 8_000_000, 30);
+
+    assert!(!target.store(1280, 720, 8_000_000), "nothing changed");
+    assert!(target.store(1280, 720, 6_800_000), "new bitrate");
+    assert_eq!(target.bitrate_bps(), 6_800_000);
+    assert!(target.store(960, 540, 6_800_000), "new size");
+    assert_eq!(target.width(), 960);
+    assert_eq!(target.fps(), 30, "ABR never touches the frame rate");
+
+    // The session only calls interrupt-free reconfigures for a real change, and
+    // a reconfigure never requests an IDR: the encoder restart does.
+    capture.reconfigure(CaptureTarget {
+        width: 960,
+        height: 540,
+        bitrate_bps: 6_800_000,
+    });
+    assert_eq!(state.reconfigured.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        state.keyframes.load(Ordering::Relaxed),
+        0,
+        "the encoder restart, not the ABR handler, sends the IDR"
+    );
 }
 
 #[test]

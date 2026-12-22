@@ -15,6 +15,35 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 #[test]
+fn input_arrival_wakes_the_consumer_and_keeps_the_newest_batches_in_order() {
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct Signal(AtomicUsize);
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let inbox = InputInbox::new(2);
+    let signal = Arc::new(Signal(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&signal));
+    let mut cx = Context::from_waker(&waker);
+    let mut waiting = std::pin::pin!(inbox.receive());
+    assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Pending);
+    for byte in 1..=3 {
+        inbox.push(vec![byte]);
+    }
+    assert_eq!(signal.0.load(Ordering::Relaxed), 1);
+    assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Ready(Some(vec![2])));
+    assert_eq!(
+        std::pin::pin!(inbox.receive()).poll(&mut cx),
+        Poll::Ready(Some(vec![3]))
+    );
+    assert_eq!(inbox.pop(), None);
+}
+
+#[test]
 fn sends_a_frame_as_udp_datagrams() {
     let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

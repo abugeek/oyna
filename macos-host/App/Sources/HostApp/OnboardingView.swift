@@ -27,19 +27,31 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            switch step {
-            case .welcome: welcomeView.transition(.opacity)
-            case .name: nameView.transition(.opacity)
-            case .role: roleView.transition(.opacity)
-            case .permissions: permissionsView.transition(.opacity)
-            case .pairFirst: pairFirstView.transition(.opacity)
+        VStack(spacing: 0) {
+            let steps = OnboardingStep.allCases
+            let current = steps.firstIndex(of: step) ?? 0
+            HStack(spacing: 5) {
+                ForEach(steps.indices, id: \.self) { index in
+                    Capsule().fill(index <= current ? Color.oynaAccent : Color.secondary.opacity(0.18))
+                        .frame(height: 4)
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .accessibilityHidden(true)
+            ZStack {
+                switch step {
+                case .welcome: welcomeView.transition(.opacity)
+                case .name: nameView.transition(.opacity)
+                case .role: roleView.transition(.opacity)
+                case .permissions: permissionsView.transition(.opacity)
+                case .pairFirst: pairFirstView.transition(.opacity)
+                }
             }
         }
         .frame(width: 540)
         .onAppear {
             probe.refresh()
-            probe.startPolling()
             loginItem.refresh()
             deviceNameInput = model.deviceName
             if let startStep {
@@ -50,14 +62,16 @@ struct OnboardingView: View {
                 step = .welcome
             }
         }
-        .onDisappear { probe.stopPolling() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if step == .permissions || step == .pairFirst { probe.refresh() }
+        }
     }
 
     // MARK: - Step 1: welcome
 
     private var welcomeView: some View {
         VStack(spacing: 20) {
-            OynaMark(size: 72)
+            OynaMark(size: 84)
                 .padding(.top, 20)
             Text(L("onboarding.step.welcome", "Welcome to Oyna"))
                 .font(OynaFont.largeTitle)
@@ -92,7 +106,7 @@ struct OnboardingView: View {
 
     private var nameView: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(L("onboarding.step.name", "Name this device"))
+            Label(L("onboarding.step.name", "Name this device"), systemImage: "laptopcomputer")
                 .font(OynaFont.title2)
             Text(L("onboarding.name_body", "Other devices see this name when you connect or pair."))
                 .foregroundStyle(.secondary)
@@ -152,7 +166,7 @@ struct OnboardingView: View {
 
     private var roleView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(L("onboarding.step.role", "What will you do here?"))
+            Label(L("onboarding.step.role", "What will you do here?"), systemImage: "rectangle.on.rectangle")
                 .font(OynaFont.title2)
             Text(L("onboarding.role_body", "You can change this anytime in Settings."))
                 .foregroundStyle(.secondary)
@@ -224,7 +238,7 @@ struct OnboardingView: View {
 
     private var permissionsView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(L("onboarding.step.permissions", "Let your devices open this Mac"))
+            Label(L("onboarding.step.permissions", "Let your devices open this Mac"), systemImage: "lock.shield")
                 .font(OynaFont.title2)
             Text(probe.role.needsHostPermissions
                  ? L("onboarding.permissions_body",
@@ -315,7 +329,7 @@ struct OnboardingView: View {
 
     private var pairFirstView: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(L("onboarding.step.pair_first", "Pair your first device"))
+            Label(L("onboarding.step.pair_first", "Pair your first device"), systemImage: "link")
                 .font(OynaFont.title2)
             Text(L("onboarding.pair_first_body",
                    "Open Oyna on another device on the same Wi-Fi, then choose it from Nearby or show this Mac's pairing code."))
@@ -370,7 +384,6 @@ struct OnboardingView: View {
     private func finishOnboarding() {
         probe.hasOnboarded = true
         probe.onboardingVersionDone = PermissionProbe.currentOnboardingVersion
-        probe.stopPolling()
         onDone()
     }
 
@@ -451,17 +464,17 @@ struct GetToKnowView: View {
                 }
 
                 section(
-                    title: L("onboarding.step.connections", "Three ways to connect"),
+                    icon: "rectangle.on.rectangle", title: L("onboarding.step.connections", "Three ways to connect"),
                     body: L("help.connections_body",
                             "Just This Once connects for one visit without saving anything. Saved remembers a single pair with per-device Clipboard, Files, and Ask-each-time switches. My Devices connects your own devices so they recognize each other across your group.")
                 )
                 section(
-                    title: L("help.drop_title", "Sending files (Drop)"),
+                    icon: "folder", title: L("help.drop_title", "Sending files (Drop)"),
                     body: L("help.drop_body",
                             "Drag and drop files onto any open device window, or choose Send Files from the menu. Received files are saved to Downloads/Oyna.")
                 )
                 section(
-                    title: L("help.privacy_title", "Private & peer-to-peer"),
+                    icon: "lock.shield", title: L("help.privacy_title", "Private & peer-to-peer"),
                     body: L("help.privacy_body",
                             "Connections go directly between your devices with end-to-end TLS encryption. Oyna collects no telemetry and sends no screen or input data to any server.")
                 )
@@ -471,9 +484,9 @@ struct GetToKnowView: View {
         .frame(width: 500, height: 380)
     }
 
-    private func section(title: String, body: String) -> some View {
+    private func section(icon: String, title: String, body: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Label(title, systemImage: icon).font(.headline).foregroundStyle(Color.oynaAccent)
             Text(body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

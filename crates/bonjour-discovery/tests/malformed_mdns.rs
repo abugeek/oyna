@@ -2,6 +2,7 @@
 //! pairing. The release app aborts on a panic, so a malformed one must never
 //! reach one: mdns-sd 0.11.5 indexed past the end of short records, and that
 //! closed the Mac app (2026-12-22).
+#![cfg(feature = "mdns")]
 #![allow(clippy::expect_used)]
 
 use std::net::{Ipv4Addr, UdpSocket};

@@ -8,8 +8,8 @@ import OynaStreamCore
 ///
 /// Prompts go to the app's existing windows through `AppPrompter`, so the
 /// person sees the same comparison, consent and emblem as with the Swift host.
-/// Advertising stays in the app for now: the Rust engine still has no
-/// DNSServiceRegister (09-M4), and a second responder would fight the system.
+/// Rust publishes the Bonjour record and reports listener failures through
+/// the same callback interface as viewer changes.
 public final class RustEngine: HostEngine {
     public var onChange: ((EngineStatus) -> Void)?
     public var onViewers: (([ViewerSession]) -> Void)?
@@ -24,11 +24,8 @@ public final class RustEngine: HostEngine {
 
     private let control = OynaHostFfi.HostEngine()
     private let prompts = RustPrompts()
-    private lazy var events = RustEvents(owner: self)
-    private var configuration: EngineConfiguration?
     private var running = false
     private var generation = 0
-    private var pollTimer: DispatchSourceTimer?
 
     /// This Mac's public key while the host runs (plan 02).
     public var publicKey: Data? { control.publicKey() }
@@ -45,7 +42,6 @@ public final class RustEngine: HostEngine {
 
     public func start(_ configuration: EngineConfiguration) throws {
         guard !running else { return }
-        self.configuration = configuration
         do {
             try FileManager.default.createDirectory(at: configuration.deviceDirectory,
                                                     withIntermediateDirectories: true)
@@ -85,11 +81,12 @@ public final class RustEngine: HostEngine {
         isPaused = false
         generation += 1
         let generation = generation
+        let events = RustEvents(owner: self, generation: generation)
         setStatus(.running(port: configuration.port))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
-                try self.control.start(config: config, prompts: self.prompts, events: self.events)
+                try self.control.start(config: config, prompts: self.prompts, events: events)
             } catch {
                 DispatchQueue.main.async {
                     guard generation == self.generation else { return }
@@ -104,11 +101,8 @@ public final class RustEngine: HostEngine {
                     self.control.stop()
                     return
                 }
-                // The Rust engine publishes `_oyna._tcp` itself through
-                // DNSServiceRegister (plan 09-M4); the app must not publish a
-                // second, differently named record for the same port.
-                self.startPolling()
-                self.setStatus(.running(port: configuration.port))
+                // A bind failure can arrive before this completion.
+                guard self.running else { return }
                 // Lengths only: the advertising key is a secret.
                 let publicBytes = self.control.publicKey()?.count ?? 0
                 let advertisingBytes = self.control.advertisingKey()?.count ?? 0
@@ -122,8 +116,6 @@ public final class RustEngine: HostEngine {
         guard running else { return }
         running = false
         generation += 1
-        pollTimer?.cancel()
-        pollTimer = nil
         control.stop()
         isPaused = false
         setViewers([])
@@ -200,25 +192,15 @@ public final class RustEngine: HostEngine {
         setViewers(viewers.filter { $0.peer != peer })
     }
 
-    private func startPolling() {
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + 1, repeating: 1)
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let status = self.control.status()
-            DispatchQueue.main.async {
-                guard self.running else { return }
-                if let error = status.error {
-                    self.running = false
-                    self.setStatus(.failed(error))
-                } else if status.running {
-                    self.isPaused = status.paused
-                    self.setStatus(.running(port: status.port))
-                }
-            }
-        }
-        timer.resume()
-        pollTimer = timer
+    fileprivate func hostFailed(_ message: String, generation: Int) {
+        guard running, generation == self.generation else { return }
+        running = false
+        // Release the failed listener so the next start can retry.
+        control.stop()
+        isPaused = false
+        setViewers([])
+        setStatus(.failed(message))
+        log("rust engine: listener failed: \(message)")
     }
 
     private func setStatus(_ next: EngineStatus) {
@@ -289,8 +271,19 @@ private final class RustPrompts: HostPrompts, @unchecked Sendable {
 private final class RustEvents: OynaHostFfi.HostEvents, @unchecked Sendable {
     private weak var owner: RustEngine?
 
-    init(owner: RustEngine) {
+    private let generation: Int
+
+    init(owner: RustEngine, generation: Int) {
         self.owner = owner
+        self.generation = generation
+    }
+
+    func hostFailed(message: String) {
+        // The listener drops its callback as it exits, so capture the owner
+        // directly and reject notifications from a previous run.
+        DispatchQueue.main.async { [weak owner, generation] in
+            owner?.hostFailed(message, generation: generation)
+        }
     }
 
     func sessionStarted(peer: String, canControl: Bool) {

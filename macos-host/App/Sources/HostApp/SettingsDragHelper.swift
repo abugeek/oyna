@@ -18,6 +18,7 @@ final class SettingsDragHelper {
 
     private var panel: NSPanel?
     private var timer: Timer?
+    private var activationObserver: NSObjectProtocol?
     private var isDone: () -> Bool = { true }
     private var startedAt = Date()
     private var settingsSeen = false
@@ -27,11 +28,18 @@ final class SettingsDragHelper {
     /// exists, so it also covers the person pressing "Open System Settings" in
     /// the macOS question box. `isDone` says when the grant is in place.
     func start(title: String, isDone: @escaping () -> Bool) {
+        stop()
         self.title = title
         self.isDone = isDone
         startedAt = Date()
         settingsSeen = false
-        timer?.invalidate()
+        // A floating panel can otherwise intercept clicks in another app
+        // even when System Settings is completely covered.
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -40,18 +48,33 @@ final class SettingsDragHelper {
     }
 
     func stop() {
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+            self.activationObserver = nil
+        }
         timer?.invalidate()
         timer = nil
         panel?.orderOut(nil)
         panel = nil
+        isDone = { true }
     }
 
     private func tick() {
-        if isDone() || Date().timeIntervalSince(startedAt) > 600 {
+        guard timer != nil else { return }
+        if Date().timeIntervalSince(startedAt) > 600 {
             stop()
             return
         }
-        guard let frame = settingsFrame() else {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier == "com.apple.systempreferences" else {
+            if settingsSeen { stop() }
+            return
+        }
+        if isDone() {
+            stop()
+            return
+        }
+        guard let frame = settingsFrame(pid: app.processIdentifier) else {
             panel?.orderOut(nil)
             // Settings was open and is now closed: the person gave up or finished.
             if settingsSeen { stop() }
@@ -71,11 +94,11 @@ final class SettingsDragHelper {
     }
 
     /// The frontmost System Settings window, in CoreGraphics coordinates.
-    private func settingsFrame() -> CGRect? {
+    private func settingsFrame(pid: pid_t) -> CGRect? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         var best: CGRect?
         for window in windows {
-            guard window[kCGWindowOwnerName as String] as? String == "System Settings",
+            guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
                   window[kCGWindowLayer as String] as? Int == 0,
                   let raw = window[kCGWindowBounds as String] as? [String: Double],
                   let width = raw["Width"], let height = raw["Height"],
@@ -97,7 +120,7 @@ final class SettingsDragHelper {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.contentView = NSHostingView(rootView: DragStrip(title: title))
         return panel

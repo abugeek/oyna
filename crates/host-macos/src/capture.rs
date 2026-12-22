@@ -222,7 +222,7 @@ impl DisplaySource for MacDisplaySource {
             logged_format: AtomicBool::new(false),
             last_frame: Mutex::new(None),
             pause: self.pause.clone(),
-            last_signature: Mutex::new(None),
+            signatures: Mutex::new(FrameSignatures::default()),
         });
         let stop = Arc::clone(&config.stop);
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -312,7 +312,7 @@ struct SessionShared {
     /// Luma thumbnail of the last encoded frame. ScreenCaptureKit reports
     /// complete frames even when nothing moved; encoding them wastes the link
     /// and hides the still period the refinement pass waits for.
-    last_signature: Mutex<Option<Vec<u8>>>,
+    signatures: Mutex<FrameSignatures>,
 }
 
 /// Commands the capture thread applies between frames.
@@ -337,6 +337,29 @@ const SIGNATURE_BLOCK: usize = 8;
 /// differs by ~15, uniform wallpaper drift by 1.
 const UNCHANGED_DIFF: u32 = 4;
 
+/// Swap the two thumbnails only when the frame goes to the encoder. Changes
+/// below the threshold must accumulate against the last encoded picture.
+#[derive(Default)]
+struct FrameSignatures {
+    previous: Vec<u8>,
+    scratch: Vec<u8>,
+}
+
+impl FrameSignatures {
+    fn prepare(&mut self) -> &mut [u8] {
+        self.scratch.resize(SIGNATURE_WIDTH * SIGNATURE_HEIGHT, 0);
+        &mut self.scratch
+    }
+
+    fn unchanged(&mut self, force: bool) -> bool {
+        let unchanged = signature_diff(&self.previous, &self.scratch) <= UNCHANGED_DIFF;
+        if force || !unchanged {
+            std::mem::swap(&mut self.previous, &mut self.scratch);
+        }
+        unchanged
+    }
+}
+
 /// Largest mean absolute luma difference over any [`SIGNATURE_BLOCK`] square.
 fn signature_diff(previous: &[u8], current: &[u8]) -> u32 {
     if previous.len() != current.len() || current.is_empty() {
@@ -350,6 +373,10 @@ fn signature_diff(previous: &[u8], current: &[u8]) -> u32 {
     let mut worst = 0u32;
     for block_y in (0..height).step_by(SIGNATURE_BLOCK) {
         let rows = SIGNATURE_BLOCK.min(height - block_y);
+        let stripe = block_y * width..(block_y + rows) * width;
+        if previous[stripe.clone()] == current[stripe] {
+            continue;
+        }
         for block_x in (0..width).step_by(SIGNATURE_BLOCK) {
             let columns = SIGNATURE_BLOCK.min(width - block_x);
             let mut total = 0u32;
@@ -380,11 +407,7 @@ struct FrameDelegate {
 impl sys::CaptureDelegate for FrameDelegate {
     fn sample(&self, kind: sys::SCStreamOutputType, sample: &sys::CMSampleBuffer) {
         if kind != sys::SCStreamOutputType::Screen {
-            // System audio arrives on its own audio-only stream (see
-            // `crate::audio`), because the engine starts audio before capture
-            // and keeps it when capture restarts. This stream still asks
-            // ScreenCaptureKit for audio so its configuration stays the Swift
-            // host's; the buffers have no consumer and are dropped here.
+            // System audio has its own stream across video capture restarts.
             return;
         }
         if !sys::sample_is_valid(sample) {
@@ -456,13 +479,9 @@ impl sys::CaptureDelegate for FrameDelegate {
             return;
         };
         let force = self.shared.force_keyframe.load(Ordering::Relaxed);
-        let signature = sys::pixel_buffer_signature(&buffer, SIGNATURE_WIDTH, SIGNATURE_HEIGHT);
-        let unchanged = signature.as_ref().is_some_and(|current| {
-            self.shared.last_signature.lock().is_ok_and(|previous| {
-                previous
-                    .as_ref()
-                    .is_some_and(|previous| signature_diff(previous, current) <= UNCHANGED_DIFF)
-            })
+        let unchanged = self.shared.signatures.lock().is_ok_and(|mut signatures| {
+            sys::pixel_buffer_signature::<SIGNATURE_WIDTH>(&buffer, signatures.prepare())
+                && signatures.unchanged(force)
         });
         if !unchanged {
             self.shared
@@ -476,11 +495,6 @@ impl sys::CaptureDelegate for FrameDelegate {
             // spend a frame on identical pixels.
             self.shared.stats.unchanged.fetch_add(1, Ordering::Relaxed);
             return;
-        }
-        if let Some(signature) = signature
-            && let Ok(mut previous) = self.shared.last_signature.lock()
-        {
-            *previous = Some(signature);
         }
         let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
         encoder.encode(&buffer, pts_us, sys::monotonic_now_us(), force);
@@ -892,6 +906,25 @@ mod tests {
 
     fn blank() -> Vec<u8> {
         vec![0u8; SIGNATURE_WIDTH * SIGNATURE_HEIGHT]
+    }
+
+    #[test]
+    fn skipped_frames_keep_the_last_encoded_reference_and_forced_frames_replace_it() {
+        let mut signatures = super::FrameSignatures::default();
+        signatures.prepare().fill(0);
+        assert!(!signatures.unchanged(false));
+        signatures.prepare().fill(4);
+        assert!(signatures.unchanged(false));
+        signatures.prepare().fill(5);
+        assert!(!signatures.unchanged(false));
+        signatures.prepare().fill(9);
+        assert!(signatures.unchanged(true));
+        signatures.prepare().fill(10);
+        assert!(signatures.unchanged(false));
+        // Include the final two-row block at the bottom right.
+        let current = signatures.prepare();
+        *current.last_mut().unwrap() = 255;
+        assert!(!signatures.unchanged(false));
     }
 
     #[test]

@@ -225,8 +225,6 @@ impl SenderStats {
     }
 }
 
-/// Bounded command queue that prefers the newest video frame.
-///
 /// Authenticated input datagrams, waiting for the host session to apply them.
 ///
 /// Bounded and drop-oldest: input is realtime, so an old batch is worth less
@@ -234,31 +232,64 @@ impl SenderStats {
 /// UDP thread.
 #[derive(Debug)]
 pub struct InputInbox {
-    queue: Mutex<std::collections::VecDeque<Vec<u8>>>,
+    state: Mutex<InputState>,
     capacity: usize,
+}
+
+#[derive(Debug)]
+struct InputState {
+    queue: std::collections::VecDeque<Vec<u8>>,
+    waiter: Option<std::task::Waker>,
 }
 
 impl InputInbox {
     fn new(capacity: usize) -> Self {
         Self {
-            queue: Mutex::new(std::collections::VecDeque::with_capacity(capacity)),
+            state: Mutex::new(InputState {
+                queue: std::collections::VecDeque::with_capacity(capacity),
+                waiter: None,
+            }),
             capacity: capacity.max(1),
         }
     }
 
     fn push(&self, datagram: Vec<u8>) {
-        if let Ok(mut queue) = self.queue.lock() {
-            if queue.len() == self.capacity {
-                queue.pop_front();
+        let waiter = {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            if state.queue.len() == self.capacity {
+                state.queue.pop_front();
             }
-            queue.push_back(datagram);
+            state.queue.push_back(datagram);
+            state.waiter.take()
+        };
+        if let Some(waiter) = waiter {
+            waiter.wake();
         }
     }
 
     /// Takes the oldest waiting datagram.
     #[must_use]
     pub fn pop(&self) -> Option<Vec<u8>> {
-        self.queue.lock().ok()?.pop_front()
+        self.state.lock().ok()?.queue.pop_front()
+    }
+
+    async fn receive(&self) -> Option<Vec<u8>> {
+        use std::task::Poll;
+        std::future::poll_fn(|cx| {
+            let Ok(mut state) = self.state.lock() else {
+                return Poll::Ready(None);
+            };
+            if let Some(data) = state.queue.pop_front() {
+                return Poll::Ready(Some(data));
+            }
+            // Register under the same lock as the empty check so a packet
+            // cannot arrive between the check and going to sleep.
+            state.waiter = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
     }
 }
 
@@ -735,6 +766,12 @@ impl ThreadedSender {
     #[must_use]
     pub fn poll_input(&self) -> Option<Vec<u8>> {
         self.input.pop()
+    }
+
+    /// Wait for the next authenticated input datagram. The host uses one
+    /// consumer per sender. The synchronous FFI continues to use `poll_input`.
+    pub async fn receive_input(&self) -> Option<Vec<u8>> {
+        self.input.receive().await
     }
 
     /// Returns cumulative statistics.

@@ -1,7 +1,9 @@
 //! OynaStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
 
+#[cfg(feature = "mdns")]
 pub mod advertiser;
 pub mod broadcast;
+#[cfg(feature = "mdns")]
 pub use advertiser::{Advertisement, HostAdvertiser, TXT_VERSION};
 pub use broadcast::{
     BroadcastAdvertisement, BroadcastResponder, OYNA_DISCOVERY_PORT, PROBE_MAGIC,
@@ -9,18 +11,26 @@ pub use broadcast::{
 };
 
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream as StdTcpStream, UdpSocket};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
+#[cfg(feature = "mdns")]
 use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
 use oyna_core::{neutral_label, rid_from_hex};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "mdns")]
+use std::{
+    net::TcpStream as StdTcpStream,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 pub const OYNA_MDNS_SERVICE: &str = "_oyna._tcp.local.";
 
+#[cfg(feature = "mdns")]
 /// Stop a daemon and wait for its shutdown acknowledgement.
 ///
 /// `ServiceDaemon::shutdown` sends an ack on a channel whose receiver must stay
@@ -299,6 +309,31 @@ pub(crate) fn is_self_host<S: std::hash::BuildHasher>(
     self_port == Some(port) && (ip.is_loopback() || local_ips.contains(&ip))
 }
 
+/// Select an address returned by the platform Bonjour resolver. Apply the
+/// same loopback opt-in and self-port exclusion as the broadcast fallback.
+pub fn service_address<S: std::hash::BuildHasher>(
+    addresses: &[String],
+    port: u16,
+    local_ips: &HashSet<IpAddr, S>,
+) -> Option<IpAddr> {
+    let allow_local = allow_localhost_discovery();
+    let self_port = self_port_from_env();
+    let eligible: Vec<IpAddr> = addresses
+        .iter()
+        .filter_map(|address| address.parse::<IpAddr>().ok())
+        .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+        .filter(|ip| {
+            if allow_local {
+                !is_self_host(*ip, port, local_ips, self_port)
+            } else {
+                !ip.is_loopback() && !local_ips.contains(ip)
+            }
+        })
+        .collect();
+    pick_primary_ip(&eligible)
+}
+
+#[cfg(feature = "mdns")]
 /// Browses `_oyna._tcp`, the service OynaStream hosts advertise, and sends UDP broadcast probes.
 pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     let local_ips = get_local_ip_set();
@@ -418,6 +453,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     hosts
 }
 
+#[cfg(feature = "mdns")]
 fn probe_oyna_ports(
     local_ips: &HashSet<IpAddr>,
     existing: &[OynaHost],
@@ -515,6 +551,7 @@ fn probe_oyna_ports(
     hosts
 }
 
+#[cfg(feature = "mdns")]
 fn detect_local_ipv4_prefix() -> Option<String> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;

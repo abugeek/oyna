@@ -37,10 +37,10 @@ uniffi::setup_scaffolding!();
 mod viewer;
 
 pub use viewer::{
-    DiscoveredHost, PairingChoice, PairingConfig, PairingEvents, PairingOutcome, RemoteSession,
-    ViewerAuth, ViewerConfig, ViewerEvents, ViewerFailure, ViewerMetrics, ViewerPairing,
-    ViewerStreamInfo, ViewerThumbnail, cancel_pre_connect, discover_hosts, fetch_thumbnail,
-    pre_connect_host,
+    DiscoveredHost, NearbyService, PairingChoice, PairingConfig, PairingEvents, PairingOutcome,
+    RemoteSession, ViewerAuth, ViewerConfig, ViewerEvents, ViewerFailure, ViewerMetrics,
+    ViewerPairing, ViewerStreamInfo, ViewerThumbnail, cancel_pre_connect, fetch_thumbnail,
+    pre_connect_host, probe_broadcast_services, resolve_nearby_hosts,
 };
 
 /// Keeps the non-blocking log writer alive for the process.
@@ -64,7 +64,11 @@ fn init_logging() {
         }
         let _ = std::fs::create_dir_all(&directory);
         let appender = tracing_appender::rolling::never(&directory, "engine.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
+        // The default queue preallocates 128,000 slots even with no viewers.
+        // Keep room for a burst without blocking streaming on slow disk I/O.
+        let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .buffered_lines_limit(2048)
+            .finish(appender);
         let _ = tracing_subscriber::fmt()
             .with_ansi(false)
             .with_target(true)
@@ -180,6 +184,8 @@ impl From<oyna_host_engine::SessionKind> for ViewerKind {
 /// Session lifecycle for the menu bar and the banner.
 #[uniffi::export(with_foreign)]
 pub trait HostEvents: Send + Sync {
+    /// Terminal listener errors, including a port already in use at startup.
+    fn host_failed(&self, message: String);
     fn session_started(&self, peer: String, can_control: bool);
     /// Who the viewer just reported by `session_started` is: its trust
     /// record's name (`None` for a visitor) and how it was let in.
@@ -476,7 +482,7 @@ impl HostEngine {
         );
         backends.prompter = Arc::new(PromptBridge { foreign: prompts }) as Arc<dyn HostPrompter>;
         backends.observer = Arc::new(EventBridge {
-            foreign: events,
+            foreign: Arc::clone(&events),
             viewers: Arc::clone(&self.viewers),
         }) as Arc<dyn HostObserver>;
 
@@ -524,10 +530,11 @@ impl HostEngine {
                             shutdown_rx,
                         ))
                     });
-                if let Err(message) = result {
-                    *lock(&last_error) = Some(message);
-                }
                 viewers.store(0, Ordering::Relaxed);
+                if let Err(message) = result {
+                    *lock(&last_error) = Some(message.clone());
+                    events.host_failed(message);
+                }
             })
             .map_err(|error| HostError::Engine(format!("engine thread: {error}")))?;
 

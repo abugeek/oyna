@@ -21,7 +21,7 @@ oyna-transport = { path = "../oyna-transport" }
 oyna-core = { path = "../core" }
 oyna-device = { path = "../device" }
 oyna-pairing = { path = "../pairing" }
-oyna-bonjour-discovery = { path = "../bonjour-discovery" }
+oyna-bonjour-discovery = { path = "../bonjour-discovery", default-features = false }
 
 [dev-dependencies]
 opus-decoder = "0.1.1"

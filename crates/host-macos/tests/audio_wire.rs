@@ -146,7 +146,7 @@ fn hello() -> Vec<u8> {
 }
 
 /// Starts the engine with the synthetic tone as its audio source.
-async fn start_engine() -> (u16, watch::Sender<bool>) {
+async fn start_engine(view_only: bool) -> (u16, watch::Sender<bool>) {
     let port = free_port();
     let backends = mac_backends_with_audio(
         Arc::new(MockDisplaySource::from_frames(
@@ -165,7 +165,8 @@ async fn start_engine() -> (u16, watch::Sender<bool>) {
         PromptSwitches::default(),
     );
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let config = config(port);
+    let mut config = config(port);
+    config.view_only = view_only;
     tokio::spawn(async move {
         run_with_shutdown(config, backends, shutdown_rx)
             .await
@@ -181,8 +182,24 @@ async fn start_engine() -> (u16, watch::Sender<bool>) {
 }
 
 #[tokio::test]
+async fn a_watch_only_session_does_not_offer_unusable_audio() {
+    let (port, shutdown) = start_engine(true).await;
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    stream.write_all(&hello()).await.expect("send hello");
+    assert_eq!(next_packet(&mut stream).await.kind, TYPE_ACK);
+    let capabilities = next_packet(&mut stream).await;
+    let json = std::str::from_utf8(&capabilities.payload).expect("capabilities");
+    assert!(json.contains("\"audio\":false"), "{json}");
+    assert!(json.contains("\"audioCodecs\":[]"), "{json}");
+    drop(stream);
+    shutdown.send(true).expect("shutdown");
+}
+
+#[tokio::test]
 async fn a_viewer_that_negotiates_audio_gets_pcm_and_opus_on_the_video_timeline() {
-    let (port, shutdown) = start_engine().await;
+    let (port, shutdown) = start_engine(false).await;
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .await
         .expect("connect to the host");

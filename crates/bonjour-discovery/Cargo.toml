@@ -4,10 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Clients using the system Bonjour browser only need address selection and UDP.
+default = ["mdns"]
+mdns = ["dep:mdns-sd", "dep:oyna-policy"]
+
+[[example]]
+name = "scan_tmp"
+required-features = ["mdns"]
+
 [dependencies]
-oyna-policy = { path = "../stream-policy" }
+oyna-policy = { path = "../stream-policy", optional = true }
 tracing = { workspace = true }
-mdns-sd.workspace = true
+mdns-sd = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

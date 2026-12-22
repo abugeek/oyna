@@ -1,3 +1,4 @@
+import OynaStreamCore
 import SwiftUI
 
 /// Banner shown when one or more My Devices have not been seen for 90 days.
@@ -86,8 +87,8 @@ struct TrustedDevicesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("devices_manage.title", "My Devices & Saved"))
-                .font(.title3.bold())
+            Label(L("devices_manage.title", "My Devices & Saved"), systemImage: "rectangle.on.rectangle")
+                .font(OynaFont.title2)
             Text(L("devices_manage.subtitle", "My Devices belong to you and share features across your group. Saved devices connect one-to-one."))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -115,10 +116,22 @@ struct TrustedDevicesView: View {
             }
 
             if myDevices.isEmpty && savedDevices.isEmpty {
-                Text(L("devices_manage.empty", "No devices yet. Use “Add a device…” or click a nearby device to pair."))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-                Spacer()
+                VStack(spacing: 14) {
+                    OynaMark(size: 52)
+                    Text(L("devices_manage.empty", "No devices yet. Use “Add a device…” or click a nearby device to pair."))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
+                    Button {
+                        DevicesWindowController.shared.model.place = .devices
+                        DevicesWindowController.shared.show()
+                    } label: {
+                        Label(L("devices.title", "Devices"), systemImage: "rectangle.on.rectangle")
+                    }
+                    .oynaProminentButton()
+                    .controlSize(.large)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     if !myDevices.isEmpty {
@@ -232,9 +245,10 @@ struct TrustedDevicesView: View {
 
     private func load() {
         do {
-            myDevices = try TrustedDeviceStore.myDevices(at: directory)
-            savedDevices = try TrustedDeviceStore.savedDevices(at: directory)
-            staleDevices = try TrustedDeviceStore.staleMyDevices(at: directory)
+            let snapshot = try TrustedDeviceStore.snapshot(at: directory)
+            myDevices = snapshot.mine
+            savedDevices = snapshot.saved
+            staleDevices = snapshot.stale
             problem = nil
         } catch let failure {
             myDevices = []

@@ -35,6 +35,7 @@ struct SettingsView: View {
             Section(L("settings.this_mac", "This Mac")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
+                        Image(systemName: "laptopcomputer").foregroundStyle(Color.oynaAccent).accessibilityHidden(true)
                         TextField(L("settings.device_name", "Device name"), text: $deviceNameDraft)
                             .onChange(of: deviceNameDraft) { _ in nameStatus = nil }
                         Button(L("devices.save", "Save")) {
@@ -93,13 +94,13 @@ struct SettingsView: View {
             }
 
             Section {
-                Button(L("settings.manage_devices", "My Devices & Saved…"), action: onManageDevices)
-                Button(L("settings.stored_data", "What Oyna Stores…"), action: onStoredData)
+                Button(action: onManageDevices) { Label(L("settings.manage_devices", "My Devices & Saved…"), systemImage: "rectangle.on.rectangle") }
+                Button(action: onStoredData) { Label(L("settings.stored_data", "What Oyna Stores…"), systemImage: "internaldrive") }
             }
 
             Section(L("settings.help", "Help")) {
-                Button(L("settings.replay_onboarding", "Show the welcome tour again"), action: onReplayOnboarding)
-                Button(L("settings.get_to_know", "Get to know Oyna…"), action: onGetToKnow)
+                Button(action: onReplayOnboarding) { Label(L("settings.replay_onboarding", "Show the welcome tour again"), systemImage: "arrow.counterclockwise") }
+                Button(action: onGetToKnow) { Label(L("settings.get_to_know", "Get to know Oyna…"), systemImage: "book") }
                 ShareLink(item: report()) {
                     Text(L("settings.send_report", "Send a Report…"))
                 }
@@ -112,8 +113,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .tint(Color.oynaAccent)
+        .frame(width: 520, height: 560)
         .onAppear {
             deviceNameDraft = model.deviceName
             loginItem.refresh()
