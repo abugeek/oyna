@@ -18,12 +18,11 @@ struct DevicesView: View {
     @ObservedObject var probe: PermissionProbe
     var onSettings: () -> Void
     var onFixPermissions: () -> Void
-    @State private var place: DevicesPlace? = .devices
     @State private var addressSheet = false
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $place) {
+            List(selection: $model.place) {
                 Label(L("devices.title", "Devices"), systemImage: "rectangle.on.rectangle")
                     .tag(DevicesPlace.devices)
                 Label(L("this_mac.title", "This Mac"), systemImage: "laptopcomputer")
@@ -44,17 +43,19 @@ struct DevicesView: View {
                 .padding(12)
             }
         } detail: {
-            switch place ?? .devices {
+            switch model.place ?? .devices {
             case .devices:
                 DevicesGrid(
                     model: model,
                     host: host,
                     probe: probe,
-                    onFixPermissions: onFixPermissions
+                    onFixPermissions: onFixPermissions,
+                    onAddress: { addressSheet = true }
                 )
+                .background(DeviceListVisibility(model: model, showPreviews: true))
                 .navigationTitle(L("devices.title", "Devices"))
                 .toolbar {
-                    if DeveloperMode.isOn {
+                    if !model.cards.isEmpty {
                         ToolbarItem {
                             Button {
                                 addressSheet = true
@@ -71,8 +72,6 @@ struct DevicesView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 520)
-        .onAppear { model.startWatching() }
-        .onDisappear { model.stopWatching() }
         .sheet(item: $model.pairing) { prompt in
             PairingSheet(
                 prompt: prompt,
@@ -93,6 +92,67 @@ struct DevicesView: View {
     }
 }
 
+/// AppKit retains both the Devices window and the menu popover after they
+/// close. SwiftUI's onDisappear can therefore miss the end of a scan.
+struct DeviceListVisibility: NSViewRepresentable {
+    let model: ViewerModel
+    var showPreviews = false
+
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.model = model
+        view.showPreviews = showPreviews
+        return view
+    }
+
+    func updateNSView(_ view: Observer, context: Context) {}
+
+    static func dismantleNSView(_ view: Observer, coordinator: ()) {
+        view.detach()
+        view.model = nil
+    }
+
+    final class Observer: NSView {
+        weak var model: ViewerModel?
+        var showPreviews = false
+        private var watching = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            detach()
+            guard let window else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility),
+                name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(stop),
+                name: NSWindow.willCloseNotification, object: window)
+            // Avoid publishing model changes during a SwiftUI layout pass.
+            DispatchQueue.main.async { [weak self] in self?.updateVisibility() }
+        }
+
+        func detach() {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            stop()
+        }
+
+        @objc private func updateVisibility() {
+            guard let window, window.isVisible, window.occlusionState.contains(.visible) else {
+                stop()
+                return
+            }
+            guard !watching, let model else { return }
+            watching = true
+            model.startWatching(showPreviews: showPreviews)
+        }
+
+        @objc private func stop() {
+            guard watching else { return }
+            watching = false
+            model?.stopWatching(showPreviews: showPreviews)
+        }
+    }
+}
+
 // MARK: - Devices
 
 struct DevicesGrid: View {
@@ -100,24 +160,24 @@ struct DevicesGrid: View {
     @ObservedObject var host: HostModel
     @ObservedObject var probe: PermissionProbe
     var onFixPermissions: () -> Void
+    var onAddress: () -> Void
 
     @State private var managingDevice: TrustedDevice?
     @State private var renamingDevice: TrustedDevice?
     @State private var pendingRemove: TrustedDevice?
 
-    private let columns = [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 18)]
+    private let columns = [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 18, alignment: .top)]
 
     var body: some View {
         Group {
             if model.cards.isEmpty && !showsBanners {
-                EmptyDevicesView(looking: !model.hasScannedOnce)
+                emptyView
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         banners
                         if model.cards.isEmpty {
-                            EmptyDevicesView(looking: !model.hasScannedOnce)
-                                .frame(minHeight: 260)
+                            emptyView.frame(minHeight: 260)
                         } else {
                             section(L("devices.section_mine", "My Devices"), cards: model.cards.filter(\.isMine))
                             section(L("devices.section_saved", "Saved"), cards: model.cards.filter(\.isSaved))
@@ -173,6 +233,15 @@ struct DevicesGrid: View {
                 Text(L("devices.remove_saved_message", "It will have to pair again before it can see this Mac."))
             }
         }
+    }
+
+    private var emptyView: some View {
+        EmptyDevicesView(
+            looking: !model.hasScannedOnce,
+            onShowCode: host.isRunning ? { host.pairDevice() } : nil,
+            onShare: probe.role.needsHostPermissions ? { model.place = .thisMac } : nil,
+            onAddress: onAddress
+        )
     }
 
     private var showsBanners: Bool {
@@ -256,7 +325,10 @@ struct DevicesGrid: View {
                     .foregroundStyle(.secondary)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                     ForEach(cards) { card in
-                        DeviceCardView(card: card, preview: model.previewImages[card.id],
+                        // Pictures only exist for the person's own devices, so each
+                        // section has one card size and the rows line up.
+                        DeviceCardView(card: card, compact: !card.isMine,
+                                       preview: model.previewImages[card.id],
                                        justAdded: model.justAdded == card.id) {
                             model.activate(card)
                         }
@@ -400,9 +472,30 @@ struct DeviceManageSheet: View {
     }
 }
 
+extension DeviceCard {
+    /// The picture that stands for this device: laptop, phone, tablet or desktop.
+    var symbolName: String {
+        if isLoginWindow { return "lock.display" }
+        let lower = displayName.lowercased()
+        if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
+            return "ipad"
+        }
+        if lower.contains("iphone") || lower.contains("phone") || lower.contains("android") || lower.contains("galaxy")
+            || lower.contains("pixel") || lower.contains("redmi") || lower.contains("honor") || lower.contains("xiaomi") || lower.contains("oneplus") {
+            return "iphone"
+        }
+        if lower.contains("macbook") || lower.contains("laptop") || lower.contains("notebook")
+            || lower.contains("thinkpad") || lower.contains("xps") || lower.contains("zenbook") {
+            return "laptopcomputer"
+        }
+        return "desktopcomputer"
+    }
+}
+
 /// One device: picture area, name and one status line. Click opens it.
 struct DeviceCardView: View {
     let card: DeviceCard
+    var compact = false
     /// The last still picture of this device's screen, for the person's own devices.
     var preview: NSImage? = nil
     let justAdded: Bool
@@ -414,26 +507,29 @@ struct DeviceCardView: View {
 
     var body: some View {
         Button(action: onOpen) {
-            ZStack(alignment: .bottomLeading) {
-                thumbnail
+            VStack(spacing: 0) {
+                if !compact {
+                    Color.clear.aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay { thumbnail }
+                        .clipped()
+                }
                 plate
             }
-            .aspectRatio(16 / 10, contentMode: .fit)
+            .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(card.isKnown ? Color.primary.opacity(0.08) : Color.secondary.opacity(0.5),
-                                  style: StrokeStyle(lineWidth: 1, dash: card.isKnown ? [] : [5, 4]))
+                    .strokeBorder(hovering ? Color.oynaAccent : Color.primary.opacity(0.1), lineWidth: 1)
             }
             .shadow(color: .black.opacity(hovering ? 0.18 : 0.08), radius: hovering ? 14 : 6, y: hovering ? 6 : 2)
-            .scaleEffect(hovering ? 1.02 : 1)
+            .scaleEffect(hovering && !reduceMotion ? 1.015 : 1)
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(Color.oynaAccent, lineWidth: 3)
                     .opacity(bloomRing)
             }
             .scaleEffect(bloomScale)
-            .opacity(card.isKnown && card.isNearby ? 1 : 0.72)
+            .opacity(card.isKnown && !card.isNearby && !card.direct ? 0.85 : 1)
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -444,6 +540,7 @@ struct DeviceCardView: View {
         .onAppear { if justAdded { playBloom() } }
         .onChange(of: justAdded) { added in if added { playBloom() } }
         .accessibilityElement(children: .ignore)
+        .accessibilityAction { onOpen() }
         .accessibilityLabel(card.displayName)
         .accessibilityValue(card.statusLine)
         .accessibilityHint(card.isKnown
@@ -460,69 +557,59 @@ struct DeviceCardView: View {
         withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.9)) { bloomRing = 0 }
     }
 
+    private var busy: Bool {
+        card.phase == .connecting || card.phase == .pairing || card.phase == .waking
+    }
+
     private var thumbnail: some View {
         ZStack {
-            LinearGradient(colors: [Color.oynaAccent.opacity(card.isKnown ? 0.55 : 0.18),
-                                    Color.oynaAccent.opacity(card.isKnown ? 0.22 : 0.06)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            if let preview {
-                Image(nsImage: preview)
-                    .resizable()
-                    .interpolation(.medium)
-                    .aspectRatio(contentMode: .fill)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
+            RadialGradient(colors: [Color.oynaAccent.opacity(0.32), Color.oynaAccent.opacity(0.06)],
+                           center: .center, startRadius: 8, endRadius: 160)
+            if busy {
+                ProgressView().controlSize(compact ? .small : .regular)
+            } else if let preview, !compact {
+                Image(nsImage: preview).resizable().interpolation(.medium)
+                    .scaledToFit().transition(.opacity).accessibilityHidden(true)
             } else {
-                Image(systemName: deviceSymbol(name: card.displayName, isLoginWindow: card.isLoginWindow))
-                    .font(.system(size: 42, weight: .light))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .offset(y: -14)
-            }
-            if card.phase == .connecting || card.phase == .pairing || card.phase == .waking {
-                ProgressView()
-                    .controlSize(.regular)
-                    .offset(y: -14)
-                    .padding(14)
-                    .oynaGlass(in: Circle())
-                    .offset(y: 0)
+                Image(systemName: card.symbolName)
+                    .font(.system(size: compact ? 22 : 56, weight: .light))
+                    .foregroundStyle(Color.oynaAccent)
             }
         }
     }
 
     private var plate: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(card.displayName)
-                    .font(.headline)
-                    .lineLimit(1)
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusDotColor)
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-                    Text(card.statusLine)
-                        .font(.caption)
-                        .foregroundStyle(statusColor)
-                        .lineLimit(2)
+        HStack(spacing: 10) {
+            if compact {
+                thumbnail.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(card.displayName).font(.headline).lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Circle().fill(statusDotColor).frame(width: 7, height: 7)
+                    Text(card.statusLine).font(.callout).foregroundStyle(statusColor).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
-            if !card.isKnown {
-                Text(L("card.nearby_tag", "Nearby"))
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.secondary.opacity(0.18), in: Capsule())
-            } else if card.phase == .open {
-                Image(systemName: "rectangle.inset.filled.on.rectangle")
+            if let actionSymbol {
+                Image(systemName: actionSymbol)
                     .foregroundStyle(Color.oynaAccent)
+                    .frame(width: 28, height: 28)
+                    .background(Color.oynaAccent.opacity(0.1), in: Circle())
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(8)
+    }
+
+    /// Nil when a click cannot open the device now: it is off, or nobody has
+    /// signed in there. The click still explains why.
+    private var actionSymbol: String? {
+        if card.phase == .open { return "macwindow.on.rectangle" }
+        if card.isLoginWindow { return nil }
+        if !card.isKnown { return "plus" }
+        if !card.isNearby && !card.direct { return card.stored?.canWake == true ? "power" : nil }
+        return "play.fill"
     }
 
     private var statusColor: Color {
@@ -537,28 +624,16 @@ struct DeviceCardView: View {
         if !card.isKnown { return Color.oynaAccent }
         return card.isNearby ? .green : .secondary
     }
-
-    private func deviceSymbol(name: String, isLoginWindow: Bool) -> String {
-        if isLoginWindow { return "lock.display" }
-        let lower = name.lowercased()
-        if lower.contains("ipad") || lower.contains("tablet") || lower.contains("galaxy tab") || lower.contains("surface pro") {
-            return "ipad"
-        }
-        if lower.contains("iphone") || lower.contains("phone") || lower.contains("android") || lower.contains("galaxy")
-            || lower.contains("pixel") || lower.contains("redmi") || lower.contains("honor") || lower.contains("xiaomi") || lower.contains("oneplus") {
-            return "iphone"
-        }
-        if lower.contains("macbook") || lower.contains("laptop") || lower.contains("notebook")
-            || lower.contains("thinkpad") || lower.contains("xps") || lower.contains("zenbook") {
-            return "laptopcomputer"
-        }
-        return "desktopcomputer"
-    }
 }
 
 /// No devices yet: say what to do and keep watching (F1 step 2).
 struct EmptyDevicesView: View {
     let looking: Bool
+    /// Shows the code a phone scans; nil while this Mac is not shared.
+    let onShowCode: (() -> Void)?
+    /// Goes to the sharing switch; nil when this Mac only views other screens.
+    let onShare: (() -> Void)?
+    let onAddress: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
@@ -570,16 +645,31 @@ struct EmptyDevicesView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
+            Group {
+                if let onShowCode {
+                    Button(action: onShowCode) {
+                        Label(L("devices.show_code", "Show a code to scan"), systemImage: "qrcode")
+                    }
+                } else if let onShare {
+                    Button(L("devices.share_first", "Share this Mac…"), action: onShare)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(Color.oynaAccent)
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(looking ? L("devices.looking", "Looking nearby…") : L("devices.watching", "Watching for devices"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            Button(L("devices.by_address", "Open by address…"), action: onAddress)
+                .buttonStyle(.link)
+                .font(.callout)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -593,6 +683,16 @@ struct ThisMacView: View {
     var body: some View {
         Form {
             Section {
+                HStack(spacing: 12) {
+                    Image(systemName: "laptopcomputer")
+                        .font(.largeTitle)
+                        .foregroundStyle(Color.oynaAccent)
+                        .accessibilityHidden(true)
+                    Text(host.deviceName)
+                        .font(OynaFont.title2)
+                        .textSelection(.enabled)
+                }
+                .padding(.vertical, 6)
                 Toggle(isOn: Binding(get: { host.isRunning }, set: { $0 ? host.start() : host.stop() })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("this_mac.share", "Share this Mac"))
@@ -690,13 +790,13 @@ struct PairingSheet: View {
             VStack(spacing: 6) {
                 Text(LF("pair_sheet.title", "Add %@?", prompt.peerName))
                     .font(OynaFont.title2)
-                Text(L("pair_sheet.instructions", "Check that both screens show the same code."))
+                Text(L("pair_sheet.instructions", "Compare the code and shapes on both screens. Cancel if anything differs."))
                     .foregroundStyle(.secondary)
             }
             VStack(spacing: 14) {
                 Text(grouped(prompt.digits))
                     .font(OynaFont.digits(size: 52))
-                    .tracking(4)
+                    .tracking(4).lineLimit(1).minimumScaleFactor(0.65)
                     .accessibilityLabel(LF("pair_sheet.code_label", "Code %@", prompt.digits))
                 EmblemRepresentable(shapes: prompt.shapes, colors: prompt.colors)
                     .frame(width: 206, height: 44)
@@ -792,9 +892,12 @@ struct AddressSheet: View {
     @State private var code = ""
 
     var body: some View {
-        Form {
-            TextField(L("address.field", "Address"), text: $address)
-            TextField(L("address.code", "Long code (older devices only)"), text: $code)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("address.field", "Address")).font(.headline)
+            TextField("192.168.1.10:5901", text: $address)
+                .accessibilityLabel(L("address.field", "Address"))
+            SecureField(L("address.code", "Long code (older devices only)"), text: $code)
+                .padding(.bottom, 4)
             HStack {
                 Spacer()
                 Button(L("address.cancel", "Cancel"), action: onCancel)

@@ -27,6 +27,12 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_oyna._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Oyna finds and connects to your devices on the local network.</string>
 	<!-- Handoff of an open device between Oyna on a Mac and on an iPhone or iPad. -->
 	<key>NSUserActivityTypes</key>
 	<array>

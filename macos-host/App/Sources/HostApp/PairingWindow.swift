@@ -12,15 +12,19 @@ struct PairingWindow: View {
     ///
     /// A host that cannot draw a code still pairs: the person compares the six
     /// digits instead, which is what this window did before there was a QR.
-    var qr: QrModules?
+    ///
+    /// Asked every second, because the code changes every 30 seconds and a
+    /// phone refuses an old one.
+    var currentQr: () -> QrModules?
 
+    @State private var qr: QrModules?
     @State private var remaining: TimeInterval = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 14) {
             Text(L("pairing_window.title", "Ready to pair"))
                 .font(.title3.bold())
-            if let qr {
+            if let qr, remaining > 0 {
                 QrCodeView(matrix: qr)
                     .frame(width: 220, height: 220)
                     .frame(maxWidth: .infinity)
@@ -28,10 +32,11 @@ struct PairingWindow: View {
                        "Scan this with the Oyna app on your other device, or choose this Mac and compare the code it shows."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else {
+            } else if remaining > 0 {
                 Text(L("pairing_window.instructions",
                        "On your other device, choose this Mac and compare the code it shows."))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
                 Image(systemName: "timer")
@@ -42,6 +47,7 @@ struct PairingWindow: View {
                     .monospacedDigit()
             }
         }
+        .multilineTextAlignment(.center)
         .padding(24)
         .frame(width: 420)
         .onAppear { tick() }
@@ -57,5 +63,7 @@ struct PairingWindow: View {
 
     private func tick() {
         remaining = expiresAt.timeIntervalSinceNow
+        let latest = remaining > 0 ? currentQr() : nil
+        if latest != qr { qr = latest }
     }
 }

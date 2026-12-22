@@ -9,11 +9,12 @@ import SwiftUI
 final class SessionChrome: ObservableObject {
     let deviceName: String
     @Published var quality: StreamQuality = .connecting
-    /// File progress or a short message; replaces the quality word for a while.
+    /// File progress or a short message, in its own row under the capsule.
     @Published var transient: String?
     @Published var transientIsError = false
     /// The capsule is on screen.
     @Published var controlsVisible = true
+    @Published var fullScreen = false
     /// Shown over the last frame: reconnecting, unreachable, ended.
     @Published var veil: String?
     @Published var veilOffersClose = false
@@ -49,7 +50,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private let chrome: SessionChrome
     private let capsuleHost: NSHostingView<SessionCapsule>
     private let veilHost: PassthroughHostingView<SessionVeil>
-    private var onClose: (() -> Void)?
+    private var onClose: ((ViewerWindowController) -> Void)?
     private var closingFromModel = false
     private var fileTimer: Timer?
     private var hideWork: DispatchWorkItem?
@@ -58,7 +59,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private var monitors: [Any] = []
     private var boundSession: RemoteSession?
 
-    init(deviceName: String, onClose: @escaping () -> Void) {
+    init(deviceName: String, onClose: @escaping (ViewerWindowController) -> Void) {
         self.onClose = onClose
         let frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
         video = ViewerVideoView(frame: frame)
@@ -100,6 +101,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         window.acceptsMouseMovedEvents = true
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.delegate = self
+        window.contentMinSize = NSSize(width: 480, height: 270)
         window.center()
         layoutCapsule()
         installMonitors()
@@ -140,6 +142,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         let nearTop = point.y > content.bounds.height - 48
         if nearTop || capsuleHost.frame.insetBy(dx: -12, dy: -12).contains(point) {
             showControls(autoHide: !capsuleHost.frame.contains(point))
+        } else if chrome.controlsVisible && hideWork == nil {
+            scheduleHide()
         }
     }
 
@@ -272,14 +276,12 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     private func showTransient(_ message: String, seconds: TimeInterval, error: Bool = false) {
         chrome.transient = message
         chrome.transientIsError = error
-        layoutCapsule()
         showControls(autoHide: false)
         transientWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.chrome.transient = nil
             self.chrome.transientIsError = false
-            self.layoutCapsule()
             self.scheduleHide()
         }
         transientWork = work
@@ -290,6 +292,9 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     func setStatus(_ text: String) {
         // The resume path speaks in "Reconnecting…" / "Reconnected…" lines.
         if text.hasPrefix("Reconnected") {
+            // Audio subscriptions belong to the link. The window and its
+            // original bind survive a host restart.
+            boundSession?.setAudio(enabled: true)
             pictureReturned()
         } else if text.hasPrefix("Reconnecting") {
             linkDropped()
@@ -356,10 +361,14 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
+        chrome.fullScreen = true
+        showControls()
         layoutCapsule()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        chrome.fullScreen = false
+        showControls()
         layoutCapsule()
     }
 
@@ -375,7 +384,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         let callback = onClose
         onClose = nil
         if !closingFromModel {
-            callback?()
+            callback?(self)
         }
     }
 }
@@ -399,19 +408,24 @@ struct SessionCapsule: View {
     var onDisplay: (UInt32) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var screenAction: String {
+        chrome.fullScreen ? L("session.exit_full_screen", "Exit full screen") : L("session.full_screen", "Full screen")
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(chrome.transientIsError ? Color.red : chrome.quality.color)
+                    .fill(chrome.quality.color)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Text(chrome.deviceName)
                     .font(.callout.weight(.semibold))
-                Text(chrome.transient ?? chrome.quality.word)
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 126)
+                Text(chrome.quality.word)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize()
                     .contentTransition(.opacity)
             }
             .padding(.leading, 14)
@@ -419,11 +433,11 @@ struct SessionCapsule: View {
             .accessibilityElement(children: .combine)
 
             capsuleButton("doc.badge.arrow.up", L("session.send_files", "Send files…"), action: onFiles)
-            capsuleButton("arrow.up.left.and.arrow.down.right",
-                          L("session.full_screen", "Full screen"), action: onFullScreen)
+            capsuleButton(chrome.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                          screenAction, action: onFullScreen)
             Menu {
                 Button(L("session.send_files", "Send files…"), action: onFiles)
-                Button(L("session.full_screen", "Full screen"), action: onFullScreen)
+                Button(screenAction, action: onFullScreen)
                 if chrome.displays.count > 1 {
                     Divider()
                     Picker(L("session.display", "Display"), selection: Binding(
@@ -463,7 +477,9 @@ struct SessionCapsule: View {
             .padding(.trailing, 6)
         }
         .frame(height: 40)
+        .environment(\.colorScheme, .dark)
         .oynaGlass(in: Capsule(), interactive: true)
+        .background(.black.opacity(0.72), in: Capsule())
         .opacity(chrome.controlsVisible ? 1 : 0)
         .offset(y: chrome.controlsVisible ? 0 : -16)
         .animation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion), value: chrome.controlsVisible)
@@ -487,9 +503,26 @@ struct SessionCapsule: View {
 struct SessionVeil: View {
     @ObservedObject var chrome: SessionChrome
     let onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
+            if chrome.quality == .connecting && chrome.veil == nil {
+                HStack(spacing: 0) {
+                    Color(nsColor: .windowBackgroundColor)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                    Color(nsColor: .windowBackgroundColor)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                }
+                .transition(.opacity)
+                VStack(spacing: 12) {
+                    OynaMark(size: 56)
+                    Text(chrome.deviceName).font(.title2.bold()).lineLimit(2)
+                    ProgressView().controlSize(.small)
+                }
+                .padding(32)
+                .transition(.opacity)
+            }
             if let message = chrome.veil {
                 Color.black.opacity(0.35)
                     .allowsHitTesting(false)
@@ -509,12 +542,46 @@ struct SessionVeil: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 18)
+                .environment(\.colorScheme, .dark)
                 .oynaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .transition(.opacity)
                 .accessibilityElement(children: .contain)
             }
+            if let message = chrome.transient {
+                messageRow(message)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+    }
+
+    /// Drawn here and not in the capsule, so the row can be as wide as its text
+    /// and clicks still reach the picture under it.
+    private func messageRow(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            if chrome.transientIsError {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            Text(message)
+                .font(.callout)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .environment(\.colorScheme, .dark)
+        .oynaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(maxWidth: 440)
+        // Just under the capsule, which sits lower while the window has a title bar.
+        .padding(.top, chrome.fullScreen ? 64 : 88)
+        .padding(.horizontal, 12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
     }
 }
 

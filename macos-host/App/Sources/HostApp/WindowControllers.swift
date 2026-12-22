@@ -5,15 +5,23 @@ import SwiftUI
 /// of one generic helper because each window exists at most once and must come
 /// back to the front on a second request.
 @MainActor
-final class PairingWindowController {
+final class PairingWindowController: NSObject, NSWindowDelegate {
     static let shared = PairingWindowController()
     private var window: NSWindow?
+    private var expiresAt = Date.distantPast
+    private var onClose: (() -> Void)?
 
-    func show(expiresAt: Date, qr: QrModules? = nil) {
+    /// `onClose` runs once, however the window goes away.
+    func show(expiresAt: Date, currentQr: @escaping () -> QrModules?, onClose: @escaping () -> Void) {
+        // A second request replaces the first; its offer is the live one now.
+        self.onClose = nil
         window?.close()
-        let view = PairingWindow(expiresAt: expiresAt, qr: qr)
+        self.expiresAt = expiresAt
+        self.onClose = onClose
+        let view = PairingWindow(expiresAt: expiresAt, currentQr: currentQr)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Pair a device"
+        window.title = L("pairing_window.window_title", "Pair a device")
+        window.delegate = self
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()
@@ -27,6 +35,18 @@ final class PairingWindowController {
     func close() {
         window?.close()
         window = nil
+    }
+
+    /// Closes the window when its two minutes are over, unless a newer offer
+    /// has replaced it.
+    func closeIfExpired() {
+        if expiresAt <= Date() { close() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let ended = onClose
+        onClose = nil
+        ended?()
     }
 }
 
@@ -69,7 +89,7 @@ final class StoredDataWindowController {
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: StoredDataView()))
-        window.title = "What Oyna stores"
+        window.title = L("stored.window_title", "What Oyna stores")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()

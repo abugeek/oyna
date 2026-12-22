@@ -39,7 +39,7 @@ final class EmblemView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.slot))
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Emblem")
+        setAccessibilityLabel(L("emblem.label", "Emblem"))
         setAccessibilityValue(EmblemSpeech.spokenEmblem(shapes: shapes, colors: colors))
     }
 

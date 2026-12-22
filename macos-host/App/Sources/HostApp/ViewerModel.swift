@@ -27,6 +27,7 @@ struct DeviceCard: Identifiable, Hashable {
     var tier: DeviceTier?
     /// Matching stored record from the core trust store, if available.
     var stored: TrustedDevice?
+    var direct = false
     /// Seen in the last scan.
     var isNearby: Bool
     var phase: Phase = .idle
@@ -57,7 +58,9 @@ struct DeviceCard: Identifiable, Hashable {
         case .unreachable, .idle: break
         }
         let state: String
-        if !isNearby {
+        if direct && !isNearby {
+            state = L("card.direct", "Saved address")
+        } else if !isNearby {
             state = stored?.canWake == true
                 ? L("card.asleep", "Asleep · Click to wake")
                 : L("card.unreachable", "Turned off or on another network")
@@ -94,6 +97,7 @@ private struct RememberedDevice: Codable, Hashable {
     let name: String
     var host: String
     var port: UInt16
+    var direct: Bool? = nil
     /// When a session to it last opened.
     var lastUsed: Date? = nil
     /// The shared device id (`DeviceID`), filled in once the device is paired.
@@ -115,6 +119,7 @@ struct ViewerPairingPrompt: Identifiable {
 /// because the app is one person watching one screen.
 @MainActor
 final class ViewerModel: ObservableObject {
+    @Published var place: DevicesPlace? = .devices
     @Published private(set) var cards: [DeviceCard] = []
     @Published private(set) var myDevices: [TrustedDevice] = []
     @Published private(set) var savedDevices: [TrustedDevice] = []
@@ -138,8 +143,6 @@ final class ViewerModel: ObservableObject {
     private var pairingPeerName: String?
     private var pairingLocalChoice: OynaHostFfi.PairingChoice?
     private var window: ViewerWindowController?
-    private var isScanning = false
-    private var scanTimer: Timer?
     private var remembered: [RememberedDevice] = []
     /// The text both sides last agreed on, so a clipboard sync never echoes.
     private var lastClipboardText: String?
@@ -170,7 +173,6 @@ final class ViewerModel: ObservableObject {
            let decoded = try? JSONDecoder().decode([RememberedDevice].self, from: data) {
             remembered = decoded
         }
-        refreshStoredDevices()
     }
 
     // MARK: - Stored device management (Task 27)
@@ -178,10 +180,11 @@ final class ViewerModel: ObservableObject {
     func refreshStoredDevices() {
         let dir = deviceDirectoryURL
         do {
-            myDevices = try TrustedDeviceStore.myDevices(at: dir)
-            savedDevices = try TrustedDeviceStore.savedDevices(at: dir)
-            staleMyDevices = try TrustedDeviceStore.staleMyDevices(at: dir)
-            myDevicesSoftCap = TrustedDeviceStore.myDevicesSoftCap(at: dir)
+            let snapshot = try TrustedDeviceStore.snapshot(at: dir)
+            if myDevices != snapshot.mine { myDevices = snapshot.mine }
+            if savedDevices != snapshot.saved { savedDevices = snapshot.saved }
+            if staleMyDevices != snapshot.stale { staleMyDevices = snapshot.stale }
+            if myDevicesSoftCap != snapshot.softCap { myDevicesSoftCap = snapshot.softCap }
             deviceActionError = nil
         } catch {
             log("viewer: could not load stored devices: \(error)")
@@ -225,6 +228,9 @@ final class ViewerModel: ObservableObject {
             setPhase(.failed(LF("card.wake_failed", "Couldn't send the wake signal to %@.", name)), for: id)
             return
         }
+        // Keep listening for the requested host even if the menu just closed.
+        startWatching()
+        defer { stopWatching() }
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             try? await Task.sleep(for: .seconds(1))
@@ -234,7 +240,7 @@ final class ViewerModel: ObservableObject {
                 connect(card)
                 return
             }
-            scan()
+            probeFallback(minimumInterval: 3)
         }
         if cards.first(where: { $0.id == id })?.phase == .waking {
             setPhase(.failed(LF("card.wake_timeout",
@@ -325,22 +331,103 @@ final class ViewerModel: ObservableObject {
 
     // MARK: - Lists update by themselves (§3: no Refresh)
 
-    /// Scans now and every few seconds while a list of devices is on screen
-    /// (the window or the menu-bar popover); counted, so either can close.
+    // The window, popover and a pending Wake action share one system browser.
+    private let bonjour = BonjourBrowser()
     private var watchers = 0
+    private var previewWatchers = 0
+    private var services: [NearbyService] = []
+    private var fallback: [NearbyService] = []
+    private var maintenance: Timer?
+    private var probeTask: Task<Void, Never>?
+    private var resolveTask: Task<Void, Never>?
+    private var lastProbe: ContinuousClock.Instant?
 
-    func startWatching() {
+    func startWatching(showPreviews: Bool = false) {
         watchers += 1
+        if showPreviews { previewWatchers += 1 }
+        guard watchers == 1 else {
+            if showPreviews { refreshPreviews() }
+            return
+        }
         refreshStoredDevices()
-        scan()
-        guard scanTimer == nil else { return }
-        scanTimer?.invalidate()
-        scanTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.scan() }
+        bonjour.start { [weak self] endpoints in
+            guard let self else { return }
+            self.services = endpoints.map {
+                NearbyService(name: $0.name, addresses: $0.addresses, port: $0.port,
+                              role: $0.role, security: $0.security, rid: $0.rid)
+            }
+            self.resolveServices()
+        }
+        // Reopening the menu in quick succession can reuse the last UDP reply.
+        if let lastProbe, lastProbe.duration(to: .now) < .seconds(3) {
+            resolveServices()
+        } else {
+            fallback = []
+            probeFallback(minimumInterval: 0)
+        }
+        let timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.bonjour.retryUnresolved()
+                self?.probeFallback(minimumInterval: 10)
+            }
+        }
+        timer.tolerance = 2
+        maintenance = timer
+    }
+
+    func stopWatching(showPreviews: Bool = false) {
+        if showPreviews {
+            previewWatchers -= 1
+            if previewWatchers == 0 { previews.clear() }
+        }
+        watchers -= 1
+        guard watchers == 0 else { return }
+        maintenance?.invalidate()
+        maintenance = nil
+        bonjour.stop()
+        probeTask?.cancel()
+        probeTask = nil
+        resolveTask?.cancel()
+        resolveTask = nil
+        services = []
+    }
+
+    private func probeFallback(minimumInterval: Int) {
+        guard watchers > 0, probeTask == nil else { return }
+        let now = ContinuousClock.now
+        if let lastProbe, lastProbe.duration(to: now) < .seconds(minimumInterval) { return }
+        probeTask = Task { [weak self] in
+            let result = await Task.detached(priority: .utility) { probeBroadcastServices() }.value
+            guard !Task.isCancelled, let self else { return }
+            self.probeTask = nil
+            self.lastProbe = now
+            self.fallback = result
+            self.resolveServices()
+        }
+    }
+
+    private func resolveServices() {
+        // Coalesce a burst of address/TXT callbacks into one trust-store lookup.
+        resolveTask?.cancel()
+        resolveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            let combined = self.services + self.fallback
+            let found = await Task.detached(priority: .utility) {
+                resolveNearbyHosts(services: combined)
+            }.value
+            guard !Task.isCancelled else { return }
+            if !self.hasScannedOnce { self.hasScannedOnce = true }
+            if self.lastFound != found {
+                self.lastFound = found
+                self.merge(found)
+            }
+            self.refreshPreviews()
         }
     }
 
     private func refreshPreviews() {
+        guard previewWatchers > 0 else { return }
         if previews.onChange == nil {
             previews.onChange = { [weak self] in
                 guard let self else { return }
@@ -349,29 +436,6 @@ final class ViewerModel: ObservableObject {
         }
         previews.refresh(cards: cards, openCardID: openCardID, deviceDir: deviceDirectory,
                          instanceName: TrustedDeviceStore.deviceName(at: deviceDirectoryURL))
-    }
-
-    func stopWatching() {
-        watchers = max(0, watchers - 1)
-        guard watchers == 0 else { return }
-        scanTimer?.invalidate()
-        scanTimer = nil
-    }
-
-    func scan() {
-        guard !isScanning else { return }
-        isScanning = true
-        Task.detached { [weak self] in
-            let found = discoverHosts(timeoutMs: 1_400)
-            await MainActor.run {
-                guard let self else { return }
-                self.isScanning = false
-                self.hasScannedOnce = true
-                self.lastFound = found
-                self.merge(found)
-                self.refreshPreviews()
-            }
-        }
     }
 
     private func storedMatch(forName name: String) -> TrustedDevice? {
@@ -436,6 +500,7 @@ final class ViewerModel: ObservableObject {
                 role: "host",
                 tier: stored?.tier ?? .saved,
                 stored: stored,
+                direct: device.direct == true,
                 isNearby: false,
                 lastUsed: device.lastUsed
             )
@@ -444,12 +509,17 @@ final class ViewerModel: ObservableObject {
             }
             next.append(card)
         }
+        // A typed endpoint has no discovery record while the comparison is open.
+        for card in cards where card.direct && card.id == pairingCardID && !next.contains(where: { $0.id == card.id }) {
+            next.append(card)
+        }
         // My Devices first, then Saved, then nearby ones; the last used first
-        // inside each group, then by name.
+        // among reachable devices inside each group, then by name.
         next.sort { lhs, rhs in
             let lhsRank = lhs.isMine ? 0 : (lhs.isSaved ? 1 : 2)
             let rhsRank = rhs.isMine ? 0 : (rhs.isSaved ? 1 : 2)
             if lhsRank != rhsRank { return lhsRank < rhsRank }
+            if lhs.isNearby != rhs.isNearby { return lhs.isNearby }
             let lhsUsed = lhs.lastUsed ?? .distantPast, rhsUsed = rhs.lastUsed ?? .distantPast
             if lhsUsed != rhsUsed { return lhsUsed > rhsUsed }
             return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
@@ -473,10 +543,11 @@ final class ViewerModel: ObservableObject {
     private func remember(_ card: DeviceCard, as authenticatedName: String? = nil, tier: DeviceTier) {
         let name = authenticatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = (name?.isEmpty == false ? name! : card.name)
-        if remembered.contains(where: { $0.name == resolvedName }) {
+        if let index = remembered.firstIndex(where: { $0.name == resolvedName }) {
+            if card.direct { remembered[index].direct = true; saveRemembered() }
             updateRemembered(name: resolvedName, host: card.host, port: card.port)
         } else {
-            remembered.append(RememberedDevice(name: resolvedName, host: card.host, port: card.port))
+            remembered.append(RememberedDevice(name: resolvedName, host: card.host, port: card.port, direct: card.direct))
             saveRemembered()
         }
         if resolvedName != card.id {
@@ -496,6 +567,7 @@ final class ViewerModel: ObservableObject {
                     role: card.role,
                     tier: stored?.tier ?? tier,
                     stored: stored,
+                    direct: card.direct,
                     isNearby: card.isNearby,
                     phase: cards[index].phase
                 )
@@ -552,7 +624,7 @@ final class ViewerModel: ObservableObject {
             return
         }
         if card.isKnown {
-            if !card.isNearby {
+            if !card.isNearby && !card.direct {
                 if card.stored?.canWake == true {
                     wake(card)
                     return
@@ -597,6 +669,7 @@ final class ViewerModel: ObservableObject {
                 events: bridge
             )
         } catch {
+            pairingCardID = nil
             log("viewer: pairing start failed: \(error)")
             setPhase(.failed(L("card.add_failed", "Couldn't reach it. Is Oyna open there?")), for: card.id)
         }
@@ -689,7 +762,7 @@ final class ViewerModel: ObservableObject {
     func connect(_ card: DeviceCard, pinnedCode: String? = nil) {
         // One person watches one screen. A second click brings the open
         // session forward rather than opening a second one.
-        if session != nil {
+        if window != nil {
             if openCardID == card.id { window?.show(); return }
             disconnect()
         }
@@ -702,7 +775,8 @@ final class ViewerModel: ObservableObject {
             auth: auth, width: 2560, height: 1440, fps: 60, bitrateKbps: 20_000, codec: 2, udp: true
         )
         let id = card.id
-        let controller = ViewerWindowController(deviceName: card.displayName) { [weak self] in
+        let controller = ViewerWindowController(deviceName: card.displayName) { [weak self] closing in
+            guard self?.window === closing else { return }
             self?.session?.close()
             self?.sessionEnded()
         }
@@ -720,9 +794,22 @@ final class ViewerModel: ObservableObject {
         setPhase(.connecting, for: id)
         Task.detached { [weak self] in
             do {
-                let session = try RemoteSession.connect(config: config, events: bridge)
+                let session: RemoteSession
+                do {
+                    session = try RemoteSession.connect(config: config, events: bridge)
+                } catch where String(describing: error).contains("could not start the requested codec") {
+                    guard await MainActor.run(body: { self?.window === controller }) else { return }
+                    var fallback = config
+                    fallback.codec = 1 // H.264, same peer and authentication
+                    session = try RemoteSession.connect(config: fallback, events: bridge)
+                }
                 await MainActor.run {
-                    guard let self else { return }
+                    // The person may have closed this window or picked another
+                    // computer while the host was deciding a connection request.
+                    guard let self, self.window === controller else {
+                        session.close()
+                        return
+                    }
                     self.session = session
                     self.setPhase(.open, for: id)
                     self.markUsed(id)
@@ -731,7 +818,7 @@ final class ViewerModel: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
-                    guard let self else { return }
+                    guard let self, self.window === controller else { return }
                     log("viewer: connect failed: \(error)")
                     let message = Self.connectFailureMessage(for: error)
                     self.setPhase(.failed(message), for: id)
@@ -752,7 +839,7 @@ final class ViewerModel: ObservableObject {
             return L("card.waiting_for_other",
                      "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.")
         }
-        if text.contains("refused") || text.contains("not trusted") {
+        if text.contains("refused") || text.contains("not trusted") || text.contains("invalid peer certificate") {
             return L("card.refused",
                      "The other device didn't accept this connection. Add it again from its Devices page.")
         }
@@ -801,10 +888,18 @@ final class ViewerModel: ObservableObject {
             host = String(trimmed[..<colon])
             port = parsed
         }
-        let card = DeviceCard(name: host, host: host, port: port, role: "host",
-                              tier: .saved, stored: nil, isNearby: true)
-        if !cards.contains(where: { $0.id == card.id }) { cards.append(card) }
-        connect(card, pinnedCode: pinnedCode)
+        let existing = cards.first { $0.host == host && $0.port == port }
+        let card = existing ?? DeviceCard(name: trimmed, host: host, port: port, role: "host",
+                                          tier: nil, stored: nil, direct: true, isNearby: false)
+        if existing == nil {
+            guard !cards.contains(where: { $0.id == card.id }) else { return }
+            cards.append(card)
+        }
+        if card.isKnown || !pinnedCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            connect(card, pinnedCode: pinnedCode)
+        } else {
+            pair(card)
+        }
     }
 
     func disconnect() {
@@ -813,7 +908,12 @@ final class ViewerModel: ObservableObject {
         sessionEnded()
     }
 
-    func sessionEnded() {
+    fileprivate func sessionEnded(in controller: ViewerWindowController) {
+        guard window === controller else { return }
+        sessionEnded()
+    }
+
+    private func sessionEnded() {
         handoff?.invalidate()
         handoff = nil
         if let openCardID { setPhase(.idle, for: openCardID) }
@@ -928,7 +1028,9 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
 
     func onNotice(text: String) {
         Task { @MainActor [weak self] in
-            self?.window?.setStatus(text)
+            // The engine speaks English; this is the one notice it sends.
+            self?.window?.setStatus(text == "Using a slower connection"
+                ? L("session.slower_connection", "Using a slower connection") : text)
         }
     }
 
@@ -941,8 +1043,9 @@ final class ViewerEventsBridge: ViewerEvents, @unchecked Sendable {
     func onClosed(reason: String) {
         audio.stop()
         Task { @MainActor [weak self] in
-            self?.window?.showClosed(reason)
-            self?.model?.sessionEnded()
+            guard let self, let window else { return }
+            window.showClosed(reason)
+            model?.sessionEnded(in: window)
         }
     }
 }

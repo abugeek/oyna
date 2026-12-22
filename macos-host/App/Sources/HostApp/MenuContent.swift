@@ -25,9 +25,8 @@ struct MenuContent: View {
         .onAppear {
             showsDetails = DeveloperMode.showsDetails
             model.refreshPermissions()
-            devices.startWatching()
         }
-        .onDisappear { devices.stopWatching() }
+        .background(DeviceListVisibility(model: devices))
     }
 
     private var header: some View {
@@ -36,10 +35,11 @@ struct MenuContent: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(L("this_mac.share", "Share this Mac"))
                     .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(model.sharingLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Toggle("", isOn: Binding(get: { model.isRunning }, set: { $0 ? model.start() : model.stop() }))
@@ -110,7 +110,7 @@ struct MenuContent: View {
                     devices.activate(card)
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "desktopcomputer")
+                        Image(systemName: card.symbolName)
                             .frame(width: 22)
                             .foregroundStyle(card.isNearby ? Color.oynaAccent : .secondary)
                         VStack(alignment: .leading, spacing: 0) {

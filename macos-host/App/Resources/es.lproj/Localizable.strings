@@ -24,7 +24,7 @@
 "files.send" = "Enviar";
 "pairing.title" = "¿Añadir %@?";
 "pair_sheet.title" = "¿Añadir %@?";
-"pair_sheet.instructions" = "Comprueba que ambas pantallas muestran el mismo código.";
+"pair_sheet.instructions" = "Compara el código y las figuras en ambas pantallas. Cancela si algo no coincide.";
 "pair_sheet.code_label" = "Código %@";
 "pair_sheet.type_placeholder" = "Los seis dígitos de la otra pantalla";
 "pair_sheet.question" = "¿Coinciden los códigos?";
@@ -306,3 +306,29 @@
 "history.no_end" = "Fin no registrado";
 "history.files" = "%d archivos recibidos";
 "viewer.guest" = "Un invitado";
+
+"session.exit_full_screen" = "Salir de pantalla completa";
+
+"card.direct" = "Dirección guardada";
+
+"devices.show_code" = "Mostrar un código para escanear";
+"devices.share_first" = "Compartir este Mac…";
+"session.slower_connection" = "Usando una conexión más lenta";
+"pairing_window.window_title" = "Emparejar un dispositivo";
+"stored.window_title" = "Lo que Oyna guarda";
+"alert.pairing_failed" = "No se pudo iniciar el emparejamiento";
+"alert.wake_failed" = "No se pudo cambiar el ajuste de activación";
+"alert.login_window_failed" = "No se pudo cambiar el acceso en la ventana de inicio de sesión";
+"alert.login_items_body" = "Aprueba “Oyna” en Configuración del Sistema > General > Ítems de inicio y vuelve a activar el interruptor.";
+"alert.open_login_items" = "Abrir ítems de inicio";
+"permissions.granted" = "Permisos concedidos";
+"permissions.needs" = "Falta: %@";
+"login_window.start_first" = "Primero empieza a compartir";
+"login_window.not_ready" = "Compartir aún se está iniciando. Vuelve a intentarlo en un momento.";
+"login_window.installing" = "Instalando…";
+"login_window.removing" = "Quitando…";
+"login_window.on" = "Se puede acceder al Mac en la ventana de inicio de sesión";
+"login_window.off" = "El acceso en la ventana de inicio de sesión está desactivado";
+"wake.on" = "Este Mac ya se puede activar desde la red";
+"menu.diagnostics_copied" = "Diagnóstico copiado al portapapeles";
+"emblem.label" = "Emblema";

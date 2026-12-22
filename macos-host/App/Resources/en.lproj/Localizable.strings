@@ -40,7 +40,7 @@
 
 "pairing.title" = "Add %@?";
 "pair_sheet.title" = "Add %@?";
-"pair_sheet.instructions" = "Check that both screens show the same code.";
+"pair_sheet.instructions" = "Compare the code and shapes on both screens. Cancel if anything differs.";
 "pair_sheet.code_label" = "Code %@";
 "pair_sheet.type_placeholder" = "The six digits on the other screen";
 "pair_sheet.question" = "Do the codes match?";
@@ -339,3 +339,29 @@
 "history.no_end" = "End not recorded";
 "history.files" = "%d files received";
 "viewer.guest" = "A guest";
+
+"session.exit_full_screen" = "Exit full screen";
+
+"card.direct" = "Saved address";
+
+"devices.show_code" = "Show a code to scan";
+"devices.share_first" = "Share this Mac…";
+"session.slower_connection" = "Using a slower connection";
+"pairing_window.window_title" = "Pair a device";
+"stored.window_title" = "What Oyna stores";
+"alert.pairing_failed" = "Could not start pairing";
+"alert.wake_failed" = "Could not change the wake setting";
+"alert.login_window_failed" = "Could not change login-window access";
+"alert.login_items_body" = "Approve “Oyna” in System Settings > General > Login Items, then turn the switch on again.";
+"alert.open_login_items" = "Open Login Items";
+"permissions.granted" = "Permissions granted";
+"permissions.needs" = "Needs: %@";
+"login_window.start_first" = "Start sharing first";
+"login_window.not_ready" = "Sharing is still starting. Try again in a moment.";
+"login_window.installing" = "Installing…";
+"login_window.removing" = "Removing…";
+"login_window.on" = "The Mac can be reached at the login window";
+"login_window.off" = "Login-window access is off";
+"wake.on" = "This Mac can now be woken from the network";
+"menu.diagnostics_copied" = "Diagnostics copied to the clipboard";
+"emblem.label" = "Emblem";

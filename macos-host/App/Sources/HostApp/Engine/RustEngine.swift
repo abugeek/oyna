@@ -144,6 +144,19 @@ public final class RustEngine: HostEngine {
         return Date().addingTimeInterval(120)
     }
 
+    public func openScanOffer() {
+        guard running else { return }
+        do {
+            _ = try control.openScanOffer()
+        } catch {
+            log("rust engine: no scan code, comparing digits instead: \(error)")
+        }
+    }
+
+    public func closeScanOffer() {
+        control.closeScanOffer()
+    }
+
     /// The QR code for a scan offer, or `nil` when the host cannot make one.
     ///
     /// A host that cannot draw a code still pairs: the person compares the six

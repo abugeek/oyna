@@ -100,8 +100,19 @@ public enum TrustedDeviceStore {
         return try device.core.savedDevices().map(map)
     }
 
-    public static func staleMyDevices(at directory: URL) throws -> [TrustedDevice] {
+    /// Read all three lists and the limit from one short-lived store handle.
+    static func snapshot(at directory: URL) throws -> (mine: [TrustedDevice], saved: [TrustedDevice],
+                                                       stale: [TrustedDevice], softCap: Int) {
         let device = try open(directory)
+        return (try device.core.myDevices().map(map), try device.core.savedDevices().map(map),
+                try staleMyDevices(device), Int(device.core.myDevicesSoftCap()))
+    }
+
+    public static func staleMyDevices(at directory: URL) throws -> [TrustedDevice] {
+        try staleMyDevices(open(directory))
+    }
+
+    private static func staleMyDevices(_ device: CoreDevice) throws -> [TrustedDevice] {
         let kept = keptTimestamps()
         let now = Date().timeIntervalSince1970
         return try device.core.staleMyDevices().compactMap { entry in

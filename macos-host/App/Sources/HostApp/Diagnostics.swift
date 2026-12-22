@@ -59,6 +59,6 @@ enum Diagnostics {
     static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        Announce.say("Diagnostics copied to the clipboard")
+        Announce.say(L("menu.diagnostics_copied", "Diagnostics copied to the clipboard"))
     }
 }
