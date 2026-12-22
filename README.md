@@ -1,7 +1,7 @@
 # Oyna 🍎🪟📱
 ### Unified Remote Desktop, Screen Sharing & Low-Latency Game Streaming Studio
 
-**Oyna** is an ultra-low-latency, cross-platform remote desktop and screen sharing studio built in Rust and 100% native client/host applications for Windows (WinUI 3), macOS (AppKit), iOS (Swift), and Android (Kotlin). Designed to aggregate all your devices (Windows PCs, Apple Macs, Android devices) onto a single screen, Oyna delivers sub-15ms glass-to-glass latency for gaming, razor-sharp text for coding, and zero-friction 6-digit PIN pairing.
+**Oyna** is an ultra-low-latency, cross-platform remote desktop and screen sharing studio built in Rust and 100% native client/host applications for Windows (WinUI 3), macOS (AppKit), iOS (Swift), and Android (Kotlin). Designed to aggregate all your devices (Windows PCs, Apple Macs, Android devices) onto a single screen, Oyna delivers sub-15ms glass-to-glass latency for gaming, razor-sharp text for coding, and pairing by comparing a 6-digit code and emblem on both screens.
 
 ---
 
@@ -15,7 +15,7 @@
 
 ### 2. Pinned Pairing & LAN Auto-Discovery
 - **mDNS Auto-Discovery**: Hosts automatically advertise `_oyna._tcp` over Bonjour/mDNS, populating nearby devices into an interactive dashboard on startup.
-- **Pairing code**: A host shows a long code (its certificate pin plus a secret token). Viewers pin the certificate and authenticate inside an encrypted **TLS 1.3** tunnel. The old 6-digit PIN mode was removed because it was not secure; the replacement (compare a 6-digit code and emblem on both screens) is being built in `crates/core`, see `docs/design/phase-0-core-and-trust.md`.
+- **Pairing code**: A host shows a long code (its certificate pin plus a secret token). Viewers pin the certificate and authenticate inside an encrypted **TLS 1.3** tunnel. The old 6-digit PIN mode was removed because it was not secure; devices now pair by comparing a 6-digit code and emblem on both screens, see `docs/design/phase-0-core-and-trust.md`.
 
 ### 3. Dual Optimization Presets: Desk Mode vs. Game Mode
 - **💼 Desk Mode (60 fps)**: High-quality constant-quality encoding (high CQ target) tuned for razor-sharp text in IDEs, code editors, and spreadsheets without chroma subsampling artifacts.
@@ -44,7 +44,7 @@
 ## 🛠️ Getting Started
 
 ### Prerequisites
-- [Rust](https://rust-lang.org/tools/install) (1.80+)
+- [Rust](https://rust-lang.org/tools/install) (1.99.1+)
 - Platform development tools:
   - **Windows**: Visual Studio 2022+ with Windows App SDK workload, .NET 8 SDK
   - **macOS / iOS**: Xcode 15+ and Command Line Tools
