@@ -1,0 +1,9 @@
+.build/
+build/
+.gradle/
+.kotlin/
+jniLibs/
+*.xcodeproj/
+Info-*.plist
+target/
+Cargo.lock
