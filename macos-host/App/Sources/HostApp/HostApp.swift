@@ -39,6 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     let loginItem = LoginItem()
     let model = HostModel()
     private var onboardingWindow: NSWindow?
+    /// The trust notice: who is watching this Mac, with Pause and Stop, for as
+    /// long as anyone is. The stream itself leaves Oyna's own windows out, so
+    /// the notice is for the person at this Mac only.
+    private let banner = SessionBanner()
 
     /// Opening Oyna again (Finder, Spotlight, the Dock) is how a person looks for
     /// the app. A menu-bar app with no window answered that with nothing at all,
@@ -106,6 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             self?.showOnboarding(startAt: .permissions)
         }
         AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
+        model.onViewersChanged = { [weak self] in self?.refreshBanner() }
+        // Forget Everything must stop the host before its identity is erased,
+        // or the running engine keeps serving (and rewriting) the old one.
+        ForgetEverything.beforeErase = { [weak self] in
+            self?.banner.hide()
+            self?.model.stop()
+            DevicesWindowController.shared.model.disconnect()
+        }
         // The offer is used up once the comparison is answered; leaving the
         // countdown on screen implies an offer that no longer exists.
         AppPrompter.shared.didAnswerPairing = { _ in
@@ -140,7 +152,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             log("app: not starting host yet: needs \(missing.joined(separator: " and "))")
             showDevices()
         }
-        checkWhatsNewIfNeeded()
     }
 
     func showOnboarding(startAt startStep: OnboardingStep? = nil) {
@@ -200,29 +211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         showDevices()
     }
 
-    private func checkWhatsNewIfNeeded() {
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
-        let entries: [(id: String, minVersion: String, title: String, body: String)] = [
-            (
-                id: "drop",
-                minVersion: "x.y.0",
-                title: L("whats_new.drop_title", "New in Oyna: Drop"),
-                body: L("whats_new.drop_body", "Send files to any connected device by dropping them onto its window.")
-            ),
-        ]
-        for entry in entries {
-            if probe.shouldShowWhatsNew(id: entry.id, minVersion: entry.minVersion, currentVersion: currentVersion) {
-                probe.markWhatsNewShown(entry.id)
-                let alert = NSAlert()
-                alert.messageText = entry.title
-                alert.informativeText = entry.body
-                alert.addButton(withTitle: L("stored.ok", "OK"))
-                alert.runModal()
-                break
-            }
-        }
-    }
-
     /// Pilot diagnostics: state, permissions, log paths and the host log tail.
     func copyDiagnostics() {
         Diagnostics.copy(reportText())
@@ -242,9 +230,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         )
     }
 
-    /// Viewer state is surfaced in the menu-bar icon and popover without a
-    /// floating banner over the shared desktop.
-    private func refreshBanner() {}
+    /// Shows, updates or hides the trust notice to match who is watching.
+    private func refreshBanner() {
+        let model = self.model
+        banner.update(viewers: model.viewers,
+                      isPaused: model.isPaused,
+                      onPause: { model.togglePause() },
+                      onStop: { model.stop() })
+    }
 }
 
 /// Why a login-window change was refused by the daemon's reply.
@@ -286,6 +279,10 @@ final class HostModel: ObservableObject {
         }
     }
     @Published private(set) var deviceName: String
+    /// The last "Sending to …" or "Sent 2 files to …" line, shown under the
+    /// watching card for a few seconds.
+    @Published private(set) var sendFilesLine: String?
+    private var sendFilesLineClear: DispatchWorkItem?
 
     /// Called after the viewer list changes so the delegate can redraw the
     /// banner; kept out of `Published` because the banner is AppKit.
@@ -303,6 +300,16 @@ final class HostModel: ObservableObject {
         self.deviceName = resolvedName
         self.configuration.serviceName = resolvedName
         configureEngine()
+        // Every Remove in the app goes through the running engine, or the
+        // removed device kept connecting until the host restarted.
+        TrustedDeviceStore.runningHostForget = { [engine] key in
+            try engine.forgetDevice(publicKey: key)
+        }
+        // So are permission, ask-each-time and nickname changes: the engine
+        // decides with its own copy of the trust store.
+        TrustedDeviceStore.runningHostEdit = { [engine] key, edit in
+            try engine.editDevice(publicKey: key, edit)
+        }
     }
 
     func updateDeviceName(_ name: String) throws {
@@ -347,6 +354,45 @@ final class HostModel: ObservableObject {
             let sender = self?.viewers.first { $0.peer == peer }?.displayName ?? L("viewer.guest", "A guest")
             self?.showFilesReceived(from: sender, saved: saved, names: names)
         }
+        engine.onFilesSent = { [weak self] _, sentence in
+            Announce.say(sentence)
+            self?.showSendFilesLine(sentence)
+        }
+    }
+
+    /// Picks files and offers them to the connected device (one of My
+    /// Devices); the device saves them where its owner finds them.
+    func pickAndSendFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = L("send_files.prompt", "Send")
+        panel.message = L("send_files.message", "Choose files to send to the connected device.")
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        do {
+            let name = try engine.sendFiles(panel.urls)
+            let count = panel.urls.count
+            showSendFilesLine(count == 1
+                ? LF("send_files.sending_one", "Sending 1 file to %@…", name)
+                : String(format: L("send_files.sending_many", "Sending %d files to %@…"), count, name))
+        } catch SendFilesFailure.busy {
+            showSendFilesLine(L("send_files.busy", "Files are already on their way. Try again when they arrive."))
+        } catch {
+            showSendFilesLine(L("send_files.no_device",
+                                "Connect from one of your devices first, then send files to it."))
+        }
+    }
+
+    private func showSendFilesLine(_ line: String) {
+        sendFilesLineClear?.cancel()
+        sendFilesLine = line
+        let clear = DispatchWorkItem { [weak self] in self?.sendFilesLine = nil }
+        sendFilesLineClear = clear
+        // A transfer can take a while; the result replaces the line when it
+        // comes, and either stays long enough to read.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: clear)
     }
 
     /// Plan 06 M4: say files arrived, offer Finder, open nothing.
@@ -467,7 +513,7 @@ final class HostModel: ObservableObject {
     /// comparing the six digits. Close it when the code leaves the screen.
     func openOffer() throws -> Date {
         let expiry = try engine.openPairingOffer()
-        engine.openScanOffer()
+        _ = engine.openScanOffer()
         return expiry
     }
 
@@ -478,6 +524,13 @@ final class HostModel: ObservableObject {
     /// Opens a two-minute pairing offer and shows a window while it lasts, so
     /// the person knows the offer is live without opening a terminal.
     func pairDevice() {
+        pairDevice(attemptsLeft: 40)
+    }
+
+    /// "Show pairing code" right after `start()` used to fail with "not
+    /// running", because the host starts off the main thread. Wait for it, up
+    /// to about ten seconds, before saying pairing could not start.
+    private func pairDevice(attemptsLeft: Int) {
         do {
             let expiry = try openOffer()
             PairingWindowController.shared.show(
@@ -488,8 +541,12 @@ final class HostModel: ObservableObject {
             // Close by itself when the two minutes run out, so the window never
             // outlives the offer it describes.
             let delay = max(0, expiry.timeIntervalSinceNow)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.1) {
-                PairingWindowController.shared.closeIfExpired()
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                PairingWindowController.shared.close(ifExpiringAt: expiry)
+            }
+        } catch RustEngine.EngineError.starting where attemptsLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.pairDevice(attemptsLeft: attemptsLeft - 1)
             }
         } catch {
             let alert = NSAlert()

@@ -173,7 +173,7 @@ class WelcomeTourEndTest {
                 .putExtra(OnboardingActivity.EXTRA_START_STEP, 99),
         )
         try {
-            ui.onNodeWithText(app.getString(R.string.onboarding_skip)).performScrollTo().performClick()
+            ui.onNodeWithText(app.getString(R.string.onboarding_pair_find_nearby)).performScrollTo().performClick()
             val opened = home.waitForActivityWithTimeout(5_000)
             assertNotNull("Oyna closed instead of opening its devices", opened)
             assertTrue(tour.isFinishing)

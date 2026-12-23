@@ -26,8 +26,8 @@ calls it. The Android (05-M3), WinUI (05-M4) and gyro (05-M5) halves are open.
 | `swift test` | Mac mini, `apple-client-core` | 66 tests, 0 failures (14 of them new) |
 | `bash ios-client/build.sh` | Mac mini, iOS simulator | `** BUILD SUCCEEDED **` |
 | `npm run check:ipc` | Mac mini | 49 commands checked, 50 defined |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` (Windows 11, RTX 5070) | clean |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 67 test binaries, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` (Windows 11, RTX 5070) | clean |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 67 test binaries, 0 failures |
 
 The rig's `master` stayed at `c4d5038a`; the run used a detached worktree at
 `3766e2de`.

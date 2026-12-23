@@ -7,14 +7,15 @@
     x:Class="Oyna.WinUI.PairingSheet"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Oyna.WinUI"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Style="{StaticResource DefaultContentDialogStyle}"
-    Title="Add this device?"
-    PrimaryButtonText="Yes, it's mine"
-    SecondaryButtonText="No, save it"
-    CloseButtonText="The codes don't match"
+    local:Loc.Title="pairsheet.add_this_device_title"
+    local:Loc.PrimaryButtonText="pairing.yes_mine"
+    local:Loc.SecondaryButtonText="pairing.no_save"
+    local:Loc.CloseButtonText="common.cancel"
     DefaultButton="Primary"
     IsPrimaryButtonEnabled="False"
     IsSecondaryButtonEnabled="False"
@@ -24,7 +25,7 @@
     <StackPanel Spacing="14">
         <TextBlock
             x:Name="InstructionText"
-            Text="Check that both screens show the same code."
+            local:Loc.Text="pairing.instruction"
             TextWrapping="Wrap"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
@@ -47,7 +48,7 @@
                         Typography.NumeralAlignment="Tabular"
                         HorizontalAlignment="Center"
                         IsTextScaleFactorEnabled="True"
-                        AutomationProperties.Name="Code"
+                        local:Loc.AutomationName="pairsheet.digits_a11y"
                         AutomationProperties.LiveSetting="Assertive" />
                 </Viewbox>
                 <Viewbox Stretch="Uniform" MaxWidth="292">
@@ -56,7 +57,7 @@
                         Height="54"
                         HorizontalAlignment="Center"
                         ColumnSpacing="10"
-                        AutomationProperties.Name="Four shapes" />
+                        local:Loc.AutomationName="pairsheet.emblem_host_a11y" />
                 </Viewbox>
             </StackPanel>
         </Border>
@@ -69,7 +70,7 @@
             Visibility="Collapsed">
             <Border
                 Background="White"
-                CornerRadius="8"
+                CornerRadius="12"
                 Padding="6"
                 HorizontalAlignment="Center"
                 BorderThickness="1"
@@ -79,11 +80,11 @@
                     Width="180"
                     Height="180"
                     Stretch="Uniform"
-                    AutomationProperties.Name="Pairing QR code"
-                    AutomationProperties.HelpText="Scan with your phone to pair" />
+                    local:Loc.AutomationName="main.host_qr_a11y"
+                    local:Loc.HelpText="main.host_qr_a11y_help" />
             </Border>
             <TextBlock
-                Text="Scan with your phone to pair"
+                local:Loc.Text="main.host_qr_a11y_help"
                 HorizontalAlignment="Center"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -94,11 +95,11 @@
             HorizontalAlignment="Center"
             Style="{StaticResource CaptionTextBlockStyle}"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            AutomationProperties.Name="Device" />
+            local:Loc.AutomationName="pairsheet.peer_a11y" />
 
         <TextBlock
             x:Name="QuestionText"
-            Text="Same on both screens?"
+            local:Loc.Text="pairing.question"
             HorizontalAlignment="Center"
             Visibility="Collapsed"
             Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -110,7 +111,7 @@
             MaxWidth="380">
             <TextBlock
                 x:Name="OwnDeviceQuestionText"
-                Text="Is it your own device?"
+                local:Loc.Text="pairsheet.own_device_question"
                 TextWrapping="Wrap"
                 HorizontalAlignment="Center"
                 TextAlignment="Center"
@@ -118,7 +119,7 @@
                 AutomationProperties.HeadingLevel="Level2" />
             <TextBlock
                 x:Name="OwnDeviceDescriptionText"
-                Text="Your own devices share clipboard, files and more."
+                local:Loc.Text="pairing.is_yours_hint"
                 TextWrapping="Wrap"
                 HorizontalAlignment="Center"
                 TextAlignment="Center"
@@ -136,11 +137,11 @@
 
         <HyperlinkButton
             x:Name="OnceHintText"
-            Content="Just this visit"
+            local:Loc.Content="pairing.once_visit"
             HorizontalAlignment="Center"
             Visibility="Collapsed"
             Click="OnceLink_Click"
-            AutomationProperties.HelpText="Lets it in for this visit only. Nothing is saved."
+            local:Loc.HelpText="pairsheet.once_hint_a11y_help"
             AutomationProperties.AutomationId="PairOnceLink" />
 
         <TextBox
@@ -148,9 +149,9 @@
             Visibility="Collapsed"
             MaxLength="6"
             InputScope="Number"
-            PlaceholderText="The six digits on the other screen"
+            local:Loc.PlaceholderText="pairsheet.code_hint"
             TextChanged="CodeBox_TextChanged"
-            AutomationProperties.Name="The six digits on the other screen"
+            local:Loc.AutomationName="pairsheet.code_hint"
             AutomationProperties.AutomationId="CodeBox" />
 
         <TextBlock
@@ -159,12 +160,12 @@
             HorizontalAlignment="Center"
             TextAlignment="Center"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            AutomationProperties.Name="Status"
+            local:Loc.AutomationName="pairsheet.status_a11y"
             AutomationProperties.LiveSetting="Polite" />
 
         <HyperlinkButton
             x:Name="TypeCodeLink"
-            Content="Can't see the other screen? Type its code"
+            local:Loc.Content="pairsheet.type_code"
             HorizontalAlignment="Center"
             Visibility="Collapsed"
             Click="TypeCode_Click"

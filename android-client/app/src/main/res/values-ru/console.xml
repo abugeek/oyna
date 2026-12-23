@@ -11,7 +11,6 @@
  <string name="console_share_intro">Choose access before starting. Android will ask for permission to capture your screen.</string>
  <string name="console_start">Начать трансляцию</string>
  <string name="console_stop">Остановить трансляцию</string>
- <string name="console_copy">Копировать код</string>
  <string name="console_new_code">Новый код</string>
  <string name="console_require_code">Требовать код подключения</string>
  <string name="console_consent">Запрашивать разрешение для каждого подключения</string>
@@ -192,4 +191,5 @@
  <string name="intent_balanced">Баланс</string>
  <string name="intent_quality">Качество</string>
  <string name="intent_latency">Быстрый отклик</string>
+    <string name="console_pairing_off_no_offer">Сопряжение выключено, поэтому кода и предложения нет: разрешение запрашивается для каждого подключения.</string>
 </resources>

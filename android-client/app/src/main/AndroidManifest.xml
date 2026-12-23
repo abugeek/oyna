@@ -65,7 +65,7 @@
         <activity
             android:name=".HostActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
-            android:exported="true"
+            android:exported="${rigExported}"
             android:theme="@style/Theme.Oyna" />
         <service
             android:name=".ScreenHostService"
@@ -85,7 +85,7 @@
         </service>
         <activity
             android:name=".MainActivity"
-            android:exported="true"
+            android:exported="${rigExported}"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:screenOrientation="fullSensor"
             android:windowSoftInputMode="adjustNothing" />

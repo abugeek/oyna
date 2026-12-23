@@ -91,11 +91,54 @@ pub trait HostPrompter: Send + Sync {
     /// After a one-off visitor was allowed: may this device be remembered?
     fn ask_remember(&self, peer: SocketAddr) -> PromptFuture<'_, bool>;
 
+    /// Asks whether an unknown device may have one-off access, with the name
+    /// it gave in its hello.
+    ///
+    /// `name` is the visitor's own claim (`oyna_protocol::hello_device_name`):
+    /// a prompt shows it as what the device calls itself, beside the address,
+    /// and never as one of the host's devices. The default ignores the name,
+    /// so a platform that has not learned to show it asks as before.
+    fn ask_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+        controller_only: bool,
+    ) -> PromptFuture<'_, OneOffDecision> {
+        let _ = name;
+        if controller_only {
+            self.ask_controller_guest(peer)
+        } else {
+            self.ask_one_off(peer)
+        }
+    }
+
+    /// [`HostPrompter::ask_remember`] with the name the visitor gave, under
+    /// the same rule as [`HostPrompter::ask_visitor`].
+    fn ask_remember_visitor(
+        &self,
+        peer: SocketAddr,
+        name: Option<String>,
+    ) -> PromptFuture<'_, bool> {
+        let _ = name;
+        self.ask_remember(peer)
+    }
+
     /// Asks whether a one-off visitor may send this transfer.
     ///
     /// There is no default that allows: a platform without a window for this
     /// question refuses, because a visitor's file must never arrive unseen.
     fn confirm_files(&self, _peer: SocketAddr, _files: &[FilePrompt]) -> PromptFuture<'_, bool> {
         Box::pin(async { false })
+    }
+}
+
+/// How a prompt names a visitor in one line: the name it gave, in quotes so
+/// it reads as a claim, then the address it came from. Without a name, the
+/// address alone.
+#[must_use]
+pub fn visitor_label(peer: SocketAddr, name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("\u{201C}{name}\u{201D} ({})", peer.ip()),
+        None => peer.to_string(),
     }
 }

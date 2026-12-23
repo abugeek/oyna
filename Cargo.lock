@@ -1486,6 +1486,7 @@ version = "1.0.0"
 dependencies = [
  "oyna-protocol",
  "oyna-viewer",
+ "tempfile",
  "thiserror 1.0.69",
  "tracing",
  "uniffi",

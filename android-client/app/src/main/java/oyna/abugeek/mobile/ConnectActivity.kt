@@ -200,6 +200,8 @@ class ConnectActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             if (intent?.action == ACTION_OPEN_DEVICE) {
                 takeShortcut(intent)
+            } else if (intent?.action == ACTION_SCAN_QR) {
+                startQrScan()
             } else if (intent?.data != null) {
                 openFromLink(intent?.data)
             } else if (!OnboardingPrefs.isDone(this)) {
@@ -216,6 +218,11 @@ class ConnectActivity : ComponentActivity() {
         when (intent.action) {
             ACTION_OPEN_DEVICE -> takeShortcut(intent)
             Intent.ACTION_SEND -> takeShared(intent)
+            // From the last step of first-run setup: show Devices and open the camera.
+            ACTION_SCAN_QR -> {
+                place = R.id.place_devices
+                startQrScan()
+            }
             else -> openFromLink(intent.data)
         }
     }
@@ -305,15 +312,19 @@ class ConnectActivity : ComponentActivity() {
         var port = RememberedDevices.DEFAULT_PORT
         var pairing: String? = null
         var scanned: String? = null
-        if (raw.startsWith("oyna://p#") || raw.contains("/p#")) {
+        if (ScanLink.isScanLink(raw)) {
+            // The link's secret pairs this device, then the session opens over
+            // device TLS. It is not an old long code, so it never goes in "pairing".
             try {
-                val address = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses.firstOrNull() ?: return
-                val parts = address.split(':')
-                host = parts[0]
-                if (parts.size > 1) port = parts[1].toIntOrNull() ?: RememberedDevices.DEFAULT_PORT
+                val target = uniffi.oyna_core_ffi.parseScanPayload(raw).addresses.firstNotNullOfOrNull {
+                    ScanLink.splitAddress(it, RememberedDevices.DEFAULT_PORT)
+                } ?: return
+                host = target.first
+                port = target.second
                 scanned = raw
             } catch (e: Exception) {
                 Log.w(TAG, "Could not parse the scanned link: $e")
+                Toast.makeText(this, R.string.scan_link_invalid, Toast.LENGTH_LONG).show()
                 return
             }
         } else {
@@ -328,7 +339,18 @@ class ConnectActivity : ComponentActivity() {
             .putExtra("add", pairing == null)
         if (pairing != null) launch.putExtra("pairing", pairing)
         if (scanned != null) launch.putExtra("scanned", scanned)
-        startActivity(launch)
+        // Scanning here is the person's yes. Any other app or web page can open
+        // the same link, so from outside it asks before anything connects.
+        if (scanned != null && ScannedHere.has(scanned)) return startActivity(launch)
+        OynaDialog(this)
+            .setTitle(getString(R.string.link_open_title, host))
+            .setMessage(if (scanned != null) R.string.link_open_pair_body else R.string.link_open_body)
+            .setPositiveButton(R.string.link_open_connect) { _, _ ->
+                scanned?.let(ScannedHere::mark)
+                startActivity(launch)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -785,13 +807,15 @@ class ConnectActivity : ComponentActivity() {
             devices.forEach { active.revoke(it.publicKey) }
         }
 
-    private companion object {
-        const val TAG = "OynaDevices"
-        const val KEY_PLACE = "place"
-        const val WAKE_TIMEOUT_MS = 30_000L
-        const val ACTION_OPEN_DEVICE = "oyna.abugeek.mobile.OPEN_DEVICE"
-        const val EXTRA_DEVICE = "device"
-        const val SHORTCUT_WAIT_MS = 3_000L
-        const val MAX_SHORTCUTS = 4
+    companion object {
+        private const val TAG = "OynaDevices"
+        private const val KEY_PLACE = "place"
+        private const val WAKE_TIMEOUT_MS = 30_000L
+        private const val ACTION_OPEN_DEVICE = "oyna.abugeek.mobile.OPEN_DEVICE"
+        /** Opens the QR scanner. It only opens the camera, so it is harmless from another app. */
+        const val ACTION_SCAN_QR = "oyna.abugeek.mobile.SCAN_QR"
+        private const val EXTRA_DEVICE = "device"
+        private const val SHORTCUT_WAIT_MS = 3_000L
+        private const val MAX_SHORTCUTS = 4
     }
 }

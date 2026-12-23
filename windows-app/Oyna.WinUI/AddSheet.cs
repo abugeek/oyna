@@ -92,7 +92,7 @@ public sealed partial class MainWindow
         var shownNearby = string.Empty;
         void ListNearby()
         {
-            var cards = _nearby.Where(card => !card.IsRoomPanel).ToList();
+            var cards = _nearby.ToList();
             var names = string.Join('\n', cards.Select(card => $"{card.Name} {card.Host}"));
             if (nearby.Children.Count > 0 && names == shownNearby)
             {
@@ -193,7 +193,7 @@ public sealed partial class MainWindow
         if (once)
         {
             content.Children.Add(Caption(Strings.Get("add.help_once_detail")));
-            foreach (var card in _nearby.Where(card => !card.IsKnown && !card.NeedsUpdate && !card.IsRoomPanel).ToList())
+            foreach (var card in _nearby.Where(card => !card.IsKnown && !card.NeedsUpdate).ToList())
             {
                 content.Children.Add(NearbyRow(card, Strings.Get("ui.open"), () =>
                 {

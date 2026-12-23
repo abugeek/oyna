@@ -1,6 +1,7 @@
 import OynaStreamCore
 import Observation
 import SwiftUI
+import UIKit
 
 /// A brief ring where a tap clicked, so a click on a remote screen is felt.
 struct PressRing: Equatable {
@@ -30,10 +31,30 @@ final class RemoteInteraction {
     /// Where two fingers first landed and how far they have moved or pinched since.
     private var twoFingerStart: CGPoint?
     private var twoFingerTravel: Double = 0
+    /// A mouse or trackpad button held over the picture, where it went down,
+    /// and whether it has moved far enough to be a drag.
+    private var pointerID: SpatialEventCollection.Event.ID?
+    private var pointerOrigin: CGPoint?
+    private var pointerDragging = false
+    private var pencilDown = false
+    /// When the last secondary click (right button, two-finger click) came in,
+    /// so the same press is not also sent as a left click.
+    private var lastSecondaryClick = Date.distantPast
 
     func handle(_ events: SpatialEventCollection, session: ClientSession, bounds: CGSize) {
-        var ending: SpatialEventCollection.Event?
+        // A mouse, trackpad or Apple Pencil is not a finger: it presses at
+        // once and never needs a tap-or-drag guess, so it has its own path.
+        var fingers: [SpatialEventCollection.Event] = []
         for event in events {
+            switch event.kind {
+            case .pointer: handlePointer(event, session: session, bounds: bounds)
+            case .pencil: handlePencil(event, session: session, bounds: bounds)
+            default: fingers.append(event)
+            }
+        }
+        guard !fingers.isEmpty else { return }
+        var ending: SpatialEventCollection.Event?
+        for event in fingers {
             if event.phase == .active {
                 if touches.isEmpty && origin == nil { origin = event.location; previous = event.location; started = event.timestamp }
                 touches[event.id] = event.location
@@ -128,7 +149,86 @@ final class RemoteInteraction {
         }
     }
 
-    func cancel(session: ClientSession) { session.releaseInput(); clearTouches() }
+    /// The mouse pointer resting over the picture (iPad): the remote pointer
+    /// follows it.
+    func hover(at location: CGPoint, session: ClientSession, bounds: CGSize) {
+        guard pointerID == nil, !pencilDown else { return }
+        session.pointerHover(location: viewport.unproject(location, bounds: bounds), bounds: bounds)
+    }
+
+    /// A right-button click or a two-finger trackpad click.
+    func secondaryClick(at location: CGPoint, session: ClientSession, bounds: CGSize) {
+        lastSecondaryClick = Date()
+        guard !pointerDragging,
+              let point = session.remotePoint(viewport.unproject(location, bounds: bounds), in: bounds)
+        else { return }
+        session.click(button: 2, point: CGPoint(x: Int(point.0), y: Int(point.1)))
+        ring = PressRing(location: location, secondary: true)
+    }
+
+    private func handlePointer(_ event: SpatialEventCollection.Event, session: ClientSession, bounds: CGSize) {
+        let location = viewport.unproject(event.location, bounds: bounds)
+        if event.phase == .active {
+            if pointerID == nil {
+                pointerID = event.id
+                pointerOrigin = event.location
+                pointerDragging = false
+                // Control-click is a right-click, as on a Mac.
+                if event.modifierKeys.contains(.control) {
+                    session.pointerPressed(2, location: location, bounds: bounds)
+                    pointerDragging = true
+                }
+                return
+            }
+            guard pointerID == event.id, let origin = pointerOrigin else { return }
+            if !pointerDragging, hypot(event.location.x - origin.x, event.location.y - origin.y) > 2 {
+                // Moved with the button down: a drag from where it went down.
+                pointerDragging = true
+                session.pointerPressed(1, location: viewport.unproject(origin, bounds: bounds), bounds: bounds)
+            }
+            if pointerDragging { session.pointerDragged(location: location, bounds: bounds) }
+            return
+        }
+        guard pointerID == event.id else { return }
+        let wasDragging = pointerDragging
+        let origin = pointerOrigin
+        pointerID = nil
+        pointerOrigin = nil
+        pointerDragging = false
+        if wasDragging {
+            session.pointerEnded()
+            return
+        }
+        guard event.phase != .cancelled, let origin else { return }
+        // A secondary click also arrives here as a plain press; wait a moment
+        // so it is sent once, as a right-click, and not also as a left one.
+        let pressedAt = Date()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self, self.lastSecondaryClick < pressedAt.addingTimeInterval(-0.3) else { return }
+            guard let point = session.remotePoint(self.viewport.unproject(origin, bounds: bounds), in: bounds)
+            else { return }
+            session.click(button: 1, point: CGPoint(x: Int(point.0), y: Int(point.1)))
+            self.ring = PressRing(location: origin, secondary: false)
+        }
+    }
+
+    private func handlePencil(_ event: SpatialEventCollection.Event, session: ClientSession, bounds: CGSize) {
+        let location = viewport.unproject(event.location, bounds: bounds)
+        if event.phase == .active {
+            session.pencil(location: location, bounds: bounds, action: pencilDown ? 1 : 0)
+            pencilDown = true
+        } else if pencilDown {
+            session.pencil(location: location, bounds: bounds, action: 2)
+            pencilDown = false
+        }
+    }
+
+    func cancel(session: ClientSession) {
+        if pencilDown { pencilDown = false }
+        pointerID = nil; pointerOrigin = nil; pointerDragging = false
+        session.releaseInput(); clearTouches()
+    }
     func resetZoom() { viewport = VideoViewport() }
 
     private func clearTouches() {
@@ -136,5 +236,40 @@ final class RemoteInteraction {
         dragging = false; multiple = false; mostTouches = 0
         threeFingerOrigins.removeAll(); threeFingerCancelled = false
         twoFingerStart = nil; twoFingerTravel = 0
+    }
+}
+
+/// A secondary click from a mouse or trackpad: the right button, or a
+/// two-finger click. SwiftUI's spatial events carry no button, so this one
+/// UIKit recognizer reads it; fingers never reach it.
+struct SecondaryClickGesture: UIGestureRecognizerRepresentable {
+    var action: (CGPoint) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
+        let recognizer = UITapGestureRecognizer()
+        recognizer.buttonMaskRequired = .secondary
+        recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesEnded = false
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UITapGestureRecognizer, context: Context) {
+        guard recognizer.state == .ended else { return }
+        action(context.converter.localLocation)
+    }
+
+    /// Lets the picture's own gesture keep running beside this one.
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }

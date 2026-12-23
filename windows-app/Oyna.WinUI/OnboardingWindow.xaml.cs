@@ -136,6 +136,17 @@ public sealed partial class OnboardingWindow : Window
             ? Strings.Get("onboarding.finish")
             : Strings.Get("onboarding.continue");
 
+        // The last step has its own accent button, Find nearby. A second
+        // accent Finish beside it did the same thing, so it steps aside and
+        // Skip reads as "Later".
+        var pairFirst = step.Id == "pair_first";
+        NextButton.Visibility = pairFirst ? Visibility.Collapsed : Visibility.Visible;
+        SkipButton.Content = Strings.Get(pairFirst ? "onboarding.later" : "onboarding.skip");
+        if (pairFirst)
+        {
+            SkipButton.Visibility = Visibility.Visible;
+        }
+
         if (step.Id == "name" && step.Required)
         {
             NextButton.IsEnabled = !string.IsNullOrWhiteSpace(NameInputBox.Text);
@@ -213,7 +224,7 @@ public sealed partial class OnboardingWindow : Window
                 var profiles = NetworkInformation.GetConnectionProfiles();
                 if (profiles.Count == 0)
                 {
-                    return (false, "No active network detected.", false);
+                    return (false, Strings.Get("network.none"), false);
                 }
                 profile = profiles[0];
             }
@@ -223,12 +234,12 @@ public sealed partial class OnboardingWindow : Window
                 or NetworkConnectivityLevel.InternetAccess;
             if (!isLocalOrInternet)
             {
-                return (false, "Local network access is currently limited.", false);
+                return (false, Strings.Get("network.limited"), false);
             }
             var firewall = WindowsFirewall.ProbeCurrentExe();
             if (!firewall.Probed)
             {
-                return (true, $"Connected ({profile.ProfileName}). Check Windows Firewall if nearby devices do not appear.", true);
+                return (true, Strings.Format("network.connected", profile.ProfileName), true);
             }
             if (!firewall.IsActiveNetworkAllowed)
             {
@@ -238,15 +249,15 @@ public sealed partial class OnboardingWindow : Window
             {
                 return (
                     true,
-                    $"Allowed on {profile.ProfileName}. Click Allow in Firewall so Oyna also works automatically if you switch to a Public network.",
+                    Strings.Format("network.allowed_private", profile.ProfileName),
                     true);
             }
-            return (true, $"Allowed in Windows Firewall on Private and Public networks ({profile.ProfileName}).", false);
+            return (true, Strings.Format("network.allowed_all", profile.ProfileName), false);
         }
         catch (Exception ex)
         {
             Log.Write("onboarding", $"network status probe failed: {ex.Message}");
-            return (true, "Check Windows Firewall if nearby devices do not appear.", true);
+            return (true, Strings.Get("network.check_firewall"), true);
         }
     }
 
@@ -298,10 +309,8 @@ public sealed partial class OnboardingWindow : Window
                 var res = Native.oyna_identity_set_device_name(App.Identity, candidate);
                 if (res != Native.Ok)
                 {
-                    var err = Native.LastError();
-                    NameErrorText.Text = string.IsNullOrWhiteSpace(err)
-                        ? Strings.Get("onboarding.step.name.required")
-                        : err;
+                    Log.Write("onboarding", $"set device name failed: {Native.LastError()}");
+                    NameErrorText.Text = Strings.Get("onboarding.step.name.failed");
                     NameErrorText.Visibility = Visibility.Visible;
                     return;
                 }

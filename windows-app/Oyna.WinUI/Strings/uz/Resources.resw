@@ -33,9 +33,6 @@
   <data name="pairing.own_device" xml:space="preserve">
     <value>Bu mening shaxsiy qurilmam</value>
   </data>
-  <data name="pairing.own_device_desc" xml:space="preserve">
-    <value>Mening qurilmalarimga qo'shadi: qurilmalaringiz bufer, fayllar va boshqa imkoniyatlarni baham ko'radi hamda bir-birini taniydi.</value>
-  </data>
   <data name="pairing.once_hint" xml:space="preserve">
     <value>Faqat shu safar — faqat ushbu ulanish uchun ruxsat beradi. Hech narsa saqlanmaydi.</value>
   </data>
@@ -56,9 +53,6 @@
   </data>
   <data name="pairing.added_once" xml:space="preserve">
     <value>{0} bilan faqat shu safar ulanilmoqda. U saqlanmaydi.</value>
-  </data>
-  <data name="pairing.save_this_device" xml:space="preserve">
-    <value>Ushbu qurilmani saqlash</value>
   </data>
   <data name="pairing.is_yours" xml:space="preserve">
     <value>{0} sizning shaxsiy qurilmangizmi?</value>
@@ -226,7 +220,7 @@
     <value>Birinchi qurilmangizni bog'lang</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Bir xil Wi-Fi tarmog'idagi boshqa qurilmada Oyna'ni oching, so'ng Yaqinidan qidirish tugmasini bosing.</value>
+    <value>Xuddi shu Wi-Fi’dagi boshqa qurilmada Oyna’ni oching va «Yaqinidan qidirish» tugmasini bosing. «Qurilmalar» sahifasidan QR kod orqali ham ulash mumkin.</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Yaqinidan qidirish</value>
@@ -420,9 +414,6 @@
   <data name="session.disconnecting" xml:space="preserve">
     <value>Tugatilmoqda…</value>
   </data>
-  <data name="devices.room_unavailable" xml:space="preserve">
-    <value>Bu versiyada sinf paneliga ekran uzatib bo‘lmaydi.</value>
-  </data>
   <data name="add.title" xml:space="preserve">
     <value>Qurilma qo‘shish</value>
   </data>
@@ -481,7 +472,7 @@
     <value>Ishga tushish</value>
   </data>
   <data name="settings.startup_body" xml:space="preserve">
-    <value>Ulashish yoqilgan bo‘lsa, tizimga kirganingizda Oyna ishga tushib, bu kompyuterni yana ulashadi.</value>
+    <value>Bu va ulashish yoqilgan bo'lsa, Windows'ga kirganingizda Oyna trayda ishga tushadi va ulashishni davom ettiradi. Ulashishni o'chirsangiz, bu ham to'xtaydi.</value>
   </data>
   <data name="settings.privacy" xml:space="preserve">
     <value>Maxfiylik</value>
@@ -572,5 +563,805 @@
   </data>
   <data name="tray.quit" xml:space="preserve">
     <value>Oynadan chiqish</value>
+  </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>Bu qurilma eslab qolinsinmi?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} keyingi safar so'ramasdan ulana oladi. Eslab qolishni tanlamasangiz, hech narsa saqlanmaydi.</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Eslab qolish</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Faqat shu safar</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>Fayllar qabul qilinsinmi?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} bu fayllarni yubormoqchi. Ular Yuklanmalar jildiga saqlanadi va hech qachon ochilmaydi.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Qabul qilish</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Rad etish</value>
+  </data>
+  <data name="consent.someone_wants_to_see_title" xml:space="preserve">
+    <value>Kimdir ekraningizni ko'rmoqchi</value>
+  </data>
+  <data name="consent.allow_viewing_primary" xml:space="preserve">
+    <value>Ko'rishga ruxsat berish</value>
+  </data>
+  <data name="consent.don_t_allow_close" xml:space="preserve">
+    <value>Ruxsat bermaslik</value>
+  </data>
+  <data name="consent.did_someone_call_or_message" xml:space="preserve">
+    <value>Kimdir sizga qo'ng'iroq qilib yoki yozib buni so'radimi? Kimligini bilmasangiz, ruxsat bermang.</value>
+  </data>
+  <data name="consent.detail" xml:space="preserve">
+    <value>Siz ulashishni to'xtatmaguningizcha yoki u uzilmaguncha bu kompyuter ekranini ko'radi.</value>
+  </data>
+  <data name="consent.control_hint" xml:space="preserve">
+    <value>Bir necha soniyadan keyin boshqaruvga ham ruxsat berish mumkin bo'ladi.</value>
+  </data>
+  <data name="main.more_options_tip" xml:space="preserve">
+    <value>Boshqa amallar</value>
+  </data>
+  <data name="main.sharing_pane_beacon_tip" xml:space="preserve">
+    <value>Bu kompyuterni ulashish yoqilgan</value>
+  </data>
+  <data name="main.devices" xml:space="preserve">
+    <value>Qurilmalar</value>
+  </data>
+  <data name="main.this_pc" xml:space="preserve">
+    <value>Bu kompyuter</value>
+  </data>
+  <data name="main.settings" xml:space="preserve">
+    <value>Sozlamalar</value>
+  </data>
+  <data name="main.open_by_address_a11y" xml:space="preserve">
+    <value>Qurilmani manzil bo'yicha ochish</value>
+  </data>
+  <data name="main.open_oyna_on_your" xml:space="preserve">
+    <value>Boshqa qurilmangizda Oyna'ni oching</value>
+  </data>
+  <data name="main.both_devices_need_to" xml:space="preserve">
+    <value>Ikkala qurilma bir Wi-Fi tarmog'ida bo'lishi kerak. U shu yerda o'zi paydo bo'ladi.</value>
+  </data>
+  <data name="main.looking" xml:space="preserve">
+    <value>Yaqin atrofdan qidirilmoqda…</value>
+  </data>
+  <data name="main.saved_grid_a11y" xml:space="preserve">
+    <value>Saqlangan qurilmalar</value>
+  </data>
+  <data name="main.nearby_grid_a11y" xml:space="preserve">
+    <value>Yaqindagi qurilmalar</value>
+  </data>
+  <data name="main.share_this_pc" xml:space="preserve">
+    <value>Bu kompyuterni ulashish</value>
+  </data>
+  <data name="main.share_status" xml:space="preserve">
+    <value>O'chiq. Boshqa qurilmalaringiz bu kompyuterni ko'rmaydi.</value>
+  </data>
+  <data name="main.share_status_a11y" xml:space="preserve">
+    <value>Ulashish holati</value>
+  </data>
+  <data name="common.on" xml:space="preserve">
+    <value>Yoqilgan</value>
+  </data>
+  <data name="common.off" xml:space="preserve">
+    <value>O'chiq</value>
+  </data>
+  <data name="main.share_firewall_banner_title" xml:space="preserve">
+    <value>Windows brandmaueri yaqindagi qurilmalarni bloklamoqda</value>
+  </data>
+  <data name="main.match_the_other_screen" xml:space="preserve">
+    <value>Boshqa ekranga moslashish</value>
+  </data>
+  <data name="main.match_session_a11y" xml:space="preserve">
+    <value>Shu seans uchun ekranga moslashish</value>
+  </data>
+  <data name="main.match_session_a11y_2" xml:space="preserve">
+    <value>Shu seansda boshqa ekranga moslashish</value>
+  </data>
+  <data name="main.controllers" xml:space="preserve">
+    <value>Kontrollerlar</value>
+  </data>
+  <data name="main.controller_driver" xml:space="preserve">
+    <value>Ulashish yoqilganda tekshiriladi.</value>
+  </data>
+  <data name="main.controller_driver_a11y" xml:space="preserve">
+    <value>Kontroller drayveri holati</value>
+  </data>
+  <data name="main.install_controller_driver" xml:space="preserve">
+    <value>Kontroller drayverini o'rnatish</value>
+  </data>
+  <data name="main.controller_driver_title" xml:space="preserve">
+    <value>Kontroller ulangan, lekin bu kompyuterda ViGEmBus drayveri o'rnatilmagan.</value>
+  </data>
+  <data name="main.send_files_title" xml:space="preserve">
+    <value>Ulangan qurilmaga fayl yuborish</value>
+  </data>
+  <data name="main.send_files" xml:space="preserve">
+    <value>Telefon ularni Yuklanmalar (Android) yoki Fayllar › Oyna (iPhone) papkasiga saqlaydi.</value>
+  </data>
+  <data name="main.files_title" xml:space="preserve">
+    <value>Fayllar keldi</value>
+  </data>
+  <data name="main.show_files" xml:space="preserve">
+    <value>Fayl boshqaruvchisida ko'rsatish</value>
+  </data>
+  <data name="main.paired_devices" xml:space="preserve">
+    <value>Bog'langan qurilmalar</value>
+  </data>
+  <data name="main.trusted" xml:space="preserve">
+    <value>Hali qurilma qo'shilmagan.</value>
+  </data>
+  <data name="main.allow_pairing" xml:space="preserve">
+    <value>Qurilma qo'shish…</value>
+  </data>
+  <data name="main.allow_pairing_a11y" xml:space="preserve">
+    <value>Qurilma qo'shish</value>
+  </data>
+  <data name="main.session_history_a11y" xml:space="preserve">
+    <value>So'nggi seanslar: bu kompyuterga kim ulangan</value>
+  </data>
+  <data name="main.host_qr_a11y" xml:space="preserve">
+    <value>Bog'lash uchun QR kod</value>
+  </data>
+  <data name="main.host_qr_a11y_help" xml:space="preserve">
+    <value>Bog'lash uchun telefoningiz bilan skanerlang</value>
+  </data>
+  <data name="main.to_add_this_pc" xml:space="preserve">
+    <value>Bu kompyuterni boshqa qurilmadan qo'shish uchun Qurilma qo'shish tugmasini bosing, so'ng ikki daqiqa ichida boshqa qurilmada shu kompyuterni tanlang va ikkala ekranda bir xil kod borligini tekshiring.</value>
+  </data>
+  <data name="main.share_at_sign_in" xml:space="preserve">
+    <value>Tizimga kirganimda bu kompyuterni yana ulashish</value>
+  </data>
+  <data name="main.this_pc_asks_you" xml:space="preserve">
+    <value>Kimdir ko'rishidan oldin bu kompyuter sizdan so'raydi.</value>
+  </data>
+  <data name="main.match_screen_a11y" xml:space="preserve">
+    <value>Ekranga moslashish holati</value>
+  </data>
+  <data name="main.help" xml:space="preserve">
+    <value>Yordam</value>
+  </data>
+  <data name="main.copies_a_short_report" xml:space="preserve">
+    <value>Qisqa hisobotni buferga nusxalaydi: versiya va so'nggi muammolar, ekraningizdan hech narsa olinmaydi. Yuborish uchun uni xat yoki chatga qo'ying.</value>
+  </data>
+  <data name="main.diagnostics" xml:space="preserve">
+    <value>Hisobotdan nusxa olish</value>
+  </data>
+  <data name="main.about" xml:space="preserve">
+    <value>Dastur haqida</value>
+  </data>
+  <data name="main.details" xml:space="preserve">
+    <value>Texnik tafsilotlarni ko'rsatish</value>
+  </data>
+  <data name="main.advanced" xml:space="preserve">
+    <value>Qo'shimcha</value>
+  </data>
+  <data name="main.for_a_device_that" xml:space="preserve">
+    <value>Qurilmalar sahifasida o'zi chiqmaydigan qurilma uchun.</value>
+  </data>
+  <data name="main.host" xml:space="preserve">
+    <value>Manzil</value>
+  </data>
+  <data name="main.pairing_code" xml:space="preserve">
+    <value>Uzun kod (faqat eski qurilmalar uchun)</value>
+  </data>
+  <data name="main.pairing_code_a11y" xml:space="preserve">
+    <value>Uzun kod</value>
+  </data>
+  <data name="main.auth" xml:space="preserve">
+    <value>Qanday ochish</value>
+  </data>
+  <data name="main.one_of_your_devices" xml:space="preserve">
+    <value>Qurilmalaringizdan biri</value>
+  </data>
+  <data name="main.with_the_long_code" xml:space="preserve">
+    <value>Uzun kod bilan</value>
+  </data>
+  <data name="main.help_someone_view_only" xml:space="preserve">
+    <value>Kimgadir yordam berish (faqat ko'rish)</value>
+  </data>
+  <data name="main.pair" xml:space="preserve">
+    <value>Qo'shish…</value>
+  </data>
+  <data name="main.pair_a11y" xml:space="preserve">
+    <value>Bu qurilmani qo'shish</value>
+  </data>
+  <data name="main.connect" xml:space="preserve">
+    <value>Ochish</value>
+  </data>
+  <data name="main.connect_a11y" xml:space="preserve">
+    <value>Bu qurilmani ochish</value>
+  </data>
+  <data name="main.codec" xml:space="preserve">
+    <value>Tasvir formati</value>
+  </data>
+  <data name="main.automatic" xml:space="preserve">
+    <value>Avtomatik</value>
+  </data>
+  <data name="main.get_to_know_back" xml:space="preserve">
+    <value>← Sozlamalarga qaytish</value>
+  </data>
+  <data name="match.use_a_display_shaped_title" xml:space="preserve">
+    <value>Boshqa ekran shaklidagi displey ishlatilsinmi?</value>
+  </data>
+  <data name="match.use_it_primary" xml:space="preserve">
+    <value>Ishlatish</value>
+  </data>
+  <data name="match.keep_this_pc_s_close" xml:space="preserve">
+    <value>Bu kompyuter ekranini qoldirish</value>
+  </data>
+  <data name="match.detail" xml:space="preserve">
+    <value>Boshqa qurilma ekrani bu kompyuternikidan tezroq, shuning uchun Oyna xuddi shunday shakldagi displey qo'shib, faqat uni ishlatishi mumkin.</value>
+  </data>
+  <data name="match.this_pc_s_own_title" xml:space="preserve">
+    <value>Bu kompyuterning o'z ekrani o'chadi</value>
+  </data>
+  <data name="match.it_comes_back_when_message" xml:space="preserve">
+    <value>Seans tugaganda u qaytadi, kutilmaganda yopilib qolsa ham Oyna uni o'zi qaytaradi.</value>
+  </data>
+  <data name="match.you_won_t_be" xml:space="preserve">
+    <value>Boshqa so'ralmaydi. Istalgan vaqtda Sozlamalarda o'zgartirishingiz mumkin.</value>
+  </data>
+  <data name="pairsheet.add_this_device_title" xml:space="preserve">
+    <value>Bu qurilma qo'shilsinmi?</value>
+  </data>
+  <data name="pairsheet.digits_a11y" xml:space="preserve">
+    <value>Kod</value>
+  </data>
+  <data name="pairsheet.emblem_host_a11y" xml:space="preserve">
+    <value>To'rtta shakl</value>
+  </data>
+  <data name="pairsheet.peer_a11y" xml:space="preserve">
+    <value>Qurilma</value>
+  </data>
+  <data name="pairsheet.own_device_question" xml:space="preserve">
+    <value>Bu o'zingizning qurilmangizmi?</value>
+  </data>
+  <data name="pairsheet.once_hint_a11y_help" xml:space="preserve">
+    <value>Faqat shu safar kiritadi. Hech narsa saqlanmaydi.</value>
+  </data>
+  <data name="pairsheet.code_hint" xml:space="preserve">
+    <value>Boshqa ekrandagi olti raqam</value>
+  </data>
+  <data name="pairsheet.status_a11y" xml:space="preserve">
+    <value>Holat</value>
+  </data>
+  <data name="pairsheet.type_code" xml:space="preserve">
+    <value>Boshqa ekranni ko'rolmayapsizmi? Uning kodini kiriting</value>
+  </data>
+  <data name="sessionwin.metrics_a11y" xml:space="preserve">
+    <value>Ulanish ko'rsatkichlari</value>
+  </data>
+  <data name="sessionwin.file_status_a11y" xml:space="preserve">
+    <value>Fayl yuborish holati</value>
+  </data>
+  <data name="sessionwin.cancel_files_a11y" xml:space="preserve">
+    <value>Fayl yuborishni bekor qilish</value>
+  </data>
+  <data name="sessionwin.tearing_note_a11y" xml:space="preserve">
+    <value>Kadr uzilishi holati</value>
+  </data>
+  <data name="sessionwin.send_files_a11y" xml:space="preserve">
+    <value>Boshqa qurilmaga fayl yuborish</value>
+  </data>
+  <data name="sessionwin.mute" xml:space="preserve">
+    <value>Ovozsiz</value>
+  </data>
+  <data name="sessionwin.mute_a11y" xml:space="preserve">
+    <value>Boshqa qurilma ovozini o'chirish</value>
+  </data>
+  <data name="sessionwin.volume_slider_a11y" xml:space="preserve">
+    <value>Ovoz balandligi</value>
+  </data>
+  <data name="sessionwin.full_screen" xml:space="preserve">
+    <value>To'liq ekran</value>
+  </data>
+  <data name="sessionwin.full_screen_a11y" xml:space="preserve">
+    <value>To'liq ekran: o'zgaruvchan chastotali displey oqimga moslashadi</value>
+  </data>
+  <data name="sessionwin.top_bar_overflow_tip" xml:space="preserve">
+    <value>Yana</value>
+  </data>
+  <data name="sessionwin.top_bar_overflow_a11y" xml:space="preserve">
+    <value>Seansning boshqa amallari</value>
+  </data>
+  <data name="sessionwin.disconnect" xml:space="preserve">
+    <value>Seansni tugatish</value>
+  </data>
+  <data name="sessionwin.disconnect_a11y" xml:space="preserve">
+    <value>Seansni tugatish</value>
+  </data>
+  <data name="sessionwin.mode_switch_a11y" xml:space="preserve">
+    <value>Seans rejimi</value>
+  </data>
+  <data name="sessionwin.desk_mode" xml:space="preserve">
+    <value>Ish</value>
+  </data>
+  <data name="sessionwin.game_mode" xml:space="preserve">
+    <value>O'yin</value>
+  </data>
+  <data name="sessionwin.auto_mode" xml:space="preserve">
+    <value>Avto</value>
+  </data>
+  <data name="sessionwin.mouse_lock" xml:space="preserve">
+    <value>Sichqonchani qulflash</value>
+  </data>
+  <data name="sessionwin.fallback_tcp" xml:space="preserve">
+    <value>Barqarorroq ulanishni sinash</value>
+  </data>
+  <data name="sessionwin.video_a11y" xml:space="preserve">
+    <value>Masofaviy ekran</value>
+  </data>
+  <data name="sessionwin.hint" xml:space="preserve">
+    <value>Birinchi kadr kutilmoqda…</value>
+  </data>
+  <data name="sessionwin.hint_a11y" xml:space="preserve">
+    <value>Seans holati</value>
+  </data>
+  <data name="sessionwin.mouse_captured_ctrl_alt" xml:space="preserve">
+    <value>Sichqoncha ushlangan — qo'yib yuborish uchun Ctrl+Alt</value>
+  </data>
+  <data name="sessionwin.the_mouse_is_captured_a11y" xml:space="preserve">
+    <value>Sichqoncha ushlangan. Qo'yib yuborish uchun Control va Alt tugmalarini bosing.</value>
+  </data>
+  <data name="sessionwin.hud_a11y" xml:space="preserve">
+    <value>Tasvir ustidagi texnik ko'rsatkichlar</value>
+  </data>
+  <data name="sessionwin.mode_chip" xml:space="preserve">
+    <value>O'yin rejimi</value>
+  </data>
+  <data name="sessionwin.mode_chip_a11y" xml:space="preserve">
+    <value>Seans rejimi o'zgardi</value>
+  </data>
+  <data name="sessionwin.mode_chip_undo" xml:space="preserve">
+    <value>Bekor qilish</value>
+  </data>
+  <data name="sessionwin.mode_chip_undo_a11y" xml:space="preserve">
+    <value>Avtomatik rejim almashinuvini bekor qilib, ish rejimida qolish</value>
+  </data>
+  <data name="sessionwin.drop_files_to_send" xml:space="preserve">
+    <value>Boshqa qurilmaga yuborish uchun fayllarni shu yerga tashlang</value>
+  </data>
+  <data name="sharebanner.banner_root_a11y" xml:space="preserve">
+    <value>Bu kompyuter ulashilmoqda</value>
+  </data>
+  <data name="common.cancel" xml:space="preserve">
+    <value>Bekor qilish</value>
+  </data>
+  <data name="consent.unknown_wants_to_see" xml:space="preserve">
+    <value>Siz qo'shmagan qurilma ekraningizni ko'rmoqchi</value>
+  </data>
+  <data name="consent.allow_control_too" xml:space="preserve">
+    <value>Boshqaruvga ham ruxsat berish</value>
+  </data>
+  <data name="consent.control_ready" xml:space="preserve">
+    <value>Boshqaruv unga bu kompyuterda kursorni yurgizish va yozish imkonini beradi.</value>
+  </data>
+  <data name="console.this_device" xml:space="preserve">
+    <value>Bu qurilma</value>
+  </data>
+  <data name="card.needs_update" xml:space="preserve">
+    <value>Oyna'ni yangilash kerak</value>
+  </data>
+  <data name="card.new_nearby" xml:space="preserve">
+    <value>Yaqinda yangi qurilma · Qo'shish uchun bosing</value>
+  </data>
+  <data name="card.not_seen" xml:space="preserve">
+    <value>Yaqin atrofda ko'rinmayapti</value>
+  </data>
+  <data name="card.login_screen" xml:space="preserve">
+    <value>Kirish ekranida</value>
+  </data>
+  <data name="card.ready" xml:space="preserve">
+    <value>Tayyor</value>
+  </data>
+  <data name="card.opens_hint" xml:space="preserve">
+    <value>Bu qurilmani oynada ochadi</value>
+  </data>
+  <data name="card.adds_hint" xml:space="preserve">
+    <value>Kodni solishtirgach, bu qurilmani qo'shadi</value>
+  </data>
+  <data name="qr.a_new_device" xml:space="preserve">
+    <value>yangi qurilma</value>
+  </data>
+  <data name="network.none" xml:space="preserve">
+    <value>Faol tarmoq topilmadi.</value>
+  </data>
+  <data name="network.limited" xml:space="preserve">
+    <value>Mahalliy tarmoqqa kirish hozir cheklangan.</value>
+  </data>
+  <data name="network.connected" xml:space="preserve">
+    <value>Ulangan ({0}). Yaqindagi qurilmalar chiqmasa, Windows brandmauerini tekshiring.</value>
+  </data>
+  <data name="network.allowed_private" xml:space="preserve">
+    <value>{0} tarmog'ida ruxsat berilgan. Umumiy tarmoqqa o'tsangiz ham Oyna o'zi ishlashi uchun Brandmauerda ruxsat berish tugmasini bosing.</value>
+  </data>
+  <data name="network.allowed_all" xml:space="preserve">
+    <value>Windows brandmauerida shaxsiy va umumiy tarmoqlar uchun ruxsat berilgan ({0}).</value>
+  </data>
+  <data name="network.check_firewall" xml:space="preserve">
+    <value>Yaqindagi qurilmalar chiqmasa, Windows brandmauerini tekshiring.</value>
+  </data>
+  <data name="pairsheet.code_a11y" xml:space="preserve">
+    <value>Kod {0}</value>
+  </data>
+  <data name="common.close" xml:space="preserve">
+    <value>Yopish</value>
+  </data>
+  <data name="pairsheet.waiting" xml:space="preserve">
+    <value>{0} kutilmoqda…</value>
+  </data>
+  <data name="pairsheet.waiting_hello" xml:space="preserve">
+    <value>{0} kutilmoqda. Windows sizdan Windows Hello orqali tasdiqlashni so'rashi mumkin…</value>
+  </data>
+  <data name="pairsheet.use_code" xml:space="preserve">
+    <value>Shu kodni ishlatish</value>
+  </data>
+  <data name="sharebanner.title" xml:space="preserve">
+    <value>Oyna bu kompyuterni ulashmoqda</value>
+  </data>
+  <data name="tray.paused" xml:space="preserve">
+    <value>Oyna — ulashish pauzada</value>
+  </data>
+  <data name="tray.on" xml:space="preserve">
+    <value>Oyna — ulashish yoqilgan</value>
+  </data>
+  <data name="tray.off" xml:space="preserve">
+    <value>Oyna — ulashish o'chiq</value>
+  </data>
+  <data name="viewerpair.asking" xml:space="preserve">
+    <value>{0} qurilmasidan kod ko'rsatish so'ralmoqda…</value>
+  </data>
+  <data name="viewerpair.unreachable" xml:space="preserve">
+    <value>{0} bilan bog'lanib bo'lmadi. Unda Oyna ochiq ekanini tekshirib, qayta urinib ko'ring.</value>
+  </data>
+  <data name="viewerpair.refused" xml:space="preserve">
+    <value>Qo'shilmadi. {0} rad etdi yoki vaqt tugadi. Qayta urinib ko'ring.</value>
+  </data>
+  <data name="viewerpair.failed" xml:space="preserve">
+    <value>{0} qo'shilmadi. Qayta urinib ko'ring.</value>
+  </data>
+  <data name="network.this_network" xml:space="preserve">
+    <value>bu tarmoq</value>
+  </data>
+  <data name="network.blocked_public" xml:space="preserve">
+    <value>{0} umumiy tarmoq deb belgilangani uchun Windows brandmaueri yaqindagi qurilmalarni bloklamoqda. Oyna shaxsiy va umumiy tarmoqlarda ishlashi uchun Brandmauerda ruxsat berish tugmasini bosing.</value>
+  </data>
+  <data name="network.blocked" xml:space="preserve">
+    <value>Windows brandmaueri {0} tarmog'ida yaqindagi qurilmalarni bloklamoqda. Boshqa qurilmalaringiz ulana olishi uchun Brandmauerda ruxsat berish tugmasini bosing.</value>
+  </data>
+  <data name="main.beacon_tip" xml:space="preserve">
+    <value>{0} — boshqarish uchun bosing</value>
+  </data>
+  <data name="main.cant_look" xml:space="preserve">
+    <value>Oyna hozir bu tarmoqda qurilma qidira olmayapti.</value>
+  </data>
+  <data name="main.watching" xml:space="preserve">
+    <value>Qurilmalar kuzatilmoqda</value>
+  </data>
+  <data name="main.remove_from_list" xml:space="preserve">
+    <value>Bu ro'yxatdan olib tashlash</value>
+  </data>
+  <data name="main.old_version" xml:space="preserve">
+    <value>{0} qurilmasida Oyna'ning eski versiyasi. U yerda Oyna'ni yangilab, qayta oching.</value>
+  </data>
+  <data name="main.turning_on" xml:space="preserve">
+    <value>Yoqilmoqda…</value>
+  </data>
+  <data name="main.share_failed" xml:space="preserve">
+    <value>Ulashishni yoqib bo'lmadi. Qayta urinib ko'ring yoki Sozlamalardan hisobot yuboring.</value>
+  </data>
+  <data name="main.turning_off" xml:space="preserve">
+    <value>O'chirilmoqda…</value>
+  </data>
+  <data name="main.share_stop_failed" xml:space="preserve">
+    <value>Ulashish to'liq to'xtamadi. Ishonch uchun traydan Oyna'dan chiqing.</value>
+  </data>
+  <data name="main.match_on_now" xml:space="preserve">
+    <value>Shu seans uchun yoqilgan. Kimdir ko'rayotganda bu kompyuterning o'z ekrani o'chadi.</value>
+  </data>
+  <data name="main.match_off_now" xml:space="preserve">
+    <value>Shu seans uchun o'chiq. Bu kompyuter ekrani o'z holicha ishlatiladi.</value>
+  </data>
+  <data name="main.match_on_next" xml:space="preserve">
+    <value>Keyingi seans uchun yoqilgan. Kimdir ko'rayotganda bu kompyuterning o'z ekrani o'chadi.</value>
+  </data>
+  <data name="main.match_off_next" xml:space="preserve">
+    <value>Keyingi seans uchun o'chiq. Bu kompyuter ekrani o'z holicha ishlatiladi.</value>
+  </data>
+  <data name="main.driver_installed" xml:space="preserve">
+    <value>ViGEmBus o'rnatilgan.</value>
+  </data>
+  <data name="main.driver_missing" xml:space="preserve">
+    <value>O'rnatilmagan. Boshqa qurilmalaringizdagi kontrollerlar o'yinlarda ko'rinmaydi.</value>
+  </data>
+  <data name="main.driver_check_failed" xml:space="preserve">
+    <value>Kontroller drayverini tekshirib bo'lmadi. Tafsilotlar jurnalda.</value>
+  </data>
+  <data name="main.driver_install_failed" xml:space="preserve">
+    <value>O'rnatuvchini ishga tushirib bo'lmadi. ViGEmBus'ni github.com/ViGEm/ViGEmBus/releases sahifasidan oling.</value>
+  </data>
+  <data name="main.driver_download" xml:space="preserve">
+    <value>Bu yig'ilmada drayver yo'q. Hozir ochilgan sahifadan ViGEmBus o'rnatuvchisini yuklab ishga tushiring, so'ng qayting.</value>
+  </data>
+  <data name="main.driver_dialog_title" xml:space="preserve">
+    <value>Kontrollerlar uchun kichik drayver kerak</value>
+  </data>
+  <data name="main.driver_install" xml:space="preserve">
+    <value>O'rnatish</value>
+  </data>
+  <data name="common.not_now" xml:space="preserve">
+    <value>Hozir emas</value>
+  </data>
+  <data name="main.files_one" xml:space="preserve">
+    <value>Qurilmalaringizdan 1 ta fayl Downloads\Oyna papkasida.</value>
+  </data>
+  <data name="main.files_many" xml:space="preserve">
+    <value>Qurilmalaringizdan {0} ta fayl Downloads\Oyna papkasida.</value>
+  </data>
+  <data name="main.share_paused" xml:space="preserve">
+    <value>Pauzada. Davom ettirmaguningizcha qurilmalaringiz oxirgi kadrni ko'rsatadi.</value>
+  </data>
+  <data name="main.share_on" xml:space="preserve">
+    <value>Yoqilgan. Kimdir ko'rishidan oldin bu kompyuter sizdan so'raydi.</value>
+  </data>
+  <data name="main.share_on_one" xml:space="preserve">
+    <value>Yoqilgan. Hozir 1 ta qurilma ko'ryapti.</value>
+  </data>
+  <data name="main.share_on_many" xml:space="preserve">
+    <value>Yoqilgan. Hozir {0} ta qurilma ko'ryapti.</value>
+  </data>
+  <data name="main.beacon_paused" xml:space="preserve">
+    <value>Bu kompyuterni ulashish pauzada</value>
+  </data>
+  <data name="main.beacon_watching" xml:space="preserve">
+    <value>Bu kompyuterni ulashish yoqilgan ({0} ta ko'ryapti)</value>
+  </data>
+  <data name="main.share_stopped" xml:space="preserve">
+    <value>Ulashish to'xtadi. Uni qayta yoqing yoki Sozlamalardan hisobot yuboring.</value>
+  </data>
+  <data name="main.send_files_to" xml:space="preserve">
+    <value>{0} qurilmasiga fayl yuborish</value>
+  </data>
+  <data name="main.send_files_bad" xml:space="preserve">
+    <value>Bu fayllarni bu yerdan yuborib bo'lmaydi. Shu kompyuterda saqlangan fayllarni tanlang.</value>
+  </data>
+  <data name="main.sending_one" xml:space="preserve">
+    <value>{0} fayli {1} qurilmasiga yuborilmoqda…</value>
+  </data>
+  <data name="main.sending_many" xml:space="preserve">
+    <value>{0} ta fayl {1} qurilmasiga yuborilmoqda…</value>
+  </data>
+  <data name="main.send_none_connected" xml:space="preserve">
+    <value>Hozir hech qanday qurilma ulanmagan. Telefoningizdan ulanib, qayta urinib ko'ring.</value>
+  </data>
+  <data name="main.send_busy" xml:space="preserve">
+    <value>Fayllar allaqachon yuborilmoqda. Tugashini kutib, qayta urinib ko'ring.</value>
+  </data>
+  <data name="main.the_device" xml:space="preserve">
+    <value>qurilma</value>
+  </data>
+  <data name="main.share_first" xml:space="preserve">
+    <value>Avval ulashishni yoqing.</value>
+  </data>
+  <data name="main.pairing_open" xml:space="preserve">
+    <value>Ikki daqiqa davomida yangi qurilma qo'shish mumkin. Telefoningiz bilan QR kodni skanerlang yoki boshqa qurilmada shu kompyuterni tanlang.</value>
+  </data>
+  <data name="main.pairing_failed" xml:space="preserve">
+    <value>Yangi qurilmaga ruxsat berib bo'lmadi. Qayta urinib ko'ring.</value>
+  </data>
+  <data name="main.paired_one" xml:space="preserve">
+    <value>1 ta bog'langan qurilma.</value>
+  </data>
+  <data name="main.paired_many" xml:space="preserve">
+    <value>{0} ta bog'langan qurilma.</value>
+  </data>
+  <data name="main.paired_open" xml:space="preserve">
+    <value>{0} Ikki daqiqa davomida yangi qurilma qo'shish mumkin.</value>
+  </data>
+  <data name="main.unnamed" xml:space="preserve">
+    <value>Nomsiz qurilma</value>
+  </data>
+  <data name="main.perm_mine" xml:space="preserve">
+    <value>Mening qurilmalarim · Ko'rish, boshqarish, bufer, fayllar</value>
+  </data>
+  <data name="main.perm_view" xml:space="preserve">
+    <value>Ko'rish</value>
+  </data>
+  <data name="main.perm_control" xml:space="preserve">
+    <value>Boshqarish</value>
+  </data>
+  <data name="main.these_devices" xml:space="preserve">
+    <value>bu qurilmalar</value>
+  </data>
+  <data name="main.make_mine_failed" xml:space="preserve">
+    <value>{0} Mening qurilmalarimga qo'shilmadi. {1}</value>
+  </data>
+  <data name="main.remove_failed" xml:space="preserve">
+    <value>Bu qurilmani o'chirib bo'lmadi. Qayta urinib ko'ring.</value>
+  </data>
+  <data name="main.match_unavailable" xml:space="preserve">
+    <value>Hali mavjud emas.</value>
+  </data>
+  <data name="main.match_needs_driver" xml:space="preserve">
+    <value>Buning uchun Oyna virtual displey drayveri kerak, u bu kompyuterda o'rnatilmagan.</value>
+  </data>
+  <data name="main.match_off" xml:space="preserve">
+    <value>O'chiq. Bu kompyuter ekrani o'z holicha ishlatiladi.</value>
+  </data>
+  <data name="main.match_off_hint" xml:space="preserve">
+    <value>Tomoshabin ekrani bu kompyuternikidan tezroq bo'lsa, uning shaklidagi displeydan foydalanish uchun buni yoqing.</value>
+  </data>
+  <data name="main.match_on" xml:space="preserve">
+    <value>Yoqilgan. Boshqa qurilma ekrani bu kompyuternikidan tezroq bo'lganda ishlatiladi.</value>
+  </data>
+  <data name="main.match_on_hint" xml:space="preserve">
+    <value>Oyna tomoshabin ekrani shaklidagi displey qo'shadi va faqat uni ishlatadi, shunda o'yin yuborilayotgan ekranda bo'ladi. Bu kompyuterning o'z ekrani seans tugaguncha o'chadi, keyin qaytadi.</value>
+  </data>
+  <data name="main.report_copied" xml:space="preserve">
+    <value>Hisobot nusxalandi. Uni xat yoki chatga qo'ying.</value>
+  </data>
+  <data name="main.need_address" xml:space="preserve">
+    <value>Avval boshqa qurilma manzilini kiriting.</value>
+  </data>
+  <data name="main.old_version_first" xml:space="preserve">
+    <value>{0} qurilmasida Oyna'ning eski versiyasi. Avval u yerda Oyna'ni yangilang.</value>
+  </data>
+  <data name="main.need_long_code" xml:space="preserve">
+    <value>Boshqa qurilmada ko'rsatilgan uzun kodni kiriting.</value>
+  </data>
+  <data name="sessionwin.slower" xml:space="preserve">
+    <value>Sekinroq ulanish ishlatilmoqda</value>
+  </data>
+  <data name="sessionwin.auto_hide_menu" xml:space="preserve">
+    <value>Bu panelni avtomatik yashirish</value>
+  </data>
+  <data name="sessionwin.display_n" xml:space="preserve">
+    <value>Displey {0}</value>
+  </data>
+  <data name="sessionwin.unmute" xml:space="preserve">
+    <value>Ovozni yoqish</value>
+  </data>
+  <data name="sessionwin.no_presenter" xml:space="preserve">
+    <value>Bu yig'ilmada o'rnatilgan video chiqargich yo'q.</value>
+  </data>
+  <data name="sessionwin.video_failed" xml:space="preserve">
+    <value>Videoni ishga tushirib bo'lmadi: {0}</value>
+  </data>
+  <data name="sessionwin.drop_caption" xml:space="preserve">
+    <value>Mac'ga yuborish</value>
+  </data>
+  <data name="sessionwin.no_folders" xml:space="preserve">
+    <value>Faqat fayllarni yuborish mumkin; papkalar qo'llab-quvvatlanmaydi.</value>
+  </data>
+  <data name="sessionwin.drop_read_failed" xml:space="preserve">
+    <value>Tashlangan fayllarni o'qib bo'lmadi: {0}</value>
+  </data>
+  <data name="sessionwin.sending_one" xml:space="preserve">
+    <value>1 ta fayl yuborilmoqda…</value>
+  </data>
+  <data name="sessionwin.sending_many" xml:space="preserve">
+    <value>{0} ta fayl yuborilmoqda…</value>
+  </data>
+  <data name="sessionwin.sending_one_pct" xml:space="preserve">
+    <value>Fayl yuborilmoqda… {0}%</value>
+  </data>
+  <data name="sessionwin.sending_many_pct" xml:space="preserve">
+    <value>{0} ta fayl yuborilmoqda… {1}%</value>
+  </data>
+  <data name="sessionwin.sending" xml:space="preserve">
+    <value>Yuborilmoqda…</value>
+  </data>
+  <data name="sessionwin.files_done" xml:space="preserve">
+    <value>Fayl yuborish tugadi.</value>
+  </data>
+  <data name="sessionwin.cancelling" xml:space="preserve">
+    <value>Bekor qilinmoqda…</value>
+  </data>
+  <data name="sessionwin.err_tls" xml:space="preserve">
+    <value>Xavfsiz ulanishni o'rnatib bo'lmadi. Boshqa qurilma qayta tiklangan bo'lishi mumkin. Uni Qurilmalar sahifasidan qayta qo'shing.</value>
+  </data>
+  <data name="sessionwin.err_timeout" xml:space="preserve">
+    <value>Boshqa qurilma juda uzoq javob bermadi. U uyg'oq va shu tarmoqda ekanini tekshirib, qayta urinib ko'ring.</value>
+  </data>
+  <data name="sessionwin.err_dropped" xml:space="preserve">
+    <value>Ulanish uzildi. Birozdan keyin qayta urinib ko'ring.</value>
+  </data>
+  <data name="sessionwin.err_no_answer" xml:space="preserve">
+    <value>Boshqa qurilma yoqilgan, lekin javob bermadi. U yerda kimningdir tasdiqlashi kutilayotgan bo'lishi mumkin. Qayta urinib ko'ring.</value>
+  </data>
+  <data name="sessionwin.err_refused" xml:space="preserve">
+    <value>Boshqa qurilma bu ulanishni qabul qilmadi. Uni Qurilmalar sahifasidan qayta qo'shing.</value>
+  </data>
+  <data name="sessionwin.err_unreachable" xml:space="preserve">
+    <value>Ochib bo'lmadi. U uxlayotgan yoki boshqa tarmoqda bo'lishi mumkin.</value>
+  </data>
+  <data name="sessionwin.desk_mode_chip" xml:space="preserve">
+    <value>Ish rejimi</value>
+  </data>
+  <data name="sessionwin.tearing_on" xml:space="preserve">
+    <value>Kadr uzilishi yoqilgan</value>
+  </data>
+  <data name="sessionwin.tearing_cannot" xml:space="preserve">
+    <value>Bu displeyda kadr uzilishi ishlamaydi</value>
+  </data>
+  <data name="sessionwin.tearing_off" xml:space="preserve">
+    <value>Kadr uzilishi o'chiq</value>
+  </data>
+  <data name="sessionwin.tearing_needs_fs" xml:space="preserve">
+    <value>Kadr uzilishi uchun to'liq ekran kerak</value>
+  </data>
+  <data name="sessionwin.tearing_game" xml:space="preserve">
+    <value>Kadr uzilishi o'yin rejimi sozlamasi</value>
+  </data>
+  <data name="sessionwin.mouse_capture_failed" xml:space="preserve">
+    <value>Bu oynada sichqonchani ushlab bo'lmadi.</value>
+  </data>
+  <data name="sessionwin.mouse_unlock" xml:space="preserve">
+    <value>Sichqonchani qo'yib yuborish</value>
+  </data>
+  <data name="sessionwin.mouse_unlock_a11y" xml:space="preserve">
+    <value>Ushlangan sichqonchani qo'yib yuborish</value>
+  </data>
+  <data name="sessionwin.mouse_lock_a11y" xml:space="preserve">
+    <value>O'yinda nishonga olish uchun sichqonchani ushlash</value>
+  </data>
+  <data name="main.driver_dialog_body" xml:space="preserve">
+    <value>Oyna kontrollerlaringizni o'yinlarga ViGEmBus orqali ko'rsatadi, bu bepul va ochiq kodli drayver. Hozir o'rnatilsinmi? Windows bir marta ruxsat so'raydi, shundan keyin kontrollerlar ishlaydi.</value>
+  </data>
+  <data name="consent.claimed_wants_to_see" xml:space="preserve">
+    <value>O'zini “{0}” deb atagan qurilma ekraningizni ko'rmoqchi</value>
+  </data>
+  <data name="devices.connected_now" xml:space="preserve">
+    <value>Hozir ulangan</value>
+  </data>
+  <data name="devices.used_recently" xml:space="preserve">
+    <value>So'nggi bir soatda ishlatilgan</value>
+  </data>
+  <data name="devices.used_hours" xml:space="preserve">
+    <value>{0} soat oldin ishlatilgan</value>
+  </data>
+  <data name="devices.used_yesterday" xml:space="preserve">
+    <value>Kecha ishlatilgan</value>
+  </data>
+  <data name="devices.used_days" xml:space="preserve">
+    <value>{0} kun oldin ishlatilgan</value>
+  </data>
+  <data name="devices.never_used" xml:space="preserve">
+    <value>Hali ishlatilmagan</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>Hali hech narsa ko‘rinmayaptimi?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Boshqa qurilmada Oyna’ni oching va «Qurilmalar» sahifasida qoldiring.
+• Ikkala qurilmani bitta Wi-Fi tarmog‘iga ulang.
+• Windows sozlamalarida bu Wi-Fi’ni xususiy tarmoq qilib belgilang.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Oyna’ga brandmauerdan o‘tishga ruxsat berish</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Keyinroq</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>Bu nom saqlanmadi. Harf va raqamlardan iborat qisqaroq nom kiriting.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Birozdan so‘ng qayta urinib ko‘ring.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>{0} nomini o‘zgartirish</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>{0} ni olib tashlash</value>
   </data>
 </root>

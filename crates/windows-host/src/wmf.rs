@@ -33,16 +33,18 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MSH264EncoderMFT, CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
-    ICodecAPI, IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaBuffer,
-    IMFMediaEventGenerator, IMFSample, IMFTransform, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS,
-    METransformHaveOutput, METransformNeedInput, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFCreateDXGIDeviceManager,
-    MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFMediaType_Video, MFSTARTUP_NOSOCKET, MFShutdown, MFStartup, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH,
+    CLSID_MSH264DecoderMFT, CLSID_MSH264EncoderMFT, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
+    IMFAttributes, IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaEventGenerator, IMFSample,
+    IMFTransform, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, METransformHaveOutput,
+    METransformNeedInput, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC,
+    MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSTARTUP_NOSOCKET,
+    MFShutdown, MFStartup, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_INFO, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MFTEnumEx,
@@ -51,6 +53,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface};
@@ -1087,4 +1090,229 @@ mod tests {
             }
         }
     }
+}
+
+/// Largest encoded keyframe [`decode_h264_keyframe`] takes. A device-card
+/// picture is a few tens of KiB; this only stops a confused peer from
+/// handing the decoder megabytes.
+pub const MAX_KEYFRAME_BYTES: usize = 1024 * 1024;
+
+/// Largest picture side [`decode_h264_keyframe`] returns.
+pub const MAX_DECODED_SIDE: u32 = 4096;
+
+/// One decoded picture in NV12: a `stride`-wide luma plane of `plane_rows`
+/// rows, then the interleaved chroma plane at `stride * plane_rows`. Only the
+/// top-left `width` x `height` is the picture; the rest is decoder padding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedNv12 {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub plane_rows: u32,
+    pub data: Vec<u8>,
+}
+
+/// Decodes one H.264 keyframe (Annex-B with its SPS and PPS) into NV12 with
+/// Windows' own software decoder (`CLSID_MSH264DecoderMFT`).
+///
+/// For device-card pictures: one call, one picture, nothing kept. Uses the
+/// decoder that ships with Windows, so no codec is bundled.
+///
+/// # Errors
+///
+/// An empty or oversized keyframe, Media Foundation not starting, or the
+/// decoder giving no picture for it.
+pub fn decode_h264_keyframe(annexb: &[u8]) -> Result<DecodedNv12, Box<dyn Error>> {
+    if annexb.is_empty() || annexb.len() > MAX_KEYFRAME_BYTES {
+        return Err(format!("keyframe of {} bytes is not accepted", annexb.len()).into());
+    }
+    let len = u32::try_from(annexb.len())?;
+    // SAFETY: COM and Media Foundation are started and stopped in pairs on this
+    // thread; every COM object below lives inside this call, and every
+    // out-pointer points at a local.
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let result = match MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
+            Ok(()) => {
+                let result = decode_h264_keyframe_started(annexb, len);
+                let _ = MFShutdown();
+                result
+            }
+            Err(error) => Err(error.into()),
+        };
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+/// [`decode_h264_keyframe`] once COM and Media Foundation are up.
+///
+/// # Safety
+///
+/// COM and Media Foundation must be started on this thread.
+unsafe fn decode_h264_keyframe_started(
+    annexb: &[u8],
+    len: u32,
+) -> Result<DecodedNv12, Box<dyn Error>> {
+    // SAFETY: the caller started COM and Media Foundation; all objects are
+    // local and every pointer below points at a local or a locked buffer.
+    unsafe {
+        let transform: IMFTransform =
+            CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)?;
+        let input_type = MFCreateMediaType()?;
+        input_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        input_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        transform.SetInputType(0, &input_type, 0)?;
+        set_nv12_output(&transform)?;
+        transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+        transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+
+        let input: IMFMediaBuffer = MFCreateMemoryBuffer(len)?;
+        let mut ptr = std::ptr::null_mut();
+        input.Lock(&raw mut ptr, None, None)?;
+        if ptr.is_null() {
+            let _ = input.Unlock();
+            return Err("could not lock the decoder's input buffer".into());
+        }
+        std::ptr::copy_nonoverlapping(annexb.as_ptr(), ptr, annexb.len());
+        input.Unlock()?;
+        input.SetCurrentLength(len)?;
+        let sample: IMFSample = MFCreateSample()?;
+        sample.AddBuffer(&input)?;
+        sample.SetSampleTime(0)?;
+        sample.SetSampleDuration(333_333)?;
+        let _ = sample.SetUINT32(&MF_SAMPLE_EXTENSION_CLEAN_POINT, 1);
+        transform.ProcessInput(0, &sample, 0)?;
+        // One picture and nothing after it: ask for everything now.
+        transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
+        transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?;
+
+        // A format change comes first on the first picture; a few rounds
+        // cover it without looping on a decoder that misbehaves.
+        for _ in 0..4 {
+            let info = transform.GetOutputStreamInfo(0)?;
+            let provides = (info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32) != 0;
+            let ours = if provides {
+                None
+            } else {
+                let size = info.cbSize.max(1);
+                let buffer: IMFMediaBuffer = MFCreateMemoryBuffer(size)?;
+                let out: IMFSample = MFCreateSample()?;
+                out.AddBuffer(&buffer)?;
+                Some(out)
+            };
+            let mut output = MFT_OUTPUT_DATA_BUFFER {
+                dwStreamID: 0,
+                pSample: ManuallyDrop::new(ours),
+                dwStatus: 0,
+                pEvents: ManuallyDrop::new(None),
+            };
+            let mut status = 0u32;
+            let result =
+                transform.ProcessOutput(0, std::slice::from_mut(&mut output), &raw mut status);
+            let produced = ManuallyDrop::take(&mut output.pSample);
+            let _ = ManuallyDrop::take(&mut output.pEvents);
+            match result {
+                Ok(()) => {
+                    let produced = produced.ok_or("the decoder returned no picture")?;
+                    return read_nv12(&transform, &produced);
+                }
+                Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    set_nv12_output(&transform)?;
+                }
+                Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => {
+                    return Err("the decoder gave no picture for this keyframe".into());
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err("the decoder kept changing format".into())
+    }
+}
+
+/// Picks the decoder's NV12 output type.
+///
+/// # Safety
+///
+/// `transform` must be a live decoder MFT with its input type set.
+unsafe fn set_nv12_output(transform: &IMFTransform) -> Result<(), Box<dyn Error>> {
+    // SAFETY: `transform` is live per this function's contract.
+    unsafe {
+        for index in 0..32 {
+            let Ok(candidate) = transform.GetOutputAvailableType(0, index) else {
+                break;
+            };
+            if candidate.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_NV12 {
+                transform.SetOutputType(0, &candidate, 0)?;
+                return Ok(());
+            }
+        }
+    }
+    Err("the H.264 decoder offers no NV12 output".into())
+}
+
+/// Copies one decoded NV12 picture out of `sample`.
+///
+/// # Safety
+///
+/// `transform` must be the decoder that produced `sample`.
+unsafe fn read_nv12(
+    transform: &IMFTransform,
+    sample: &IMFSample,
+) -> Result<DecodedNv12, Box<dyn Error>> {
+    // SAFETY: both objects are live per this function's contract; the buffer
+    // is read only between Lock and Unlock, within the length Lock reports.
+    unsafe {
+        let current = transform.GetOutputCurrentType(0)?;
+        let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let width = (size >> 32) as u32;
+        let height = (size & 0xFFFF_FFFF) as u32;
+        if width == 0 || height == 0 || width > MAX_DECODED_SIDE || height > MAX_DECODED_SIDE {
+            return Err(format!("decoded picture of {width}x{height} is not accepted").into());
+        }
+        let stride = current
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .ok()
+            .filter(|stride| *stride >= width && *stride <= MAX_DECODED_SIDE * 2)
+            .unwrap_or(width);
+        let buffer = sample.ConvertToContiguousBuffer()?;
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0u32;
+        buffer.Lock(&raw mut ptr, None, Some(&raw mut len))?;
+        let data = if ptr.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(ptr, len as usize).to_vec()
+        };
+        buffer.Unlock()?;
+        let plane_rows = nv12_plane_rows(data.len(), stride);
+        if plane_rows < height {
+            return Err(format!(
+                "decoded buffer of {} bytes is too small for {width}x{height}",
+                data.len()
+            )
+            .into());
+        }
+        Ok(DecodedNv12 {
+            width,
+            height,
+            stride,
+            plane_rows,
+            data,
+        })
+    }
+}
+
+/// How many luma rows an NV12 buffer of `len` bytes holds at `stride`: the
+/// luma plane is `stride * rows` bytes and the chroma plane half that.
+#[must_use]
+pub fn nv12_plane_rows(len: usize, stride: u32) -> u32 {
+    let stride = stride as usize;
+    if stride == 0 {
+        return 0;
+    }
+    let rows = len / stride * 2 / 3;
+    u32::try_from(rows & !1).unwrap_or(0)
 }

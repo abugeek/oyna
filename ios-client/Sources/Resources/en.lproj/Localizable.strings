@@ -302,3 +302,17 @@
 "Couldn't show your screen on %@" = "Couldn't show your screen on %@";
 "Open Oyna there and try again." = "Open Oyna there and try again.";
 "Sharing couldn't start" = "Sharing couldn't start";
+
+/* UI pass, Dec 2026 */
+"Allow this so Oyna can find your devices on the same Wi-Fi." = "Allow this so Oyna can find your devices on the same Wi-Fi.";
+"Check that both screens show the same code." = "Check that both screens show the same code.";
+"Let %@ use %@?" = "Let %@ use %@?";
+"Looking nearby…" = "Looking nearby…";
+"Make sure Oyna is open on the other device and both are on the same Wi-Fi." = "Make sure Oyna is open on the other device and both are on the same Wi-Fi.";
+"Oyna switches language the next time you open it." = "Oyna switches language the next time you open it.";
+"Private, device to device" = "Private, device to device";
+"Remove %@?" = "Remove %@?";
+"Scan code to add" = "Scan code to add";
+"Scan the code on the other device" = "Scan the code on the other device";
+"The codes don't match" = "The codes don't match";
+"To use it again, you'll pair it with a code." = "To use it again, you'll pair it with a code.";

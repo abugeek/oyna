@@ -13,6 +13,8 @@ public final class AsyncCoreTls: @unchecked Sendable {
     public private(set) var resolvedPairingTier: PairingChoice?
     public private(set) var localPairingTier: PairingChoice?
     public private(set) var peerPairingTier: PairingChoice?
+    /// The name the other device gave when a pairing finished, if it sent one.
+    public private(set) var pairedPeerName: String?
     public var pairingDowngradedFromMine: Bool {
         localPairingTier == .mine && resolvedPairingTier != nil && resolvedPairingTier != .mine
     }
@@ -260,6 +262,7 @@ public final class AsyncCoreTls: @unchecked Sendable {
         }
         localPairingTier = try? start.session.localTier()
         peerPairingTier = try? start.session.peerTier()
+        pairedPeerName = (try? start.session.pairedPeer())?.name
         resolvedPairingTier = try core.finishPairing(start.session)
     }
 
@@ -300,6 +303,7 @@ public final class AsyncCoreTls: @unchecked Sendable {
         }
         localPairingTier = try? start.session.localTier()
         peerPairingTier = try? start.session.peerTier()
+        pairedPeerName = (try? start.session.pairedPeer())?.name
         resolvedPairingTier = try core.finishPairing(start.session)
     }
 

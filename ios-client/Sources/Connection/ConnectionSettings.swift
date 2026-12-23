@@ -118,9 +118,6 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
             guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
             return arguments[index + 1]
         }
-        #if !targetEnvironment(simulator)
-        host = "192.168.1.5"
-        #endif
         if let value = value("--host") { host = value }
         if let value = value("--port"), let number = Int(value) { port = number }
         if value("--codec") == "h264" { codec = .h264 }

@@ -23,7 +23,7 @@ The apps work, but they don't feel like anything yet. Evidence from
 | Mac Devices window | An IP address field, "Pairing code (only for an older host)", Refresh, Pair…, Connect, "No computers found" | The first thing asked for is an IP address. |
 | Mac menu bar | 18 items incl. "Open Identity Folder", "Copy Diagnostics", "Grant Accessibility…", "Wake for network access is on" | Every internal state is a menu item. |
 | Android | "IP address or invite", "Code, if required", "Ask for one-off access", "Connection parameters", "Forget everything" on one screen | A form, not a product. Old two-bar logo in the header. |
-| iPad | A big card titled "192.168.1.3 · Remembered"; "Connect by address", "Connection options", "Stream settings", "The host chooses the final size and frame rate." | The device is named by its address. |
+| iPad | A big card titled "MAC_IP · Remembered"; "Connect by address", "Connection options", "Stream settings", "The host chooses the final size and frame rate." | The device is named by its address. |
 
 Two brand defects on top:
 

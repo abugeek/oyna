@@ -12,4 +12,7 @@
  <!-- Session overlay buttons over video: Firuza when on, dark glass when off. -->
  <color name="overlay_on">#CC0E7872</color>
  <color name="overlay_off">#99000000</color>
+ <!-- Device status dots, matched to the Windows system status colours. -->
+ <color name="status_ready">#0F7B0F</color>
+ <color name="status_caution">#9D5D00</color>
 </resources>

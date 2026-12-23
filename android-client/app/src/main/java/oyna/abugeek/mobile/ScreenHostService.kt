@@ -192,7 +192,7 @@ class ScreenHostService : Service() {
         }
         val text = when {
             isPaused -> getString(R.string.host_notification_paused_text)
-            watching != null && viewerControls -> getString(R.string.host_notification_viewing_control)
+            watching != null && viewerControls && RemoteInputService.instance != null -> getString(R.string.host_notification_viewing_control)
             watching != null -> getString(R.string.host_notification_viewing_watch)
             else -> getString(R.string.host_notification_text)
         }
@@ -777,7 +777,11 @@ class ScreenHostService : Service() {
                 return
             }
             if (trustedName == null) {
-                if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) && !oneOff) {
+                // Without pairing the link is unencrypted and anyone on the
+                // network could reach it, so the owner is always asked then,
+                // whatever "Ask before connecting" says.
+                val mustAsk = settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) || deviceCore == null
+                if (mustAsk && !oneOff) {
                     val known = approvals[address]
                     val answer = known ?: askOwner(null)
                     if (answer == "refuse") {

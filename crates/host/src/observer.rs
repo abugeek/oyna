@@ -16,6 +16,10 @@ pub struct ViewerLabel {
     pub name: Option<String>,
     /// How the viewer was let in.
     pub kind: SessionKind,
+    /// The device's public key when it has a trust record or a "Just this
+    /// once" pairing, so a shell can mark that device as connected now in its
+    /// list. `None` for a visitor.
+    pub public_key: Option<[u8; 32]>,
 }
 
 /// Receives host events. Implementations must not block.
@@ -39,6 +43,11 @@ pub trait HostObserver: Send + Sync {
     /// The Mac shell turns this into the "Received 3 files" banner with "Show
     /// in Finder". Nothing is opened, executed or revealed by the engine.
     fn files_received(&self, _peer: SocketAddr, _saved: u16, _names: &[String]) {}
+
+    /// A transfer this computer started to the viewer ended (see
+    /// `SessionCoordinator::send_files`). The app shows "Sent 3 files to
+    /// Abu's iPhone" or why not.
+    fn files_sent(&self, _peer: SocketAddr, _outcome: &crate::outgoing_files::SendFilesOutcome) {}
 
     /// The host cannot do something the person should know about, such as
     /// screen-recording or accessibility permission being missing.

@@ -29,10 +29,10 @@ nothing at all — no error, no tearing, no VRR.
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 1117 tests, 0 failures (8 of them new) |
 | `npm run check:ipc` | Mac mini | 49 commands checked, table matches |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc`, Windows 11, RTX 5070 | clean — this is what compiles the C++ |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1029 tests, 0 failures |
-| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj -c Debug -p:Platform=x64` | rig `abupc` | `Build succeeded. 0 Warning(s) 0 Error(s)` |
-| `dotnet test Oyna.WinUI.Tests` | rig `abupc` | 13 tests, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc`, Windows 11, RTX 5070 | clean — this is what compiles the C++ |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 1029 tests, 0 failures |
+| `dotnet build Oyna.WinUI/Oyna.WinUI.csproj -c Debug -p:Platform=x64` | rig `win-pc` | `Build succeeded. 0 Warning(s) 0 Error(s)` |
+| `dotnet test Oyna.WinUI.Tests` | rig `win-pc` | 13 tests, 0 failures |
 
 **Not verified: the plan's rig check.** "PresentMon shows tearing flips; VRR
 monitor OSD follows the stream fps" needs a VRR monitor, PresentMon and a person

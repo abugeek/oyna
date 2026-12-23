@@ -9,33 +9,34 @@
     x:Class="Oyna.WinUI.ConsentSheet"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Oyna.WinUI"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Style="{StaticResource DefaultContentDialogStyle}"
     FullSizeDesired="True"
-    Title="Someone wants to see your screen"
-    PrimaryButtonText="Allow Viewing"
-    CloseButtonText="Don't Allow"
+    local:Loc.Title="consent.someone_wants_to_see_title"
+    local:Loc.PrimaryButtonText="consent.allow_viewing_primary"
+    local:Loc.CloseButtonText="consent.don_t_allow_close"
     DefaultButton="Primary">
     <StackPanel MaxWidth="480" Spacing="16">
         <InfoBar
             IsOpen="True"
             IsClosable="False"
             Severity="Warning"
-            Message="Did someone call or message you asking for this? If you don't know who it is, don't allow it."
+            local:Loc.Message="consent.did_someone_call_or_message"
             AutomationProperties.AutomationId="ConsentWarning" />
         <TextBlock
             x:Name="DetailText"
             Style="{StaticResource BodyLargeTextBlockStyle}"
             TextWrapping="Wrap"
-            Text="It will see this PC's screen until you stop sharing or it disconnects." />
+            local:Loc.Text="consent.detail" />
         <TextBlock
             x:Name="ControlHintText"
             TextWrapping="Wrap"
             Style="{StaticResource CaptionTextBlockStyle}"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            Text="Allowing control too becomes possible in a few seconds."
+            local:Loc.Text="consent.control_hint"
             AutomationProperties.LiveSetting="Polite" />
         <TextBlock
             x:Name="AddressText"

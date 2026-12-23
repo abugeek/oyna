@@ -201,10 +201,7 @@ pub(crate) struct Recorder {
 
 impl Recorder {
     pub(crate) fn events(&self) -> Vec<String> {
-        self.events
-            .lock()
-            .map(|events| events.clone())
-            .unwrap_or_default()
+        self.events.lock().map_or_default(|events| events.clone())
     }
 }
 
@@ -306,10 +303,7 @@ impl std::fmt::Debug for RecordingGamepads {
 
 impl RecordingGamepads {
     pub(crate) fn events(&self) -> Vec<String> {
-        self.events
-            .lock()
-            .map(|events| events.clone())
-            .unwrap_or_default()
+        self.events.lock().map_or_default(|events| events.clone())
     }
 
     /// Fires the engine's rumble callback, as a game's driver would.
@@ -385,10 +379,7 @@ impl FakeClipboard {
 
     /// What the host clipboard holds now.
     fn text(&self) -> String {
-        self.text
-            .lock()
-            .map(|text| text.clone())
-            .unwrap_or_default()
+        self.text.lock().map_or_default(|text| text.clone())
     }
 }
 
@@ -664,6 +655,7 @@ pub(crate) fn backends(
             .cursor
             .clone()
             .map(|cursor| cursor as Arc<dyn oyna_host_engine::CursorSource>),
+        coordinator: None,
     }
 }
 

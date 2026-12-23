@@ -31,7 +31,7 @@ ad-hoc signed, macOS may deny the operation without a usable prompt; the
 symptom is:
 
 ```text
-connect to 192.168.1.5:5901: No route to host (os error 65)
+connect to WIN_PC_IP:5901: No route to host (os error 65)
 ```
 
 Loopback connections still work, which can make this look like a host or

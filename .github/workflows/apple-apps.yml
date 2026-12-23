@@ -1,0 +1,80 @@
+name: Apple apps
+
+# Builds the Mac menu-bar app and the iPhone/iPad app the way a person does on
+# their Mac (macos-host/App/build.sh, ios-client/build.sh), unsigned. The
+# "macOS host" workflow only builds the Swift package, which does not compile
+# the app's own sources, so a broken app could pass it.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "master"]
+    paths:
+      - "macos-host/**"
+      - "ios-client/**"
+      - "apple-client-core/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - "docs/onboarding/**"
+      - ".github/workflows/apple-apps.yml"
+  # No branch filter, so stacked pull requests get this build too.
+  pull_request:
+    paths:
+      - "macos-host/**"
+      - "ios-client/**"
+      - "apple-client-core/**"
+      - "crates/**"
+      - "Cargo.lock"
+      - "docs/onboarding/**"
+      - ".github/workflows/apple-apps.yml"
+
+jobs:
+  mac-app:
+    name: Mac app (unsigned build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build Oyna.app
+        env:
+          OYNA_CODESIGN_IDENTITY: ""
+        run: macos-host/App/build.sh
+      # build.sh above leaves the merged Rust archive and the generated
+      # bindings the shared Apple package links against.
+      - name: Apple core tests
+        run: swift test --package-path apple-client-core
+
+  ios-app:
+    name: iPhone and iPad app (simulator build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The app targets iOS 27 and uses its new audio APIs, so it needs the
+      # Xcode 27 SDK. GitHub's macOS images stop at Xcode 26.6 for now; until
+      # one ships it, this job says so instead of failing on missing APIs.
+      - name: Find an Xcode with the iOS 27 SDK
+        id: xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -z "$xcode" ]]; then
+            echo "::warning title=iPhone build skipped::No Xcode 27 on this runner (it has $(ls -d /Applications/Xcode_*.app | sort -V | tail -1)). Build the iPhone app on a Mac with Xcode 27."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            sudo xcode-select -s "$xcode"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.xcode.outputs.found == 'true'
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+      - name: Install XcodeGen
+        if: steps.xcode.outputs.found == 'true'
+        run: brew install xcodegen
+      - name: Build Oyna for the iOS Simulator
+        if: steps.xcode.outputs.found == 'true'
+        run: ios-client/build.sh

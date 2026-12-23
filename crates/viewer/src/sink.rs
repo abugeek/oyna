@@ -219,6 +219,28 @@ pub struct HostFeatures {
     /// The host injects virtual pads (Phase 3 plan 03); `None` means a pad this
     /// viewer attaches would go nowhere, so the shell hides its controller UI.
     pub gamepad: Option<HostGamepad>,
+    /// The host pushes its clipboard on every copy once the viewer turns sync
+    /// on (`CONTROL_CLIPBOARD_SYNC`); offered only to a paired device.
+    pub clipboard_sync: Option<HostFeatureVersion>,
+    /// The host can send files to a viewer that says it can receive them
+    /// (`CONTROL_RECEIVE_FILES`); offered only to a paired device.
+    pub send_files: Option<HostFeatureVersion>,
+}
+
+/// A capability object that carries only its protocol version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostFeatureVersion {
+    /// Protocol version; currently 1.
+    pub version: u8,
+}
+
+impl HostFeatureVersion {
+    /// Whether this build speaks the advertised version.
+    #[must_use]
+    pub const fn is_usable(self) -> bool {
+        self.version == 1
+    }
 }
 
 /// The host's `gamepad` object (Phase 3 plan 03).
@@ -455,6 +477,13 @@ pub trait SessionSink: Send + Sync {
     /// The host's clipboard text, after a read request or a change.
     fn on_clipboard(&self, _text: &str) {}
 
+    /// The host copied something while clipboard sync is on. The shell writes
+    /// it to the local clipboard without showing anything; the default treats
+    /// it like [`SessionSink::on_clipboard`] for shells that predate sync.
+    fn on_clipboard_sync(&self, text: &str) {
+        self.on_clipboard(text);
+    }
+
     /// A short message the host person should see (for example a failed
     /// clipboard write on the host).
     fn on_notice(&self, _text: &str) {}
@@ -508,4 +537,28 @@ pub trait SessionSink: Send + Sync {
     /// when a resume is refused for a reason no retry can change, it carries a
     /// [`CloseReason::Disconnected`] with the error's text.
     fn on_closed(&self, _reason: &CloseReason) {}
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_sync_and_send_files_are_read_only_when_offered() {
+        let plain = HostFeatures::parse(br#"{"version":1,"clipboard":true}"#).unwrap();
+        assert_eq!(plain.clipboard_sync, None);
+        assert_eq!(plain.send_files, None);
+
+        let paired = HostFeatures::parse(
+            br#"{"version":1,"clipboard":true,"clipboardSync":{"version":1},"sendFiles":{"version":1}}"#,
+        )
+        .unwrap();
+        assert!(
+            paired
+                .clipboard_sync
+                .is_some_and(HostFeatureVersion::is_usable)
+        );
+        assert!(paired.send_files.is_some_and(HostFeatureVersion::is_usable));
+    }
 }

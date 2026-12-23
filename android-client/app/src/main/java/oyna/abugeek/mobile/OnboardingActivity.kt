@@ -44,7 +44,6 @@ class OnboardingActivity : ComponentActivity() {
     private var isReplay = false
     private var core: Core? = null
     private var draftName by mutableStateOf("")
-    private var offerStatusText by mutableStateOf<String?>(null)
 
     private var permissionRevision by mutableIntStateOf(0)
 
@@ -97,6 +96,10 @@ class OnboardingActivity : ComponentActivity() {
                     stepIndex--
                 } else if (isReplay) {
                     finish()
+                } else {
+                    // First run, first step: Back leaves the app as everywhere
+                    // else, and setup picks up here next time.
+                    moveTaskToBack(true)
                 }
             }
         })
@@ -134,15 +137,15 @@ class OnboardingActivity : ComponentActivity() {
         Heading(getString(R.string.onboarding_name_title))
         Text(getString(R.string.onboarding_name_body))
         Info(getString(R.string.onboarding_name_preview_label), draftName.trim().ifEmpty { DeviceCore.guessDeviceName(this) })
-        var invalid by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<Int?>(null) }
         var saving by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
-        OutlinedTextField(draftName, { draftName = it; invalid = false }, Modifier.fillMaxWidth(),
-            enabled = !saving, singleLine = true, isError = invalid, label = { Text(getString(R.string.onboarding_name_hint)) })
-        if (invalid) Text(getString(R.string.onboarding_name_error), color = MaterialTheme.colorScheme.error)
+        OutlinedTextField(draftName, { draftName = it; error = null }, Modifier.fillMaxWidth(),
+            enabled = !saving, singleLine = true, isError = error != null, label = { Text(getString(R.string.onboarding_name_hint)) })
+        error?.let { Text(getString(it), color = MaterialTheme.colorScheme.error) }
         Action(R.string.onboarding_continue, true, !saving) {
             val cleaned = draftName.trim()
-            if (cleaned.isEmpty()) invalid = true
+            if (cleaned.isEmpty()) error = R.string.onboarding_name_error
             else if (!saving) {
                 saving = true
                 scope.launch {
@@ -150,8 +153,8 @@ class OnboardingActivity : ComponentActivity() {
                         runCatching { (core ?: DeviceCore.get(this@OnboardingActivity)).setDeviceName(cleaned) }
                     }
                     saving = false
-                    invalid = result.isFailure
-                    if (!invalid) {
+                    error = if (result.isFailure) R.string.onboarding_name_failed else null
+                    if (error == null) {
                         draftName = cleaned
                         stepIndex = Step.PERMISSIONS.ordinal
                     }
@@ -164,7 +167,10 @@ class OnboardingActivity : ComponentActivity() {
     private fun Info(title: String, reason: String, granted: Boolean = false, actionLabel: String? = null, onAction: () -> Unit = {}) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (granted) "$title ✓" else title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                // A word, not a bare tick, so it reads the same to everyone.
+                if (granted) Text("✓ " + getString(R.string.onboarding_perm_done),
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 Text(reason)
                 if (actionLabel != null) OutlinedButton(onAction) { Text(actionLabel) }
             }
@@ -240,30 +246,23 @@ class OnboardingActivity : ComponentActivity() {
         Heading(getString(R.string.onboarding_pair_first_title))
         Text(getString(R.string.onboarding_pair_first_body))
         val deviceLabel = draftName.ifBlank { DeviceCore.deviceName(this) }
-        Info(deviceLabel, offerStatusText ?: getString(R.string.onboarding_pair_first_hint))
+        Info(deviceLabel, getString(R.string.onboarding_pair_first_hint))
+        // Devices already looks nearby on its own, so this opens it; the second
+        // way in is the camera, for a computer that shows a code.
         Action(R.string.onboarding_pair_find_nearby, true) { finishOnboarding() }
-        Action(R.string.onboarding_pair_open_offer) {
-            lifecycleScope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val active = core ?: DeviceCore.get(this@OnboardingActivity).also { core = it }
-                        active.openPairingOffer()
-                    }.onFailure { Log.w(TAG, "could not open pairing offer", it) }.isSuccess
-                }
-                offerStatusText = if (ok) {
-                    getString(R.string.this_device_add_ready, deviceLabel)
-                } else {
-                    getString(R.string.this_device_add_failed)
-                }
-            }
-        }
-        TextButton({ finishOnboarding() }) { Text(getString(R.string.onboarding_skip)) }
+        Action(R.string.onboarding_pair_scan) { finishOnboarding(scan = true) }
     }
 
-    private fun finishOnboarding() {
+    private fun finishOnboarding(scan: Boolean = false) {
         OnboardingPrefs.markDone(this)
         // Opened from recent apps there may be no home screen behind this one.
-        if (isTaskRoot) startActivity(Intent(this, ConnectActivity::class.java))
+        if (scan) {
+            startActivity(
+                Intent(this, ConnectActivity::class.java)
+                    .setAction(ConnectActivity.ACTION_SCAN_QR)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        } else if (isTaskRoot) startActivity(Intent(this, ConnectActivity::class.java))
         finish()
     }
 

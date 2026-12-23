@@ -45,7 +45,6 @@
 		839A8A42F4F42EAAD9BAFEC2 /* AudioPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0101A15FD80B7580F2BFAFB /* AudioPlayback.swift */; };
 		8E6EC802E84C41CEF424AC92 /* VideoSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8204BA6793C6067AED2D6336 /* VideoSurface.swift */; };
 		905082BF91B61A69D03329BC /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9340D16A580CC33CDD5E8D1C /* AppIcon.icon */; };
-		9163F2EF2376FAE2364CE0A2 /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1EA5190090919DC0E67C1A /* SessionActivity.swift */; };
 		91C4BF295602FFA1782DA760 /* StreamingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8E05124B6174641A2E3807A /* StreamingUITests.swift */; };
 		939EE433CD94D5F18838D047 /* RemoteVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B505B628AA16A284BA5C5E4 /* RemoteVideoView.swift */; };
 		96D17C408C2E45C6B499C98A /* OynaBrand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55AE9344C7E590214244E8F7 /* OynaBrand.swift */; };
@@ -54,7 +53,6 @@
 		9C24EBC87329A5B1355716D3 /* OpusDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349BD899934EC17E4B7683D8 /* OpusDecoder.swift */; };
 		A14051CAB912AC93B15375DB /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1702DA0C4D1453EFB4B2852D /* DebugLog.swift */; };
 		A25A5E3819366541344CB871 /* PictureEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A434BA5B7EE6EAFE3A25DF76 /* PictureEncoder.swift */; };
-		A7EA112DBC4368994E7BE29C /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1EA5190090919DC0E67C1A /* SessionActivity.swift */; };
 		AA1493D889EDA2C9ED9D3AB9 /* OYN2Receiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13917313DAB69B28BDFE9D29 /* OYN2Receiver.swift */; };
 		AC307191645DA89CC6F1A6FB /* OynaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D53D35BFE6B8096DCABB8445 /* OynaApp.swift */; };
 		AF0EA2438605F832A8C08229 /* SavedHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B50563394638C7D402E318F /* SavedHost.swift */; };
@@ -150,7 +148,6 @@
 		6F8C777D570BB8E9545FEB4D /* FileTransferRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferRow.swift; sourceTree = "<group>"; };
 		704BF6AE0B7F3A3B961699A0 /* SharedScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedScreen.swift; sourceTree = "<group>"; };
 		79BA3D44040AFDED0FF98F40 /* Oyna.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Oyna.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		7D1EA5190090919DC0E67C1A /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
 		7D359BD69A6F4856FB995248 /* UDPTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UDPTransport.swift; sourceTree = "<group>"; };
 		7EE4F006256451433E905781 /* oyna_phone_host_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = oyna_phone_host_ffi.swift; sourceTree = "<group>"; };
 		80031FD367070F9F645FB819 /* StreamMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamMetrics.swift; sourceTree = "<group>"; };
@@ -421,7 +418,6 @@
 		EDF1C277ED7A116A94EF3FDD /* Shared */ = {
 			isa = PBXGroup;
 			children = (
-				7D1EA5190090919DC0E67C1A /* SessionActivity.swift */,
 				89EE9E896850F88212E6225A /* SharedDevices.swift */,
 			);
 			path = Shared;
@@ -569,7 +565,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				F21CBA3A23B118BE31BEE05E /* OynaWidgets.swift in Sources */,
-				9163F2EF2376FAE2364CE0A2 /* SessionActivity.swift in Sources */,
 				207CB15F88A7DE4522C5B1F3 /* SharedDevices.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -624,7 +619,6 @@
 				AF0EA2438605F832A8C08229 /* SavedHost.swift in Sources */,
 				E1E55382476C5831D9548BAE /* ScanSheet.swift in Sources */,
 				5DBA09E384981040883571B3 /* ScreenShare.swift in Sources */,
-				A7EA112DBC4368994E7BE29C /* SessionActivity.swift in Sources */,
 				71E5238CCD8457FA789C5326 /* SessionActivityController.swift in Sources */,
 				E78B915A99B030F64D85E6FA /* SessionView.swift in Sources */,
 				17FC2C501106A6FDEE779453 /* SharedDevices.swift in Sources */,

@@ -121,6 +121,17 @@ pub async fn run_with_shutdown_observer(
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
     observer: Arc<dyn HostObserver>,
 ) -> Result<(), String> {
+    run_with_shutdown_observer_and_coordinator(args, shutdown_rx, observer, None).await
+}
+
+/// Like [`run_with_shutdown_observer`], with the shell's session coordinator,
+/// so "Send files…" in the WinUI app reaches the device that is connected.
+pub async fn run_with_shutdown_observer_and_coordinator(
+    args: HostArgs,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    observer: Arc<dyn HostObserver>,
+    coordinator: Option<Arc<oyna_host_engine::SessionCoordinator>>,
+) -> Result<(), String> {
     // A previous run that died mid-session left the displays changed. Put them
     // back before anything else, so the person is not looking at a dark screen
     // while the host starts.
@@ -137,7 +148,10 @@ pub async fn run_with_shutdown_observer(
 
     let result = oyna_host_engine::run_with_shutdown(
         config,
-        windows_backends(observer, display_selector(&args)),
+        Backends {
+            coordinator,
+            ..windows_backends(observer, display_selector(&args))
+        },
         shutdown_rx,
     )
     .await;
@@ -484,6 +498,7 @@ fn windows_backends(
         // Plan 07 M6: the viewer locks the pointer when a game takes the mouse.
         cursor: Some(Arc::new(crate::cursor::WindowsCursor)),
         drops: None,
+        coordinator: None,
     }
 }
 

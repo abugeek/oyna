@@ -190,7 +190,7 @@
 11-07 10:48:02.194 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 10:48:02.194 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 10:48:02.194 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 10:48:02.195 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 10:48:02.195 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 10:48:02.196 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 10:48:02.196 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 10:48:02.196 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -658,7 +658,7 @@
 11-07 10:48:02.426 I/AGPService( 1607): HandlerAction currAppStrategy name 9, lightLimit 0, minFps 60, maxFps 90, refreshMinFps 60, decayPeriod 0
 11-07 10:48:02.434 I/.hihonor.nearby( 3372): Explicit concurrent copying GC freed 96KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 2742KB/5484KB, paused 80us,45us total 14.856ms
 11-07 10:48:02.436 I/HwAudioServiceEx( 1529): HwAudioHandlerEx receive unknown msg
-11-07 10:48:02.480 D/nativeloader(32568): Configuring clns-4 for other apk /data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/lib/arm64:/data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 10:48:02.480 D/nativeloader(32568): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 10:48:02.485 W/abugeek.android(32568): ApkAssets1 has N = 0
 11-07 10:48:02.485 W/abugeek.android(32568): ApkAssets1 has N = 0
 11-07 10:48:02.491 W/HwCust  (32568): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1065,7 +1065,7 @@
 11-07 10:48:02.908 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=da96bbd StatusBar)/@0x479a6f9 - animation-leash of insets_animation#3089] address:0xb400007bb0b54b40 has destroyed
 11-07 10:48:02.908 I/Layer   ( 1387): ~Layer layername: Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3090 address = 0xb400007bb0b5d3f0
 11-07 10:48:02.908 I/SurfaceFlinger( 1387): [onLayerDestroyed] [Surface(name=91b03c6 NavigationBar0)/@0x642263e - animation-leash of insets_animation#3090] address:0xb400007bb0b5d3f0 has destroyed
-11-07 10:48:02.969 D/nativeloader(32568): Load /data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/base.apk): ok
+11-07 10:48:02.969 D/nativeloader(32568): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 10:48:03.058 W/binder:623_8(  623): type=1400 audit(0.0:180885): avc: denied { getattr } for path="/proc/32568/cmdline" dev="proc" ino=1960531 scontext=u:r:keystore:s0 tcontext=u:r:untrusted_app:s0:c248,c256,c512,c768 tclass=file permissive=0
 11-07 10:48:03.060 D/keystore2(  623): keystore2::service: name="oyna.abugeek.android" in getKeyEntry().
 11-07 10:48:03.058 W/binder:623_8(  623): type=1400 audit(0.0:180886): avc: denied { getattr } for path="/proc/32568/cmdline" dev="proc" ino=1960531 scontext=u:r:keystore:s0 tcontext=u:r:untrusted_app:s0:c248,c256,c512,c768 tclass=file permissive=0
@@ -1091,8 +1091,8 @@
 11-07 10:48:03.184 W/VideoCapabilities(32568): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:48:03.185 W/VideoCapabilities(32568): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 10:48:03.197 D/vendor.honor.hardware.iawareperf@1.0-service( 1296): uniperf: DoAction ret = 0, cmdId = 4096, tagLen = 7, duration = 80
-11-07 10:48:03.209 D/nativeloader(32568): Load /data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~ViB5lxSK07V0M4ZCm6f4HQ==/oyna.abugeek.android-nNUVbKX6BNtEQnQlzX7rnA==/base.apk!classes4.dex): ok
-11-07 10:48:03.240 I/Oyna    (32568): start 192.168.1.5:5901
+11-07 10:48:03.209 D/nativeloader(32568): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
+11-07 10:48:03.240 I/Oyna    (32568): start WIN_PC_IP:5901
 11-07 10:48:03.245 I/HwForceDarkManager(32568): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 10:48:03.256 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
 11-07 10:48:03.258 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
@@ -1153,7 +1153,7 @@
 11-07 10:48:03.324 D/InlineSuggestionSessionController( 5032): notifyOnFinishInput
 11-07 10:48:03.324 V/InputMethodService( 5032): CALL: onFinishInput
 11-07 10:48:03.324 I/GoogleInputMethodService( 5032): GoogleInputMethodService.onFinishInput():2477 
-11-07 10:48:03.327 I/Oyna    (32568): OYN2 UDP punch sent to 192.168.1.5:63890 from 38461
+11-07 10:48:03.327 I/Oyna    (32568): OYN2 UDP punch sent to WIN_PC_IP:63890 from 38461
 11-07 10:48:03.327 I/Oyna    (32568): no trust records to send
 11-07 10:48:03.327 V/InputMethodService( 5032): finishStylusHandwriting()
 11-07 10:48:03.327 D/InlineSuggestionSessionController( 5032): notifyOnStartInput: oyna.abugeek.android, 1073741835
@@ -1732,9 +1732,9 @@
 11-07 10:48:08.669 I/HihonorWifiWatchdogStateMachine( 1529): smoothConsecutiveQosResults, currentQosLevel = 3
 11-07 10:48:08.671 W/HwDualBandManager( 1529): actualScan5gChannelList not exist
 11-07 10:48:08.695 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:48:08.707 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:48:08.707 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:48:08.708 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:48:08.758 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:48:08.758 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:48:08.759 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:48:08.884 D/AudioPolicyService( 1366): getUidState(10037) cacheIter->second.first, return cacheIter->second.second(5)
 11-07 10:48:08.938 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -1855,9 +1855,9 @@
 11-07 10:48:14.486 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 10:48:14.487 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 10:48:14.804 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:48:14.811 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:48:14.811 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:48:14.811 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:48:14.871 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:48:14.871 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:48:14.871 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:48:15.074 W/rot_commitq_0_0(  423): type=1400 audit(0.0:181207): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:48:15.122 W/rot_commitq_0_0(  423): type=1400 audit(0.0:181208): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
@@ -2074,9 +2074,9 @@
 11-07 10:48:20.726 I/QosMonitor( 1529): resetRtt: rttType = 3
 11-07 10:48:20.727 I/HwWifiProServiceProxy( 1529): ctrlHwWifiNetwork pkgName: WIFIPRO_SERVICE interfaceId: 8
 11-07 10:48:20.898 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 10:48:20.904 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:48:20.904 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:48:20.904 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:48:20.921 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:48:20.921 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:48:20.921 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:48:21.202 W/rot_commitq_0_0(  423): type=1400 audit(0.0:181387): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process
 11-07 10:48:21.234 W/rot_commitq_0_0(  423): type=1400 audit(0.0:181388): avc: granted { setsched } for scontext=u:r:kernel:s0 tcontext=u:r:kernel:s0 tclass=process

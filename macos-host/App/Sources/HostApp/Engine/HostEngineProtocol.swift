@@ -13,6 +13,9 @@ public struct ViewerSession: Equatable, Identifiable {
     public var kind: String = "guest"
     /// Set once `name` and `kind` are known.
     public var identified = false
+    /// The paired device's 32-byte key, once identified; nil for a visitor.
+    /// The device list matches it to a card to say "Connected now".
+    public var publicKey: Data?
 
     /// What the banner and the list call this viewer.
     public var displayName: String {
@@ -22,6 +25,9 @@ public struct ViewerSession: Equatable, Identifiable {
 
     public var id: String { peer }
 
+    /// A paired device can be sent files; a visitor cannot.
+    public var canSendFiles: Bool { identified && (kind == "mine" || kind == "saved") }
+
     public init(peer: String, canControl: Bool, startedAt: Date = Date()) {
         self.peer = peer
         self.canControl = canControl
@@ -29,6 +35,14 @@ public struct ViewerSession: Equatable, Identifiable {
     }
 
     public var accessLabel: String { canControl ? "control" : "watch only" }
+}
+
+/// Why files could not be offered to the connected device.
+public enum SendFilesFailure: Error {
+    /// No paired device is connected.
+    case noDevice
+    /// Files are already on their way.
+    case busy
 }
 
 /// What the menu bar shows and what the engine object must support. Part A is
@@ -48,25 +62,40 @@ public protocol HostEngine: AnyObject {
     var advertisingKey: Data? { get }
     /// Trusts the login-window helper this Mac installed, without a handshake.
     func addLocalSibling(peerKey: Data, name: String) throws
+    /// Removes a device through the running engine, which keeps its own copy
+    /// of the trust store: drops a Saved one, revokes one of My Devices, and
+    /// ends its open session. `nil` when the host is not running, so the
+    /// caller changes the store on disk instead.
+    func forgetDevice(publicKey: Data) throws -> Bool?
+    /// Changes a device's permissions, ask-each-time or nickname through the
+    /// running engine. `nil` when the host is not running.
+    func editDevice(publicKey: Data, _ edit: TrustedDeviceStore.RunningEdit) throws -> Bool?
 
     /// A viewer finished sending files; `names` are the saved file names.
     var onFilesReceived: ((String, UInt16, [String]) -> Void)? { get set }
+    /// Files sent with `sendFiles` arrived (`true`) or not; the sentence names
+    /// the device ("Sent 2 files to Abu's iPhone.").
+    var onFilesSent: ((Bool, String) -> Void)? { get set }
+    /// Offers files to the connected paired device and returns its name. The
+    /// result arrives through `onFilesSent`.
+    func sendFiles(_ urls: [URL]) throws -> String
 
     func start(_ configuration: EngineConfiguration) throws
     func stop()
     func setPaused(_ paused: Bool)
     /// Opens a two-minute pairing offer and returns when it expires.
     func openPairingOffer() throws -> Date
-    /// Opens the scan offer a phone's camera answers. Only while the pairing
-    /// window is on screen; `closeScanOffer` ends it.
-    func openScanOffer()
-    func closeScanOffer()
     /// The QR code for the open scan offer, or `nil` when there is none. It
     /// changes every 30 seconds.
     ///
     /// A second way to pair beside the six digits: a phone that scans it proves
     /// it holds the offer's secret, so nobody compares anything by eye.
     func scanOfferQr() -> QrModules?
+    /// Opens a scan offer and returns its first code, or `nil` when the host
+    /// cannot make one. `scanOfferQr()` then returns the rotated code.
+    func openScanOffer() -> QrModules?
+    /// Closes the scan offer, so a code still on screen stops working.
+    func closeScanOffer()
 }
 
 public enum EngineStatus: Equatable {

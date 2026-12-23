@@ -29,13 +29,21 @@ struct RemoteVideoView: View {
                         interaction.handle(events, session: session, bounds: box.size)
                     }
                     .onEnded { events in interaction.handle(events, session: session, bounds: box.size) })
+                .gesture(SecondaryClickGesture { location in
+                    interaction.secondaryClick(at: CGPoint(x: location.x, y: location.y - box.minY), session: session, bounds: box.size)
+                })
+                .onContinuousHover(coordinateSpace: .local) { phase in
+                    if case .active(let location) = phase {
+                        interaction.hover(at: CGPoint(x: location.x, y: location.y - box.minY), session: session, bounds: box.size)
+                    }
+                }
                 .focusable()
                 .focused($hasKeyboardFocus)
                 .onChange(of: hasKeyboardFocus) { if !hasKeyboardFocus { interaction.cancel(session: session) } }
                 .onKeyPress(phases: [.down, .up, .repeat], action: keyPressed)
                 .accessibilityElement()
                 .accessibilityLabel("Remote display")
-                .accessibilityHint(session.watchOnly ? "You can watch this screen, but not control it." : "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. Use Keyboard to type text.")
+                .accessibilityHint(session.watchOnly ? "You can watch this screen, but not control it." : "Tap to click, tap with two fingers to right-click, drag to move the remote pointer. A mouse, trackpad or Apple Pencil works directly. Use Keyboard to type text.")
                 .accessibilityIdentifier("remoteDisplay")
                 .accessibilityActions {
                     if !session.watchOnly {

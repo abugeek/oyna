@@ -18,8 +18,10 @@ struct DeviceCard: Identifiable, Hashable {
         case failed(String)
     }
 
-    /// Stable across address changes: the name the device advertises.
-    var id: String { name }
+    /// Stable across address changes: the name the device advertises. A paired
+    /// device with no address goes by its key, because two phones are often
+    /// both called "iPhone".
+    var id: String { host.isEmpty ? deviceID ?? name : name }
     let name: String
     var host: String
     var port: UInt16
@@ -41,6 +43,12 @@ struct DeviceCard: Identifiable, Hashable {
     var isLoginWindow: Bool { role == "loginwindow" }
     /// It takes files but can't be opened, such as an iPhone.
     var isFilesOnly: Bool { role == "files" }
+    /// A paired phone or tablet that isn't sharing its screen now, so this Mac
+    /// has nothing to open; it can open this Mac or start sharing from there.
+    var opensThisMacOnly: Bool { role == DeviceCard.viewerRole }
+
+    /// The role of a card made for a paired phone or tablet that isn't found nearby.
+    static let viewerRole = "viewer"
 
     var displayName: String {
         stored?.displayName ?? name
@@ -61,6 +69,9 @@ struct DeviceCard: Identifiable, Hashable {
         case .unreachable, .idle: break
         }
         if isFilesOnly { return L("drop.ready", "Ready for files") }
+        if opensThisMacOnly {
+            return L("card.opens_this_mac", "Paired · Opens this Mac from there")
+        }
         let state: String
         if direct && !isNearby {
             state = L("card.direct", "Saved address")
@@ -529,12 +540,31 @@ final class ViewerModel: ObservableObject {
             next.append(card)
         }
         // My Devices that only take files, such as an iPhone.
-        for ready in MacDrop.center?.nearby ?? [] where !next.contains(where: { $0.stored?.publicKey == ready.key || $0.name == ready.name }) {
-            guard let stored = myDevices.first(where: { $0.publicKey == ready.key }) else { continue }
+        for ready in MacDrop.center?.nearby ?? [] {
+            guard let stored = myDevices.first(where: { $0.publicKey == ready.key }),
+                  !next.contains(where: { Self.card($0, matches: stored) }) else { continue }
             next.append(DeviceCard(name: ready.name, host: "", port: 0, role: "files", tier: .mine, stored: stored, isNearby: true))
         }
         // A typed endpoint has no discovery record while it is compared or open.
         for card in cards where card.direct && (card.id == pairingCardID || card.id == openCardID) && !next.contains(where: { $0.id == card.id }) {
+            next.append(card)
+        }
+        // Paired devices that nothing above found. A phone or tablet
+        // advertises itself only while it shares its screen, and a computer that
+        // paired by connecting here is not in `remembered`; without this they
+        // were paired but never listed.
+        for device in myDevices + savedDevices where !next.contains(where: { Self.card($0, matches: device) }) {
+            var card = DeviceCard(
+                name: device.name,
+                host: "",
+                port: 0,
+                role: Self.isComputer(device) ? "host" : DeviceCard.viewerRole,
+                tier: device.tier,
+                stored: device,
+                isNearby: false
+            )
+            // Keeps "Open Oyna on …" on the card after it was clicked.
+            if let old = previous[card.id] { card.phase = old.phase }
             next.append(card)
         }
         // My Devices first, then Saved, then nearby ones; the last used first
@@ -549,6 +579,24 @@ final class ViewerModel: ObservableObject {
             return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
         }
         if next != cards { cards = next }
+    }
+
+    /// Whether `card` already stands for the stored `device`.
+    static func card(_ card: DeviceCard, matches device: TrustedDevice) -> Bool {
+        if let stored = card.stored {
+            return stored.publicKey == device.publicKey
+        }
+        return card.name.caseInsensitiveCompare(device.name) == .orderedSame
+            || card.name.caseInsensitiveCompare(device.displayName) == .orderedSame
+    }
+
+    /// Phones and tablets share their screen only when asked to on them;
+    /// everything else keeps sharing, so this Mac may find it nearby later.
+    static func isComputer(_ device: TrustedDevice) -> Bool {
+        switch device.platformRaw {
+        case .ios, .android: return false
+        case .windows, .macOs, .linux, .unknown: return true
+        }
     }
 
     private func setPhase(_ phase: DeviceCard.Phase, for id: String) {
@@ -613,7 +661,7 @@ final class ViewerModel: ObservableObject {
         if let stored = card.stored {
             removeStoredDevice(stored)
         }
-        remembered.removeAll { $0.name == card.name }
+        if !card.host.isEmpty { remembered.removeAll { $0.name == card.name } }
         saveRemembered()
         if card.isNearby, let index = cards.firstIndex(where: { $0.id == card.id }) {
             cards[index].tier = nil
@@ -652,6 +700,13 @@ final class ViewerModel: ObservableObject {
         }
         if card.isLoginWindow {
             setPhase(.failed(L("card.login_window_hint", "Open it after someone signs in")), for: card.id)
+            return
+        }
+        if card.opensThisMacOnly {
+            setPhase(
+                .failed(LF("card.open_from_there", "Open Oyna on %@ to use this Mac or to show its screen here.", card.displayName)),
+                for: card.id
+            )
             return
         }
         if card.isKnown {
@@ -845,6 +900,10 @@ final class ViewerModel: ObservableObject {
                         return
                     }
                     self.session = session
+                    // My Devices share the clipboard without asking: the host
+                    // sends every copy while the session is open. A host that
+                    // did not offer it ignores the switch.
+                    if mine { session.setClipboardSync(on: true) }
                     self.setPhase(.open, for: id)
                     self.markUsed(id)
                     self.offerHandoff(for: id)

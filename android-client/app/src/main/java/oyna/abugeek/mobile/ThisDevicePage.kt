@@ -89,7 +89,7 @@ class ThisDevicePage(
                 RowGroup {
                     RowItem(
                         watching ?: string(R.string.watching_no_one),
-                        watching?.let { string(if (ScreenHostService.viewerControls) R.string.access_control else R.string.watch_only) },
+                        watching?.let { string(if (control && ScreenHostService.viewerControls) R.string.access_control else R.string.watch_only) },
                     )
                     // On their own line: with longer words they would push the name out.
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)

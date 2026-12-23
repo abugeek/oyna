@@ -58,3 +58,76 @@ struct FileTransferRow: View {
             .contentShape(Rectangle())
     }
 }
+
+/// The row under the session bar while the computer sends files here, then
+/// where they went. Tapping a saved row opens them in the Files app.
+struct IncomingFilesRow: View {
+    let incoming: IncomingFiles
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch incoming.phase {
+            case .idle:
+                EmptyView()
+            case .receiving(let title, let fraction):
+                ProgressView(value: fraction)
+                    .frame(minWidth: 80, maxWidth: 140)
+                    .accessibilityLabel("Receiving \(title)")
+                    .accessibilityValue(Text(fraction, format: .percent.precision(.fractionLength(0))))
+                Text(title).font(.footnote).lineLimit(1)
+                Button("Stop", role: .cancel, action: onCancel)
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("cancelIncomingFiles")
+            case .saved(let count, let complete):
+                Image(systemName: complete ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(complete ? .green : .orange)
+                    .accessibilityHidden(true)
+                Text(complete
+                     ? (count == 1 ? "Saved 1 file to Oyna in Files." : "Saved \(count) files to Oyna in Files.")
+                     : "Only \(count) of the files were saved to Oyna in Files.")
+                    .font(.footnote)
+                Button("Show") { incoming.openInFiles() }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("showReceivedFiles")
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text(message).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                Button("OK") { incoming.dismiss() }
+                    .font(.footnote.weight(.semibold))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("incomingFilesRow")
+    }
+}
+
+/// Shown when something was copied on this phone since the last sync. iOS
+/// asks before an app reads the clipboard, so sending it is the system Paste
+/// button, which needs no extra question.
+struct CopiedHereChip: View {
+    let session: ClientSession
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard").accessibilityHidden(true)
+            Text("Send what you copied here?").font(.footnote)
+            PasteButton(payloadType: String.self) { strings in
+                session.pasteToHost(strings)
+            }
+            .labelStyle(.titleOnly)
+            .controlSize(.small)
+            Button("Not now") { session.dismissCopiedHere() }
+                .font(.footnote.weight(.semibold))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("copiedHereChip")
+    }
+}

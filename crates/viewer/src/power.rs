@@ -137,10 +137,10 @@ fn detect_power_status() -> bool {
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with("BAT") {
                 let status_path = entry.path().join("status");
-                if let Ok(status) = std::fs::read_to_string(status_path) {
-                    if status.trim().eq_ignore_ascii_case("discharging") {
-                        return true;
-                    }
+                if let Ok(status) = std::fs::read_to_string(status_path)
+                    && status.trim().eq_ignore_ascii_case("discharging")
+                {
+                    return true;
                 }
             }
         }

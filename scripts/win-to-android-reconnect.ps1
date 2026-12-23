@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+$oyna_android_host = $env:OYNA_ANDROID_HOST
+if (-not $oyna_android_host) { throw 'Set OYNA_ANDROID_HOST to the Android phone''s LAN address (see scripts/RIG.md).' }
 $log = 'C:\Windows\Temp\oyna-win-to-android.log'
 function Write-Log([string]$text) {
     $msg = "{0:HH:mm:ss} {1}" -f (Get-Date), $text
@@ -40,7 +42,7 @@ try {
     }
 
     for ($cycle = 1; $cycle -le 3; $cycle++) {
-        Write-Log ("--- CYCLE {0} START: Windows Viewer -> Android Host (192.168.1.10:5901) ---" -f $cycle)
+        Write-Log ("--- CYCLE {0} START: Windows Viewer -> Android Host ({1}:5901) ---" -f $cycle, $oyna_android_host)
 
         # 1. Find main window
         $window = $null
@@ -83,7 +85,7 @@ try {
             break
         }
         $valPattern = $hostBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $valPattern.SetValue('192.168.1.10:5901')
+        $valPattern.SetValue("${oyna_android_host}:5901")
         Start-Sleep -Milliseconds 200
 
         # 3. Select Help someone (one-off) in AuthBox

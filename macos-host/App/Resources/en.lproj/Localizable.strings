@@ -65,8 +65,8 @@
 "pairing_window.scan" = "Scan this with the Oyna app on your other device, or choose this Mac and compare the code it shows.";
 "pairing_window.qr" = "Pairing code";
 "pairing_window.qr_hint" = "Scan this with the Oyna app on the other device.";
-"pairing_window.closes_in" = "Offer closes in %@";
-"pairing_window.closed" = "Offer closed";
+"pairing_window.closes_in" = "Code expires in %@";
+"pairing_window.closed" = "This code has expired. Close this window and choose Add a device… for a new one.";
 
 /* MARK: - Drag helper */
 
@@ -168,7 +168,7 @@
 "onboarding.local_network_reason" = "Finds and connects to devices on your Wi-Fi.";
 "onboarding.pair_first_body" = "Open Oyna on another device on the same Wi-Fi, then choose it from Nearby or show this Mac's pairing code.";
 "onboarding.find_nearby" = "Find nearby devices";
-"onboarding.show_pairing_code" = "Show this Mac's pairing code / QR";
+"onboarding.show_pairing_code" = "Show a code for a phone or tablet";
 "onboarding.sleep_title" = "Leaving this Mac on its own?";
 "onboarding.sleep_body" = "In Settings, turn on “Reachable at the login window” so this Mac can still be opened after a restart or when nobody is signed in.";
 "onboarding.filevault_body" = "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”.";
@@ -213,7 +213,6 @@
 "stored.forget_confirm" = "Forget Everything";
 "stored.cancel" = "Cancel";
 "stored.forgotten_title" = "Everything forgotten";
-"stored.forgotten_message" = "Oyna closes now. Open it again to set it up from the beginning.";
 "stored.ok" = "OK";
 
 /* MARK: - Quality & Cards */
@@ -291,8 +290,6 @@
 "help.privacy_title" = "Private & peer-to-peer";
 "help.privacy_body" = "Connections go directly between your devices with end-to-end TLS encryption. Oyna collects no telemetry and sends no screen or input data to any server.";
 "hint.first_drop" = "Tip: Drop files onto any open device window to send them directly.";
-"whats_new.drop_title" = "New in Oyna: Drop";
-"whats_new.drop_body" = "Send files to any connected device by dropping them onto its window.";
 
 /* MARK: - Session */
 
@@ -423,3 +420,25 @@
 "show.failed_detail" = "Open Oyna there and try again.";
 "show.said_no" = "%@ said no";
 "%@ wants to show you its screen" = "%@ wants to show you its screen";
+
+/* UI pass, Dec 2026 */
+"hint.got_it" = "Got it";
+"devices_manage.empty_title" = "No devices yet";
+"devices_manage.empty_body" = "Devices you add show up here. Open Devices and choose Add a device…, or click a device that appears nearby.";
+"onboarding.name_failed" = "Couldn't save that name. Try a shorter one with letters and numbers.";
+"card.opens_this_mac" = "Paired · Opens this Mac from there";
+"card.open_from_there" = "Open Oyna on %@ to use this Mac or to show its screen here.";
+"send_files.button" = "Send Files…";
+"settings.needs_signed_build" = "Needs a copy of Oyna signed with an Apple developer certificate. This copy is unsigned.";
+"settings.wake_manual" = "You can turn on “Wake for network access” in System Settings > Battery or Energy.";
+"stored.forgotten_restart" = "Oyna opens again now, so you can set it up from scratch.";
+"onboarding.local_network_denied" = "Turned off, so Oyna can't find or reach your devices. Switch Oyna on under Local Network.";
+"send_files.prompt" = "Send";
+"send_files.message" = "Choose files to send to the connected device.";
+"send_files.sending_one" = "Sending 1 file to %@…";
+"send_files.sending_many" = "Sending %d files to %@…";
+"send_files.busy" = "Files are already on their way. Try again when they arrive.";
+"send_files.no_device" = "Connect from one of your devices first, then send files to it.";
+"card.connected_now" = "Connected now";
+"devices.empty_body_add" = "Computers on the same Wi-Fi appear here by themselves. To add a phone or tablet, show it a code from this Mac.";
+"devices.local_network_off" = "Local Network is off for Oyna, so nothing nearby can show here.";

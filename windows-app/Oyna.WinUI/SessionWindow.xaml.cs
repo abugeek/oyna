@@ -49,6 +49,8 @@ public sealed partial class SessionWindow : Window
     private bool _started;
     private bool _closeWhenClosed;
     private int _stopped;
+    /// Set once the window has closed; queued callback work is dropped then.
+    private int _windowClosed;
     private ulong _lastPresented;
     private bool _composition;
     /// Full screen, which is what lets a VRR panel follow our frames
@@ -71,6 +73,8 @@ public sealed partial class SessionWindow : Window
     /// `RawMouseInput`; this window only decides when to lock and how to send.
     private readonly DispatcherTimer _rawMouseTimer;
     private RawMouseInput? _rawMouseInput;
+    private SystemKeyHook? _systemKeys;
+    private readonly HostKeyTranslator _keys = new();
     private bool _mouseLocked;
     private bool _showTechnicalDetails;
     // The bar hides itself by default once the picture is up; More can keep it.
@@ -121,6 +125,7 @@ public sealed partial class SessionWindow : Window
     internal SessionWindow(SessionOptions options)
     {
         _options = options;
+        _keys.HostIsMac = options.HostIsMac;
         try
         {
             InitializeComponent();
@@ -309,6 +314,11 @@ public sealed partial class SessionWindow : Window
                 WinRT.Interop.WindowNative.GetWindowHandle(this),
                 ScheduleRawFlush,
                 OnMouseLockLost);
+            // Win+V, Alt+Tab and the Windows key go to the computer on screen
+            // while this window is in front, not to this PC.
+            _systemKeys = new SystemKeyHook(
+                () => _windowActive && _session != IntPtr.Zero && Volatile.Read(ref _windowClosed) == 0,
+                SendKeysym);
             Log.Write(
                 "session",
                 $"connecting to {_options.Host}:{_options.Port} auth={_options.Auth} " +
@@ -352,7 +362,7 @@ public sealed partial class SessionWindow : Window
         if (res == Native.Ok)
         {
             Log.Write("session", "switched video delivery to TCP fallback");
-            MetricsText.Text = "Using a slower connection";
+            MetricsText.Text = Strings.Get("sessionwin.slower");
         }
     }
 
@@ -449,10 +459,10 @@ public sealed partial class SessionWindow : Window
         var narrow = TopBarActionsScroll.Visibility != Visibility.Visible;
         if (narrow)
         {
-            var fsItem = new MenuFlyoutItem { Text = FullScreenButton.Content?.ToString() ?? "Full screen" };
+            var fsItem = new MenuFlyoutItem { Text = FullScreenButton.Content?.ToString() ?? Strings.Get("sessionwin.full_screen") };
             fsItem.Click += (_, _) => FullScreen_Click(FullScreenButton, new RoutedEventArgs());
             menu.Items.Add(fsItem);
-            var sendItem = new MenuFlyoutItem { Text = SendFilesButton.Content?.ToString() ?? "Send files…" };
+            var sendItem = new MenuFlyoutItem { Text = SendFilesButton.Content?.ToString() ?? Strings.Get("session.send_files") };
             sendItem.Click += (_, _) => SendFiles_Click(SendFilesButton, new RoutedEventArgs());
             menu.Items.Add(sendItem);
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -486,10 +496,10 @@ public sealed partial class SessionWindow : Window
             AddModeItem(modeMenu, "Auto", AutoModeButton);
             menu.Items.Add(modeMenu);
         }
-        var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? "Lock mouse" };
+        var lockItem = new MenuFlyoutItem { Text = MouseLockButton.Content?.ToString() ?? Strings.Get("sessionwin.mouse_lock") };
         lockItem.Click += (_, _) => MouseLock_Click(MouseLockButton, new RoutedEventArgs());
         menu.Items.Add(lockItem);
-        var autoHideItem = new ToggleMenuFlyoutItem { Text = "Hide this bar automatically", IsChecked = _autoHideTopBar };
+        var autoHideItem = new ToggleMenuFlyoutItem { Text = Strings.Get("sessionwin.auto_hide_menu"), IsChecked = _autoHideTopBar };
         autoHideItem.Click += (_, _) =>
         {
             AutoHideButton.IsChecked = autoHideItem.IsChecked;
@@ -502,14 +512,14 @@ public sealed partial class SessionWindow : Window
         if (_developerExtras)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var detailsItem = new ToggleMenuFlyoutItem { Text = "Details", IsChecked = DetailsToggleButton.IsChecked == true };
+            var detailsItem = new ToggleMenuFlyoutItem { Text = Strings.Get("session.details_toggle"), IsChecked = DetailsToggleButton.IsChecked == true };
             detailsItem.Click += (_, _) =>
             {
                 DetailsToggleButton.IsChecked = detailsItem.IsChecked;
                 DetailsToggle_Click(DetailsToggleButton, new RoutedEventArgs());
             };
             menu.Items.Add(detailsItem);
-            var tcpItem = new MenuFlyoutItem { Text = FallbackTcpButton.Content?.ToString() ?? "Use TCP" };
+            var tcpItem = new MenuFlyoutItem { Text = FallbackTcpButton.Content?.ToString() ?? Strings.Get("sessionwin.fallback_tcp") };
             tcpItem.Click += (_, _) => FallbackTcp_Click(FallbackTcpButton, new RoutedEventArgs());
             menu.Items.Add(tcpItem);
         }
@@ -535,7 +545,7 @@ public sealed partial class SessionWindow : Window
             var label = Marshal.PtrToStringUTF8((IntPtr)name);
             if (string.IsNullOrWhiteSpace(label))
             {
-                label = $"Display {index + 1}";
+                label = Strings.Format("sessionwin.display_n", index + 1);
             }
             if (width > 0 && height > 0)
             {
@@ -796,6 +806,11 @@ public sealed partial class SessionWindow : Window
         _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         if (!_windowActive)
         {
+            // An app switcher opened on a Mac by Alt+Tab is let go with the window.
+            foreach (var (keysym, down) in _keys.Reset())
+            {
+                SendRawKeysym(keysym, down);
+            }
             // Leaving the session is when a person pastes what they copied over
             // there; ask for it now so it is waiting here.
             if (_options.IsMine && _isStreaming && _session != IntPtr.Zero)
@@ -922,7 +937,7 @@ public sealed partial class SessionWindow : Window
     private void ApplyVolume()
     {
         _audio.SetVolume(VolumeSlider.Value / 100.0, MuteButton.IsChecked == true);
-        MuteButton.Content = MuteButton.IsChecked == true ? "Unmute" : "Mute";
+        MuteButton.Content = MuteButton.IsChecked == true ? Strings.Get("sessionwin.unmute") : Strings.Get("sessionwin.mute");
     }
 
     /// Consumes the presenter's one-shot "decoder reset" flag. The presenter
@@ -1088,7 +1103,7 @@ public sealed partial class SessionWindow : Window
         }
         if (Native.oyna_presenter_supported() == 0)
         {
-            MetricsText.Text = "This build has no native video presenter.";
+            MetricsText.Text = Strings.Get("sessionwin.no_presenter");
             return;
         }
 
@@ -1224,7 +1239,7 @@ public sealed partial class SessionWindow : Window
         if (presenter == IntPtr.Zero)
         {
             var message = Native.LastError();
-            MetricsText.Text = $"Video could not start: {message}";
+            MetricsText.Text = Strings.Format("sessionwin.video_failed", message);
             ShowVeil(MetricsText.Text, showSpinner: false);
             Log.Write("presenter", $"create failed: {message}");
             return;
@@ -1570,8 +1585,26 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
+        SendKeysym(keysym, down);
         e.Handled = true;
+    }
+
+    /// <summary>Sends a key as this PC's keyboard pressed it, mapped for the host.</summary>
+    private void SendKeysym(uint keysym, bool down)
+    {
+        foreach (var (mapped, mappedDown) in _keys.Translate(keysym, down))
+        {
+            SendRawKeysym(mapped, mappedDown);
+        }
+    }
+
+    private void SendRawKeysym(uint keysym, bool down)
+    {
+        if (_session == IntPtr.Zero)
+        {
+            return;
+        }
+        _ = Native.oyna_session_send_key(_session, down ? 1 : 0, keysym);
     }
 
     // ---- File drop (plan 06 M5) -------------------------------------------
@@ -1596,7 +1629,7 @@ public sealed partial class SessionWindow : Window
         e.AcceptedOperation = DataPackageOperation.Copy;
         if (e.DragUIOverride is not null)
         {
-            e.DragUIOverride.Caption = "Send to the Mac";
+            e.DragUIOverride.Caption = Strings.Get("sessionwin.drop_caption");
             e.DragUIOverride.IsCaptionVisible = true;
         }
         DropOverlay.Visibility = Visibility.Visible;
@@ -1625,7 +1658,7 @@ public sealed partial class SessionWindow : Window
             }
             if (paths.Count == 0)
             {
-                ShowFileStatus("Only files can be sent; folders are not supported.");
+                ShowFileStatus(Strings.Get("sessionwin.no_folders"));
                 return;
             }
             SendDroppedFiles(paths);
@@ -1633,7 +1666,7 @@ public sealed partial class SessionWindow : Window
         catch (Exception error)
         {
             Log.Write("files", $"drop failed: {error}");
-            ShowFileStatus($"Could not read the dropped files: {error.Message}");
+            ShowFileStatus(Strings.Format("sessionwin.drop_read_failed", error.Message));
         }
         finally
         {
@@ -1671,8 +1704,8 @@ public sealed partial class SessionWindow : Window
             FileStatusPanel.Visibility = Visibility.Visible;
             CancelFilesButton.Visibility = Visibility.Visible;
             FileStatusText.Text = paths.Count == 1
-                ? "Sending 1 file…"
-                : $"Sending {paths.Count} files…";
+                ? Strings.Get("sessionwin.sending_one")
+                : Strings.Format("sessionwin.sending_many", paths.Count);
             _fileTimer.Start();
             Log.Write("files", $"offered {paths.Count} file(s)");
         }
@@ -1707,12 +1740,12 @@ public sealed partial class SessionWindow : Window
                 var percent = Math.Clamp(
                     (int)(progress.SentBytes * 100 / progress.TotalBytes), 0, 100);
                 FileStatusText.Text = progress.Files == 1
-                    ? $"Sending file… {percent}%"
-                    : $"Sending {progress.Files} files… {percent}%";
+                    ? Strings.Format("sessionwin.sending_one_pct", percent)
+                    : Strings.Format("sessionwin.sending_many_pct", progress.Files, percent);
             }
             else
             {
-                FileStatusText.Text = "Sending…";
+                FileStatusText.Text = Strings.Get("sessionwin.sending");
             }
             return;
         }
@@ -1725,7 +1758,7 @@ public sealed partial class SessionWindow : Window
         CancelFilesButton.Visibility = Visibility.Collapsed;
         var detail = Marshal.PtrToStringUTF8(Native.oyna_session_file_detail(_session));
         FileStatusText.Text = string.IsNullOrEmpty(detail)
-            ? "File transfer finished."
+            ? Strings.Get("sessionwin.files_done")
             : detail;
         ShowContinuityToast(FileStatusText.Text);
         Log.Write("files", FileStatusText.Text);
@@ -1742,7 +1775,7 @@ public sealed partial class SessionWindow : Window
             FileStatusText.Text = Native.LastError();
             return;
         }
-        FileStatusText.Text = "Cancelling…";
+        FileStatusText.Text = Strings.Get("sessionwin.cancelling");
         CancelFilesButton.Visibility = Visibility.Collapsed;
     }
 
@@ -1751,6 +1784,20 @@ public sealed partial class SessionWindow : Window
         FileStatusPanel.Visibility = Visibility.Visible;
         CancelFilesButton.Visibility = Visibility.Collapsed;
         FileStatusText.Text = text;
+    }
+
+    /// Runs work from a session callback on the UI thread, unless the window
+    /// has closed by then: a state or notice that was already queued must not
+    /// touch a closed window.
+    private void Post(Action action)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Volatile.Read(ref _windowClosed) == 0)
+            {
+                action();
+            }
+        });
     }
 
     private void Cleanup()
@@ -1775,8 +1822,16 @@ public sealed partial class SessionWindow : Window
         _manualRelativeOverride = null;
         _rawMouseInput?.Dispose();
         _rawMouseInput = null;
+        _systemKeys?.Dispose();
+        _systemKeys = null;
+        // The pads detach through the session and their polling thread reads
+        // it, so they stop before the session is freed.
+        _controllers?.Dispose();
+        _controllers = null;
         if (_session != IntPtr.Zero)
         {
+            // Returns once no callback is running and starts none after it,
+            // so the presenter and the handle below can go.
             Native.oyna_session_free(_session);
             _session = IntPtr.Zero;
         }
@@ -1795,8 +1850,6 @@ public sealed partial class SessionWindow : Window
             _composition = false;
         }
         _audio.Dispose();
-        _controllers?.Dispose();
-        _controllers = null;
         FreeHandle();
     }
 
@@ -1809,19 +1862,19 @@ public sealed partial class SessionWindow : Window
         var text = technical.ToLowerInvariant();
         if (text.Contains("certificate") || text.Contains("tls") || text.Contains("handshake failed"))
         {
-            return "The secure connection couldn't be set up. The other device may have been reset. Add it again from its Devices page.";
+            return Strings.Get("sessionwin.err_tls");
         }
         if (text.Contains("timed out") || text.Contains("timeout"))
         {
-            return "The other device took too long to answer. Check that it's awake and on the same network, then try again.";
+            return Strings.Get("sessionwin.err_timeout");
         }
         if (text.Contains("reset") || text.Contains("broken pipe") || text.Contains("aborted") || text.Contains("closed"))
         {
-            return "The connection dropped. Try again in a moment.";
+            return Strings.Get("sessionwin.err_dropped");
         }
         if (text.Contains("did not answer the handshake"))
         {
-            return "The other device is awake but didn't answer. It may be waiting for someone to approve on it. Try again.";
+            return Strings.Get("sessionwin.err_no_answer");
         }
         if (text.Contains("actively refused") || text.Contains("connection refused") || text.Contains("10061"))
         {
@@ -1829,9 +1882,9 @@ public sealed partial class SessionWindow : Window
         }
         if (text.Contains("refused") || text.Contains("not trusted"))
         {
-            return "The other device didn't accept this connection. Add it again from its Devices page.";
+            return Strings.Get("sessionwin.err_refused");
         }
-        return "Couldn't open it. It may be asleep or on another network.";
+        return Strings.Get("sessionwin.err_unreachable");
     }
 
     private void FreeHandle()
@@ -1844,6 +1897,7 @@ public sealed partial class SessionWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        Interlocked.Exchange(ref _windowClosed, 1);
         Interlocked.Exchange(ref _stopped, 1);
         _metricsTimer.Stop();
         _fileTimer.Stop();
@@ -2019,7 +2073,7 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        ModeChipText.Text = mode == Native.ModeGame ? "Game mode" : "Desk mode";
+        ModeChipText.Text = mode == Native.ModeGame ? Strings.Get("sessionwin.mode_chip") : Strings.Get("sessionwin.desk_mode_chip");
         ModeChip.Visibility = Visibility.Visible;
         _modeChipTimer.Stop();
         _modeChipTimer.Start();
@@ -2150,11 +2204,11 @@ public sealed partial class SessionWindow : Window
         }
         TearingNote.Text = decision switch
         {
-            0 when active => "Tearing on",
-            0 => "This display cannot tear",
-            1 => "Tearing off",
-            2 => "Tearing needs full screen",
-            _ => "Tearing is a game-mode setting",
+            0 when active => Strings.Get("sessionwin.tearing_on"),
+            0 => Strings.Get("sessionwin.tearing_cannot"),
+            1 => Strings.Get("sessionwin.tearing_off"),
+            2 => Strings.Get("sessionwin.tearing_needs_fs"),
+            _ => Strings.Get("sessionwin.tearing_game"),
         };
         TearingNote.Visibility = Visibility.Visible;
     }
@@ -2353,7 +2407,7 @@ public sealed partial class SessionWindow : Window
         }
         if (_rawMouseInput is null || !_rawMouseInput.Lock())
         {
-            ShowNotice("The mouse could not be captured on this window.");
+            ShowNotice(Strings.Get("sessionwin.mouse_capture_failed"));
             return false;
         }
         _mouseLocked = true;
@@ -2390,12 +2444,12 @@ public sealed partial class SessionWindow : Window
 
     private void UpdateMouseLockButton()
     {
-        MouseLockButton.Content = _mouseLocked ? "Unlock mouse" : "Lock mouse";
+        MouseLockButton.Content = _mouseLocked ? Strings.Get("sessionwin.mouse_unlock") : Strings.Get("sessionwin.mouse_lock");
         AutomationProperties.SetName(
             MouseLockButton,
             _mouseLocked
-                ? "Release the captured mouse"
-                : "Capture the mouse for aiming in a game");
+                ? Strings.Get("sessionwin.mouse_unlock_a11y")
+                : Strings.Get("sessionwin.mouse_lock_a11y"));
     }
 
     private void ScheduleRawFlush()
@@ -2493,7 +2547,7 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var text = detail is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)detail) ?? string.Empty;
-        window.DispatcherQueue.TryEnqueue(() => window.HandleState(state, text));
+        window.Post(() => window.HandleState(state, text));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2509,7 +2563,7 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var copy = *info;
-        window.DispatcherQueue.TryEnqueue(() => window.HandleInfo(copy));
+        window.Post(() => window.HandleInfo(copy));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2541,7 +2595,7 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
-        window.DispatcherQueue.TryEnqueue(() => window.ShowClipboard(copy));
+        window.Post(() => window.ShowClipboard(copy));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2552,7 +2606,7 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        window.DispatcherQueue.TryEnqueue(() => window.ShowModeChange(mode, source));
+        window.Post(() => window.ShowModeChange(mode, source));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2563,7 +2617,7 @@ public sealed partial class SessionWindow : Window
         {
             return;
         }
-        window.DispatcherQueue.TryEnqueue(() => window.HandleCursorCaptured(captured != 0));
+        window.Post(() => window.HandleCursorCaptured(captured != 0));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -2584,6 +2638,6 @@ public sealed partial class SessionWindow : Window
             return;
         }
         var copy = text is null ? string.Empty : Marshal.PtrToStringUTF8((IntPtr)text) ?? string.Empty;
-        window.DispatcherQueue.TryEnqueue(() => window.ShowNotice(copy));
+        window.Post(() => window.ShowNotice(copy));
     }
 }

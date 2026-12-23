@@ -1014,7 +1014,7 @@
 11-07 10:47:29.001 I/OMX-VDEC-1080P( 1648): omx_vdec::component_init() success : fd=11
 11-07 10:47:29.001 I/ACodec  (31423): In onAllocateComponent create compenent, codec name: OMX.qcom.video.decoder.hevc
 11-07 10:47:29.003 I/Oyna    (31423): decoder OMX.qcom.video.decoder.hevc low-latency keys=vendor.qti-ext-dec-picture-order.enable, vendor.qti-ext-dec-low-latency.enable
-11-07 10:47:29.003 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:47:29.003 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:47:29.003 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:47:29.004 I/IHnMediaCodecService(31423): HnMediaCodecServiceProxy::checkFormatSupported, codecName: OMX.qcom.video.decoder.hevc, format: AMessage(what = 0x00000000) = {
 11-07 10:47:29.004 I/IHnMediaCodecService(31423):       int32_t operating-rate = 60
@@ -1072,7 +1072,7 @@
 11-07 10:47:29.017 W/HnMediaCodecService( 1713): notifyMediaCodecChange, mClientMap is nullptr
 11-07 10:47:29.017 I/MediaCodec(31423): MediaCodec::start(0xb400007dc42992a0) OMX.qcom.video.decoder.hevc enter
 11-07 10:47:29.018 I/ACodec  (31423): onStart
-11-07 10:47:29.024 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:47:29.024 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:47:29.024 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:47:29.030 E/OMX-VDEC-1080P( 1648): Extension: OMX.google.android.index.AndroidNativeBufferConsumerUsage not implemented
 11-07 10:47:29.030 I/ACodec  (31423): gralloc usage: 0x20000000(OMX) => 0x20402900(ACodec)
@@ -7408,9 +7408,9 @@
 11-07 10:47:35.044 W/ACodec  (31423): forcing OMX state to Idle when received shutdown in ExecutingState
 11-07 10:47:35.044 I/MediaCodec(31423): MediaCodec::releaseAsync(0xb400007dc4293240) OMX.qcom.video.decoder.hevc exit
 11-07 10:47:35.046 I/DeviceStateService( 3189): event is too short, not process app: oyna.abugeek.android mediacodec action.
-11-07 10:47:35.047 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 10:47:35.047 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 10:47:35.047 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
-11-07 10:47:35.048 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 10:47:35.048 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 10:47:35.049 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 10:47:35.053 I/DeviceStateService( 3189): event is too short, not process app: oyna.abugeek.android mediacodec action.
 11-07 10:47:35.061 E/Surface (31423): getSlotFromBufferLocked: unknown buffer: 0xb400007d002bf930

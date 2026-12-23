@@ -32,6 +32,8 @@ class PairingSheet(
     private val activity: Activity,
     private val comparison: PairingComparison,
     fallbackName: String?,
+    /** Set where leaving is safe (the viewer): adds Cancel while it waits for the other device. */
+    private val onCancel: (() -> Unit)? = null,
     private val onChoice: (PairingChoice) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -183,7 +185,7 @@ class PairingSheet(
                         Heading(stringResource(R.string.add_type_title))
                         Text(named(R.string.add_type_message, R.string.pair_type_unknown))
                         OutlinedTextField(code, { code = it.filter { c -> c in '0'..'9' }.take(6) },
-                            label = { Text(stringResource(R.string.add_type_title)) }, singleLine = true,
+                            label = { Text(stringResource(R.string.add_type_hint)) }, singleLine = true,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
                         Action(R.string.add_type_confirm, true, code.length == 6) {
@@ -199,6 +201,13 @@ class PairingSheet(
                         } else Heading(named(R.string.add_title, R.string.pair_title_unknown))
                         CircularProgressIndicator()
                         Text(named(R.string.add_waiting, R.string.pair_waiting_unknown))
+                        onCancel?.let { cancel ->
+                            TextButton({
+                                finished = true
+                                dismiss()
+                                cancel()
+                            }) { Text(stringResource(android.R.string.cancel)) }
+                        }
                     }
                     Page.Done -> {
                         Heading(resultTitle)

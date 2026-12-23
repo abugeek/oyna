@@ -944,6 +944,40 @@ fn a_local_sibling_is_trusted_without_a_handshake_and_a_revoked_one_stays_out() 
     ));
 }
 
+/// Removing a device on the running host cuts it off: a Saved one is
+/// dropped, one of My Devices is revoked, and neither is trusted after.
+#[test]
+fn forgetting_a_device_on_the_running_host_stops_trusting_it() {
+    let host = dev("Mac mini");
+    let phone = dev("Phone");
+    let tablet = dev("Tablet");
+    let key_of = |d: &Dev| {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(d.runtime.identity().public_key());
+        key
+    };
+    let (phone_key, tablet_key) = (key_of(&phone), key_of(&tablet));
+    host.runtime
+        .add_local_sibling(phone_key, "Phone", Platform::Ios)
+        .unwrap();
+    host.runtime
+        .remember_one_off(tablet_key, "Tablet", Platform::Android)
+        .unwrap();
+    assert!(host.runtime.still_trusts(&phone_key));
+    assert!(host.runtime.still_trusts(&tablet_key));
+
+    assert!(host.runtime.forget(&phone_key).unwrap());
+    assert!(host.runtime.forget(&tablet_key).unwrap());
+    assert!(!host.runtime.still_trusts(&phone_key));
+    assert!(!host.runtime.still_trusts(&tablet_key));
+    assert!(!trusts(&host, &phone));
+    assert!(!trusts(&host, &tablet));
+    // The one from My Devices is revoked, so it cannot come back on its own.
+    assert!(host.runtime.trust().lock().unwrap().is_revoked(&phone_key));
+    // Forgetting a device that is not there is not an error.
+    assert!(!host.runtime.forget(&phone_key).unwrap());
+}
+
 #[test]
 fn a_remembered_visitor_can_look_and_control_but_not_share_clipboard_or_files() {
     let host = dev("Teacher laptop");

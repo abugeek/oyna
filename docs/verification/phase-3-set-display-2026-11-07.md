@@ -80,7 +80,7 @@ shell owns the screen.
 
 ## Verification
 
-| Check | Mac | Rig (`abupc`) |
+| Check | Mac | Rig (`win-pc`) |
 |---|---|---|
 | `cargo fmt --all -- --check` | clean | — |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean | clean (`--exclude oyna-tauri`) |

@@ -475,6 +475,7 @@ impl PhoneHost {
             display_selector: None,
             cursor: None,
             drops: None,
+            coordinator: None,
         };
         let (shutdown, shutdown_rx) = watch::channel(false);
         let engine = std::thread::Builder::new()

@@ -110,6 +110,12 @@ struct SessionView: View {
                             Color.clear.frame(height: dock.height).allowsHitTesting(false)
                         }
                         notice
+                        if session.incoming.phase != .idle {
+                            IncomingFilesRow(incoming: session.incoming, onCancel: session.cancelIncomingFiles)
+                        }
+                        if session.copiedHere, session.clipboardSyncOffered {
+                            CopiedHereChip(session: session)
+                        }
                         if dock != nil, revealed, !session.isConnecting, !session.isPaused { trackpadDock }
                     }
                     .padding(.top, barTop(in: geometry))

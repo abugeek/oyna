@@ -111,6 +111,8 @@ pub struct PadSlots {
     /// Whether the platform can inject pads at all. The engine advertises the
     /// `gamepad` capability only when this is true.
     available: bool,
+    /// Whether a pad types and clicks ([`GamepadSource::acts_as_keyboard`]).
+    acts_as_keyboard: bool,
     /// `(viewer, pad)` to the slot it owns.
     pads: BTreeMap<(u64, u8), Attached>,
     /// Rumble the sink reported, waiting for the owning session to drain it.
@@ -153,6 +155,7 @@ impl PadSlots {
         Self {
             sink: source.open(callback),
             available: source.available(),
+            acts_as_keyboard: source.acts_as_keyboard(),
             pads: BTreeMap::new(),
             rumble,
             attached: 0,
@@ -172,6 +175,12 @@ impl PadSlots {
     #[must_use]
     pub const fn available(&self) -> bool {
         self.available
+    }
+
+    /// Whether a pad here types and clicks, so it needs keyboard permission.
+    #[must_use]
+    pub const fn acts_as_keyboard(&self) -> bool {
+        self.acts_as_keyboard
     }
 
     /// How many pads are attached right now.

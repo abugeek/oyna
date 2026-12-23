@@ -1,7 +1,7 @@
 List of devices attached
-ALDE6R2516001927       device usb:2-1.2 product:TFY-LX1 model:TFY_LX1 device:HNTFY-Q transport_id:8
+<DEVICE_ID>       device usb:2-1.2 product:TFY-LX1 model:TFY_LX1 device:HNTFY-Q transport_id:8
 
 model: TFY-LX1
 android: 13 (SDK 33)
-serial: ALDE6R2516001927
-route: 192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.10 
+serial: <DEVICE_ID>
+route: LAN_SUBNET/24 dev wlan0 proto kernel scope link src PHONE_IP 

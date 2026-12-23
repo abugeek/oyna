@@ -89,10 +89,14 @@ enum ForgetEverything {
         }
     }
 
-    /// Asks, erases, and closes the app, so nothing it holds in memory is
-    /// written back. Returns what to show when it failed.
+    /// Stops everything that holds the identity open (the host and the
+    /// viewer core). Set by the app delegate; runs after the unlock.
+    @MainActor static var beforeErase: (() -> Void)?
+
+    /// Asks, erases, and opens a fresh copy of the app, so nothing this one
+    /// holds in memory is written back. Returns what to show when it failed.
     @MainActor
-    static func ask(stopSharing: () -> Void) -> String? {
+    static func ask() -> String? {
         let alert = NSAlert()
         alert.messageText = L("stored.forget_title", "Forget everything on this Mac?")
         alert.informativeText = L(
@@ -104,7 +108,7 @@ enum ForgetEverything {
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         do {
             try unlock()
-            stopSharing()
+            beforeErase?()
             SessionHistoryStore.shared.clear()
             try erase()
         } catch Failure.cancelled {
@@ -114,11 +118,11 @@ enum ForgetEverything {
         }
         let done = NSAlert()
         done.messageText = L("stored.forgotten_title", "Everything forgotten")
-        done.informativeText = L("stored.forgotten_message",
-                                 "Oyna closes now. Open it again to set it up from the beginning.")
+        done.informativeText = L("stored.forgotten_restart",
+                                 "Oyna opens again now, so you can set it up from scratch.")
         done.addButton(withTitle: L("stored.ok", "OK"))
         done.runModal()
-        NSApp.terminate(nil)
+        relaunch()
         return nil
     }
 
@@ -143,6 +147,22 @@ enum ForgetEverything {
         if !problems.isEmpty {
             throw Failure.partial(problems.joined(separator: "; "))
         }
+    }
+
+    /// Opens a fresh copy of Oyna and quits this one, so setup starts again
+    /// with a new identity instead of the one still held in memory.
+    @MainActor static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Wait for this process to exit, then open the app again.
+        task.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; open \"$0\"", path]
+        do {
+            try task.run()
+        } catch {
+            log("forget: could not schedule the relaunch: \(error)")
+        }
+        NSApp.terminate(nil)
     }
 
     /// Device-owner authentication: Touch ID, or the login password when the

@@ -208,6 +208,8 @@ const ANY_ADMITTED: PermissionRow = PermissionRow {
 /// screen fetched without opening a session is offered only to the person's
 /// own trusted devices: never to a one-off visitor, a watch-only viewer or a
 /// controller-only guest, whatever they could see once a session is open.
+/// Admission also clears [`ViewerAccess::thumbnails_granted`] for a trusted
+/// device that is someone else's (Saved), which this table can't tell apart.
 const TRUSTED_DEVICE_ONLY: PermissionRow = PermissionRow {
     view_only: false,
     one_off_waiting: false,
@@ -280,6 +282,9 @@ impl ViewerAccess {
         {
             return false;
         }
+        if action == HostAction::Thumbnail && !self.thumbnails_granted() {
+            return false;
+        }
         let row = PERMISSIONS.row(action);
         // `view_only` and the one-off control delay are hard security ceilings:
         // a client's self-declared `controller_only` flag may narrow desktop
@@ -312,6 +317,9 @@ impl ViewerAccess {
             HostAction::ClipboardRead | HostAction::ClipboardWrite
         ) && !self.clipboard_granted()
         {
+            return false;
+        }
+        if action == HostAction::Thumbnail && !self.thumbnails_granted() {
             return false;
         }
         let row = PERMISSIONS.row(action);
@@ -674,6 +682,29 @@ mod tests {
                 access.may_eventually_allow(action),
                 expected,
                 "{action:?} advertised with clipboard denied"
+            );
+        }
+    }
+
+    #[test]
+    fn deny_thumbnails_blocks_only_the_device_card_picture() {
+        let now = Instant::now();
+        let mut access = ViewerAccess::new(false, now);
+        access.grant_files();
+        let before = access;
+        assert!(access.allows(HostAction::Thumbnail, now));
+        access.deny_thumbnails();
+        for action in HostAction::ALL {
+            let expected = action != HostAction::Thumbnail && before.allows(action, now);
+            assert_eq!(
+                access.allows(action, now),
+                expected,
+                "{action:?} with thumbnails denied"
+            );
+            assert_eq!(
+                access.may_eventually_allow(action),
+                expected,
+                "{action:?} advertised with thumbnails denied"
             );
         }
     }

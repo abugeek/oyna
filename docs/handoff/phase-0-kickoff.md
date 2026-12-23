@@ -60,7 +60,7 @@ answers "who is this device, do I trust it, what may it do":
   whether to commit it before you start.
 
 ## Real-device rig (when needed)
-- Mac mini at 192.168.1.3, ssh abugeek@ (default key works). Don't touch
+- Mac mini at MAC_IP, ssh abugeek@ (default key works). Don't touch
   ~/projects/oyna; use a fresh folder per job (copy the tracked working
   tree with git ls-files | tar, strip CRLF). Xcode 27.2; simulator iPhone 18 Pro
   97C8D60E-4E2D-4678-A96A-9D4B0F512D12. iOS UI tests: ios-client/test-mock.sh

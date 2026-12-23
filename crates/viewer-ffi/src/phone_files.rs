@@ -281,7 +281,7 @@ fn plan_error(error: SendPlanError) -> PhoneFilesError {
     }
 }
 
-fn refusal(status: u8) -> PhoneFilesRefusal {
+pub(crate) fn refusal(status: u8) -> PhoneFilesRefusal {
     match ReplyStatus::from_wire(status) {
         Some(ReplyStatus::Declined) => PhoneFilesRefusal::Declined,
         Some(ReplyStatus::NoPermission) => PhoneFilesRefusal::NoPermission,

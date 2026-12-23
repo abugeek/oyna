@@ -55,12 +55,12 @@
 	</array>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Show this screen on your other devices.</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>oyna.abugeek.open-device</string>
 	</array>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>screen-capture</string>

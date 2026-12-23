@@ -40,12 +40,10 @@ public final class PermissionProbe: ObservableObject {
         didSet { defaults.set(onboardingVersionDone, forKey: Self.onboardingVersionKey) }
     }
     @Published public private(set) var hintsSeen: Set<String>
-    @Published public private(set) var lastWhatsNewShown: String?
 
     private static let onboardedKey = "oyna.abugeek.macos.onboarded"
     private static let onboardingVersionKey = "oyna.abugeek.macos.onboardingVersionDone"
     private static let hintsSeenKey = "oyna.abugeek.macos.hintsSeen"
-    private static let whatsNewShownKey = "oyna.abugeek.macos.lastWhatsNewShown"
 
     private let defaults: UserDefaults
 
@@ -56,7 +54,6 @@ public final class PermissionProbe: ObservableObject {
         self.onboardingVersionDone = defaults.integer(forKey: Self.onboardingVersionKey)
         let savedHints = defaults.stringArray(forKey: Self.hintsSeenKey) ?? []
         self.hintsSeen = Set(savedHints)
-        self.lastWhatsNewShown = defaults.string(forKey: Self.whatsNewShownKey)
     }
 
     public func hasSeenHint(_ id: String) -> Bool {
@@ -67,33 +64,6 @@ public final class PermissionProbe: ObservableObject {
         guard !hintsSeen.contains(id) else { return }
         hintsSeen.insert(id)
         defaults.set(Array(hintsSeen).sorted(), forKey: Self.hintsSeenKey)
-    }
-
-    public func shouldShowWhatsNew(id: String, minVersion: String, currentVersion: String) -> Bool {
-        guard hasOnboarded, lastWhatsNewShown != id else { return false }
-        guard let minParts = Self.parseSemver(minVersion),
-              let curParts = Self.parseSemver(currentVersion) else {
-            return false
-        }
-        return Self.compareSemver(curParts, minParts) >= 0
-    }
-
-    public func markWhatsNewShown(_ id: String) {
-        lastWhatsNewShown = id
-        defaults.set(id, forKey: Self.whatsNewShownKey)
-    }
-
-    private static func parseSemver(_ text: String) -> [Int]? {
-        let parts = text.split(separator: ".").map { Int($0) }
-        guard parts.count == 3, parts.allSatisfy({ $0 != nil }) else { return nil }
-        return parts.compactMap { $0 }
-    }
-
-    private static func compareSemver(_ lhs: [Int], _ rhs: [Int]) -> Int {
-        for (a, b) in zip(lhs, rhs) where a != b {
-            return a < b ? -1 : 1
-        }
-        return 0
     }
 
     public func refresh() {

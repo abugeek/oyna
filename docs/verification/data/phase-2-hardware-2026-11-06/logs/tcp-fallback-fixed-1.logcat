@@ -143,7 +143,7 @@
 11-07 11:08:34.971 I/UseSceneManager( 1529): Call getCurrentScene
 11-07 11:08:34.971 I/UseSceneService( 1529): UseSceneService getCurrentScene: 0
 11-07 11:08:34.971 I/ActivityTaskManager( 1529): executeRequest result:0
-11-07 11:08:34.974 I/HnAppRec_13.0.1.120YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
+11-07 11:08:34.974 I/HnAppRec_LAN_IP_1YOYOCardManager( 3498): onActivityPaused UniHomeLauncher
 11-07 11:08:34.974 W/HnLauncher( 3498): YOYOCardPopWindowHelper release
 11-07 11:08:34.974 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
 11-07 11:08:34.974 W/HnLauncher( 3498): YOYOCardPopWindowHelper  this pop not release 
@@ -602,7 +602,7 @@
 11-07 11:08:35.239 I/HwAudioServiceEx( 1529): HwAudioHandlerEx receive unknown msg
 11-07 11:08:35.252 E/Thermal-daemon:ambient( 1633): GetTzTemp: fopen file failed
 11-07 11:08:35.255 I/HwAudioServiceEx( 1529): HwAudioHandlerEx receive unknown msg
-11-07 11:08:35.265 D/nativeloader( 9614): Configuring clns-4 for other apk /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/lib/arm64:/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
+11-07 11:08:35.265 D/nativeloader( 9614): Configuring clns-4 for other apk /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/lib/arm64:/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/oyna.abugeek.android
 11-07 11:08:35.270 W/abugeek.android( 9614): ApkAssets1 has N = 0
 11-07 11:08:35.270 W/abugeek.android( 9614): ApkAssets1 has N = 0
 11-07 11:08:35.277 W/HwCust  ( 9614): CUST VERSION = false, use class = class android.app.HwCustApplicationPackageManagerImpl
@@ -1058,7 +1058,7 @@
 11-07 11:08:35.693 I/HotspotComponent( 3599): handleEvent not handle the event:1030
 11-07 11:08:35.694 E/WifiCHRStateManager( 3599): cannot handle the message1001
 11-07 11:08:35.706 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:08:35.764 D/nativeloader( 9614): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk): ok
+11-07 11:08:35.764 D/nativeloader( 9614): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/libjnidispatch.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk): ok
 11-07 11:08:35.788 V/AudioManager(25544): getStreamVolume streamType: 3 volume: 1
 11-07 11:08:35.788 V/AudioManager(25544): getStreamMaxVolume  treamType: 3
 11-07 11:08:35.818 I/PowerManagerService( 1529): wakeLock.mDisabled:false, mDeviceIdleMode:false, mProcState:0
@@ -1090,12 +1090,12 @@
 11-07 11:08:35.977 W/VideoCapabilities( 9614): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:08:35.978 W/VideoCapabilities( 9614): Unrecognized profile/level 0/3 for video/mpeg2
 11-07 11:08:36.000 I/WifiNl80211Manager( 1529): Noise: 0, Snr: -1, Chload: 0, rssi: -62, txBitrate: 86, rxBitrate: 86, frequency: 2462, UlDelay: 0, currentTxBytes: 151558, currentTxPackets: 705, currentTxFailed: 0, currentRxBytes: 163101774, currentRxPackets: 141638
-11-07 11:08:36.001 D/nativeloader( 9614): Load /data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~_nPP8c7Upv30UcYiyhuvRQ==/oyna.abugeek.android-tYHllwi8jjT3vUam7_9Wfw==/base.apk!classes4.dex): ok
+11-07 11:08:36.001 D/nativeloader( 9614): Load /data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!/lib/arm64-v8a/liboyna_transport.so using class loader ns clns-4 (caller=/data/app/~~<APK_DIR>/oyna.abugeek.android-<APK_DIR>/base.apk!classes4.dex): ok
 11-07 11:08:36.001 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:08:36.003 V/HwWifiServiceFactory( 1529): get AllImpl object = com.android.server.wifi.HwWifiServiceFactoryImpl@99a5827
 11-07 11:08:36.003 I/WifiScoreReport( 1529):  rawScore = 70, score = 60, wifiInfo.score = 60
 11-07 11:08:36.011 E/PowerLogWrite(25544): write new power event, from uid:10189,tag:249,msg:audioTrack|465|3669|10189|25544
-11-07 11:08:36.033 I/Oyna    ( 9614): start 192.168.1.5:5901
+11-07 11:08:36.033 I/Oyna    ( 9614): start WIN_PC_IP:5901
 11-07 11:08:36.038 I/HwForceDarkManager( 9614): setAllowedHwForceDark:false package:oyna.abugeek.android mCurrProcessState:0 mIsPackageNameChange:false hwForceDarkState:0 isViewAllowedForceDark:true isLastHonorForceDark:false
 11-07 11:08:36.041 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 2. reason:!mustComposite
 11-07 11:08:36.051 I/servicemanager(  567): Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest.
@@ -1162,7 +1162,7 @@
 11-07 11:08:36.113 V/InputMethodMenuController( 1529): Hide switching menu
 11-07 11:08:36.113 V/InputMethodManagerService( 1529): Creating new session for client ClientState{16275cb uid=10248 pid=9614 displayId=0}
 11-07 11:08:36.113 V/InputMethodManagerService( 1529): Creating new accessibility sessions for client ClientState{16275cb uid=10248 pid=9614 displayId=0}
-11-07 11:08:36.115 I/Oyna    ( 9614): OYN2 UDP punch sent to 192.168.1.5:55554 from 48189
+11-07 11:08:36.115 I/Oyna    ( 9614): OYN2 UDP punch sent to WIN_PC_IP:55554 from 48189
 11-07 11:08:36.115 V/InputMethod( 5032): unbindInput(): binding=InputBinding{android.os.BinderProxy@9be0175 / uid 10095 / pid 3498} ic=RemoteInputConnection{idHash=#2e7ffa1}
 11-07 11:08:36.115 I/Oyna    ( 9614): no trust records to send
 11-07 11:08:36.115 I/DecorView[]( 5032): set decor visibility 8
@@ -1365,7 +1365,7 @@
 11-07 11:08:37.255 I/Oyna    ( 9614): OYN2 media uses a per-session key (device=true pairingToken=false nonce=true uplinkNack=true)
 11-07 11:08:37.255 W/KgUM    ( 4450): ACTION_BATTERY_CHANGED AMP: 0; Volt: 0
 11-07 11:08:37.255 W/KgUM    ( 4450): ChargingSpeed  Wattage: -1 ST: 5000000 --> 7500000
-11-07 11:08:37.256 I/Oyna    ( 9614): OYN2 UDP punch sent to 192.168.1.5:55556 from 37929
+11-07 11:08:37.256 I/Oyna    ( 9614): OYN2 UDP punch sent to WIN_PC_IP:55556 from 37929
 11-07 11:08:37.256 I/KgBaseUtils( 4450): path=<private>,vlu=<private>
 11-07 11:08:37.256 W/LScrP   ( 4450): lckScr is null
 11-07 11:08:37.257 I/Oyna    ( 9614): no trust records to send
@@ -1925,7 +1925,7 @@
 11-07 11:08:41.140 D/ProfileInstaller( 9614): Installing profile for oyna.abugeek.android
 11-07 11:08:41.160 E/PowerLogWrite(25544): write new power event, from uid:10189,tag:249,msg:audioTrack|465|3669|10189|25544
 11-07 11:08:41.391 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:08:41.432 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:08:41.432 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:08:41.433 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:08:41.444 I/TrafficMonitor( 1529): update:rxPkts:490,txPkts:487,rxBytes:667351,txBytes:19594
 11-07 11:08:41.444 I/TrafficMonitor( 1529): no expired. level:5
@@ -1933,7 +1933,7 @@
 11-07 11:08:41.444 I/TrafficMonitor( 1529): during_ms:2007,period_ms:2000
 11-07 11:08:41.444 I/TrafficMonitor( 1529): count:47,rx_sum:490,tx_sum:487,rxBytes:667351,during_ms:2007,rx_speed:332511.70901843545,tx_speed:9762.83009466866,rto:1.0061601642710472
 11-07 11:08:41.444 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 332511 ,tx_speed = 9762 ,isSpeedOk = true ,mBestSpeedInPeriod = 332511
-11-07 11:08:41.471 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:08:41.471 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:08:41.472 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:08:41.504 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:08:41.504 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
@@ -2351,12 +2351,12 @@
 11-07 11:08:47.477 I/TrafficMonitor( 1529): count:50,rx_sum:514,tx_sum:115,rxBytes:702415,during_ms:2008,rx_speed:349808.2669322709,tx_speed:2423.804780876494,rto:4.469565217391304
 11-07 11:08:47.477 I/HihonorWifiWatchdogStateMachine( 1529): Get speed information rx_speed = 349808 ,tx_speed = 2423 ,isSpeedOk = true ,mBestSpeedInPeriod = 349808
 11-07 11:08:47.489 D/libdsm  (10915): Sending netbios packet to 255.255.255.255
-11-07 11:08:47.497 D/libdsm  (10915): Sending netbios packet to 192.168.1.4
+11-07 11:08:47.497 D/libdsm  (10915): Sending netbios packet to LAN_IP_2
 11-07 11:08:47.498 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:08:47.502 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:08:47.502 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:08:47.502 E/SurfaceFlinger( 1387): checkContinuousFrameMiss ADD 1. reason:!mustComposite
-11-07 11:08:47.516 D/libdsm  (10915): Sending netbios packet to 192.168.1.3
+11-07 11:08:47.516 D/libdsm  (10915): Sending netbios packet to LAN_IP_3
 11-07 11:08:47.516 D/libdsm  (10915): netbios_ns_send_name_query, name query sent for '*'.
 11-07 11:08:47.619 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false
 11-07 11:08:47.619 I/SurfaceFlinger( 1387): transactionIsReadyToBeApplied desiredPresentTime return false

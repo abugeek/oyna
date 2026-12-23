@@ -22,7 +22,7 @@
     <value>¿Es igual en ambas pantallas?</value>
   </data>
   <data name="pairing.just_once" xml:space="preserve">
-    <value>Solo esta vez</value>
+    <value>Solo esta visita</value>
   </data>
   <data name="pairing.save_device" xml:space="preserve">
     <value>Guardar dispositivo</value>
@@ -32,9 +32,6 @@
   </data>
   <data name="pairing.own_device" xml:space="preserve">
     <value>Es mi propio dispositivo</value>
-  </data>
-  <data name="pairing.own_device_desc" xml:space="preserve">
-    <value>Lo añade a Mis dispositivos: tus dispositivos comparten portapapeles, archivos y más, y se conocen entre sí.</value>
   </data>
   <data name="pairing.once_hint" xml:space="preserve">
     <value>Solo esta vez le da acceso solo durante esta visita. No se guarda nada.</value>
@@ -56,9 +53,6 @@
   </data>
   <data name="pairing.added_once" xml:space="preserve">
     <value>Conectando con {0} solo esta vez. No se guarda.</value>
-  </data>
-  <data name="pairing.save_this_device" xml:space="preserve">
-    <value>Guardar este dispositivo</value>
   </data>
   <data name="pairing.is_yours" xml:space="preserve">
     <value>¿{0} es tu propio dispositivo?</value>
@@ -226,7 +220,7 @@
     <value>Empareja tu primer dispositivo</value>
   </data>
   <data name="onboarding.step.pair_first.body" xml:space="preserve">
-    <value>Abre Oyna en otro dispositivo en la misma Wi-Fi y haz clic en Buscar cerca o escanea un código.</value>
+    <value>Abre Oyna en otro dispositivo de la misma Wi-Fi y haz clic en Buscar cerca. También puedes emparejar con un código QR desde la página Dispositivos.</value>
   </data>
   <data name="onboarding.step.pair_first.find_nearby" xml:space="preserve">
     <value>Buscar cerca</value>
@@ -420,9 +414,6 @@
   <data name="session.disconnecting" xml:space="preserve">
     <value>Terminando…</value>
   </data>
-  <data name="devices.room_unavailable" xml:space="preserve">
-    <value>Esta versión no permite transmitir a paneles de aula.</value>
-  </data>
   <data name="add.title" xml:space="preserve">
     <value>Añadir un dispositivo</value>
   </data>
@@ -481,7 +472,7 @@
     <value>Inicio</value>
   </data>
   <data name="settings.startup_body" xml:space="preserve">
-    <value>Mientras compartes, Oyna se abre y vuelve a compartir este PC al iniciar sesión.</value>
+    <value>Con esto y Compartir activados, Oyna se abre en la bandeja al iniciar sesión en Windows y sigue compartiendo. Si desactivas Compartir, esto también se detiene.</value>
   </data>
   <data name="settings.privacy" xml:space="preserve">
     <value>Privacidad</value>
@@ -572,5 +563,805 @@
   </data>
   <data name="tray.quit" xml:space="preserve">
     <value>Salir de Oyna</value>
+  </data>
+  <data name="prompt.remember_title" xml:space="preserve">
+    <value>¿Recordar este dispositivo?</value>
+  </data>
+  <data name="prompt.remember_body" xml:space="preserve">
+    <value>{0} podrá volver a conectarse sin preguntar. No se guarda nada a menos que elijas Recordar.</value>
+  </data>
+  <data name="prompt.remember_yes" xml:space="preserve">
+    <value>Recordar</value>
+  </data>
+  <data name="prompt.remember_no" xml:space="preserve">
+    <value>Solo esta vez</value>
+  </data>
+  <data name="prompt.files_title" xml:space="preserve">
+    <value>¿Recibir archivos?</value>
+  </data>
+  <data name="prompt.files_body" xml:space="preserve">
+    <value>{0} quiere enviar estos archivos. Se guardan en Descargas y nunca se abren.</value>
+  </data>
+  <data name="prompt.files_yes" xml:space="preserve">
+    <value>Recibir</value>
+  </data>
+  <data name="prompt.files_no" xml:space="preserve">
+    <value>Rechazar</value>
+  </data>
+  <data name="consent.someone_wants_to_see_title" xml:space="preserve">
+    <value>Alguien quiere ver tu pantalla</value>
+  </data>
+  <data name="consent.allow_viewing_primary" xml:space="preserve">
+    <value>Permitir ver</value>
+  </data>
+  <data name="consent.don_t_allow_close" xml:space="preserve">
+    <value>No permitir</value>
+  </data>
+  <data name="consent.did_someone_call_or_message" xml:space="preserve">
+    <value>¿Alguien te llamó o te escribió para pedirte esto? Si no sabes quién es, no lo permitas.</value>
+  </data>
+  <data name="consent.detail" xml:space="preserve">
+    <value>Verá la pantalla de este PC hasta que dejes de compartir o se desconecte.</value>
+  </data>
+  <data name="consent.control_hint" xml:space="preserve">
+    <value>En unos segundos también podrás permitir el control.</value>
+  </data>
+  <data name="main.more_options_tip" xml:space="preserve">
+    <value>Más opciones</value>
+  </data>
+  <data name="main.sharing_pane_beacon_tip" xml:space="preserve">
+    <value>Compartir este PC está activado</value>
+  </data>
+  <data name="main.devices" xml:space="preserve">
+    <value>Dispositivos</value>
+  </data>
+  <data name="main.this_pc" xml:space="preserve">
+    <value>Este PC</value>
+  </data>
+  <data name="main.settings" xml:space="preserve">
+    <value>Configuración</value>
+  </data>
+  <data name="main.open_by_address_a11y" xml:space="preserve">
+    <value>Abrir un dispositivo por dirección</value>
+  </data>
+  <data name="main.open_oyna_on_your" xml:space="preserve">
+    <value>Abre Oyna en tu otro dispositivo</value>
+  </data>
+  <data name="main.both_devices_need_to" xml:space="preserve">
+    <value>Los dos dispositivos deben estar en la misma red Wi-Fi. Aparecerá aquí solo.</value>
+  </data>
+  <data name="main.looking" xml:space="preserve">
+    <value>Buscando cerca…</value>
+  </data>
+  <data name="main.saved_grid_a11y" xml:space="preserve">
+    <value>Dispositivos guardados</value>
+  </data>
+  <data name="main.nearby_grid_a11y" xml:space="preserve">
+    <value>Dispositivos cercanos</value>
+  </data>
+  <data name="main.share_this_pc" xml:space="preserve">
+    <value>Compartir este PC</value>
+  </data>
+  <data name="main.share_status" xml:space="preserve">
+    <value>Desactivado. Tus otros dispositivos no ven este PC.</value>
+  </data>
+  <data name="main.share_status_a11y" xml:space="preserve">
+    <value>Estado de Compartir</value>
+  </data>
+  <data name="common.on" xml:space="preserve">
+    <value>Activado</value>
+  </data>
+  <data name="common.off" xml:space="preserve">
+    <value>Desactivado</value>
+  </data>
+  <data name="main.share_firewall_banner_title" xml:space="preserve">
+    <value>Firewall de Windows está bloqueando los dispositivos cercanos</value>
+  </data>
+  <data name="main.match_the_other_screen" xml:space="preserve">
+    <value>Igualar la otra pantalla</value>
+  </data>
+  <data name="main.match_session_a11y" xml:space="preserve">
+    <value>Igualar pantalla en esta sesión</value>
+  </data>
+  <data name="main.match_session_a11y_2" xml:space="preserve">
+    <value>Igualar la otra pantalla en esta sesión</value>
+  </data>
+  <data name="main.controllers" xml:space="preserve">
+    <value>Mandos</value>
+  </data>
+  <data name="main.controller_driver" xml:space="preserve">
+    <value>Se comprueba mientras Compartir está activado.</value>
+  </data>
+  <data name="main.controller_driver_a11y" xml:space="preserve">
+    <value>Estado del controlador de mandos</value>
+  </data>
+  <data name="main.install_controller_driver" xml:space="preserve">
+    <value>Instalar controlador de mandos</value>
+  </data>
+  <data name="main.controller_driver_title" xml:space="preserve">
+    <value>Hay un mando conectado, pero el controlador ViGEmBus no está instalado en este PC.</value>
+  </data>
+  <data name="main.send_files_title" xml:space="preserve">
+    <value>Enviar archivos al dispositivo conectado</value>
+  </data>
+  <data name="main.send_files" xml:space="preserve">
+    <value>Un teléfono los guarda en Descargas (Android) o en Archivos › Oyna (iPhone).</value>
+  </data>
+  <data name="main.files_title" xml:space="preserve">
+    <value>Han llegado archivos</value>
+  </data>
+  <data name="main.show_files" xml:space="preserve">
+    <value>Mostrar en el Explorador de archivos</value>
+  </data>
+  <data name="main.paired_devices" xml:space="preserve">
+    <value>Dispositivos emparejados</value>
+  </data>
+  <data name="main.trusted" xml:space="preserve">
+    <value>Todavía no has añadido ningún dispositivo.</value>
+  </data>
+  <data name="main.allow_pairing" xml:space="preserve">
+    <value>Añadir un dispositivo…</value>
+  </data>
+  <data name="main.allow_pairing_a11y" xml:space="preserve">
+    <value>Añadir un dispositivo</value>
+  </data>
+  <data name="main.session_history_a11y" xml:space="preserve">
+    <value>Sesiones recientes: quién estuvo en este PC</value>
+  </data>
+  <data name="main.host_qr_a11y" xml:space="preserve">
+    <value>Código QR para emparejar</value>
+  </data>
+  <data name="main.host_qr_a11y_help" xml:space="preserve">
+    <value>Escanéalo con tu teléfono para emparejar</value>
+  </data>
+  <data name="main.to_add_this_pc" xml:space="preserve">
+    <value>Para añadir este PC desde otro dispositivo, elige Añadir un dispositivo, luego elige este PC en el otro dispositivo en menos de dos minutos y comprueba que las dos pantallas muestran el mismo código.</value>
+  </data>
+  <data name="main.share_at_sign_in" xml:space="preserve">
+    <value>Volver a compartir este PC al iniciar sesión</value>
+  </data>
+  <data name="main.this_pc_asks_you" xml:space="preserve">
+    <value>Este PC te pregunta antes de que alguien lo vea.</value>
+  </data>
+  <data name="main.match_screen_a11y" xml:space="preserve">
+    <value>Estado de igualar pantalla</value>
+  </data>
+  <data name="main.help" xml:space="preserve">
+    <value>Ayuda</value>
+  </data>
+  <data name="main.copies_a_short_report" xml:space="preserve">
+    <value>Copia un informe breve al portapapeles: la versión y los problemas recientes, nada de tu pantalla. Pégalo en un correo o chat para enviarlo.</value>
+  </data>
+  <data name="main.diagnostics" xml:space="preserve">
+    <value>Copiar informe</value>
+  </data>
+  <data name="main.about" xml:space="preserve">
+    <value>Acerca de</value>
+  </data>
+  <data name="main.details" xml:space="preserve">
+    <value>Mostrar detalles técnicos</value>
+  </data>
+  <data name="main.advanced" xml:space="preserve">
+    <value>Avanzado</value>
+  </data>
+  <data name="main.for_a_device_that" xml:space="preserve">
+    <value>Para un dispositivo que no aparece solo en la página Dispositivos.</value>
+  </data>
+  <data name="main.host" xml:space="preserve">
+    <value>Dirección</value>
+  </data>
+  <data name="main.pairing_code" xml:space="preserve">
+    <value>Código largo (solo dispositivos antiguos)</value>
+  </data>
+  <data name="main.pairing_code_a11y" xml:space="preserve">
+    <value>Código largo</value>
+  </data>
+  <data name="main.auth" xml:space="preserve">
+    <value>Abrir como</value>
+  </data>
+  <data name="main.one_of_your_devices" xml:space="preserve">
+    <value>Uno de tus dispositivos</value>
+  </data>
+  <data name="main.with_the_long_code" xml:space="preserve">
+    <value>Con el código largo</value>
+  </data>
+  <data name="main.help_someone_view_only" xml:space="preserve">
+    <value>Ayudar a alguien (solo ver)</value>
+  </data>
+  <data name="main.pair" xml:space="preserve">
+    <value>Añadir…</value>
+  </data>
+  <data name="main.pair_a11y" xml:space="preserve">
+    <value>Añadir este dispositivo</value>
+  </data>
+  <data name="main.connect" xml:space="preserve">
+    <value>Abrir</value>
+  </data>
+  <data name="main.connect_a11y" xml:space="preserve">
+    <value>Abrir este dispositivo</value>
+  </data>
+  <data name="main.codec" xml:space="preserve">
+    <value>Formato de imagen</value>
+  </data>
+  <data name="main.automatic" xml:space="preserve">
+    <value>Automático</value>
+  </data>
+  <data name="main.get_to_know_back" xml:space="preserve">
+    <value>← Volver a Configuración</value>
+  </data>
+  <data name="match.use_a_display_shaped_title" xml:space="preserve">
+    <value>¿Usar una pantalla con la forma de la otra?</value>
+  </data>
+  <data name="match.use_it_primary" xml:space="preserve">
+    <value>Usarla</value>
+  </data>
+  <data name="match.keep_this_pc_s_close" xml:space="preserve">
+    <value>Mantener la pantalla de este PC</value>
+  </data>
+  <data name="match.detail" xml:space="preserve">
+    <value>La pantalla del otro dispositivo es más rápida que la de este PC, así que Oyna puede añadir una pantalla con su forma y usar solo esa.</value>
+  </data>
+  <data name="match.this_pc_s_own_title" xml:space="preserve">
+    <value>La pantalla de este PC se apaga</value>
+  </data>
+  <data name="match.it_comes_back_when_message" xml:space="preserve">
+    <value>Vuelve cuando termina la sesión, y Oyna la recupera solo si se cierra de forma inesperada.</value>
+  </data>
+  <data name="match.you_won_t_be" xml:space="preserve">
+    <value>No se te volverá a preguntar. Puedes cambiarlo cuando quieras en Configuración.</value>
+  </data>
+  <data name="pairsheet.add_this_device_title" xml:space="preserve">
+    <value>¿Añadir este dispositivo?</value>
+  </data>
+  <data name="pairsheet.digits_a11y" xml:space="preserve">
+    <value>Código</value>
+  </data>
+  <data name="pairsheet.emblem_host_a11y" xml:space="preserve">
+    <value>Cuatro formas</value>
+  </data>
+  <data name="pairsheet.peer_a11y" xml:space="preserve">
+    <value>Dispositivo</value>
+  </data>
+  <data name="pairsheet.own_device_question" xml:space="preserve">
+    <value>¿Es tu propio dispositivo?</value>
+  </data>
+  <data name="pairsheet.once_hint_a11y_help" xml:space="preserve">
+    <value>Lo deja entrar solo en esta visita. No se guarda nada.</value>
+  </data>
+  <data name="pairsheet.code_hint" xml:space="preserve">
+    <value>Los seis dígitos de la otra pantalla</value>
+  </data>
+  <data name="pairsheet.status_a11y" xml:space="preserve">
+    <value>Estado</value>
+  </data>
+  <data name="pairsheet.type_code" xml:space="preserve">
+    <value>¿No ves la otra pantalla? Escribe su código</value>
+  </data>
+  <data name="sessionwin.metrics_a11y" xml:space="preserve">
+    <value>Datos de la conexión</value>
+  </data>
+  <data name="sessionwin.file_status_a11y" xml:space="preserve">
+    <value>Estado del envío de archivos</value>
+  </data>
+  <data name="sessionwin.cancel_files_a11y" xml:space="preserve">
+    <value>Cancelar el envío de archivos</value>
+  </data>
+  <data name="sessionwin.tearing_note_a11y" xml:space="preserve">
+    <value>Estado del tearing</value>
+  </data>
+  <data name="sessionwin.send_files_a11y" xml:space="preserve">
+    <value>Enviar archivos al otro dispositivo</value>
+  </data>
+  <data name="sessionwin.mute" xml:space="preserve">
+    <value>Silenciar</value>
+  </data>
+  <data name="sessionwin.mute_a11y" xml:space="preserve">
+    <value>Silenciar el sonido del otro dispositivo</value>
+  </data>
+  <data name="sessionwin.volume_slider_a11y" xml:space="preserve">
+    <value>Volumen</value>
+  </data>
+  <data name="sessionwin.full_screen" xml:space="preserve">
+    <value>Pantalla completa</value>
+  </data>
+  <data name="sessionwin.full_screen_a11y" xml:space="preserve">
+    <value>Pantalla completa: permite que una pantalla de frecuencia variable siga la transmisión</value>
+  </data>
+  <data name="sessionwin.top_bar_overflow_tip" xml:space="preserve">
+    <value>Más</value>
+  </data>
+  <data name="sessionwin.top_bar_overflow_a11y" xml:space="preserve">
+    <value>Más acciones de la sesión</value>
+  </data>
+  <data name="sessionwin.disconnect" xml:space="preserve">
+    <value>Terminar la sesión</value>
+  </data>
+  <data name="sessionwin.disconnect_a11y" xml:space="preserve">
+    <value>Terminar la sesión</value>
+  </data>
+  <data name="sessionwin.mode_switch_a11y" xml:space="preserve">
+    <value>Modo de la sesión</value>
+  </data>
+  <data name="sessionwin.desk_mode" xml:space="preserve">
+    <value>Escritorio</value>
+  </data>
+  <data name="sessionwin.game_mode" xml:space="preserve">
+    <value>Juego</value>
+  </data>
+  <data name="sessionwin.auto_mode" xml:space="preserve">
+    <value>Auto</value>
+  </data>
+  <data name="sessionwin.mouse_lock" xml:space="preserve">
+    <value>Bloquear ratón</value>
+  </data>
+  <data name="sessionwin.fallback_tcp" xml:space="preserve">
+    <value>Probar una conexión más estable</value>
+  </data>
+  <data name="sessionwin.video_a11y" xml:space="preserve">
+    <value>Pantalla remota</value>
+  </data>
+  <data name="sessionwin.hint" xml:space="preserve">
+    <value>Esperando la primera imagen…</value>
+  </data>
+  <data name="sessionwin.hint_a11y" xml:space="preserve">
+    <value>Estado de la sesión</value>
+  </data>
+  <data name="sessionwin.mouse_captured_ctrl_alt" xml:space="preserve">
+    <value>Ratón capturado: Ctrl+Alt para soltarlo</value>
+  </data>
+  <data name="sessionwin.the_mouse_is_captured_a11y" xml:space="preserve">
+    <value>El ratón está capturado. Pulsa Control y Alt para soltarlo.</value>
+  </data>
+  <data name="sessionwin.hud_a11y" xml:space="preserve">
+    <value>Datos técnicos en pantalla</value>
+  </data>
+  <data name="sessionwin.mode_chip" xml:space="preserve">
+    <value>Modo juego</value>
+  </data>
+  <data name="sessionwin.mode_chip_a11y" xml:space="preserve">
+    <value>El modo de la sesión ha cambiado</value>
+  </data>
+  <data name="sessionwin.mode_chip_undo" xml:space="preserve">
+    <value>Deshacer</value>
+  </data>
+  <data name="sessionwin.mode_chip_undo_a11y" xml:space="preserve">
+    <value>Deshacer el cambio automático de modo y quedarse en modo escritorio</value>
+  </data>
+  <data name="sessionwin.drop_files_to_send" xml:space="preserve">
+    <value>Suelta archivos para enviarlos al otro dispositivo</value>
+  </data>
+  <data name="sharebanner.banner_root_a11y" xml:space="preserve">
+    <value>Compartiendo este PC</value>
+  </data>
+  <data name="common.cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="consent.unknown_wants_to_see" xml:space="preserve">
+    <value>Un dispositivo que no has añadido quiere ver tu pantalla</value>
+  </data>
+  <data name="consent.allow_control_too" xml:space="preserve">
+    <value>Permitir también el control</value>
+  </data>
+  <data name="consent.control_ready" xml:space="preserve">
+    <value>El control le permite mover el puntero y escribir en este PC.</value>
+  </data>
+  <data name="console.this_device" xml:space="preserve">
+    <value>Este dispositivo</value>
+  </data>
+  <data name="card.needs_update" xml:space="preserve">
+    <value>Necesita actualizar Oyna</value>
+  </data>
+  <data name="card.new_nearby" xml:space="preserve">
+    <value>Dispositivo nuevo cerca · Haz clic para añadirlo</value>
+  </data>
+  <data name="card.not_seen" xml:space="preserve">
+    <value>No se ve cerca</value>
+  </data>
+  <data name="card.login_screen" xml:space="preserve">
+    <value>En la pantalla de inicio de sesión</value>
+  </data>
+  <data name="card.ready" xml:space="preserve">
+    <value>Listo</value>
+  </data>
+  <data name="card.opens_hint" xml:space="preserve">
+    <value>Abre este dispositivo en una ventana</value>
+  </data>
+  <data name="card.adds_hint" xml:space="preserve">
+    <value>Añade este dispositivo después de comparar un código</value>
+  </data>
+  <data name="qr.a_new_device" xml:space="preserve">
+    <value>un dispositivo nuevo</value>
+  </data>
+  <data name="network.none" xml:space="preserve">
+    <value>No se detecta ninguna red activa.</value>
+  </data>
+  <data name="network.limited" xml:space="preserve">
+    <value>El acceso a la red local está limitado ahora.</value>
+  </data>
+  <data name="network.connected" xml:space="preserve">
+    <value>Conectado ({0}). Revisa Firewall de Windows si no aparecen los dispositivos cercanos.</value>
+  </data>
+  <data name="network.allowed_private" xml:space="preserve">
+    <value>Permitido en {0}. Haz clic en Permitir en el firewall para que Oyna también funcione solo si cambias a una red pública.</value>
+  </data>
+  <data name="network.allowed_all" xml:space="preserve">
+    <value>Permitido en Firewall de Windows en redes privadas y públicas ({0}).</value>
+  </data>
+  <data name="network.check_firewall" xml:space="preserve">
+    <value>Revisa Firewall de Windows si no aparecen los dispositivos cercanos.</value>
+  </data>
+  <data name="pairsheet.code_a11y" xml:space="preserve">
+    <value>Código {0}</value>
+  </data>
+  <data name="common.close" xml:space="preserve">
+    <value>Cerrar</value>
+  </data>
+  <data name="pairsheet.waiting" xml:space="preserve">
+    <value>Esperando a {0}…</value>
+  </data>
+  <data name="pairsheet.waiting_hello" xml:space="preserve">
+    <value>Esperando a {0}. Windows puede pedirte que lo confirmes con Windows Hello…</value>
+  </data>
+  <data name="pairsheet.use_code" xml:space="preserve">
+    <value>Usar este código</value>
+  </data>
+  <data name="sharebanner.title" xml:space="preserve">
+    <value>Oyna está compartiendo este PC</value>
+  </data>
+  <data name="tray.paused" xml:space="preserve">
+    <value>Oyna — Compartir en pausa</value>
+  </data>
+  <data name="tray.on" xml:space="preserve">
+    <value>Oyna — Compartir activado</value>
+  </data>
+  <data name="tray.off" xml:space="preserve">
+    <value>Oyna — Compartir desactivado</value>
+  </data>
+  <data name="viewerpair.asking" xml:space="preserve">
+    <value>Pidiendo a {0} que muestre un código…</value>
+  </data>
+  <data name="viewerpair.unreachable" xml:space="preserve">
+    <value>No se pudo conectar con {0}. Comprueba que Oyna está abierto en él e inténtalo de nuevo.</value>
+  </data>
+  <data name="viewerpair.refused" xml:space="preserve">
+    <value>No se añadió. {0} dijo que no o se acabó el tiempo. Inténtalo de nuevo.</value>
+  </data>
+  <data name="viewerpair.failed" xml:space="preserve">
+    <value>No se pudo añadir {0}. Inténtalo de nuevo.</value>
+  </data>
+  <data name="network.this_network" xml:space="preserve">
+    <value>esta red</value>
+  </data>
+  <data name="network.blocked_public" xml:space="preserve">
+    <value>Firewall de Windows está bloqueando los dispositivos cercanos porque {0} está configurada como pública. Haz clic en Permitir en el firewall para que Oyna funcione en redes privadas y públicas.</value>
+  </data>
+  <data name="network.blocked" xml:space="preserve">
+    <value>Firewall de Windows está bloqueando los dispositivos cercanos en {0}. Haz clic en Permitir en el firewall para que tus otros dispositivos puedan conectarse.</value>
+  </data>
+  <data name="main.beacon_tip" xml:space="preserve">
+    <value>{0}: haz clic para gestionarlo</value>
+  </data>
+  <data name="main.cant_look" xml:space="preserve">
+    <value>Oyna no puede buscar dispositivos en esta red ahora.</value>
+  </data>
+  <data name="main.watching" xml:space="preserve">
+    <value>Buscando dispositivos</value>
+  </data>
+  <data name="main.remove_from_list" xml:space="preserve">
+    <value>Quitar de esta lista</value>
+  </data>
+  <data name="main.old_version" xml:space="preserve">
+    <value>{0} tiene una versión antigua de Oyna. Actualiza Oyna allí y vuelve a abrirlo.</value>
+  </data>
+  <data name="main.turning_on" xml:space="preserve">
+    <value>Activando…</value>
+  </data>
+  <data name="main.share_failed" xml:space="preserve">
+    <value>No se pudo activar Compartir. Inténtalo de nuevo o envía un informe desde Configuración.</value>
+  </data>
+  <data name="main.turning_off" xml:space="preserve">
+    <value>Desactivando…</value>
+  </data>
+  <data name="main.share_stop_failed" xml:space="preserve">
+    <value>Compartir no se detuvo bien. Sal de Oyna desde la bandeja para asegurarte.</value>
+  </data>
+  <data name="main.match_on_now" xml:space="preserve">
+    <value>Activado en esta sesión. La pantalla de este PC se apaga mientras alguien mira.</value>
+  </data>
+  <data name="main.match_off_now" xml:space="preserve">
+    <value>Desactivado en esta sesión. Se usa la pantalla de este PC tal como está.</value>
+  </data>
+  <data name="main.match_on_next" xml:space="preserve">
+    <value>Activado para la próxima sesión. La pantalla de este PC se apagará mientras alguien mira.</value>
+  </data>
+  <data name="main.match_off_next" xml:space="preserve">
+    <value>Desactivado para la próxima sesión. Se usa la pantalla de este PC tal como está.</value>
+  </data>
+  <data name="main.driver_installed" xml:space="preserve">
+    <value>ViGEmBus está instalado.</value>
+  </data>
+  <data name="main.driver_missing" xml:space="preserve">
+    <value>No instalado. Los mandos de tus otros dispositivos no aparecerán en los juegos.</value>
+  </data>
+  <data name="main.driver_check_failed" xml:space="preserve">
+    <value>No se pudo comprobar el controlador de mandos. Los detalles están en el registro.</value>
+  </data>
+  <data name="main.driver_install_failed" xml:space="preserve">
+    <value>No se pudo abrir el instalador. Descarga ViGEmBus de github.com/ViGEm/ViGEmBus/releases.</value>
+  </data>
+  <data name="main.driver_download" xml:space="preserve">
+    <value>Esta versión no incluye el controlador. Descarga y ejecuta el instalador de ViGEmBus desde la página que se acaba de abrir y luego vuelve.</value>
+  </data>
+  <data name="main.driver_dialog_title" xml:space="preserve">
+    <value>Los mandos necesitan un pequeño controlador</value>
+  </data>
+  <data name="main.driver_install" xml:space="preserve">
+    <value>Instalar</value>
+  </data>
+  <data name="common.not_now" xml:space="preserve">
+    <value>Ahora no</value>
+  </data>
+  <data name="main.files_one" xml:space="preserve">
+    <value>1 archivo de tus dispositivos está en Descargas\Oyna.</value>
+  </data>
+  <data name="main.files_many" xml:space="preserve">
+    <value>{0} archivos de tus dispositivos están en Descargas\Oyna.</value>
+  </data>
+  <data name="main.share_paused" xml:space="preserve">
+    <value>En pausa. Tus dispositivos conservan la última imagen hasta que reanudes.</value>
+  </data>
+  <data name="main.share_on" xml:space="preserve">
+    <value>Activado. Este PC te pregunta antes de que alguien lo vea.</value>
+  </data>
+  <data name="main.share_on_one" xml:space="preserve">
+    <value>Activado. 1 dispositivo está mirando ahora.</value>
+  </data>
+  <data name="main.share_on_many" xml:space="preserve">
+    <value>Activado. {0} dispositivos están mirando ahora.</value>
+  </data>
+  <data name="main.beacon_paused" xml:space="preserve">
+    <value>Compartir este PC está en pausa</value>
+  </data>
+  <data name="main.beacon_watching" xml:space="preserve">
+    <value>Compartir este PC está activado ({0} mirando)</value>
+  </data>
+  <data name="main.share_stopped" xml:space="preserve">
+    <value>Compartir se detuvo. Vuelve a activarlo o envía un informe desde Configuración.</value>
+  </data>
+  <data name="main.send_files_to" xml:space="preserve">
+    <value>Enviar archivos a {0}</value>
+  </data>
+  <data name="main.send_files_bad" xml:space="preserve">
+    <value>Estos archivos no se pueden enviar desde aquí. Elige archivos guardados en este PC.</value>
+  </data>
+  <data name="main.sending_one" xml:space="preserve">
+    <value>Enviando {0} a {1}…</value>
+  </data>
+  <data name="main.sending_many" xml:space="preserve">
+    <value>Enviando {0} archivos a {1}…</value>
+  </data>
+  <data name="main.send_none_connected" xml:space="preserve">
+    <value>No hay ningún dispositivo conectado ahora. Conéctate desde tu teléfono e inténtalo de nuevo.</value>
+  </data>
+  <data name="main.send_busy" xml:space="preserve">
+    <value>Ya se están enviando archivos. Espera a que terminen e inténtalo de nuevo.</value>
+  </data>
+  <data name="main.the_device" xml:space="preserve">
+    <value>el dispositivo</value>
+  </data>
+  <data name="main.share_first" xml:space="preserve">
+    <value>Activa Compartir primero.</value>
+  </data>
+  <data name="main.pairing_open" xml:space="preserve">
+    <value>Se puede añadir un dispositivo nuevo durante dos minutos. Escanea el código QR con tu teléfono o elige este PC en el otro dispositivo.</value>
+  </data>
+  <data name="main.pairing_failed" xml:space="preserve">
+    <value>No se pudo permitir un dispositivo nuevo. Inténtalo de nuevo.</value>
+  </data>
+  <data name="main.paired_one" xml:space="preserve">
+    <value>1 dispositivo emparejado.</value>
+  </data>
+  <data name="main.paired_many" xml:space="preserve">
+    <value>{0} dispositivos emparejados.</value>
+  </data>
+  <data name="main.paired_open" xml:space="preserve">
+    <value>{0} Se puede añadir un dispositivo nuevo durante dos minutos.</value>
+  </data>
+  <data name="main.unnamed" xml:space="preserve">
+    <value>Dispositivo sin nombre</value>
+  </data>
+  <data name="main.perm_mine" xml:space="preserve">
+    <value>Mis dispositivos · Ver, controlar, portapapeles, archivos</value>
+  </data>
+  <data name="main.perm_view" xml:space="preserve">
+    <value>Ver</value>
+  </data>
+  <data name="main.perm_control" xml:space="preserve">
+    <value>Controlar</value>
+  </data>
+  <data name="main.these_devices" xml:space="preserve">
+    <value>estos dispositivos</value>
+  </data>
+  <data name="main.make_mine_failed" xml:space="preserve">
+    <value>No se pudo añadir {0} a Mis dispositivos. {1}</value>
+  </data>
+  <data name="main.remove_failed" xml:space="preserve">
+    <value>No se pudo quitar ese dispositivo. Inténtalo de nuevo.</value>
+  </data>
+  <data name="main.match_unavailable" xml:space="preserve">
+    <value>Todavía no disponible.</value>
+  </data>
+  <data name="main.match_needs_driver" xml:space="preserve">
+    <value>Necesita el controlador de pantalla virtual de Oyna, que no está instalado en este PC.</value>
+  </data>
+  <data name="main.match_off" xml:space="preserve">
+    <value>Desactivado. Se usa la pantalla de este PC tal como está.</value>
+  </data>
+  <data name="main.match_off_hint" xml:space="preserve">
+    <value>Actívalo para usar una pantalla con la forma de la del espectador cuando la suya sea más rápida que la de este PC.</value>
+  </data>
+  <data name="main.match_on" xml:space="preserve">
+    <value>Activado. Se usa cuando la pantalla del otro dispositivo es más rápida que la de este PC.</value>
+  </data>
+  <data name="main.match_on_hint" xml:space="preserve">
+    <value>Oyna añade una pantalla con la forma de la del espectador y usa solo esa, así el juego está en la pantalla que se envía. La pantalla de este PC se apaga hasta que termina la sesión y luego vuelve.</value>
+  </data>
+  <data name="main.report_copied" xml:space="preserve">
+    <value>Informe copiado. Pégalo en un correo o chat.</value>
+  </data>
+  <data name="main.need_address" xml:space="preserve">
+    <value>Escribe primero la dirección del otro dispositivo.</value>
+  </data>
+  <data name="main.old_version_first" xml:space="preserve">
+    <value>{0} tiene una versión antigua de Oyna. Actualiza Oyna allí primero.</value>
+  </data>
+  <data name="main.need_long_code" xml:space="preserve">
+    <value>Escribe el código largo que se muestra en el otro dispositivo.</value>
+  </data>
+  <data name="sessionwin.slower" xml:space="preserve">
+    <value>Usando una conexión más lenta</value>
+  </data>
+  <data name="sessionwin.auto_hide_menu" xml:space="preserve">
+    <value>Ocultar esta barra automáticamente</value>
+  </data>
+  <data name="sessionwin.display_n" xml:space="preserve">
+    <value>Pantalla {0}</value>
+  </data>
+  <data name="sessionwin.unmute" xml:space="preserve">
+    <value>Activar sonido</value>
+  </data>
+  <data name="sessionwin.no_presenter" xml:space="preserve">
+    <value>Esta versión no tiene un presentador de vídeo nativo.</value>
+  </data>
+  <data name="sessionwin.video_failed" xml:space="preserve">
+    <value>No se pudo iniciar el vídeo: {0}</value>
+  </data>
+  <data name="sessionwin.drop_caption" xml:space="preserve">
+    <value>Enviar al Mac</value>
+  </data>
+  <data name="sessionwin.no_folders" xml:space="preserve">
+    <value>Solo se pueden enviar archivos; las carpetas no son compatibles.</value>
+  </data>
+  <data name="sessionwin.drop_read_failed" xml:space="preserve">
+    <value>No se pudieron leer los archivos soltados: {0}</value>
+  </data>
+  <data name="sessionwin.sending_one" xml:space="preserve">
+    <value>Enviando 1 archivo…</value>
+  </data>
+  <data name="sessionwin.sending_many" xml:space="preserve">
+    <value>Enviando {0} archivos…</value>
+  </data>
+  <data name="sessionwin.sending_one_pct" xml:space="preserve">
+    <value>Enviando archivo… {0}%</value>
+  </data>
+  <data name="sessionwin.sending_many_pct" xml:space="preserve">
+    <value>Enviando {0} archivos… {1}%</value>
+  </data>
+  <data name="sessionwin.sending" xml:space="preserve">
+    <value>Enviando…</value>
+  </data>
+  <data name="sessionwin.files_done" xml:space="preserve">
+    <value>Envío de archivos terminado.</value>
+  </data>
+  <data name="sessionwin.cancelling" xml:space="preserve">
+    <value>Cancelando…</value>
+  </data>
+  <data name="sessionwin.err_tls" xml:space="preserve">
+    <value>No se pudo establecer la conexión segura. Puede que el otro dispositivo se haya restablecido. Vuelve a añadirlo desde su página Dispositivos.</value>
+  </data>
+  <data name="sessionwin.err_timeout" xml:space="preserve">
+    <value>El otro dispositivo tardó demasiado en responder. Comprueba que está encendido y en la misma red e inténtalo de nuevo.</value>
+  </data>
+  <data name="sessionwin.err_dropped" xml:space="preserve">
+    <value>Se perdió la conexión. Inténtalo de nuevo en un momento.</value>
+  </data>
+  <data name="sessionwin.err_no_answer" xml:space="preserve">
+    <value>El otro dispositivo está encendido pero no respondió. Puede que esté esperando a que alguien lo apruebe allí. Inténtalo de nuevo.</value>
+  </data>
+  <data name="sessionwin.err_refused" xml:space="preserve">
+    <value>El otro dispositivo no aceptó esta conexión. Vuelve a añadirlo desde su página Dispositivos.</value>
+  </data>
+  <data name="sessionwin.err_unreachable" xml:space="preserve">
+    <value>No se pudo abrir. Puede que esté en reposo o en otra red.</value>
+  </data>
+  <data name="sessionwin.desk_mode_chip" xml:space="preserve">
+    <value>Modo escritorio</value>
+  </data>
+  <data name="sessionwin.tearing_on" xml:space="preserve">
+    <value>Tearing activado</value>
+  </data>
+  <data name="sessionwin.tearing_cannot" xml:space="preserve">
+    <value>Esta pantalla no admite tearing</value>
+  </data>
+  <data name="sessionwin.tearing_off" xml:space="preserve">
+    <value>Tearing desactivado</value>
+  </data>
+  <data name="sessionwin.tearing_needs_fs" xml:space="preserve">
+    <value>El tearing necesita pantalla completa</value>
+  </data>
+  <data name="sessionwin.tearing_game" xml:space="preserve">
+    <value>El tearing es un ajuste del modo juego</value>
+  </data>
+  <data name="sessionwin.mouse_capture_failed" xml:space="preserve">
+    <value>No se pudo capturar el ratón en esta ventana.</value>
+  </data>
+  <data name="sessionwin.mouse_unlock" xml:space="preserve">
+    <value>Desbloquear ratón</value>
+  </data>
+  <data name="sessionwin.mouse_unlock_a11y" xml:space="preserve">
+    <value>Soltar el ratón capturado</value>
+  </data>
+  <data name="sessionwin.mouse_lock_a11y" xml:space="preserve">
+    <value>Capturar el ratón para apuntar en un juego</value>
+  </data>
+  <data name="main.driver_dialog_body" xml:space="preserve">
+    <value>Oyna muestra tus mandos a los juegos a través de ViGEmBus, un controlador gratuito y de código abierto. ¿Instalarlo ahora? Windows pedirá permiso una vez y desde entonces los mandos funcionarán.</value>
+  </data>
+  <data name="consent.claimed_wants_to_see" xml:space="preserve">
+    <value>Un dispositivo que se hace llamar “{0}” quiere ver tu pantalla</value>
+  </data>
+  <data name="devices.connected_now" xml:space="preserve">
+    <value>Conectado ahora</value>
+  </data>
+  <data name="devices.used_recently" xml:space="preserve">
+    <value>Usado en la última hora</value>
+  </data>
+  <data name="devices.used_hours" xml:space="preserve">
+    <value>Usado hace {0} h</value>
+  </data>
+  <data name="devices.used_yesterday" xml:space="preserve">
+    <value>Usado ayer</value>
+  </data>
+  <data name="devices.used_days" xml:space="preserve">
+    <value>Usado hace {0} días</value>
+  </data>
+  <data name="devices.never_used" xml:space="preserve">
+    <value>Aún sin usar</value>
+  </data>
+  <data name="devices.empty_help_title" xml:space="preserve">
+    <value>¿Todavía no aparece nada?</value>
+  </data>
+  <data name="devices.empty_help_body" xml:space="preserve">
+    <value>• Abre Oyna en el otro dispositivo y déjalo en la página Dispositivos.
+• Conecta los dos dispositivos a la misma Wi-Fi.
+• En Configuración de Windows, marca esta Wi-Fi como red privada.</value>
+  </data>
+  <data name="devices.empty_allow_firewall" xml:space="preserve">
+    <value>Permitir Oyna en el firewall</value>
+  </data>
+  <data name="onboarding.later" xml:space="preserve">
+    <value>Más tarde</value>
+  </data>
+  <data name="onboarding.step.name.failed" xml:space="preserve">
+    <value>No se pudo guardar ese nombre. Prueba uno más corto con letras y números.</value>
+  </data>
+  <data name="common.try_again" xml:space="preserve">
+    <value>Inténtalo de nuevo en un momento.</value>
+  </data>
+  <data name="devices.rename_named" xml:space="preserve">
+    <value>Cambiar el nombre de {0}</value>
+  </data>
+  <data name="devices.remove_named" xml:space="preserve">
+    <value>Quitar {0}</value>
   </data>
 </root>

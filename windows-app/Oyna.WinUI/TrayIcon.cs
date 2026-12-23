@@ -227,8 +227,8 @@ internal static unsafe class TrayIcon
         {
             var activeIcon = _sharing ? _icon : (_dimmedIcon != IntPtr.Zero ? _dimmedIcon : _icon);
             var tip = _sharing
-                ? (_paused ? "Oyna — Sharing paused" : "Oyna — Sharing is on")
-                : "Oyna — Sharing is off";
+                ? (_paused ? Strings.Get("tray.paused") : Strings.Get("tray.on"))
+                : Strings.Get("tray.off");
             return new NOTIFYICONDATAW
             {
                 cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),

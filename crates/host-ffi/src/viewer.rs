@@ -556,6 +556,13 @@ impl RemoteSession {
         self.handle.request_clipboard();
     }
 
+    /// Turn automatic clipboard sync on or off. The host offers it to a paired
+    /// device only and ignores it otherwise; with it on, every copy on the
+    /// host arrives through `on_clipboard` without asking.
+    pub fn set_clipboard_sync(&self, on: bool) {
+        self.handle.set_clipboard_sync(on);
+    }
+
     /// The displays the host can switch between; empty until it has sent its
     /// capabilities.
     pub fn displays(&self) -> Vec<ViewerDisplay> {

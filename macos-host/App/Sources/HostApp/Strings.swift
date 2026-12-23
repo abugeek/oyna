@@ -182,8 +182,6 @@ private enum LocalizationTables {
         "help.privacy_title": "Private & peer-to-peer",
         "help.privacy_body": "Connections go directly between your devices with end-to-end TLS encryption. Oyna collects no telemetry and sends no screen or input data to any server.",
         "hint.first_drop": "Tip: Drop files onto any open device window to send them directly.",
-        "whats_new.drop_title": "New in Oyna: Drop",
-        "whats_new.drop_body": "Send files to any connected device by dropping them onto its window.",
     ]
 
     private static let uz: [String: String] = [
@@ -310,8 +308,6 @@ private enum LocalizationTables {
         "help.privacy_title": "Maxfiy va to'g'ridan-to'g'ri",
         "help.privacy_body": "Ulanishlar to'g'ridan-to'g'ri qurilmalaringiz orasida shifrlangan TLS orqali amalga oshiriladi. Oyna telemetriya yig'maydi va serverga ma'lumot yubormaydi.",
         "hint.first_drop": "Maslahat: Fayllarni to'g'ridan-to'g'ri yuborish uchun ularni ochiq qurilma oynasiga tashlang.",
-        "whats_new.drop_title": "Oynada yangilik: Drop",
-        "whats_new.drop_body": "Ulangan qurilma oynasiga fayllarni tashlab yuboring.",
     ]
 
     private static let ru: [String: String] = [
@@ -438,8 +434,6 @@ private enum LocalizationTables {
         "help.privacy_title": "Приватность и P2P",
         "help.privacy_body": "Соединения идут напрямую между вашими устройствами с шифрованием TLS. Oyna не собирает телеметрию и не отправляет данные на серверы.",
         "hint.first_drop": "Совет: перетащите файлы в окно подключённого устройства, чтобы отправить их напрямую.",
-        "whats_new.drop_title": "Новое в Oyna: Drop",
-        "whats_new.drop_body": "Отправляйте файлы на подключённое устройство, просто перетащив их в его окно.",
     ]
 
     private static let es: [String: String] = [
@@ -540,7 +534,5 @@ private enum LocalizationTables {
         "help.privacy_title": "Privado y entre dispositivos",
         "help.privacy_body": "Las conexiones van directamente entre tus dispositivos con cifrado TLS de extremo a extremo. Oyna no recopila telemetría ni envía datos de pantalla o de entrada a ningún servidor.",
         "hint.first_drop": "Consejo: suelta archivos en la ventana de cualquier dispositivo abierto para enviarlos directamente.",
-        "whats_new.drop_title": "Novedad en Oyna: Soltar",
-        "whats_new.drop_body": "Envía archivos a cualquier dispositivo conectado soltándolos en su ventana.",
     ]
 }

@@ -529,6 +529,7 @@ async fn run_back_to_back_session_stress() {
         display_selector: None,
         cursor: None,
         drops: None,
+        coordinator: None,
     };
 
     let (shutdown, shutdown_rx) = watch::channel(false);

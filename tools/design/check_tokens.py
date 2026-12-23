@@ -37,6 +37,7 @@ def number(dimension: str) -> str:
 
 digits = number(value("type.pairing-digits"))
 card = number(value("radius.card"))
+panel = number(value("radius.panel"))
 wake_ms = number(value("motion.wake-timeout"))
 
 # (file, description, regex that must match)
@@ -53,10 +54,16 @@ expectations = [
      rf'name="brand_ivory">{value("canvas.light")}<'),
     ("ios-client/Sources/App/DevicesHome.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
     ("macos-host/App/Sources/HostApp/DevicesView.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
+    ("macos-host/App/Sources/HostApp/Brand.swift", "radius.card", rf"static let card: CGFloat = {card}\b"),
+    ("macos-host/App/Sources/HostApp/Brand.swift", "radius.panel", rf"static let panel: CGFloat = {panel}\b"),
     ("macos-host/App/Sources/HostApp/PromptPanel.swift", "type.pairing-digits", rf"OynaFont\.digits\(size: {digits}\)"),
     ("windows-app/Oyna.WinUI/PairingSheet.xaml", "type.pairing-digits", rf'FontSize="{digits}"'),
     ("android-client/app/src/main/java/oyna/abugeek/mobile/PairingSheet.kt", "type.pairing-digits", rf"TextAutoSize\.StepBased\(\d+\.sp, {digits}\.sp\)"),
     ("ios-client/Sources/App/DevicesHome.swift", "radius.card", rf"cornerRadius: {card}\b"),
+    ("ios-client/Sources/App/OynaBrand.swift", "radius.card", rf"static let card: CGFloat = {card}\b"),
+    ("ios-client/Sources/App/OynaBrand.swift", "radius.panel", rf"static let panel: CGFloat = {panel}\b"),
+    ("android-client/app/src/main/java/oyna/abugeek/mobile/ConsoleStyle.kt", "radius.card", rf"CARD_RADIUS_DP = {card}f"),
+    ("android-client/app/src/main/java/oyna/abugeek/mobile/ConsoleStyle.kt", "radius.panel", rf"PANEL_RADIUS_DP = {panel}f"),
     ("android-client/app/src/main/java/oyna/abugeek/mobile/ConnectActivity.kt", "motion.wake-timeout",
      "WAKE_TIMEOUT_MS = " + f"{int(wake_ms):_}".replace("_", "_?") + "L"),
 ]

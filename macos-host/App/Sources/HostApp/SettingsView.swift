@@ -12,6 +12,13 @@ struct SettingsView: View {
     let report: () -> String
 
     @State private var developer = DeveloperMode.isOn
+    /// The login-window and wake switches go through the privileged helper,
+    /// which only answers a copy of Oyna signed with an Apple certificate.
+    private let signed = CallerCheck.thisProcessCanUsePrivilegedHelper
+    private var unsignedNote: String {
+        L("settings.needs_signed_build",
+          "Needs a copy of Oyna signed with an Apple developer certificate. This copy is unsigned.")
+    }
     @State private var deviceNameDraft = ""
     @State private var nameStatus: String?
     @State private var nameIsError = false
@@ -45,7 +52,8 @@ struct SettingsView: View {
                                 nameStatus = L("settings.device_name_saved", "Saved")
                             } catch {
                                 nameIsError = true
-                                nameStatus = "\(error)"
+                                print("settings: set device name failed: \(error)")
+                                nameStatus = L("onboarding.name_failed", "Couldn't save that name. Try a shorter one with letters and numbers.")
                             }
                         }
                         .disabled(!canSaveName)
@@ -82,8 +90,8 @@ struct SettingsView: View {
                         get: { model.loginWindowInstalled },
                         set: { model.setLoginWindowAccess($0) }
                     ))
-                    .disabled(!model.isRunning || model.loginWindowBusy)
-                    Text(model.loginWindowStatus
+                    .disabled(!signed || !model.isRunning || model.loginWindowBusy)
+                    Text(!signed ? unsignedNote : model.loginWindowStatus
                          ?? L("settings.login_window_footer",
                               "So your devices can reach this Mac after a restart, before anyone signs in."))
                         .font(.caption)
@@ -95,7 +103,7 @@ struct SettingsView: View {
             Section(L("settings.privacy", "Privacy")) {
                 OpensRow(title: L("settings.stored_data", "What Oyna stores")) { showsStored = true }
                 Button(L("stored.forget_button", "Forget Everything…"), role: .destructive) {
-                    forgetProblem = ForgetEverything.ask { if model.isRunning { model.stop() } }
+                    forgetProblem = ForgetEverything.ask()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.red)
@@ -137,15 +145,19 @@ struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("settings.wake", "Wake from your other devices"))
-                    Text(L("settings.wake_footer", "This Mac sleeps deeply and can't be woken from the network yet."))
+                    Text(signed
+                         ? L("settings.wake_footer", "This Mac sleeps deeply and can't be woken from the network yet.")
+                         : unsignedNote + " " + L("settings.wake_manual",
+                                                  "You can turn on “Wake for network access” in System Settings > Battery or Energy."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button(model.energyBusy ? L("menu.energy_turning_on", "Turning on…") : L("settings.turn_on", "Turn On")) {
                     model.enableWakeForNetwork()
                 }
-                .disabled(model.energyBusy)
+                .disabled(!signed || model.energyBusy)
             }
         } else if model.energy != nil {
             LabeledContent(L("settings.wake", "Wake from your other devices"), value: L("settings.on", "On"))

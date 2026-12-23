@@ -3,6 +3,7 @@
     x:Class="Oyna.WinUI.SessionWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Oyna.WinUI"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -60,8 +61,8 @@
                         Typography.NumeralAlignment="Tabular"
                         TextTrimming="CharacterEllipsis"
                         TextWrapping="NoWrap"
-                        Text="Connecting…"
-                        AutomationProperties.Name="Connection metrics"
+                        local:Loc.Text="quality.connecting"
+                        local:Loc.AutomationName="sessionwin.metrics_a11y"
                         AutomationProperties.LiveSetting="Off"
                         IsTextScaleFactorEnabled="True" />
                 </Grid>
@@ -79,15 +80,15 @@
                         FontSize="12"
                         TextWrapping="Wrap"
                         MaxWidth="360"
-                        AutomationProperties.Name="File transfer status"
+                        local:Loc.AutomationName="sessionwin.file_status_a11y"
                         AutomationProperties.LiveSetting="Polite" />
                     <Button
                         x:Name="CancelFilesButton"
-                        Content="Cancel"
+                        local:Loc.Content="common.cancel"
                         Click="CancelFiles_Click"
                         Padding="8,2"
                         FontSize="12"
-                        AutomationProperties.Name="Cancel the file transfer" />
+                        local:Loc.AutomationName="sessionwin.cancel_files_a11y" />
                 </StackPanel>
                 <ScrollViewer
                     x:Name="TopBarActionsScroll"
@@ -110,49 +111,49 @@
                         Foreground="#A0A0A0"
                         FontSize="11"
                         Visibility="Collapsed"
-                        AutomationProperties.Name="Tearing status"
+                        local:Loc.AutomationName="sessionwin.tearing_note_a11y"
                         AutomationProperties.LiveSetting="Polite"
                         IsTextScaleFactorEnabled="True" />
                     <Button
                         x:Name="SendFilesButton"
-                        Content="Send files…"
+                        local:Loc.Content="session.send_files"
                         Click="SendFiles_Click"
-                        Padding="10,4"
+                        Padding="12,6"
                         FontSize="12"
-                        AutomationProperties.Name="Send files to the other device"
+                        local:Loc.AutomationName="sessionwin.send_files_a11y"
                         AutomationProperties.AutomationId="SendFilesButton" />
                     <Button
                         x:Name="FullScreenButton"
-                        Content="Full screen"
+                        local:Loc.Content="sessionwin.full_screen"
                         Click="FullScreen_Click"
-                        Padding="10,4"
+                        Padding="12,6"
                         FontSize="12"
-                        AutomationProperties.Name="Full screen: lets a variable refresh display follow the stream" />
+                        local:Loc.AutomationName="sessionwin.full_screen_a11y" />
                     </StackPanel>
                 </ScrollViewer>
                 <Button
                     x:Name="TopBarOverflowButton"
                     Grid.Column="3"
                     Click="TopBarOverflow_Click"
-                    Padding="10,4"
-                    ToolTipService.ToolTip="More"
-                    AutomationProperties.Name="More session actions">
+                    Padding="12,6"
+                    local:Loc.ToolTip="sessionwin.top_bar_overflow_tip"
+                    local:Loc.AutomationName="sessionwin.top_bar_overflow_a11y">
                     <FlyoutBase.AttachedFlyout>
                         <Flyout x:Name="SoundFlyout" Placement="Bottom">
                             <StackPanel Spacing="8" MinWidth="200">
                                 <ToggleButton
                                     x:Name="MuteButton"
-                                    Content="Mute"
+                                    local:Loc.Content="sessionwin.mute"
                                     Click="Mute_Click"
                                     HorizontalAlignment="Stretch"
-                                    AutomationProperties.Name="Mute the other device's sound" />
+                                    local:Loc.AutomationName="sessionwin.mute_a11y" />
                                 <Slider
                                     x:Name="VolumeSlider"
                                     Minimum="0"
                                     Maximum="100"
                                     Value="100"
                                     ValueChanged="Volume_ValueChanged"
-                                    AutomationProperties.Name="Volume" />
+                                    local:Loc.AutomationName="sessionwin.volume_slider_a11y" />
                             </StackPanel>
                         </Flyout>
                     </FlyoutBase.AttachedFlyout>
@@ -161,12 +162,12 @@
                 <Button
                     x:Name="DisconnectButton"
                     Grid.Column="4"
-                    Content="End session"
+                    local:Loc.Content="sessionwin.disconnect"
                     Click="Disconnect_Click"
-                    Padding="12,4"
+                    Padding="14,6"
                     FontSize="12"
                     Margin="6,0,0,0"
-                    AutomationProperties.Name="End the session" />
+                    local:Loc.AutomationName="sessionwin.disconnect_a11y" />
                 <!-- State holders for the actions that live in More. They are
                      never shown; the menu reads and drives them so the session
                      code keeps one source of truth for each control. -->
@@ -177,30 +178,30 @@
                     <StackPanel
                         x:Name="ModeSwitch"
                         Visibility="Collapsed"
-                        AutomationProperties.Name="Session mode">
+                        local:Loc.AutomationName="sessionwin.mode_switch_a11y">
                         <RadioButton
                             x:Name="DeskModeButton"
-                            Content="Desk"
+                            local:Loc.Content="sessionwin.desk_mode"
                             GroupName="SessionMode"
                             Checked="DeskMode_Checked" />
                         <RadioButton
                             x:Name="GameModeButton"
-                            Content="Game"
+                            local:Loc.Content="sessionwin.game_mode"
                             GroupName="SessionMode"
                             Checked="GameMode_Checked" />
                         <RadioButton
                             x:Name="AutoModeButton"
-                            Content="Auto"
+                            local:Loc.Content="sessionwin.auto_mode"
                             GroupName="SessionMode"
                             Checked="AutoMode_Checked" />
                     </StackPanel>
                     <!-- Phase 3 plan 07 M2: the manual override. Game mode also
                          captures on a click into the picture. -->
-                    <Button x:Name="MouseLockButton" Content="Lock mouse" Click="MouseLock_Click" />
-                    <Button x:Name="FallbackTcpButton" Content="Use TCP" Click="FallbackTcp_Click" />
-                    <ToggleButton x:Name="DetailsToggleButton" Content="Details" Click="DetailsToggle_Click" AutomationProperties.AutomationId="DetailsToggleButton" />
-                    <ToggleButton x:Name="AutoHideButton" Content="Auto-hide bar" IsChecked="True" Click="AutoHide_Click" AutomationProperties.AutomationId="AutoHideButton" />
-                    <Button x:Name="PauseButton" Content="Pause" Click="Pause_Click" />
+                    <Button x:Name="MouseLockButton" local:Loc.Content="sessionwin.mouse_lock" Click="MouseLock_Click" />
+                    <Button x:Name="FallbackTcpButton" local:Loc.Content="sessionwin.fallback_tcp" Click="FallbackTcp_Click" />
+                    <ToggleButton x:Name="DetailsToggleButton" local:Loc.Content="session.details_toggle" Click="DetailsToggle_Click" AutomationProperties.AutomationId="DetailsToggleButton" />
+                    <ToggleButton x:Name="AutoHideButton" local:Loc.Content="session.auto_hide" IsChecked="True" Click="AutoHide_Click" AutomationProperties.AutomationId="AutoHideButton" />
+                    <Button x:Name="PauseButton" local:Loc.Content="banner.pause" Click="Pause_Click" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -209,7 +210,7 @@
             <SwapChainPanel
                 x:Name="VideoPanel"
                 SizeChanged="VideoPanel_SizeChanged"
-                AutomationProperties.Name="Remote screen" />
+                local:Loc.AutomationName="sessionwin.video_a11y" />
             <Grid
                 x:Name="InputLayer"
                 Background="Transparent"
@@ -273,8 +274,8 @@
                         TextWrapping="Wrap"
                         Foreground="#F0F0F0"
                         FontSize="14"
-                        Text="Waiting for the first frame…"
-                        AutomationProperties.Name="Session status"
+                        local:Loc.Text="sessionwin.hint"
+                        local:Loc.AutomationName="sessionwin.hint_a11y"
                         AutomationProperties.LiveSetting="Polite"
                         IsTextScaleFactorEnabled="True" />
                 </StackPanel>
@@ -325,8 +326,8 @@
                     VerticalAlignment="Center"
                     Foreground="#F0F0F0"
                     FontSize="12"
-                    Text="Mouse captured — Ctrl+Alt to release"
-                    AutomationProperties.Name="The mouse is captured. Press Control and Alt to release it."
+                    local:Loc.Text="sessionwin.mouse_captured_ctrl_alt"
+                    local:Loc.AutomationName="sessionwin.the_mouse_is_captured_a11y"
                     AutomationProperties.LiveSetting="Polite"
                     IsTextScaleFactorEnabled="True" />
             </Border>
@@ -348,7 +349,7 @@
                     FontSize="12"
                     Typography.NumeralAlignment="Tabular"
                     IsTextScaleFactorEnabled="True"
-                    AutomationProperties.Name="Telemetry overlay" />
+                    local:Loc.AutomationName="sessionwin.hud_a11y" />
             </Border>
             <!-- Phase 3 plan 02 M3: the chip an automatic switch shows for three
                  seconds, with an Undo that pins Desk mode. -->
@@ -369,17 +370,17 @@
                         VerticalAlignment="Center"
                         Foreground="#F0F0F0"
                         FontSize="12"
-                        Text="Game mode"
-                        AutomationProperties.Name="Session mode changed"
+                        local:Loc.Text="sessionwin.mode_chip"
+                        local:Loc.AutomationName="sessionwin.mode_chip_a11y"
                         AutomationProperties.LiveSetting="Polite"
                         IsTextScaleFactorEnabled="True" />
                     <Button
                         x:Name="ModeChipUndo"
-                        Content="Undo"
+                        local:Loc.Content="sessionwin.mode_chip_undo"
                         Click="ModeChipUndo_Click"
                         Padding="8,2"
                         FontSize="12"
-                        AutomationProperties.Name="Undo the automatic mode change and stay in desk mode" />
+                        local:Loc.AutomationName="sessionwin.mode_chip_undo_a11y" />
                 </StackPanel>
             </Border>
             <Border
@@ -397,7 +398,7 @@
                     TextAlignment="Center"
                     Foreground="#E8E8E8"
                     FontSize="18"
-                    Text="Drop files to send them to the other device" />
+                    local:Loc.Text="sessionwin.drop_files_to_send" />
             </Border>
         </Grid>
     </Grid>

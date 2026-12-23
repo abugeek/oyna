@@ -42,6 +42,8 @@ uniffi::setup_scaffolding!();
 
 pub mod link;
 pub mod phone_files;
+#[cfg(unix)]
+pub mod phone_receive;
 
 /// Takes a lock, ignoring poisoning.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

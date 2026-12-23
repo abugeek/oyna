@@ -254,6 +254,16 @@ impl From<oc::PairingTier> for PairingChoice {
     }
 }
 
+/// A one-off access request, named for the person who answers it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ApprovalRequestInfo {
+    /// The device asking, as it names itself, cleaned to one short line.
+    pub requester_name: String,
+    pub requester_platform: Platform,
+    /// This person's own device the request is for.
+    pub host_name: String,
+}
+
 /// What a peer may do to or with this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct Permissions {
@@ -1333,6 +1343,24 @@ impl Core {
             )
             .map_err(trust_error)?;
         Ok(request.encode())
+    }
+
+    /// Approving device: who asks to use which of this person's devices.
+    /// Show both names and ask before calling [`approve`](Self::approve);
+    /// fails the same way `approve` would (unknown host, expired request).
+    pub fn describe_approval_request(
+        &self,
+        request: Vec<u8>,
+    ) -> Result<ApprovalRequestInfo, CoreError> {
+        let request = oc::ApprovalRequest::decode(&request).map_err(trust_error)?;
+        let summary = lock(&self.trust)?
+            .describe_approval(&request, now_secs())
+            .map_err(trust_error)?;
+        Ok(ApprovalRequestInfo {
+            requester_name: summary.requester_name,
+            requester_platform: summary.requester_platform.into(),
+            host_name: summary.host_name,
+        })
     }
 
     /// Approving device: answers a request about a host it trusts. Asks the

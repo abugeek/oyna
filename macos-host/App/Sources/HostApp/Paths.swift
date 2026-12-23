@@ -45,7 +45,7 @@ enum OynaPaths {
 
 
 /// The name other devices see for this Mac: what the person calls it in System
-/// Settings → General → About ("Abdullah's Mac mini"). Used as the friendly
+/// Settings → General → About ("Jordan's Mac mini"). Used as the friendly
 /// guess until the person chooses a name in onboarding or Settings.
 enum DeviceName {
     static var thisMac: String {

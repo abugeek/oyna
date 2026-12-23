@@ -8,7 +8,7 @@ import OynaHostKit
 /// knows the offer is live and can see how long it lasts.
 struct PairingWindow: View {
     let expiresAt: Date
-    /// The code a phone scans, or `nil` when the host could not make one.
+    /// The code a phone scans, as it is now, or `nil` when the host could not make one.
     ///
     /// A host that cannot draw a code still pairs: the person compares the six
     /// digits instead, which is what this window did before there was a QR.
@@ -42,8 +42,8 @@ struct PairingWindow: View {
                 Image(systemName: "timer")
                     .foregroundStyle(.secondary)
                 Text(remaining > 0
-                     ? LF("pairing_window.closes_in", "Offer closes in %@", timeText)
-                     : L("pairing_window.closed", "Offer closed"))
+                     ? LF("pairing_window.closes_in", "Code expires in %@", timeText)
+                     : L("pairing_window.closed", "This code has expired. Close this window and choose Add a device… for a new one."))
                     .monospacedDigit()
             }
         }

@@ -40,7 +40,7 @@
 "onboarding.start_at_login" = "Tizimga kirganimda Oynani ishga tushirish";
 "onboarding.pair_first_body" = "Shu Wi-Fi tarmog'idagi boshqa qurilmada Oynani oching, so'ng Yaqin atrofdan tanlang yoki bu Mac kodini ko'rsating.";
 "onboarding.find_nearby" = "Yaqin qurilmalarni topish";
-"onboarding.show_pairing_code" = "Bu Mac juftlash kodini / QR ko'rsatish";
+"onboarding.show_pairing_code" = "Telefon yoki planshet uchun kod ko‘rsatish";
 
 /* MARK: - Pairing & tiers (task 27) */
 
@@ -110,8 +110,6 @@
 "help.privacy_title" = "Maxfiy va to'g'ridan-to'g'ri";
 "help.privacy_body" = "Ulanishlar to'g'ridan-to'g'ri qurilmalaringiz orasida shifrlangan TLS orqali amalga oshiriladi. Oyna telemetriya yig'maydi va serverga ma'lumot yubormaydi.";
 "hint.first_drop" = "Maslahat: Fayllarni to'g'ridan-to'g'ri yuborish uchun ularni ochiq qurilma oynasiga tashlang.";
-"whats_new.drop_title" = "Oynada yangilik: Drop";
-"whats_new.drop_body" = "Ulangan qurilma oynasiga fayllarni tashlab yuboring.";
 "session.display" = "Ekran";
 "session.display_number" = "Ekran %@";
 "handoff.not_paired" = "Bu qurilma hali bu Mac bilan juftlanmagan. Avval uni shu yerda qo‘shing.";
@@ -227,8 +225,8 @@
 "onboarding.wake_body" = "Bu Mac'ni boshqa qurilmadan uyg'otish uchun “Wake for network access” yoqilgan bo'lishi kerak. Holati Sozlamalarda ko'rinadi.";
 "pair_sheet.code_label" = "Kod %@";
 "pair_sheet.type_placeholder" = "Boshqa ekrandagi olti raqam";
-"pairing_window.closed" = "Vaqt tugadi";
-"pairing_window.closes_in" = "Qolgan vaqt: %@";
+"pairing_window.closed" = "Bu kodning muddati tugadi. Oynani yoping va yangisi uchun «Qurilma qo'shish…»ni tanlang.";
+"pairing_window.closes_in" = "Kod %@ dan keyin eskiradi";
 "pairing_window.instructions" = "Boshqa qurilmangizda shu Mac'ni tanlang va u ko'rsatgan kodni solishtiring.";
 "pairing_window.qr" = "Qurilma qo'shish kodi";
 "pairing_window.qr_hint" = "Buni boshqa qurilmadagi Oyna ilovasi bilan skanerlang.";
@@ -276,7 +274,6 @@
 "stored.forget_confirm" = "Hammasini unutish";
 "stored.forget_message" = "Bu Mac kalitlari, saqlangan qurilmalari, Mening qurilmalarim ro'yxati va jurnallari o'chiriladi, sozlash esa boshidan boshlanadi.\n\nBoshqa qurilmalaringizda bu Mac haqidagi eski yozuv uni o'sha yerda olib tashlaguningizcha qoladi.";
 "stored.forget_title" = "Bu Mac'da hammasi unutilsinmi?";
-"stored.forgotten_message" = "Hozir Oyna yopiladi. Boshidan sozlash uchun uni qayta oching.";
 "stored.forgotten_title" = "Hammasi unutildi";
 "stored.ok" = "OK";
 "stored.reveal_folder" = "Jildni ko'rsatish";
@@ -386,3 +383,27 @@
 "show.failed_detail" = "U yerda Oynani ochib, qayta urinib koʻring.";
 "show.said_no" = "%@ rad etdi";
 "%@ wants to show you its screen" = "%@ sizga ekranini koʻrsatmoqchi";
+
+/* UI pass, Dec 2026 */
+"hint.got_it" = "Tushunarli";
+"devices_manage.empty_title" = "Hali qurilmalar yo‘q";
+"devices_manage.empty_body" = "Qo‘shgan qurilmalaringiz shu yerda chiqadi. «Qurilmalar»ni oching va «Qurilma qo‘shish…»ni tanlang yoki yaqinda chiqqan qurilmani bosing.";
+"onboarding.name_failed" = "Bu nom saqlanmadi. Harf va raqamlardan iborat qisqaroq nom kiriting.";
+"card.opens_this_mac" = "Ulangan · U yerdan bu Mac’ni ochadi";
+"card.open_from_there" = "Bu Mac'dan foydalanish yoki ekranini shu yerda ko'rsatish uchun %@ da Oynani oching.";
+"send_files.button" = "Fayllarni yuborish…";
+"settings.needs_signed_build" = "Apple dasturchi sertifikati bilan imzolangan Oyna nusxasi kerak. Bu nusxa imzolanmagan.";
+"settings.wake_manual" = "«Tarmoqqa kirish uchun uyg‘otish»ni Tizim sozlamalari > Batareya yoki Energiya bo‘limida yoqishingiz mumkin.";
+"stored.forgotten_restart" = "Oyna hozir qayta ochiladi, uni boshidan sozlashingiz mumkin.";
+"onboarding.local_network_denied" = "O‘chirilgan, shuning uchun Oyna qurilmalaringizni topa olmaydi. «Mahalliy tarmoq» bo‘limida Oyna’ni yoqing.";
+"send_files.prompt" = "Yuborish";
+"send_files.message" = "Ulangan qurilmaga yuboriladigan fayllarni tanlang.";
+"send_files.sending_one" = "%@ ga 1 ta fayl yuborilmoqda…";
+"send_files.sending_many" = "%2$@ ga %1$d ta fayl yuborilmoqda…";
+"send_files.busy" = "Fayllar allaqachon yo‘lda. Ular yetib borgach qayta urinib ko‘ring.";
+"send_files.no_device" = "Avval qurilmalaringizdan biridan ulaning, keyin unga fayl yuboring.";
+"card.connected_now" = "Hozir ulangan";
+"devices.empty_body_add" = "Xuddi shu Wi-Fi’dagi kompyuterlar bu yerda o‘zi chiqadi. Telefon yoki planshet qo‘shish uchun unga shu Mac’dan kod ko‘rsating.";
+"devices.local_network_off" = "Oyna uchun mahalliy tarmoq o‘chirilgan, shuning uchun yaqindagi qurilmalar bu yerda chiqmaydi.";
+/* UI pass, Dec 2026 */
+"this_mac.add_device" = "Qurilma qo‘shish…";

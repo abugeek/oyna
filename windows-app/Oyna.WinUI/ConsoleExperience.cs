@@ -77,7 +77,7 @@ internal static class ConsoleExperience
 
     internal static string FormatUnreachableMessage(string? deviceName, string? language = null)
     {
-        var label = string.IsNullOrWhiteSpace(deviceName) ? "This device" : deviceName.Trim();
+        var label = string.IsNullOrWhiteSpace(deviceName) ? Strings.Get("console.this_device") : deviceName.Trim();
         var template = Strings.Get("session.unreachable", language);
         return string.Format(System.Globalization.CultureInfo.CurrentCulture, template, label);
     }

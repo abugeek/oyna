@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -179,11 +180,13 @@ private fun PermissionsBanner(onDismiss: () -> Unit, onReview: () -> Unit) {
     }
 }
 
+private const val EMPTY_HELP_AFTER_MS = 20_000L
+
 @Composable
 private fun EmptyDevices(failed: Boolean, onScan: () -> Unit, onAddress: () -> Unit) {
     val background = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surface else Color(ConsoleStyle.ivory(LocalContext.current))
     Column(
-        Modifier.fillMaxWidth().background(background, RoundedCornerShape(28.dp))
+        Modifier.fillMaxWidth().background(background, MaterialTheme.shapes.large)
             .padding(32.dp, 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
@@ -196,7 +199,17 @@ private fun EmptyDevices(failed: Boolean, onScan: () -> Unit, onAddress: () -> U
             textAlign = TextAlign.Center,
         )
         Button(onClick = onScan) { Text(stringResource(R.string.add_scan)) }
-        if (!failed) LookingNearby()
+        if (!failed) {
+            LookingNearby()
+            // After a while with nothing found, say what usually fixes it.
+            var waited by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(EMPTY_HELP_AFTER_MS)
+                waited = true
+            }
+            if (waited) Text(stringResource(R.string.empty_help),
+                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        }
         TextButton(onClick = onAddress) { Text(stringResource(R.string.settings_open_address)) }
     }
 }
@@ -501,10 +514,10 @@ private fun CardBody(card: DeviceCardUi, featured: Boolean, trailing: @Composabl
         Column(modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(card.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val dot = when {
-                card.loginWindow -> Color(0xFFF59E0B)
-                !card.known -> Color(0xFF55C6BE)
-                card.online -> Color(0xFF22C55E)
-                else -> Color(0xFF8A949E)
+                card.loginWindow -> colorResource(R.color.status_caution)
+                !card.known -> MaterialTheme.colorScheme.primary
+                card.online -> colorResource(R.color.status_ready)
+                else -> MaterialTheme.colorScheme.outline
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(8.dp).background(dot, CircleShape))

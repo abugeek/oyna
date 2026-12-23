@@ -61,6 +61,10 @@ class SettingsSheet(private val activity: ConnectActivity) {
             Choice(R.string.touch_mode, TouchMode.entries.map { stringResource(it.label) },
                 TouchMode.load(activity).ordinal) { TouchMode.save(activity, TouchMode.entries[it]) }
             RowItem(stringResource(R.string.settings_controllers)) { showControllers() }
+            Toggle(R.string.settings_clipboard_sync, ClipboardSyncSetting.isOn(activity),
+                { if (it) R.string.settings_clipboard_sync_on else R.string.settings_clipboard_sync_off }) {
+                ClipboardSyncSetting.set(activity, it)
+            }
         }
         Section(R.string.settings_privacy)
         RowGroup {

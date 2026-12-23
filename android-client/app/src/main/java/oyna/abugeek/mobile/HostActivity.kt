@@ -1,8 +1,6 @@
 package oyna.abugeek.mobile
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -56,14 +54,16 @@ class HostActivity : androidx.activity.ComponentActivity() {
                             Text(if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true))
                                 "Pairing uses a code both screens compare. Press \"New pairing offer\" before adding a device."
                                 else "Pairing is off.")
-                            Action(R.string.console_copy) { copyCode() }
                         }
                         Action(R.string.console_new_code, enabled = !sharing) {
                             if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) {
                                 runCatching { DeviceCore.get(this@HostActivity).openPairingOffer() }
                                     .onSuccess { status = "Pairing offer open until $it" }
                                     .onFailure { status = "Could not open an offer: $it" }
-                            } else PairingStore(this@HostActivity).rotateToken()
+                            } else {
+                                // Nothing checks a code with pairing off, so say so instead of pretending.
+                                status = getString(R.string.console_pairing_off_no_offer)
+                            }
                         }
                         Text(accessibility)
                         Action(R.string.console_enable_control) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -98,12 +98,6 @@ class HostActivity : androidx.activity.ComponentActivity() {
                 checked = it
             }
         }
-    }
-
-    private fun copyCode() {
-        val code = PairingStore(this).pairingCode
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Oyna pairing code", code))
-        status = "Pairing code copied."
     }
 
     private fun requestCapture() {

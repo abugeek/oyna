@@ -4,7 +4,7 @@ Both directions rendered real desktops through Oyna's Tauri app. These are live 
 
 ## Windows → Mac mini
 
-- Connected using Devices → Mac mini OynaStream (`192.168.1.3:5901`) → Connect.
+- Connected using Devices → Mac mini OynaStream (`MAC_IP:5901`) → Connect.
 - Initial attempts failed: first the Mac was locked, then a host launched directly over SSH received ScreenCaptureKit error -3801 (capture permission denied).
 - Launching the same host through the Mac's existing desktop Terminal launcher passed the capture permission preflight and allowed streaming. This establishes a launch-context permission difference, not a need to delete either allowlist entry.
 - Visually verified the real Mac desktop at 1920×1080, H.264/UDP. Clicked TextEdit and verified it came to the foreground. Later verified corrected pointer geometry by clicking Scan Network in the Mac app without moving its window.
@@ -14,7 +14,7 @@ Both directions rendered real desktops through Oyna's Tauri app. These are live 
 
 ## Mac mini → Windows
 
-- Built and launched the full Oyna.app on the Mac; Windows hosting was started using Share Screen → Start Sharing Screen, on `192.168.1.5:5901`.
+- Built and launched the full Oyna.app on the Mac; Windows hosting was started using Share Screen → Start Sharing Screen, on `WIN_PC_IP:5901`.
 - First failure: fallback discovery labelled the PIN-protected host unpaired. Client sent plaintext; Windows logged a TLS invalid-content-type error and Mac showed EOF. Fixed unknown security handling and visually verified the new PIN prompt.
 - Second failure: PIN authentication succeeded (`tls+udp`), but the viewer was black. Windows repeatedly destroyed/recreated NVENC sessions on `NeedMoreInput`. Quality presets inherited lookahead, incompatible with the synchronous single-input-surface pipeline. Disabled lookahead and enabled zero reorder delay; added a regression test preserving unrelated spatial AQ flags.
 - Final session authenticated at 10:59:01 and ended at 11:00:51 local time (about 110 seconds). Mac Oyna visibly rendered the Windows desktop. Observed its UI at approximately 60–61 received fps; Windows logged approximately 60 encoded fps and 2.4–3.9 ms encode time in later samples. These are not display-presentation or glass-to-glass measurements.

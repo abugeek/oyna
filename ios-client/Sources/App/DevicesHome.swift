@@ -3,7 +3,6 @@ import OynaStreamCore
 import PhotosUI
 import SwiftUI
 import UIKit
-import UserNotifications
 
 /// The home of the app (§4): Devices, This device and Settings, the same
 /// three places on every platform. The tab bar on iPhone becomes a glass
@@ -263,7 +262,6 @@ struct DevicesPage: View {
     @State private var wakingID: String?
     @State private var wakeMessage: String?
     @State private var staleDevices: [TrustedDevice] = []
-    @State private var notificationsDenied = false
     @State private var actionError: String?
     /// Live pictures of the person's own nearby devices (wire command 30).
     @State private var previews = CardPreviews()
@@ -286,7 +284,8 @@ struct DevicesPage: View {
         [GridItem(.adaptive(minimum: sizeClass == .regular ? 320 : 220), spacing: 14)]
     }
 
-    var body: some View {
+    // In three parts: as one expression it is too long for the compiler.
+    @ViewBuilder private var page: some View {
         let all = cards
         let knownMine = all.filter { $0.isKnown && $0.isMine }
         let knownSaved = all.filter { $0.isKnown && !$0.isMine }
@@ -296,7 +295,7 @@ struct DevicesPage: View {
 
         Group {
             if all.isEmpty && visibleStaleDevices.isEmpty && session.tierMismatchNotice == nil
-                && session.discovery.localNetworkPermission != .denied && !notificationsDenied {
+                && session.discovery.localNetworkPermission != .denied {
                 EmptyDevicesView { adds = true }
             } else {
                 ScrollView {
@@ -360,6 +359,10 @@ struct DevicesPage: View {
                 }
             }
         }
+    }
+
+    private var pageWithAlerts: some View {
+        page
         .alert("Rename on this device", isPresented: Binding(
             get: { renaming != nil },
             set: { if !$0 { renaming = nil } }
@@ -406,23 +409,21 @@ struct DevicesPage: View {
         } message: { card in
             Text("\(card.name) isn't sharing right now. Turn on sharing on \(card.name) to connect.")
         }
+    }
+
+    var body: some View {
+        pageWithAlerts
         .onChange(of: session.isConnecting) { if !session.isConnecting { openingID = nil } }
         .onChange(of: session.pairedCount) { bloomID = openingID }
         .onChange(of: session.deviceRefreshToken) { reloadCoreState() }
-        .onChange(of: requestedID, initial: true) {
-            guard let id = requestedID else { return }
-            requestedID = nil
-            if let card = cards.first(where: { $0.id == id }) { open(card) }
-        }
+        .onChange(of: requestedID, initial: true) { openRequested() }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 reloadCoreState()
-                Task { await refreshPermissions() }
             }
         }
         .task {
             reloadCoreState()
-            await refreshPermissions()
         }
         .task {
             // Each card is asked at most every 30 s; this only looks for cards that are due.
@@ -445,13 +446,11 @@ struct DevicesPage: View {
             )
         }
 
-        if session.discovery.localNetworkPermission == .denied || notificationsDenied {
+        if session.discovery.localNetworkPermission == .denied {
             NoticeBanner(
                 icon: "exclamationmark.triangle.fill",
                 tint: .orange,
-                message: session.discovery.localNetworkPermission == .denied
-                    ? String(localized: "Allow Local Network access in Settings to find nearby devices.")
-                    : String(localized: "Notifications are off. You may miss pairing requests."),
+                message: String(localized: "Local Network is off for Oyna, so it can't find or connect to your devices. Turn it on in Settings."),
                 primaryTitle: "Open Settings",
                 primaryAction: {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -687,7 +686,10 @@ struct DevicesPage: View {
             let sent = await Task.detached { (try? CoreDevice.shared.wake(publicKey: key)) != nil }.value
             guard sent else {
                 wakingID = nil
-                wakeMessage = String(localized: "Couldn't wake \(card.name).")
+                // iOS lets an app send the network-wide wake signal only once
+                // Apple grants it the multicast networking permission. Until
+                // the app is signed with it, sending fails here: say so plainly.
+                wakeMessage = String(localized: "This iPhone couldn't send the wake signal to \(card.name). iOS only lets Oyna do that once Apple grants it a network permission. For now, wake it from another of your devices or with its power button.")
                 return
             }
             for _ in 0..<30 {
@@ -709,9 +711,11 @@ struct DevicesPage: View {
         staleDevices = (try? CoreDevice.shared.staleMyDevices()) ?? []
     }
 
-    private func refreshPermissions() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationsDenied = settings.authorizationStatus == .denied
+    /// Opens the device a link or a widget asked for.
+    private func openRequested() {
+        guard let id = requestedID else { return }
+        requestedID = nil
+        if let card = cards.first(where: { (card: DeviceCardModel) -> Bool in card.id == id }) { open(card) }
     }
 
     private func removeStaleDevices(_ devices: [TrustedDevice]) {
@@ -1219,6 +1223,10 @@ struct SettingsSheet: View {
                             UserDefaults.standard.set([selectedLanguage], forKey: "AppleLanguages")
                         }
                     }
+                    // iOS only reads the language at launch, so say when it applies.
+                    Text("Oyna switches language the next time you open it.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("In a session") {
                     NavigationLink {
@@ -1351,6 +1359,12 @@ struct SettingsSheet: View {
 
 // MARK: - Pairing
 
+/// "123 456": the six pairing digits in two groups of three, the same on every screen.
+func groupedPairingDigits(_ digits: String) -> String {
+    guard digits.count == 6 else { return digits }
+    return "\(digits.prefix(3)) \(digits.suffix(3))"
+}
+
 /// F2: both screens show the same six digits and four emblems.
 struct PairingSheet: View {
     let prompt: PairingPrompt
@@ -1367,19 +1381,22 @@ struct PairingSheet: View {
                 OynaMarkView(size: 40)
                 VStack(spacing: 6) {
                     Text("Add \(prompt.peerName)?").font(OynaFont.title2)
-                    Text("Compare the code and shapes on both devices. Cancel if anything differs.").foregroundStyle(.secondary)
+                    Text("Check that both screens show the same code.").foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
                 VStack(spacing: 16) {
-                    Text(prompt.digits.count == 6 ? "\(prompt.digits.prefix(3)) \(prompt.digits.suffix(3))" : prompt.digits)
+                    Text(groupedPairingDigits(prompt.digits))
                         .font(OynaFont.digits(size: 52))
-                        .tracking(4).lineLimit(1).minimumScaleFactor(0.55)
+                        .tracking(4)
+                        // Six digits stay on one line, even at the largest text sizes.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .accessibilityLabel(Text("Code \(prompt.digits)"))
                     EmblemShapesView(shapes: prompt.shapes, colors: prompt.colors)
                 }
                 .padding(.vertical, 22)
                 .padding(.horizontal, 28)
-                .glassEffect(.regular, in: .rect(cornerRadius: 28))
+                .glassEffect(.regular, in: .rect(cornerRadius: OynaRadius.card))
 
                 // One question decides the trust level: mine, saved, or this visit only.
                 VStack(spacing: 10) {
@@ -1422,6 +1439,12 @@ struct PairingSheet: View {
                         .accessibilityHint("Lets it in this time only. Nothing is saved.")
                         .accessibilityIdentifier("pairOnceButton")
                 }
+
+                // A mismatch is the one answer that matters for safety, so it
+                // gets its own clear button rather than hiding behind Cancel.
+                Button("The codes don't match", role: .destructive) { finish(.reject) }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("pairRejectButton")
 
                 HStack(spacing: 16) {
                     Button("Can't see the other screen?") { finish(.showOnly) }

@@ -44,6 +44,22 @@ pub const CONTROL_SET_DISPLAY: u8 = 29;
 /// video path and stays paused. The value is unused (send `0`). Viewers use it
 /// for the live picture on a device card.
 pub const CONTROL_THUMBNAIL: u8 = 30;
+/// Control command: automatic clipboard sync on (`1`) or off (`0`).
+///
+/// Only meaningful on a host whose capabilities carry `clipboardSync`. While it
+/// is on, the host sends a clipboard packet flagged [`crate::CLIPBOARD_FLAG_SYNC`]
+/// each time its own clipboard text changes, and the viewer sends its own
+/// changes as ordinary clipboard packets. Each side remembers the text it last
+/// exchanged, so a copy never bounces back.
+pub const CONTROL_CLIPBOARD_SYNC: u8 = 31;
+/// Control command: this viewer can receive files from the host (`1`) or no
+/// longer can (`0`).
+///
+/// The host then offers files with the same six packet types a viewer uses,
+/// in the other direction, and with transfer ids that have
+/// [`crate::files::HOST_TRANSFER_BIT`] set, so a `fileCancel` always names its
+/// direction. A host never offers files to a viewer that did not send this.
+pub const CONTROL_RECEIVE_FILES: u8 = 32;
 
 /// Named control commands.
 #[repr(u8)]
@@ -63,6 +79,8 @@ pub enum ControlCommand {
     SetMode = 28,
     SetDisplay = 29,
     Thumbnail = 30,
+    ClipboardSync = 31,
+    ReceiveFiles = 32,
 }
 
 impl ControlCommand {
@@ -90,6 +108,8 @@ impl ControlCommand {
             28 => Some(Self::SetMode),
             29 => Some(Self::SetDisplay),
             30 => Some(Self::Thumbnail),
+            31 => Some(Self::ClipboardSync),
+            32 => Some(Self::ReceiveFiles),
             _ => None,
         }
     }
@@ -418,7 +438,7 @@ mod tests {
 
     #[test]
     fn control_commands_and_statuses_are_stable() {
-        for id in [1, 2, 3, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] {
+        for id in [1, 2, 3, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32] {
             let command = ControlCommand::try_from(id).expect("known");
             assert_eq!(command.wire_id(), id);
             assert_eq!(u8::from(command), id);

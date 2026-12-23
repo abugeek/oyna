@@ -11,6 +11,13 @@ use crate::header::{PacketType, packet};
 
 /// Maximum clipboard payload the host accepts.
 pub const CLIPBOARD_LIMIT: usize = 65_536;
+/// Header flag on a clipboard packet the host sent on its own, because its
+/// clipboard changed while automatic sync is on (`CONTROL_CLIPBOARD_SYNC`).
+///
+/// A reply to `CONTROL_CLIPBOARD_READ` carries no flags. A viewer copies both
+/// to its own clipboard; the flag only tells it not to announce a sync copy
+/// the way it announces a fetch the person asked for.
+pub const CLIPBOARD_FLAG_SYNC: u8 = 0x01;
 /// Interoperable maximum for a notice payload.
 pub const NOTICE_LIMIT: usize = 2_048;
 
@@ -18,12 +25,18 @@ pub const NOTICE_LIMIT: usize = 2_048;
 /// intermediate `String` allocation.
 #[must_use]
 pub fn clipboard_packet(text: &str) -> Vec<u8> {
+    clipboard_packet_with_flags(text, 0)
+}
+
+/// [`clipboard_packet`] with header flags, such as [`CLIPBOARD_FLAG_SYNC`].
+#[must_use]
+pub fn clipboard_packet_with_flags(text: &str, flags: u8) -> Vec<u8> {
     let mut end = text.len().min(CLIPBOARD_LIMIT);
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
     let slice = text.get(..end).unwrap_or_default();
-    packet(PacketType::Clipboard.wire_id(), 0, slice.as_bytes())
+    packet(PacketType::Clipboard.wire_id(), flags, slice.as_bytes())
 }
 
 /// Encode a notice packet.

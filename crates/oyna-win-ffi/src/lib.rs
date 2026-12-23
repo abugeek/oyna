@@ -52,6 +52,7 @@ mod presenter;
 mod prompts;
 mod session;
 mod strings;
+mod thumbnail;
 
 use std::ffi::c_char;
 
@@ -59,12 +60,14 @@ pub use discovery::{
     OynaDiscovery, OynaHostCallback, OynaHostRecord, oyna_discovery_start, oyna_discovery_stop,
 };
 pub use host::{
-    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING, OynaHost,
-    OynaHostConfig, OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
+    OYNA_HOST_FAILED, OYNA_HOST_RUNNING, OYNA_HOST_STOPPED, OYNA_HOST_STOPPING,
+    OYNA_SEND_DELIVERED, OYNA_SEND_NONE, OYNA_SEND_NOT_DELIVERED, OynaHost, OynaHostConfig,
+    OynaHostHandle, OynaHostStatus, oyna_host_ack_files, oyna_host_allow_pairing,
     oyna_host_clear_history, oyna_host_close_pairing, oyna_host_controller_driver_detail,
-    oyna_host_error, oyna_host_free, oyna_host_is_paused, oyna_host_scan_offer_qr,
-    oyna_host_set_paused, oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted,
-    oyna_host_viewer_name, oyna_virtual_display_available,
+    oyna_host_device_connected, oyna_host_error, oyna_host_free, oyna_host_is_paused,
+    oyna_host_scan_offer_qr, oyna_host_send_files, oyna_host_send_result, oyna_host_set_paused,
+    oyna_host_start, oyna_host_status, oyna_host_stop, oyna_host_trusted, oyna_host_viewer_name,
+    oyna_virtual_display_available,
 };
 pub use identity::{
     OynaIdentity, oyna_identity_device_name, oyna_identity_free, oyna_identity_has_chosen_name,
@@ -88,10 +91,10 @@ pub use presenter::{
     oyna_presenter_tearing_active, oyna_presenter_tearing_decision,
 };
 pub use prompts::{
-    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_MINE, OYNA_PROMPT_NO,
-    OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING, OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES,
-    OynaHostPromptCallback, OynaHostPromptCancelCallback, oyna_host_answer_prompt,
-    oyna_host_set_prompt_callbacks,
+    OYNA_PROMPT_CONSENT, OYNA_PROMPT_CONTROL, OYNA_PROMPT_DENY, OYNA_PROMPT_FILES,
+    OYNA_PROMPT_MINE, OYNA_PROMPT_NO, OYNA_PROMPT_ONCE, OYNA_PROMPT_PAIRING, OYNA_PROMPT_REMEMBER,
+    OYNA_PROMPT_VIEW_ONLY, OYNA_PROMPT_YES, OynaHostPromptCallback, OynaHostPromptCancelCallback,
+    oyna_host_answer_prompt, oyna_host_set_prompt_callbacks,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
@@ -113,6 +116,7 @@ pub use session::{
     oyna_session_set_paused, oyna_session_set_pointer_sensitivity, oyna_session_state,
     oyna_session_trigger_tcp_fallback, oyna_session_update_pad, oyna_session_update_pad_raw,
 };
+pub use thumbnail::{OYNA_THUMBNAIL_MAX_SIDE, nv12_to_bgra, oyna_thumbnail_fetch};
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
 /// version differs, so a stale copy beside the executable is caught at launch
@@ -156,7 +160,15 @@ pub use session::{
 /// Version 16 added `oyna_host_viewer_name` (who is watching, by name, for
 /// the banner) and `oyna_host_clear_history`; the host keeps a list of past
 /// sessions in `sessions.json` beside the identity.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 16;
+/// Version 18 added `oyna_host_send_files` and `oyna_host_send_result`:
+/// files from this PC to the device connected now (a phone that said it can
+/// receive), with `OYNA_SEND_*` for how the transfer ended.
+/// Version 19 added `oyna_host_device_connected` (which trusted device is on
+/// this PC now, for the device list) and the name a one-off visitor gives for
+/// itself in the consent and remember prompts' `digits`, and
+/// `oyna_thumbnail_fetch` (a live picture for the card of one of your own
+/// devices, decoded with Windows' H.264 decoder).
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 19;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;

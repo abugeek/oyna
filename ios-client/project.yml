@@ -46,14 +46,15 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         # Handoff of an open device between Oyna on a Mac and on an iPhone or iPad.
         NSUserActivityTypes: [oyna.abugeek.open-device]
-        # The open session on the Lock Screen and in the Dynamic Island.
-        NSSupportsLiveActivities: true
         # A photo shared to Oyna opens the Drop screen, for the nearest device.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Photo
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.image]
+        # A mouse or trackpad on iPad arrives as a pointer with buttons, not as
+        # a finger, so hover and right-click reach the remote computer.
+        UIApplicationSupportsIndirectInputEvents: true
         # oyna://open?device=<id> from the Home Screen widget; oyna://p#… pairing.
         CFBundleURLTypes:
           - CFBundleURLName: oyna.abugeek.ios

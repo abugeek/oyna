@@ -153,12 +153,32 @@ public enum TrustedDeviceStore {
         return try device.core.wakeDevice(publicKey: publicKey)
     }
 
+    /// Set by the menu-bar host: removes a device through the running engine
+    /// and answers `nil` when it is not running. The engine holds its own
+    /// copy of the trust store, so a removal made only on disk was ignored
+    /// until a restart, and could be written over.
+    nonisolated(unsafe) public static var runningHostForget: ((Data) throws -> Bool?)?
+
+    /// A change to one device that the running engine must make itself, for
+    /// the same reason as `runningHostForget`.
+    public enum RunningEdit {
+        case permissions(UInt8)
+        case askEachTime(Bool)
+        case nickname(String?)
+    }
+
+    /// Set by the menu-bar host: applies an edit through the running engine.
+    /// `nil` when it is not running, so the store on disk is changed instead.
+    nonisolated(unsafe) public static var runningHostEdit: ((Data, RunningEdit) throws -> Bool?)?
+
     public static func removeSavedDevice(_ publicKey: Data, at directory: URL) throws {
+        if try runningHostForget?(publicKey) != nil { return }
         let device = try open(directory)
         try device.core.removeSavedDevice(publicKey: publicKey)
     }
 
     public static func revoke(_ device: TrustedDevice, at directory: URL) throws {
+        if try runningHostForget?(device.publicKey) != nil { return }
         let core = try open(directory)
         if device.tier == .saved {
             try core.core.removeSavedDevice(publicKey: device.publicKey)
@@ -168,6 +188,7 @@ public enum TrustedDeviceStore {
     }
 
     public static func setAskEachTime(_ publicKey: Data, ask: Bool, at directory: URL) throws {
+        if try runningHostEdit?(publicKey, .askEachTime(ask)) != nil { return }
         let device = try open(directory)
         try device.core.setAskEachTime(publicKey: publicKey, ask: ask)
     }
@@ -180,6 +201,8 @@ public enum TrustedDeviceStore {
         files: Bool,
         at directory: URL
     ) throws {
+        let bits: UInt8 = (view ? 1 : 0) | (control ? 2 : 0) | (clipboard ? 4 : 0) | (files ? 8 : 0)
+        if try runningHostEdit?(publicKey, .permissions(bits)) != nil { return }
         let device = try open(directory)
         let permissions = Permissions(
             view: view,
@@ -191,9 +214,10 @@ public enum TrustedDeviceStore {
     }
 
     public static func setNickname(_ publicKey: Data, nickname: String?, at directory: URL) throws {
-        let device = try open(directory)
         let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = (trimmed?.isEmpty == false) ? trimmed : nil
+        if try runningHostEdit?(publicKey, .nickname(resolved)) != nil { return }
+        let device = try open(directory)
         try device.core.setDeviceNickname(publicKey: publicKey, nickname: resolved)
     }
 

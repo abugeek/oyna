@@ -44,10 +44,10 @@ the name the EDID's monitor-name descriptor gives it.
 | `cargo clippy --workspace --all-targets -- -D warnings` | Mac mini | clean |
 | `cargo test --workspace --exclude oyna-tauri` | Mac mini | 1137 tests, 0 failures (11 of them new) |
 | `npm run check:ipc` | Mac mini | 49 commands checked, table matches |
-| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `abupc` | clean — this is what compiles the SetupAPI and `DeviceIoControl` code |
-| `cargo test --workspace --exclude oyna-tauri` | rig `abupc` | 1049 tests, 0 failures |
-| `build.ps1 -Configuration Release` | rig `abupc` | `oyna-idd.dll` 119,296 bytes, inf2cat no errors, no warnings |
-| `test.ps1` | rig `abupc` | 139 EDID checks, 0 failures |
+| `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | rig `win-pc` | clean — this is what compiles the SetupAPI and `DeviceIoControl` code |
+| `cargo test --workspace --exclude oyna-tauri` | rig `win-pc` | 1049 tests, 0 failures |
+| `build.ps1 -Configuration Release` | rig `win-pc` | `oyna-idd.dll` 119,296 bytes, inf2cat no errors, no warnings |
+| `test.ps1` | rig `win-pc` | 139 EDID checks, 0 failures |
 
 **Not verified: anything that needs the driver installed.** `DriverHandle::open`
 has been compiled but never run against a real driver, because that needs test

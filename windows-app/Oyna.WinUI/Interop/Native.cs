@@ -13,7 +13,7 @@ internal static unsafe class Native
 {
     internal const string Dll = "oyna_win_ffi";
 
-    internal const uint AbiVersionExpected = 16;
+    internal const uint AbiVersionExpected = 19;
     internal const ushort DefaultPort = 5901;
 
     internal const int Ok = 0;
@@ -66,6 +66,8 @@ internal static unsafe class Native
     // ABI 6/14: the host's prompts shown by this app (oyna_host_set_prompt_callbacks).
     internal const int PromptConsent = 0;
     internal const int PromptPairing = 1;
+    internal const int PromptRemember = 2; // ABI 17: peer = address; Yes remembers it
+    internal const int PromptFiles = 3;    // ABI 17: digits = the file list; Yes receives
     internal const int PromptDeny = 0;
     internal const int PromptViewOnly = 1;
     internal const int PromptControl = 2;
@@ -156,6 +158,20 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_ack_files(IntPtr host);
 
+    /// <summary>ABI 18: files from this PC to the device connected now.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_send_files(
+        IntPtr host, IntPtr* paths, uint count, byte* nameBuffer, UIntPtr nameCapacity);
+
+    /// <summary>ABI 18: how the last transfer from this PC ended, once (<see cref="SendNone"/> when nothing new).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_send_result(
+        IntPtr host, byte* buffer, UIntPtr capacity, out int state);
+
+    internal const int SendNone = 0;
+    internal const int SendDelivered = 1;
+    internal const int SendNotDelivered = 2;
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_error(IntPtr host, byte* buffer, UIntPtr capacity);
 
@@ -166,6 +182,21 @@ internal static unsafe class Native
     /// <summary>ABI 16: empties the list of past sessions (sessions.json).</summary>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_clear_history(IntPtr host);
+
+    /// <summary>ABI 19: whether the trusted device with this 32-byte key is on this PC now.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_host_device_connected(IntPtr host, byte* publicKey, out byte connected);
+
+    /// ABI 19: one live picture for the card of one of your own devices, as BGRA.
+    /// Blocks up to a few seconds; never call it on the UI thread.
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_thumbnail_fetch(
+        ConnectRequest* request,
+        IntPtr identity,
+        byte* outBgra,
+        nuint capacity,
+        out uint width,
+        out uint height);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_host_set_paused(IntPtr host, int paused);

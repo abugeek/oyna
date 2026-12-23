@@ -233,6 +233,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         withAnimation(OynaMotion.glide) {
             chrome.quality = .sharp
             chrome.veil = nil
+            chrome.veilOffersClose = false
         }
         layoutCapsule()
         scheduleHide()
@@ -355,6 +356,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             self.chrome.veil = LF("session.unreachable",
                                   "%@ isn't reachable right now. Oyna will reconnect when it's back.",
                                   self.chrome.deviceName)
+            // Oyna keeps trying, but after 30 s the person also gets a way out.
+            self.chrome.veilOffersClose = true
         }
         reconnectWork = [dim, away]
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: dim)
@@ -593,8 +596,8 @@ struct SessionVeil: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 18)
                 .environment(\.colorScheme, .dark)
-                .oynaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .oynaGlass(in: RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
+                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: OynaRadius.card, style: .continuous))
                 .transition(.opacity)
                 .accessibilityElement(children: .contain)
             }
