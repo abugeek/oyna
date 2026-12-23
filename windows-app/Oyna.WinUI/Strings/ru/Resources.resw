@@ -150,9 +150,6 @@
   <data name="settings.name_saved" xml:space="preserve">
     <value>Сохранено. Подключённые устройства увидят новое имя.</value>
   </data>
-  <data name="settings.role" xml:space="preserve">
-    <value>Режим этого ПК</value>
-  </data>
   <data name="settings.language" xml:space="preserve">
     <value>Язык</value>
   </data>
@@ -185,30 +182,6 @@
   </data>
   <data name="onboarding.step.name.preview" xml:space="preserve">
     <value>Будет отображаться как</value>
-  </data>
-  <data name="onboarding.step.role.title" xml:space="preserve">
-    <value>Что вы будете делать здесь?</value>
-  </data>
-  <data name="onboarding.step.role.body" xml:space="preserve">
-    <value>Это можно изменить позже в Настройках.</value>
-  </data>
-  <data name="onboarding.step.role.share" xml:space="preserve">
-    <value>Показывать этот экран</value>
-  </data>
-  <data name="onboarding.step.role.share_desc" xml:space="preserve">
-    <value>Позвольте другим вашим устройствам видеть этот ПК и управлять им.</value>
-  </data>
-  <data name="onboarding.step.role.view" xml:space="preserve">
-    <value>Смотреть другие экраны</value>
-  </data>
-  <data name="onboarding.step.role.view_desc" xml:space="preserve">
-    <value>Открывайте другие устройства и управляйте ими с этого ПК.</value>
-  </data>
-  <data name="onboarding.step.role.both" xml:space="preserve">
-    <value>И то, и другое</value>
-  </data>
-  <data name="onboarding.step.role.both_desc" xml:space="preserve">
-    <value>Показывать этот ПК и открывать другие устройства.</value>
   </data>
   <data name="onboarding.step.connections.title" xml:space="preserve">
     <value>Три способа подключения</value>

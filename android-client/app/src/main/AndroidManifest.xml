@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Drop: which of the person's devices is nearest. Never where they are. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -24,8 +28,11 @@
         android:roundIcon="@drawable/ic_launcher"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Oyna">
+        <!-- Compose lays itself out again when the phone turns. Starting the
+             screens over instead would drop an open window, question or Drop. -->
         <activity
             android:name=".ConnectActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:launchMode="singleTop"
             android:exported="true"
             android:theme="@style/Theme.Oyna">
@@ -39,9 +46,16 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="oyna" />
             </intent-filter>
+            <!-- A photo shared to Oyna is dropped on the nearest device. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".ConsentActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
@@ -50,6 +64,7 @@
             android:theme="@style/Theme.Oyna" />
         <activity
             android:name=".HostActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:theme="@style/Theme.Oyna" />
         <service
@@ -71,11 +86,12 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:screenOrientation="fullSensor"
             android:windowSoftInputMode="adjustNothing" />
         <activity
             android:name=".OnboardingActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:theme="@style/Theme.Oyna" />
     </application>

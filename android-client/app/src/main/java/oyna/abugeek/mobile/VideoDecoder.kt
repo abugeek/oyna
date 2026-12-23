@@ -48,6 +48,8 @@ class VideoDecoder(
      * the decoder cannot keep up with.
      */
     private val onFirstFrame: () -> Unit = {},
+    /** The pictures are wide or tall from here on: a phone on the other side was turned. */
+    private val onShape: (wide: Boolean) -> Unit = {},
     private val onWarmUp: ((codec: VideoCodec, width: Int, height: Int, fps: Int) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -462,6 +464,7 @@ class VideoDecoder(
                             "output format ${format.getInteger(MediaFormat.KEY_WIDTH)}x" +
                                 format.getInteger(MediaFormat.KEY_HEIGHT),
                         )
+                        onShape(format.getInteger(MediaFormat.KEY_WIDTH) > format.getInteger(MediaFormat.KEY_HEIGHT))
                     }
                     else -> Unit
                 }

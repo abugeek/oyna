@@ -45,12 +45,6 @@ class SettingsSheet(private val activity: ConnectActivity) {
         RowGroup {
             RowItem(stringResource(R.string.settings_name), value = name) { activity.editName { name = it } }
             RowItem(stringResource(R.string.settings_language), value = AppLanguage.label(activity)) { pickLanguage() }
-            val roles = listOf(OnboardingPrefs.ROLE_BOTH, OnboardingPrefs.ROLE_VIEW, OnboardingPrefs.ROLE_SHARE)
-            Choice(R.string.settings_role, listOf(
-                stringResource(R.string.settings_role_both),
-                stringResource(R.string.onboarding_role_view_title),
-                stringResource(R.string.onboarding_role_share_title),
-            ), roles.indexOf(OnboardingPrefs.role(activity))) { OnboardingPrefs.setRole(activity, roles[it]) }
         }
         Section(R.string.settings_in_session)
         RowGroup {
@@ -266,6 +260,8 @@ class SettingsSheet(private val activity: ConnectActivity) {
                     Toast.LENGTH_LONG,
                 ).show()
                 if (erased) {
+                    // It still knows the old identity.
+                    PhoneDrop.stop()
                     activity.recreate()
                 }
             }

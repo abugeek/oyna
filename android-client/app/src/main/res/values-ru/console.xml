@@ -172,8 +172,6 @@
  <string name="access_control">Может управлять</string>
  <string name="access_asks">Спрашивает каждый раз</string>
  <string name="settings_general">Основные</string>
- <string name="settings_role">Для чего это устройство</string>
- <string name="settings_role_both">Показывать и смотреть</string>
  <string name="settings_in_session">Во время сеанса</string>
  <string name="settings_picture">Картинка</string>
  <string name="settings_sound">Звук</string>

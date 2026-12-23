@@ -7,12 +7,11 @@ import SwiftUI
 enum OnboardingStep: String, CaseIterable {
     case welcome = "welcome"
     case name = "name"
-    case role = "role"
     case permissions = "permissions"
     case pairFirst = "pair_first"
 }
 
-/// Five-step onboarding flow matching `docs/onboarding/steps.json` (task 28).
+/// Four-step onboarding flow matching `docs/onboarding/steps.json` (task 28).
 struct OnboardingView: View {
     @ObservedObject var probe: PermissionProbe
     @ObservedObject var loginItem: LoginItem
@@ -43,7 +42,6 @@ struct OnboardingView: View {
                 switch step {
                 case .welcome: welcomeView.transition(.opacity)
                 case .name: nameView.transition(.opacity)
-                case .role: roleView.transition(.opacity)
                 case .permissions: permissionsView.transition(.opacity)
                 case .pairFirst: pairFirstView.transition(.opacity)
                 }
@@ -148,7 +146,7 @@ struct OnboardingView: View {
                     do {
                         try model.updateDeviceName(trimmedName)
                         nameError = nil
-                        go(to: .role)
+                        go(to: .permissions)
                     } catch {
                         nameError = "\(error)"
                     }
@@ -162,106 +160,29 @@ struct OnboardingView: View {
         .padding(28)
     }
 
-    // MARK: - Step 3: role
-
-    private var roleView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label(L("onboarding.step.role", "What will you do here?"), systemImage: "rectangle.on.rectangle")
-                .font(OynaFont.title2)
-            Text(L("onboarding.role_body", "You can change this anytime in Settings."))
-                .foregroundStyle(.secondary)
-
-            VStack(spacing: 10) {
-                roleOption(
-                    .host,
-                    symbol: "display",
-                    title: L("onboarding.role_host", "Share this screen"),
-                    subtitle: L("onboarding.role_host_desc", "Let your other devices view and control this Mac.")
-                )
-                roleOption(
-                    .viewer,
-                    symbol: "rectangle.on.rectangle",
-                    title: L("onboarding.role_viewer", "View other screens"),
-                    subtitle: L("onboarding.role_viewer_desc", "Open your other computers from this Mac.")
-                )
-                roleOption(
-                    .both,
-                    symbol: "arrow.left.arrow.right.circle",
-                    title: L("onboarding.role_both", "Both"),
-                    subtitle: L("onboarding.role_both_desc", "Share this Mac and open your other devices.")
-                )
-            }
-
-            HStack {
-                Button(L("onboarding.back", "Back")) { go(to: .name) }
-                    .oynaGlassButton()
-                Spacer()
-                Button(L("onboarding.continue", "Continue")) { go(to: .permissions) }
-                    .oynaProminentButton()
-                    .keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.large)
-        }
-        .padding(28)
-    }
-
-    private func roleOption(_ role: OynaRole, symbol: String, title: String, subtitle: String) -> some View {
-        let selected = probe.role == role
-        return Button {
-            probe.role = role
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.title3)
-                    .frame(width: 28)
-                    .foregroundStyle(selected ? Color.oynaAccent : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.oynaAccent : .secondary)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .oynaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? Color.oynaAccent : Color.clear, lineWidth: 1.5)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Step 4: permissions
+    // MARK: - Step 3: permissions
 
     private var permissionsView: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label(L("onboarding.step.permissions", "Let your devices open this Mac"), systemImage: "lock.shield")
                 .font(OynaFont.title2)
-            Text(probe.role.needsHostPermissions
-                 ? L("onboarding.permissions_body",
-                     "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open.")
-                 : L("onboarding.permissions_viewer_body",
-                     "Allow Local Network access when macOS asks so Oyna can find your nearby devices."))
+            Text(L("onboarding.permissions_body",
+                   "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open."))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if probe.role.needsHostPermissions {
-                permission(
-                    title: L("onboarding.screen_recording", "Screen Recording"),
-                    reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to your devices."),
-                    granted: probe.state.screenRecording,
-                    action: probe.requestScreenRecording
-                )
-                permission(
-                    title: L("onboarding.accessibility", "Accessibility"),
-                    reason: L("onboarding.accessibility_reason", "Lets a device you allow move the pointer and type."),
-                    granted: probe.state.accessibility,
-                    action: probe.requestAccessibility
-                )
-            }
+            permission(
+                title: L("onboarding.screen_recording", "Screen Recording"),
+                reason: L("onboarding.screen_recording_reason", "Sends this Mac's screen to your devices."),
+                granted: probe.state.screenRecording,
+                action: probe.requestScreenRecording
+            )
+            permission(
+                title: L("onboarding.accessibility", "Accessibility"),
+                reason: L("onboarding.accessibility_reason", "Lets a device you allow move the pointer and type."),
+                granted: probe.state.accessibility,
+                action: probe.requestAccessibility
+            )
 
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "wifi")
@@ -276,35 +197,33 @@ struct OnboardingView: View {
                 Spacer()
             }
 
-            if probe.role.needsHostPermissions && probe.requested && !probe.state.isReady {
+            if probe.requested && !probe.state.isReady {
                 notListedHelp
             }
 
-            if probe.role.needsHostPermissions {
-                DisclosureGroup(L("onboarding.sleep_title", "Leaving this Mac on its own?")) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L("onboarding.sleep_body", "In Settings, turn on “Reachable at the login window” so this Mac can still be opened after a restart or when nobody is signed in."))
-                        Text(L("onboarding.filevault_body", "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”."))
-                        Text(L("onboarding.wake_body", "To wake this Mac from another device, “Wake for network access” must stay on; Settings shows whether it is."))
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
+            DisclosureGroup(L("onboarding.sleep_title", "Leaving this Mac on its own?")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("onboarding.sleep_body", "In Settings, turn on “Reachable at the login window” so this Mac can still be opened after a restart or when nobody is signed in."))
+                    Text(L("onboarding.filevault_body", "FileVault asks for the password at the Mac after a power loss or restart before Oyna can start. That cannot be done remotely. A planned restart can type it once with “sudo fdesetup authrestart”."))
+                    Text(L("onboarding.wake_body", "To wake this Mac from another device, “Wake for network access” must stay on; Settings shows whether it is."))
                 }
-
-                Toggle(L("onboarding.start_at_login", "Start Oyna when I sign in"), isOn: Binding(
-                    get: { loginItem.enabled },
-                    set: { loginItem.setEnabled($0) }
-                ))
-                if loginItem.lastError != nil {
-                    Text(loginItem.statusText)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
             }
 
-            if probe.role.needsHostPermissions && !probe.state.isReady {
+            Toggle(L("onboarding.start_at_login", "Start Oyna when I sign in"), isOn: Binding(
+                get: { loginItem.enabled },
+                set: { loginItem.setEnabled($0) }
+            ))
+            if loginItem.lastError != nil {
+                Text(loginItem.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            if !probe.state.isReady {
                 Text(L("onboarding.permissions_later",
                        "Missing permissions won't block setup — you can grant them later from the banner on the Devices screen."))
                     .font(.caption)
@@ -313,7 +232,7 @@ struct OnboardingView: View {
             }
 
             HStack {
-                Button(L("onboarding.back", "Back")) { go(to: .role) }
+                Button(L("onboarding.back", "Back")) { go(to: .name) }
                     .oynaGlassButton()
                 Spacer()
                 Button(L("onboarding.continue", "Continue")) { go(to: .pairFirst) }
@@ -325,7 +244,7 @@ struct OnboardingView: View {
         .padding(28)
     }
 
-    // MARK: - Step 5: pair_first (skippable)
+    // MARK: - Step 4: pair_first (skippable)
 
     private var pairFirstView: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -347,7 +266,7 @@ struct OnboardingView: View {
                 .oynaProminentButton()
                 .controlSize(.large)
 
-                if probe.role.needsHostPermissions && probe.state.isReady {
+                if probe.state.isReady {
                     Button {
                         finishOnboarding()
                         if !model.isRunning { model.start() }

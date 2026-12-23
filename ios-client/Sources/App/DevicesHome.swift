@@ -1,4 +1,6 @@
+import OynaDrop
 import OynaStreamCore
+import PhotosUI
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -98,6 +100,8 @@ struct DeviceCardModel: Identifiable {
         case saved(SavedHost, isMine: Bool)
         case trustedNearby(DiscoveredHost)
         case nearby(DiscoveredHost)
+        /// One of My Devices that takes files but can't be opened, such as another iPhone.
+        case filesOnly
     }
 
     let id: String
@@ -129,13 +133,21 @@ struct DeviceCardModel: Identifiable {
         case .saved(_, let isMine): return isMine
         case .trustedNearby(let host): return host.resolvedKind == .personal
         case .nearby: return false
+        case .filesOnly: return true
         }
+    }
+
+    /// Its one action is sending files.
+    var isFilesOnly: Bool {
+        if case .filesOnly = kind { return true }
+        return false
     }
 
     var statusLine: LocalizedStringKey {
         if isLoginWindow { return "At the login window" }
         switch kind {
         case .nearby: return "Tap to add"
+        case .filesOnly: return "Ready for files"
         case .saved, .trustedNearby:
             if isNearby { return "Ready" }
             if canOpenDirectly { return "Saved address" }
@@ -186,12 +198,24 @@ struct DeviceCardModel: Identifiable {
             let left = a.element.lastUsed ?? .distantPast, right = b.element.lastUsed ?? .distantPast
             return left != right ? left > right : a.offset < b.offset
         }.map(\.element)
+        // One Mac saved by name and by address is one card while it is here. Out
+        // of reach the address may still open it, so then both stay.
+        var here = Set<Data>()
+        result.removeAll { card in
+            guard card.isNearby, case .saved(let host, _) = card.kind, let key = host.publicKey else { return false }
+            return !here.insert(key).inserted
+        }
         for host in nearby where !usedDiscovery.contains(host.id) {
             let device = host.resolvedKey.flatMap { trust.byKey[$0] }
             result.append(DeviceCardModel(id: host.id, name: device?.nickname ?? host.displayName,
                                           kind: host.paired ? .trustedNearby(host) : .nearby(host),
                                           isNearby: true, isLoginWindow: host.advertisement.isLoginWindow,
                                           device: device))
+        }
+        let shown = Set(result.compactMap(\.device?.publicKey))
+        for ready in PhoneDrop.center.nearby where !shown.contains(ready.key) {
+            result.append(DeviceCardModel(id: "drop." + ready.key.base64EncodedString(), name: ready.name, kind: .filesOnly,
+                                          isNearby: true, isLoginWindow: false, device: trust.byKey[ready.key]))
         }
         return result
     }
@@ -243,6 +267,11 @@ struct DevicesPage: View {
     @State private var actionError: String?
     /// Live pictures of the person's own nearby devices (wire command 30).
     @State private var previews = CardPreviews()
+    @ObservedObject private var drop = PhoneDrop.center
+    @State private var dropTarget: DropDevice?
+    @State private var picksPhoto = false
+    @State private var pickedPhoto: PhotosPickerItem?
+    @State private var getsPhoto = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -286,6 +315,7 @@ struct DevicesPage: View {
                     }
                     .padding()
                 }
+                .swipeActionsContainer()
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -300,8 +330,16 @@ struct DevicesPage: View {
                     Button("Cancel", role: .cancel) { session.disconnect() }
                 }
                 .padding().glassEffect(.regular, in: .capsule).padding(.horizontal)
+            } else if getsPhoto {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("Getting the photo…").font(.headline)
+                }
+                .padding().glassEffect(.regular, in: .capsule).padding(.horizontal)
             }
         }
+        .photosPicker(isPresented: $picksPhoto, selection: $pickedPhoto, matching: .images, preferredItemEncoding: .current)
+        .onChange(of: pickedPhoto) { sendPickedPhoto() }
         .navigationTitle("Devices")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -491,6 +529,17 @@ struct DevicesPage: View {
                                 .accessibilityIdentifier("deviceOptions")
                             }
                         }
+                        // Last, so ⋯ slides with its card.
+                        .swipeActions(edge: .leading) {
+                            if card.isKnown { sendActions(card).tint(Color.oynaAccent) }
+                        }
+                        // Removing asks first, so the card must not leave with the swipe.
+                        .swipeActions(allowsFullSwipe: false) {
+                            if card.isKnown {
+                                Button("Remove", systemImage: "trash") { removing = card }.tint(.red)
+                                if card.device != nil { renameAction(card).tint(.gray) }
+                            }
+                        }
                     }
                 }
             }
@@ -500,27 +549,44 @@ struct DevicesPage: View {
     /// The same list behind ⋯ and touch and hold, in the shared order (§4).
     @ViewBuilder
     private func options(_ card: DeviceCardModel) -> some View {
-        Button(card.isKnown ? "Open" : "Add", systemImage: card.isKnown ? "play.rectangle" : "plus") { open(card) }
+        if !card.isFilesOnly {
+            Button(card.isKnown ? "Open" : "Add", systemImage: card.isKnown ? "play.rectangle" : "plus") { open(card) }
+        }
         if card.canWake {
             Button("Wake", systemImage: "power") { wake(card) }
         }
         if card.isKnown {
-            if card.isNearby || card.canOpenDirectly {
-                Button("Send files", systemImage: "square.and.arrow.up") {
-                    guard !session.isConnecting, wakingID == nil else { return }
-                    startOpening(card)
-                    // Opening clears it, so it is set last.
-                    session.filesAfterOpening = true
-                }
-            }
+            sendActions(card)
             if card.device != nil {
-                Button("Rename", systemImage: "pencil") {
-                    nickname = card.device?.nickname ?? ""
-                    renaming = card
-                }
+                renameAction(card)
                 Button("Access", systemImage: "slider.horizontal.3") { accessCard = card }
             }
             Button("Remove", systemImage: "trash", role: .destructive) { removing = card }
+        }
+    }
+
+    /// Also behind a swipe to the right.
+    @ViewBuilder
+    private func sendActions(_ card: DeviceCardModel) -> some View {
+        if let ready = dropDevice(card) {
+            Button("Send files", systemImage: "square.and.arrow.up") { pickPhoto(for: ready) }
+        } else if card.isNearby || card.canOpenDirectly {
+            Button("Send files", systemImage: "square.and.arrow.up") {
+                guard !session.isConnecting, wakingID == nil else { return }
+                startOpening(card)
+                // Opening clears it, so it is set last.
+                session.filesAfterOpening = true
+            }
+        }
+        if let ready = drop.ready.first(where: { $0.key == card.device?.publicKey }) {
+            Button("Show my screen here", systemImage: "rectangle.on.rectangle") { ScreenShare.shared.show(on: ready) }
+        }
+    }
+
+    private func renameAction(_ card: DeviceCardModel) -> some View {
+        Button("Rename", systemImage: "pencil") {
+            nickname = card.device?.nickname ?? ""
+            renaming = card
         }
     }
 
@@ -548,6 +614,10 @@ struct DevicesPage: View {
     /// One primary action per card: open a known device, add a nearby one.
     private func open(_ card: DeviceCardModel) {
         guard !session.isConnecting, wakingID == nil else { return }
+        if card.isFilesOnly {
+            if let ready = dropDevice(card) { pickPhoto(for: ready) }
+            return
+        }
         if card.canOpenDirectly {
             startOpening(card)
             return
@@ -576,6 +646,35 @@ struct DevicesPage: View {
         case .nearby(let host):
             session.selectDiscovered(host)
             session.pair()
+        case .filesOnly: break
+        }
+    }
+
+    // MARK: Drop
+
+    private func dropDevice(_ card: DeviceCardModel) -> DropDevice? {
+        drop.nearby.first { $0.key == card.device?.publicKey }
+    }
+
+    private func pickPhoto(for device: DropDevice) {
+        dropTarget = device
+        pickedPhoto = nil
+        picksPhoto = true
+    }
+
+    private func sendPickedPhoto() {
+        guard let item = pickedPhoto, let device = dropTarget else { return }
+        // A photo that is only in iCloud has to come down first.
+        getsPhoto = true
+        Task {
+            let photo = try? await item.loadTransferable(type: PickedPhoto.self)
+            getsPhoto = false
+            pickedPhoto = nil
+            guard let photo else {
+                actionError = String(localized: "That photo couldn't be opened. Try another one.")
+                return
+            }
+            drop.send(photo.file, to: device)
         }
     }
 
@@ -882,6 +981,8 @@ struct ThisDevicePage: View {
     @State private var savedDevices: [TrustedDevice] = []
     @State private var staleDevices: [TrustedDevice] = []
     @State private var loadError: String?
+    @ObservedObject private var drop = PhoneDrop.center
+    @ObservedObject private var share = ScreenShare.shared
 
     private var visibleStaleDevices: [TrustedDevice] {
         staleDevices.filter { !onboarding.isStaleDeviceSnoozed($0.publicKey) }
@@ -896,13 +997,39 @@ struct ThisDevicePage: View {
                         .foregroundStyle(Color.oynaAccent)
                         .accessibilityHidden(true)
                     Text(session.myDeviceName).font(OynaFont.title2)
-                    Text("Your other devices can't open this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Apple doesn't allow other devices to control it.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { share.isOn }, set: { on in
+                    if on { Task { await share.start() } } else { share.stop() }
+                })) {
+                    Text("Share this screen")
+                    Text(share.isOn ? "Shared. Your devices can see this screen." : "Not shared. Your devices can't see this screen.")
+                }
+                .accessibilityIdentifier("shareScreen")
+            } footer: {
+                Text("Your devices can only watch. Apple doesn't allow other devices to control this one.")
+            }
+
+            if let watchers = share.watchers {
+                Section("Watching now") {
+                    if watchers.isEmpty { Text("No one").foregroundStyle(.secondary) }
+                    ForEach(Array(watchers.enumerated()), id: \.offset) { Text($0.element) }
+                    Button("Stop", role: .destructive) { share.stop() }
+                }
+            }
+
+            Section {
+                Picker("Receiving", selection: $drop.receives) {
+                    Text("My Devices and Saved").tag(true)
+                    Text("Off").tag(false)
+                }
+                .accessibilityIdentifier("receiving")
+            } footer: {
+                Text("Files arrive while Oyna is open. My Devices send without asking.")
             }
 
             let stale = visibleStaleDevices

@@ -114,6 +114,19 @@ class ConnectActivity : ComponentActivity() {
         thisDevice.onCaptureResult(result.resultCode, result.data)
     }
 
+    private var dropTarget: DropDevice? = null
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { photo ->
+        PhoneDrop.picking = false
+        val device = dropTarget
+        if (photo != null && device != null) PhoneDrop.send(photo, device)
+    }
+
+    private fun pickPhoto(device: DropDevice) {
+        dropTarget = device
+        PhoneDrop.picking = true
+        photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
     /** One card on the Devices page. */
     private data class Card(
         val id: String,
@@ -123,7 +136,14 @@ class ConnectActivity : ComponentActivity() {
         val known: Boolean,
         /** The trust-store record behind the card, when it is a paired device. */
         val device: TrustedDevice? = null,
+        /** Set while it takes files through Drop. */
+        val drop: DropDevice? = null,
+        /** Set while it can be asked to open this phone's screen. */
+        val screen: DropDevice? = null,
     ) {
+        /** One of My Devices that takes files but can't be opened, such as an iPhone. */
+        val filesOnly: Boolean get() = drop != null && nearby == null && remembered == null
+
         /** From the paired device's own record; a name guess only for the rest. */
         val isHandheld: Boolean
             get() = when (device?.platform) {
@@ -152,9 +172,12 @@ class ConnectActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DeviceCore.attach(this)
+        PhoneDrop.attach(this)
+        PhoneDrop.onNearby = ::renderDevices
         remembered = RememberedDevices(this)
         thisDevice = ThisDevicePage(this) {
             trusted = it
+            PhoneDrop.refresh()
             // A device removed on any page, or no longer one of My Devices, loses its picture.
             previews.keys.retainAll(
                 it.filter { device -> device.kind == uniffi.oyna_core_ffi.DeviceKind.PERSONAL }
@@ -181,6 +204,8 @@ class ConnectActivity : ComponentActivity() {
                 openFromLink(intent?.data)
             } else if (!OnboardingPrefs.isDone(this)) {
                 startActivity(Intent(this, OnboardingActivity::class.java))
+            } else {
+                takeShared(intent)
             }
         }
     }
@@ -188,7 +213,32 @@ class ConnectActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == ACTION_OPEN_DEVICE) takeShortcut(intent) else openFromLink(intent.data)
+        when (intent.action) {
+            ACTION_OPEN_DEVICE -> takeShortcut(intent)
+            Intent.ACTION_SEND -> takeShared(intent)
+            else -> openFromLink(intent.data)
+        }
+    }
+
+    private var shared: android.net.Uri? = null
+
+    /**
+     * A photo another app shared, dropped once this screen is in front. Only
+     * what that app itself can offer: never a path, nor one of Oyna's own files.
+     */
+    private fun takeShared(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        @Suppress("DEPRECATION")
+        val photo = intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? android.net.Uri ?: return
+        val owner = photo.authority?.substringAfterLast('@')
+        if (photo.scheme != "content" || owner == null || owner.startsWith(packageName)) return
+        shared = photo
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        shared?.let { PhoneDrop.send(it, null) }
+        shared = null
     }
 
     /** A device picked from the launcher's long-press menu. */
@@ -443,10 +493,19 @@ class ConnectActivity : ComponentActivity() {
         for (entry in saved) if (entry !in usedSaved) {
             result += Card("saved:${entry.host}:${entry.port}", entry.name, null, entry, known = true, device = trustedNamed(entry.name))
         }
+        val ready = PhoneDrop.nearby.associateBy { it.key }
+        val shown = result.map { card ->
+            val key = card.device?.publicKey?.toList()
+            card.copy(drop = ready[key], screen = PhoneDrop.ready.firstOrNull { it.key == key })
+        }
+        val filesOnly = (ready - shown.mapNotNull { it.drop?.key }.toSet()).values.map { device ->
+            Card("drop:" + device.key.hashCode(), device.name, null, null, known = true,
+                device = trusted.firstOrNull { it.publicKey.toList() == device.key }, drop = device, screen = device)
+        }
         // A reachable computer gets the first slot, then order by recency.
-        return result.sortedWith(
+        return (shown + filesOnly).sortedWith(
             compareByDescending<Card> { it.nearby != null && !it.nearby.isLoginWindow }
-                .thenByDescending { it.remembered?.lastUsed ?: 0 },
+                .thenByDescending { it.remembered?.lastUsed ?: 0L },
         )
     }
 
@@ -469,7 +528,10 @@ class ConnectActivity : ComponentActivity() {
                     paired = card.known && card.device != null,
                     handheld = card.isHandheld,
                     busy = openingId == card.id || wakingId == card.id,
-                    online = card.nearby != null,
+                    online = card.nearby != null || card.filesOnly,
+                    takesFiles = card.drop != null,
+                    takesScreen = card.screen != null,
+                    filesOnly = card.filesOnly,
                     loginWindow = card.nearby?.isLoginWindow == true,
                     canWake = card.known && card.nearby == null && card.device?.canWake == true,
                     removable = card.remembered != null,
@@ -523,6 +585,7 @@ class ConnectActivity : ComponentActivity() {
         val state = when {
             openingId == card.id -> return getString(R.string.card_opening)
             wakingId == card.id -> return getString(R.string.card_waking)
+            card.filesOnly -> return getString(R.string.drop_ready)
             card.nearby?.isLoginWindow == true -> getString(R.string.card_login_window)
             !card.known -> return getString(R.string.devices_nearby_tag)
             card.nearby != null -> getString(R.string.card_ready)
@@ -558,7 +621,8 @@ class ConnectActivity : ComponentActivity() {
                 open(card)
             }
             DeviceAction.Wake -> wake(card)
-            DeviceAction.SendFiles -> launchSession(card, "sendFiles")
+            DeviceAction.SendFiles -> card.drop?.let(::pickPhoto) ?: launchSession(card, "sendFiles")
+            DeviceAction.ShowHere -> card.screen?.let(thisDevice::showOn)
             DeviceAction.Rename -> card.device?.let(thisDevice::rename)
             DeviceAction.Access -> card.device?.let(thisDevice::showAccess)
             // A paired device is asked about first and leaves the trust store;
@@ -577,6 +641,7 @@ class ConnectActivity : ComponentActivity() {
     /** One primary action per card: open a known device, add a nearby one (F2, F3). */
     private fun open(card: Card) {
         if (wakingId == card.id) return
+        if (card.filesOnly) return card.drop?.let(::pickPhoto) ?: Unit
         if (card.directAddress != null) return launchSession(card)
         if (card.known && card.nearby == null && card.device?.canWake == true) {
             wake(card)

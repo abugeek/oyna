@@ -580,6 +580,17 @@ async fn handle_connection(
                 tracing::info!(%peer, device = %device_tag(&device.public_key), "device paired");
                 Ok(())
             }
+            Ok(Accepted::Drop(incoming)) => {
+                // Not a session: no viewer slot, no screen and no input, so a
+                // photo can arrive while someone is watching.
+                let Some(drops) = &backends.drops else {
+                    return Err("this host does not take Drops".to_string());
+                };
+                drops
+                    .serve(incoming.start, incoming.nearby, peer)
+                    .await
+                    .map_err(|error| format!("Drop: {error}"))
+            }
             Ok(Accepted::OneOff(one)) => {
                 tracing::info!(%peer, "one-off access request from an unknown device");
                 // A one-off visitor's connection has an exporter too, so its

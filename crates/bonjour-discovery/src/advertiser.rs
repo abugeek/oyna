@@ -44,6 +44,9 @@ pub struct Advertisement<'a> {
     pub role: &'a str,
     /// `ready` today; `busy` when the host stops taking viewers.
     pub state: &'a str,
+    /// Whether this host takes Drops on `port`, and from everyone nearby. Only
+    /// the broadcast fallback says it; Bonjour has [`crate::drop`].
+    pub drop: Option<bool>,
 }
 
 impl Advertisement<'_> {
@@ -82,7 +85,6 @@ impl HostAdvertiser {
     pub fn register(advertisement: &Advertisement<'_>) -> Result<Self, String> {
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
         let label = advertisement.label();
-        let host_name = format!("{}.local.", sanitize_host_label(&label));
 
         let mut props = HashMap::new();
         if let Some(name) = advertisement.name.map(str::trim).filter(|s| !s.is_empty()) {
@@ -95,24 +97,13 @@ impl HostAdvertiser {
         props.insert("state".to_string(), advertisement.state.to_string());
         props.insert("ver".to_string(), TXT_VERSION.to_string());
 
-        let service = ServiceInfo::new(
-            "_oyna._tcp.local.",
+        let fullname = register_service(
+            &daemon,
+            crate::OYNA_MDNS_SERVICE,
             &label,
-            &host_name,
-            "",
             advertisement.port,
-            Some(props),
-        )
-        .map_err(|e| e.to_string())?
-        // The address is left empty above, so the daemon must fill it in from the
-        // machine's interfaces. Without this, the service is registered with no
-        // address at all: the daemon answers every `_oyna._tcp` query with "No
-        // addrs on LAN", and a phone never sees the PC (found on the Mac to
-        // Windows to Android rig, 2026-11-09; the Mac only found the PC by its
-        // address probe).
-        .enable_addr_auto();
-        let fullname = service.get_fullname().to_string();
-        daemon.register(service).map_err(|e| e.to_string())?;
+            props,
+        )?;
 
         let broadcast_responder = crate::broadcast::BroadcastResponder::start(
             crate::broadcast::OYNA_DISCOVERY_PORT,
@@ -126,6 +117,7 @@ impl HostAdvertiser {
                 rid: advertisement.rid.map(rid_hex),
                 role: advertisement.role.to_string(),
                 state: advertisement.state.to_string(),
+                drop: advertisement.drop,
             },
         )
         .map_err(|e| {
@@ -160,6 +152,29 @@ impl Drop for HostAdvertiser {
     fn drop(&mut self) {
         self.unregister();
     }
+}
+
+/// Registers one service on this machine and returns its full name.
+pub(crate) fn register_service(
+    daemon: &ServiceDaemon,
+    service_type: &str,
+    label: &str,
+    port: u16,
+    txt: HashMap<String, String>,
+) -> Result<String, String> {
+    let host_name = format!("{}.local.", sanitize_host_label(label));
+    let service = ServiceInfo::new(service_type, label, &host_name, "", port, Some(txt))
+        .map_err(|e| e.to_string())?
+        // The address is left empty above, so the daemon must fill it in from the
+        // machine's interfaces. Without this, the service is registered with no
+        // address at all: the daemon answers every `_oyna._tcp` query with "No
+        // addrs on LAN", and a phone never sees the PC (found on the Mac to
+        // Windows to Android rig, 2026-11-09; the Mac only found the PC by its
+        // address probe).
+        .enable_addr_auto();
+    let fullname = service.get_fullname().to_string();
+    daemon.register(service).map_err(|e| e.to_string())?;
+    Ok(fullname)
 }
 
 fn sanitize_host_label(name: &str) -> String {
@@ -199,6 +214,7 @@ mod tests {
             rid: Some(&rid),
             role: "host",
             state: "ready",
+            drop: None,
         };
         assert_eq!(advertisement.label(), "Mac \u{b7} NB1Z");
         assert!(!advertisement.label().contains("mac-mini"));
@@ -214,6 +230,7 @@ mod tests {
             rid: Some(&rid),
             role: "host",
             state: "ready",
+            drop: None,
         };
         assert_eq!(advertisement.label(), "Abdilox Windows");
     }
@@ -227,6 +244,7 @@ mod tests {
             rid: None,
             role: "host",
             state: "ready",
+            drop: None,
         };
         assert_eq!(advertisement.label(), "Windows");
     }

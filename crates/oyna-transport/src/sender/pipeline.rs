@@ -9,6 +9,7 @@ use crate::crypto::MediaCipher;
 use crate::fragment::{Fragmenter, FrameRef};
 use crate::pacer::{Pacer, PacerConfig};
 use crate::packet::{PacketHeader, PacketType, frame_checksum};
+use crate::receiver::is_frame_older;
 use crate::retransmit::RetransmitCache;
 
 use super::command::{Command, FrameData};
@@ -41,6 +42,8 @@ struct PacerContext<'a> {
     paced_video: VecDeque<Vec<u8>>,
     pending_paced: Option<(Instant, Vec<u8>, bool)>,
     recent_nacks: VecDeque<(u32, u16, Instant)>,
+    /// The last keyframe sent. Nobody needs a repair of anything older.
+    keyframe: Option<u32>,
     scratch: Vec<u8>,
 }
 
@@ -54,6 +57,9 @@ impl PacerContext<'_> {
                 data,
                 input_seq,
             } => {
+                if keyframe {
+                    self.keyframe = Some(frame_id);
+                }
                 let boosted = keyframe && self.parity < KEYFRAME_MIN_PARITY;
                 if boosted
                     && self
@@ -218,6 +224,12 @@ impl PacerContext<'_> {
                 }
             }
             Command::Nack(request) => {
+                if self
+                    .keyframe
+                    .is_some_and(|keyframe| is_frame_older(request.frame_id, keyframe))
+                {
+                    return;
+                }
                 let now = Instant::now();
                 while self.recent_nacks.front().is_some_and(|(_, _, at)| {
                     now.saturating_duration_since(*at) >= Duration::from_millis(10)
@@ -263,6 +275,19 @@ impl PacerContext<'_> {
             Command::SetDelayGradient(enabled) => {
                 self.fragmenter.enable_send_time(enabled);
             }
+        }
+    }
+
+    /// Drops the repairs of older frames when a new keyframe waits for them and
+    /// nothing else. On a bad link they would hold it up for ever, because the
+    /// receiver keeps asking for more.
+    fn make_way_for_a_keyframe(&mut self, queue: &CommandQueue) {
+        let repairing = matches!(self.pending_paced, Some((_, _, true)))
+            || (self.pending_paced.is_none() && !self.paced_retransmits.is_empty());
+        if repairing && self.paced_video.is_empty() && queue.keyframe_waits() {
+            self.pending_paced = None;
+            self.paced_retransmits.clear();
+            self.deferred_parity.clear();
         }
     }
 
@@ -377,12 +402,14 @@ pub(super) fn sender_loop(
         paced_video: VecDeque::new(),
         pending_paced: None,
         recent_nacks: VecDeque::new(),
+        keyframe: None,
         scratch: Vec::with_capacity(
             crate::packet::MAX_DATAGRAM_SIZE + crate::crypto::AUTH_OVERHEAD,
         ),
     };
 
     loop {
+        ctx.make_way_for_a_keyframe(queue);
         let allow_frame = ctx.paced_video.is_empty()
             && ctx.paced_retransmits.is_empty()
             && ctx.pending_paced.is_none();

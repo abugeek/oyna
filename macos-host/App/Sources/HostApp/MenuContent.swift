@@ -15,7 +15,7 @@ struct MenuContent: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if !model.viewers.isEmpty { watchingCard }
-            if delegate.probe.role.needsHostPermissions && model.needsPermissions { permissionsRow }
+            if model.needsPermissions { permissionsRow }
             devicesSection
             Divider()
             footer

@@ -47,6 +47,7 @@ struct ClientRootView: View {
         } message: {
             Text(session.errorMessage ?? "")
         }
+        .modifier(ScreenShareAlerts())
         .alert("Add \(pairingLinkAddress)?", isPresented: Binding(get: { session.pairingLink != nil },
                                                                  set: { if !$0 { session.pairingLink = nil } }),
                presenting: session.pairingLink) { link in
@@ -56,6 +57,7 @@ struct ClientRootView: View {
             Text("Add it only if you just scanned this code yourself.")
         }
         .task {
+            PhoneDrop.center.openScreen = { session.openShown(host: $0, port: $1, name: $2.name) }
             if onboarding.shouldPresentOnLaunch {
                 onboarding.isPresentingOnboarding = true
             } else if let pending = onboarding.pendingWhatsNew {
@@ -63,6 +65,8 @@ struct ClientRootView: View {
             }
             session.autoConnect()
         }
+        .onChange(of: session.isForgotten) { PhoneDrop.center.stop() }
+        .onChange(of: session.deviceRefreshToken) { PhoneDrop.center.refresh() }
         .onChange(of: session.isConnected) {
             UIApplication.shared.isIdleTimerDisabled = session.isConnected
         }
@@ -78,13 +82,17 @@ struct ClientRootView: View {
         }
         .onChange(of: scenePhase) {
             switch scenePhase {
-            case .background: session.suspend()
-            case .active: session.resume()
+            case .background:
+                session.suspend()
+                PhoneDrop.center.stop()
+            case .active:
+                session.resume()
+                if !session.isForgotten { PhoneDrop.start() }
             default: session.releaseInput()
             }
         }
         .onOpenURL { url in
-            session.handleOpenUrl(url)
+            if url.isFileURL { PhoneDrop.take(url) } else { session.handleOpenUrl(url) }
         }
         .onChange(of: DeviceOpenRequests.shared.pendingID, initial: true) {
             openRequestedDevice()

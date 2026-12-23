@@ -67,6 +67,8 @@ targets:
       # Plan 09-M2: decode and present without a CPU copy per frame.
       - package: OynaStreamCore
         product: OynaRender
+      - package: OynaStreamCore
+        product: OynaDrop
       - target: OynaPrivileged
     sources:
       - path: Sources/HostApp

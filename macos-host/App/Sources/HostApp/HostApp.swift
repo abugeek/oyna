@@ -52,6 +52,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         return true
     }
 
+    /// Oyna is in the Dock and ⌘-Tab while one of its windows is open, and only
+    /// in the menu bar the rest of the time.
+    private func followWindows() {
+        for change in [NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(forName: change, object: nil, queue: .main) { _ in
+                // A window that closes still counts as open until this turn ends.
+                DispatchQueue.main.async {
+                    let open = NSApp.isHidden || NSApp.windows.contains { $0.canBecomeMain || $0.isMiniaturized }
+                    let policy: NSApplication.ActivationPolicy = open ? .regular : .accessory
+                    if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+                }
+            }
+        }
+    }
+
     /// Handoff from the iPhone or iPad: open the same device here. A menu-bar
     /// app may not be offered Handoff by macOS at all; when it is, this runs.
     func application(_ application: NSApplication, willContinueUserActivityWithType type: String) -> Bool {
@@ -73,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
+        followWindows()
 
         DevicesWindowController.shared.host = model
         DevicesWindowController.shared.probe = probe
@@ -104,21 +120,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             showOnboarding(startAt: .welcome)
             return
         }
+        MacDrop.center?.start()
+        DevicesWindowController.shared.model.followDrop()
+        if ProcessInfo.processInfo.environment["OYNA_OPEN_DEVICE"] != nil {
+            showDevices()
+            DevicesWindowController.shared.model.openForRig()
+        }
         // Owner decision (01-A4): after setup the host runs whenever the
-        // person is signed in and the chosen role includes hosting.
-        if probe.role.needsHostPermissions {
-            let state = PermissionState.probe()
-            if state.isReady {
-                model.start()
-            } else {
-                // Missing permissions never block finishing or launching; log it
-                // and open the Devices window so the home banner guides the fix.
-                var missing: [String] = []
-                if !state.screenRecording { missing.append("Screen Recording") }
-                if !state.accessibility { missing.append("Accessibility") }
-                log("app: not starting host yet: needs \(missing.joined(separator: " and "))")
-                showDevices()
-            }
+        // person is signed in.
+        let state = PermissionState.probe()
+        if state.isReady {
+            model.start()
+        } else {
+            // Missing permissions never block finishing or launching; log it
+            // and open the Devices window so the home banner guides the fix.
+            var missing: [String] = []
+            if !state.screenRecording { missing.append("Screen Recording") }
+            if !state.accessibility { missing.append("Accessibility") }
+            log("app: not starting host yet: needs \(missing.joined(separator: " and "))")
+            showDevices()
         }
         checkWhatsNewIfNeeded()
     }
@@ -159,16 +179,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     func closeOnboarding() {
         onboardingWindow?.close()
+        MacDrop.center?.start()
+        DevicesWindowController.shared.model.followDrop()
         // Done means "set up", not "set up and remember to relaunch". Starting
         // only from applicationDidFinishLaunching left a menu-bar app that
         // looked healthy and served nothing until the next launch (measured
         // 2026-11-02: permissions granted, window closed, port 5901 silent).
-        if probe.role.needsHostPermissions, PermissionState.probe().isReady, !model.isRunning {
+        if PermissionState.probe().isReady, !model.isRunning {
             model.start()
         }
     }
 
-    /// The viewer role: one app that can also watch another computer.
+    /// One app that can also watch another computer.
     func showDevices() {
         DevicesWindowController.shared.show()
     }

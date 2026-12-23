@@ -123,7 +123,8 @@ public final class VideoDecoder {
         guard sets.count == codec.parameterSetTypes.count else {
             throw VideoDecoderError.noParameterSets
         }
-        if format != nil, sets == parameterSets {
+        // Also without a session: one that couldn't be made is tried again.
+        if format != nil, session != nil, sets == parameterSets {
             return
         }
         let description = try makeFormat(from: sets)

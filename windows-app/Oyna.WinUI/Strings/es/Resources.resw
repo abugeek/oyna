@@ -150,9 +150,6 @@
   <data name="settings.name_saved" xml:space="preserve">
     <value>Guardado. Los dispositivos conectados verán el nuevo nombre.</value>
   </data>
-  <data name="settings.role" xml:space="preserve">
-    <value>Función en este PC</value>
-  </data>
   <data name="settings.language" xml:space="preserve">
     <value>Idioma</value>
   </data>
@@ -185,30 +182,6 @@
   </data>
   <data name="onboarding.step.name.preview" xml:space="preserve">
     <value>Aparece en otros dispositivos como</value>
-  </data>
-  <data name="onboarding.step.role.title" xml:space="preserve">
-    <value>¿Qué harás aquí?</value>
-  </data>
-  <data name="onboarding.step.role.body" xml:space="preserve">
-    <value>Puedes cambiarlo más tarde en Configuración.</value>
-  </data>
-  <data name="onboarding.step.role.share" xml:space="preserve">
-    <value>Compartir esta pantalla</value>
-  </data>
-  <data name="onboarding.step.role.share_desc" xml:space="preserve">
-    <value>Deja que tus otros dispositivos vean o controlen este PC.</value>
-  </data>
-  <data name="onboarding.step.role.view" xml:space="preserve">
-    <value>Ver otras pantallas</value>
-  </data>
-  <data name="onboarding.step.role.view_desc" xml:space="preserve">
-    <value>Abre y controla tus otros dispositivos desde este PC.</value>
-  </data>
-  <data name="onboarding.step.role.both" xml:space="preserve">
-    <value>Ambas</value>
-  </data>
-  <data name="onboarding.step.role.both_desc" xml:space="preserve">
-    <value>Comparte este PC y abre tus otros dispositivos.</value>
   </data>
   <data name="onboarding.step.connections.title" xml:space="preserve">
     <value>Tres formas de conectar</value>

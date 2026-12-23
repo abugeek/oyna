@@ -92,6 +92,7 @@ pub fn mac_backends_with_audio(
         display_selector: None,
         // Plan 07 M6: the Mac host cannot read its own cursor yet.
         cursor: None,
+        drops: None,
     }
 }
 

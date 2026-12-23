@@ -28,7 +28,9 @@ mod tests;
 use oyna_core::{GateError, PairingError, SessionError, TrustError};
 
 pub use approval::{ApprovalHub, default_approval_permissions};
-pub use host::{Accepted, HostAcceptor, LegacyAccepted, OneOffAccepted, SessionAccepted};
+pub use host::{
+    Accepted, DropAccepted, HostAcceptor, LegacyAccepted, OneOffAccepted, SessionAccepted,
+};
 #[cfg(windows)]
 pub use keystore_windows::DpapiKeyStore;
 pub use runtime::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};

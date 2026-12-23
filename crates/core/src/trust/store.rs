@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Instant, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -64,6 +64,38 @@ pub struct TrustStore {
     files_version: u8,
     /// Devices paired "Just this once"; memory only, never persisted.
     once: OnceList,
+    /// Which version of the file this is, to notice another writer.
+    stamp: Option<FileStamp>,
+}
+
+/// Changes whenever the file is replaced: every save renames a new one over it.
+type FileStamp = (Option<SystemTime>, u64, u64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let file = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let file = 0;
+    Some((meta.modified().ok(), meta.len(), file))
+}
+
+/// Locks a trust store and first picks up what another handle on the same
+/// directory saved. On a Mac the settings window and the running host each have
+/// one: without this the host goes on trusting a device the person removed, and
+/// its next save brings the device back.
+///
+/// # Errors
+///
+/// A poisoned lock or an unreadable file. Trust no one then.
+// ponytail: two handles saving in the same instant can still lose one change;
+// lock the file around read and save if that is ever seen.
+pub fn lock_trust(store: &Mutex<TrustStore>) -> Result<MutexGuard<'_, TrustStore>, TrustError> {
+    let mut store = store
+        .lock()
+        .map_err(|_| TrustError::Unusable("the trust store lock is poisoned".into()))?;
+    store.refresh()?;
+    Ok(store)
 }
 
 impl std::fmt::Debug for TrustStore {
@@ -184,7 +216,18 @@ impl TrustStore {
         let mut own_key = [0u8; PUBLIC_KEY_LEN];
         own_key.copy_from_slice(identity.public_key());
         let path = data_dir.join(TRUST_FILE);
-        let mut store = Self {
+        let mut store = Self::empty(keystore, path, own_key);
+        if store.path.exists() {
+            store.read_file()?;
+        } else {
+            fs::create_dir_all(data_dir)?;
+            store.persist()?;
+        }
+        Ok(store)
+    }
+
+    fn empty(keystore: Arc<dyn KeyStore>, path: PathBuf, own_key: Key) -> Self {
+        Self {
             keystore,
             path,
             own_key,
@@ -198,14 +241,26 @@ impl TrustStore {
             pending: Vec::new(),
             files_version: 1,
             once: OnceList::default(),
-        };
-        if store.path.exists() {
-            store.read_file()?;
-        } else {
-            fs::create_dir_all(data_dir)?;
-            store.persist()?;
+            stamp: None,
         }
-        Ok(store)
+    }
+
+    /// Reads the file again when it is not the one this store last read or saved.
+    fn refresh(&mut self) -> Result<(), TrustError> {
+        let stamp = file_stamp(&self.path);
+        if stamp == self.stamp {
+            return Ok(());
+        }
+        let mut fresh = Self::empty(Arc::clone(&self.keystore), self.path.clone(), self.own_key);
+        // No file means "Forget everything" ran: trust no one, and save nothing.
+        if stamp.is_some() {
+            fresh.read_file()?;
+            fresh.once = std::mem::take(&mut self.once);
+            fresh.pending = std::mem::take(&mut self.pending);
+        }
+        tracing::info!(devices = fresh.devices.len(), "trust list changed on disk");
+        *self = fresh;
+        Ok(())
     }
 
     fn unusable(&self) -> TrustError {
@@ -226,6 +281,8 @@ impl TrustStore {
     }
 
     fn read_file(&mut self) -> Result<(), TrustError> {
+        // Taken first: a save that lands during the read is then read next time.
+        self.stamp = file_stamp(&self.path);
         let sealed = fs::read(&self.path)?;
         let json = self.keystore.unseal(&sealed).map_err(|error| {
             tracing::error!(%error, path = %self.path.display(), "cannot unseal trust store");
@@ -340,7 +397,7 @@ impl TrustStore {
         Ok(())
     }
 
-    fn persist(&self) -> Result<(), TrustError> {
+    fn persist(&mut self) -> Result<(), TrustError> {
         let stored = Stored {
             version: FORMAT_VERSION,
             owner: enc(&self.own_key),
@@ -393,6 +450,7 @@ impl TrustStore {
             serde_json::to_vec(&stored).map_err(|error| TrustError::Format(error.to_string()))?;
         let sealed = self.keystore.seal(&json)?;
         write_atomically(&self.path, &sealed)?;
+        self.stamp = file_stamp(&self.path);
         Ok(())
     }
 
@@ -635,6 +693,20 @@ impl TrustStore {
             device
                 .adv_key
                 .is_some_and(|key| crate::advertising::rid_matches(&key, rid, now))
+        })
+    }
+
+    /// The device that broadcasts this Bluetooth `beacon` (task 29).
+    #[must_use]
+    pub fn device_for_beacon(
+        &self,
+        beacon: &[u8],
+        now: std::time::SystemTime,
+    ) -> Option<&TrustedDevice> {
+        self.devices.values().find(|device| {
+            device
+                .adv_key
+                .is_some_and(|key| crate::advertising::beacon_matches(&key, beacon, now))
         })
     }
 

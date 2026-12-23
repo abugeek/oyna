@@ -44,6 +44,10 @@ pub struct ProbePayload {
     pub state: String,
     /// TCP control port for connecting to this host.
     pub port: u16,
+    /// Set when this device takes Drops on `port`: `true` while it is open to
+    /// everyone nearby. Absent from an older Oyna, which is never a target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop: Option<bool>,
     /// Protocol version range, currently "1".
     #[serde(default = "default_version")]
     pub ver: String,
@@ -87,6 +91,8 @@ pub struct BroadcastAdvertisement {
     pub role: String,
     /// State ("ready", "busy").
     pub state: String,
+    /// See [`ProbePayload::drop`].
+    pub drop: Option<bool>,
 }
 
 /// Background responder that listens for `OYNA_PROBE_V1` and replies.
@@ -135,6 +141,7 @@ impl BroadcastResponder {
                                     role: advertisement.role.clone(),
                                     state: advertisement.state.clone(),
                                     port: advertisement.port,
+                                    drop: advertisement.drop,
                                     ver: "1".to_string(),
                                 };
                                 let response = payload.encode();
@@ -335,6 +342,7 @@ pub(crate) fn probe_broadcast_with_options<S: std::hash::BuildHasher>(
                     rid: payload.rid,
                     state: Some(payload.state),
                     device_id: None,
+                    drop: payload.drop,
                 });
             }
             Err(ref e)
@@ -362,6 +370,7 @@ mod tests {
             rid: Some("0123456789abcdef".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
+            drop: None,
             port: 5901,
             ver: "1".to_string(),
         };
@@ -391,6 +400,7 @@ mod tests {
             rid: Some("deadbeefcafebabe".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
+            drop: Some(true),
         };
 
         let responder = BroadcastResponder::start(port, adv).expect("start responder");
@@ -411,6 +421,10 @@ mod tests {
         assert_eq!(reply.role, "host");
         assert_eq!(reply.state, "ready");
         assert_eq!(reply.rid.as_deref(), Some("deadbeefcafebabe"));
+        assert_eq!(reply.drop, Some(true));
+        // An older Oyna says nothing about Drop, so it is never a target.
+        let old = br#"OYNA_RESP_V1:{"role":"host","state":"ready","port":5901,"ver":"1"}"#;
+        assert_eq!(ProbePayload::decode(old).expect("old reply").drop, None);
 
         drop(responder);
     }
@@ -427,6 +441,7 @@ mod tests {
             rid: Some("0123456789abcdef".to_string()),
             role: "host".to_string(),
             state: "ready".to_string(),
+            drop: None,
         };
         let responder = BroadcastResponder::start(responder_port, adv).expect("start responder");
         let local_ips = crate::get_local_ip_set();

@@ -3,3 +3,5 @@
 .build-signed/
 *.xcuserstate
 xcuserdata/
+# Bindings from build-transport.sh.
+Sources/Share/Generated/

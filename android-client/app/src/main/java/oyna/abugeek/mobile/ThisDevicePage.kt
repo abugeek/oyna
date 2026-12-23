@@ -37,6 +37,8 @@ class ThisDevicePage(
     private var loadError by mutableStateOf<String?>(null)
     private var notice by mutableStateOf<String?>(null)
 
+    private val receivingLabels = listOf(R.string.drop_receiving_known, R.string.drop_receiving_off)
+
     private fun string(id: Int, vararg args: Any) = activity.getString(id, *args)
 
     @Composable
@@ -69,6 +71,16 @@ class ThisDevicePage(
                 }
                 if (!control) RowItem(string(R.string.this_device_control_turn_on), string(R.string.this_device_control_off)) {
                     explainTouchControl()
+                }
+            }
+            RowGroup {
+                RowItem(string(R.string.drop_receiving), string(R.string.drop_receiving_hint), string(receivingLabels[if (PhoneDrop.receives) 0 else 1])) {
+                    OynaDialog(activity).setTitle(R.string.drop_receiving)
+                        .setSingleChoiceItems(receivingLabels.map { string(it) }.toTypedArray(), if (PhoneDrop.receives) 0 else 1) { _, index ->
+                            PhoneDrop.receive(index == 0)
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
                 }
             }
             notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -207,12 +219,20 @@ class ThisDevicePage(
 
     /** Explained first, then Android's own question (§3: shown once, at the moment it is needed). */
     private fun startSharing() {
+        PhoneDrop.screenFor = null
         OynaDialog(activity)
             .setTitle(R.string.this_device_share_title)
             .setMessage(R.string.this_device_share_explain)
             .setPositiveButton(R.string.this_device_share_continue) { _, _ -> askPermissionsThenCapture() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    /** Shares this phone if it isn't yet, and asks [device] to open it. */
+    internal fun showOn(device: DropDevice) {
+        if (ScreenHostService.isSharing) return PhoneDrop.show(device, started = false)
+        PhoneDrop.screenFor = device
+        askPermissionsThenCapture()
     }
 
     private fun askPermissionsThenCapture() {
@@ -230,12 +250,18 @@ class ThisDevicePage(
 
     private fun requestCapture() {
         val manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        PhoneDrop.picking = true
         activity.captureLauncher.launch(manager.createScreenCaptureIntent())
     }
 
     fun onCaptureResult(resultCode: Int, data: Intent?) {
+        PhoneDrop.picking = false
+        val device = PhoneDrop.screenFor
+        PhoneDrop.screenFor = null
         if (resultCode != Activity.RESULT_OK || data == null) {
-            show(string(R.string.this_device_capture_denied))
+            // This page is not in front when a device's card asked.
+            if (device == null) show(string(R.string.this_device_capture_denied))
+            else Toast.makeText(activity, R.string.this_device_capture_denied, Toast.LENGTH_LONG).show()
             return
         }
         activity.startForegroundService(
@@ -243,6 +269,8 @@ class ThisDevicePage(
                 .putExtra(ScreenHostService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ScreenHostService.EXTRA_RESULT_DATA, data),
         )
+        // The other person needs longer to say yes than the service to start.
+        if (device != null) PhoneDrop.show(device, started = true)
     }
 
     /** F10: stopping is never behind a confirmation. */

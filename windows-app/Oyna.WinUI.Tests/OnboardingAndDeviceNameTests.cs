@@ -30,7 +30,7 @@ public sealed class OnboardingAndDeviceNameTests
         var script = OnboardingScript.Load(stepsPath);
         var windowsSteps = script.StepsForWindows();
         Assert.Equal(
-            ["welcome", "name", "role", "permissions", "pair_first"],
+            ["welcome", "name", "permissions", "pair_first"],
             windowsSteps.Select(step => step.Id).ToArray());
 
         foreach (var lang in Strings.SupportedLanguages)
@@ -59,7 +59,6 @@ public sealed class OnboardingAndDeviceNameTests
         {
             var state = OnboardingState.Load(tempDir);
             state.OnboardingVersionDone = 1;
-            state.Role = "both";
             state.Language = "uz";
             Assert.True(state.MarkHintSeen("connections"));
             Assert.False(state.MarkHintSeen("connections"));
@@ -67,7 +66,6 @@ public sealed class OnboardingAndDeviceNameTests
 
             var reloaded = OnboardingState.Load(tempDir);
             Assert.Equal(1, reloaded.OnboardingVersionDone);
-            Assert.Equal("both", reloaded.Role);
             Assert.Equal("uz", reloaded.Language);
             Assert.Contains("connections", reloaded.HintsSeen);
             Assert.True(reloaded.IsStaleDismissed("AABB", 1_700_001_000, 90UL * 24 * 60 * 60));

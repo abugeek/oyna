@@ -1,0 +1,24 @@
+[package]
+name = "oyna-drop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sends and receives files between two devices, outside a session"
+
+[dependencies]
+oyna-core = { path = "../core" }
+oyna-protocol = { path = "../protocol" }
+bytes.workspace = true
+rand.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

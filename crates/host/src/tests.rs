@@ -443,6 +443,7 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        drops: None,
     }
 }
 
@@ -470,6 +471,7 @@ fn test_backends_with_files(
         fullscreen: None,
         display_selector: None,
         cursor: None,
+        drops: None,
     }
 }
 
@@ -727,7 +729,7 @@ fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
     }
     assert!(!force.load(Ordering::Relaxed));
 
-    // Let the queue drain so the next frame adds no drop of its own.
+    // Even with an empty queue, nothing goes out before the keyframe.
     let deadline = Instant::now() + Duration::from_secs(5);
     while sender.stats().frames_sent + dropped() < total {
         assert!(Instant::now() < deadline, "the sender never drained");
@@ -735,7 +737,7 @@ fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
     }
     let settled = dropped();
     encode(false, 1_600_000, 100);
-    assert_eq!(dropped(), settled);
+    assert_eq!(dropped(), settled + 1);
     assert!(
         force.swap(false, Ordering::Relaxed),
         "the rate-limited drop was forgotten"
@@ -743,8 +745,9 @@ fn a_drop_inside_the_rate_limit_still_gets_its_keyframe() {
 
     // The keyframe repairs it, so nothing more is asked for.
     encode(true, 1_700_000, 100);
+    let repaired = dropped();
     encode(false, 3_000_000, 100);
-    assert!(!force.load(Ordering::Relaxed) || dropped() > settled);
+    assert!(!force.load(Ordering::Relaxed) || dropped() > repaired);
 }
 
 #[test]
@@ -1114,7 +1117,7 @@ async fn a_declined_viewer_also_gets_the_busy_ack() {
 #[tokio::test]
 async fn view_only_comes_from_the_policy_or_the_device_permission() {
     let policy = AdmissionPolicy::from_config(&test_config());
-    let allowed = authorize_viewer(peer(), policy, &FakePrompter::control())
+    let allowed = authorize_viewer(peer(), policy, None, &FakePrompter::control())
         .await
         .expect("served");
     assert!(!allowed.view_only());
@@ -1122,7 +1125,7 @@ async fn view_only_comes_from_the_policy_or_the_device_permission() {
 
     let mut view_only_policy = AdmissionPolicy::from_config(&test_config());
     view_only_policy.view_only = true;
-    let watch_only = authorize_viewer(peer(), view_only_policy, &FakePrompter::control())
+    let watch_only = authorize_viewer(peer(), view_only_policy, None, &FakePrompter::control())
         .await
         .expect("served");
     assert!(watch_only.view_only());
@@ -1132,9 +1135,10 @@ async fn view_only_comes_from_the_policy_or_the_device_permission() {
     // `force_view_only`, which the consent answer must not undo.
     let mut consent_policy = AdmissionPolicy::from_config(&test_config());
     consent_policy.require_consent = true;
-    let mut device_view_only = authorize_viewer(peer(), consent_policy, &FakePrompter::control())
-        .await
-        .expect("served");
+    let mut device_view_only =
+        authorize_viewer(peer(), consent_policy, None, &FakePrompter::control())
+            .await
+            .expect("served");
     device_view_only.force_view_only();
     assert!(device_view_only.view_only());
 }
@@ -2340,6 +2344,7 @@ fn spawn_display_session_with(
         fullscreen: None,
         display_selector,
         cursor,
+        drops: None,
     });
     let config = Arc::new(config);
     let (client, host_side) = tokio::io::duplex(512 * 1_024);
@@ -4861,4 +4866,141 @@ async fn unsolicited_tier_upgrade_accept_cannot_self_promote_saved_peer() {
     let _ = server.await;
     let _ = std::fs::remove_dir_all(&host_path);
     let _ = std::fs::remove_dir_all(&peer_path);
+}
+
+/// Task 29: the port that serves screens also takes Drops, and only when the
+/// app gave the host a receiver. Without one it hangs up, as an older Oyna does.
+mod drops {
+    use oyna_core::testing::MemoryKeyStore;
+    use oyna_core::{DeviceKind, PairedPeer, Platform};
+    use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
+    use oyna_drop::{
+        DropApp, DropDevice, DropService, DropSource, DropTarget, ReceiveEvent, Receiving,
+        SendCommand, SendError, send,
+    };
+
+    use super::*;
+
+    struct NoPairing;
+
+    impl PairingPrompt for NoPairing {
+        fn confirm<'a>(
+            &'a self,
+            _request: PairingRequest,
+        ) -> std::pin::Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
+            Box::pin(async { PairingAnswer::Reject })
+        }
+    }
+
+    struct Folder(std::path::PathBuf);
+
+    impl DropApp for Folder {
+        fn open_sink(&self) -> Result<Box<dyn FileSink>, String> {
+            #[cfg(unix)]
+            return oyna_protocol::files::fs_unix::UnixFileSink::open_in(&self.0)
+                .map(|sink| Box::new(sink) as Box<dyn FileSink>)
+                .map_err(|error| error.to_string());
+            #[cfg(not(unix))]
+            Err(format!("no test sink for {}", self.0.display()))
+        }
+        fn on_event(&self, _id: u64, _event: ReceiveEvent) {}
+    }
+
+    fn runtime(dir: &std::path::Path, name: &str) -> Arc<DeviceRuntime> {
+        let keys = Arc::new(MemoryKeyStore::new());
+        Arc::new(DeviceRuntime::open(dir, keys, name, Platform::MacOs).unwrap())
+    }
+
+    fn drop_device(runtime: &DeviceRuntime) -> DropDevice {
+        DropDevice {
+            identity: Arc::clone(runtime.identity()),
+            trust: Arc::clone(runtime.trust()),
+            name: runtime.name(),
+        }
+    }
+
+    fn trust(runtime: &DeviceRuntime, other: &DeviceRuntime) -> [u8; 32] {
+        let public_key = other.identity().public_key().try_into().unwrap();
+        let peer = PairedPeer {
+            public_key,
+            device_id: other.identity().device_id(),
+            name: other.name(),
+            platform: Platform::MacOs,
+        };
+        runtime
+            .trust()
+            .lock()
+            .unwrap()
+            .add_paired_without_prompt(&peer, Platform::MacOs, DeviceKind::Personal, 1)
+            .unwrap();
+        public_key
+    }
+
+    async fn drop_on_a_host(receives: bool) -> (Result<u16, SendError>, Option<Vec<u8>>) {
+        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let host = runtime(dirs[0].path(), "Mac");
+        let phone = runtime(dirs[1].path(), "iPhone");
+        let host_key = trust(&phone, &host);
+        trust(&host, &phone);
+
+        let service = DropService::new(
+            drop_device(&host),
+            Arc::new(Folder(dirs[2].path().to_path_buf())),
+        );
+        service.set_receiving(Receiving::Known);
+        let mut backends = test_backends(&Arc::default(), FakePrompter::control());
+        backends.drops = receives.then_some(service);
+
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let mut config = test_config();
+        config.port = port;
+        config.device = Some(Arc::new(HostAcceptor::new(host, None, Arc::new(NoPairing))));
+        let (_stop, shutdown) = tokio::sync::watch::channel(false);
+        let engine = tokio::spawn(crate::engine::run_with_shutdown(config, backends, shutdown));
+        while tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let (commands, queue) = mpsc::channel(4);
+        let files = vec![DropSource {
+            name: "a.txt".into(),
+            size: 5,
+            bytes: Box::new(&b"hello"[..]),
+        }];
+        commands.send(SendCommand::Files(files)).await.unwrap();
+        let result = send(
+            &drop_device(&phone),
+            ("127.0.0.1", port),
+            DropTarget::Trusted(host_key),
+            queue,
+            |_| {},
+        )
+        .await;
+        engine.abort();
+        (result, std::fs::read(dirs[2].path().join("a.txt")).ok())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_host_with_a_receiver_saves_a_drop() {
+        let (result, saved) = drop_on_a_host(true).await;
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(saved.as_deref(), Some(&b"hello"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_host_without_one_hangs_up() {
+        let (result, saved) = drop_on_a_host(false).await;
+        assert!(
+            matches!(result, Err(SendError::Connection(_))),
+            "{result:?}"
+        );
+        assert_eq!(saved, None);
+    }
 }

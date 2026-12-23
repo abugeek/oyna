@@ -945,6 +945,7 @@ fn merge_services(
             features: Vec::new(),
             codecs: Vec::new(),
             device_id: None,
+            drop: None,
         });
     }
     hosts

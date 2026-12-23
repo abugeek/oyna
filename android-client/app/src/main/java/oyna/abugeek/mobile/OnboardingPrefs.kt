@@ -8,7 +8,7 @@ import android.os.PowerManager
 import android.provider.Settings
 
 /**
- * Persisted onboarding, role, first-use hint, and What's New state (Task 28 §4.3).
+ * Persisted onboarding, first-use hint, and What's New state (Task 28 §4.3).
  *
  * Cleared by [DeviceCore.forgetEverything] so "Forget everything" returns the
  * app to first run.
@@ -17,15 +17,10 @@ object OnboardingPrefs {
     const val PREFS = "oyna_onboarding"
     const val ONBOARDING_VERSION = 1
 
-    const val ROLE_SHARE = "share"
-    const val ROLE_VIEW = "view"
-    const val ROLE_BOTH = "both"
-
     const val HINT_FIRST_SESSION = "first_session"
     const val HINT_DEVICES_TIERS = "devices_tiers"
 
     private const val KEY_VERSION_DONE = "onboarding_version_done"
-    private const val KEY_ROLE = "onboarding_role"
     private const val KEY_HINTS_SEEN = "hints_seen"
     private const val KEY_WHATS_NEW_SHOWN = "last_whats_new_shown"
     private const val KEY_STALE_KEPT = "kept_stale_keys"
@@ -56,18 +51,6 @@ object OnboardingPrefs {
 
     fun markDone(context: Context, version: Int = ONBOARDING_VERSION) {
         prefs(context).edit().putInt(KEY_VERSION_DONE, version).apply()
-    }
-
-    fun role(context: Context): String =
-        prefs(context).getString(KEY_ROLE, ROLE_BOTH) ?: ROLE_BOTH
-
-    fun setRole(context: Context, role: String) {
-        prefs(context).edit().putString(KEY_ROLE, role).apply()
-    }
-
-    fun wantsShare(context: Context): Boolean {
-        val chosen = role(context)
-        return chosen == ROLE_SHARE || chosen == ROLE_BOTH
     }
 
     fun hasSeenHint(context: Context, hintId: String): Boolean {
@@ -138,7 +121,7 @@ object OnboardingPrefs {
 
     fun hasMissingPermissions(context: Context): Boolean {
         if (!isNotificationsGranted(context)) return true
-        if (wantsShare(context) && !isBatteryExemptionGranted(context)) return true
+        if (!isBatteryExemptionGranted(context)) return true
         return false
     }
 

@@ -66,11 +66,6 @@ struct SettingsView: View {
                     Text("Русский").tag("ru")
                     Text("Español").tag("es")
                 }
-                Picker(L("settings.role", "Use this device to"), selection: $probe.role) {
-                    Text(L("onboarding.role_host", "Share this screen")).tag(OynaRole.host)
-                    Text(L("onboarding.role_viewer", "View other screens")).tag(OynaRole.viewer)
-                    Text(L("settings.role_both", "Share and view")).tag(OynaRole.both)
-                }
             }
 
             Section(L("settings.in_session", "In a session")) {

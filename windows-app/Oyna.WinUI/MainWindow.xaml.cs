@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal void ApplyOnboardingResult(string role, bool startDiscovery)
+    internal void ApplyOnboardingResult(bool startDiscovery)
     {
         App.RefreshDeviceName();
         Title = string.IsNullOrWhiteSpace(App.InstanceId) ? "Oyna" : $"Oyna ({App.DeviceName})";
@@ -175,11 +175,6 @@ public sealed partial class MainWindow : Window
             ShowPlace(DevicesNav);
             StartWatching();
         }
-        else if (string.Equals(role, "share", StringComparison.Ordinal))
-        {
-            Nav.SelectedItem = ThisPcNav;
-            ShowPlace(ThisPcNav);
-        }
     }
 
     private void SyncSettingsCombos()
@@ -187,15 +182,6 @@ public sealed partial class MainWindow : Window
         _updatingSettingsCombos = true;
         try
         {
-            var role = App.Onboarding.Role;
-            foreach (var item in SettingsRoleCombo.Items.OfType<ComboBoxItem>())
-            {
-                if (string.Equals(item.Tag as string, role, StringComparison.Ordinal))
-                {
-                    SettingsRoleCombo.SelectedItem = item;
-                    break;
-                }
-            }
             var lang = Strings.Language;
             foreach (var item in SettingsLanguageCombo.Items.OfType<ComboBoxItem>())
             {
@@ -235,7 +221,6 @@ public sealed partial class MainWindow : Window
         DeviceNameLabel.Text = Strings.Get("settings.device_name");
         DeviceNameHintText.Text = Strings.Get("settings.device_name_hint");
         SaveDeviceNameButton.Content = Strings.Get("settings.save");
-        SettingsRoleCombo.Header = Strings.Get("settings.role");
         SettingsLanguageCombo.Header = Strings.Get("settings.language");
         GetToKnowButton.Content = Strings.Get("settings.get_to_know");
         ShowTourAgainButton.Content = Strings.Get("settings.show_tour");
@@ -2608,19 +2593,6 @@ public sealed partial class MainWindow : Window
         Log.Write("app", $"device name updated to {App.BaseDeviceName}");
     }
 
-    private void SettingsRoleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updatingSettingsCombos)
-        {
-            return;
-        }
-        if (SettingsRoleCombo.SelectedItem is ComboBoxItem item && item.Tag is string role)
-        {
-            App.Onboarding.Role = role;
-            App.Onboarding.Save();
-        }
-    }
-
     private void SettingsLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingSettingsCombos)
@@ -2644,7 +2616,7 @@ public sealed partial class MainWindow : Window
         var tour = new OnboardingWindow(
             App.Onboarding,
             isReplay: true,
-            onCompleted: (role, startDiscovery) => ApplyOnboardingResult(role, startDiscovery));
+            onCompleted: ApplyOnboardingResult);
         tour.Activate();
     }
 

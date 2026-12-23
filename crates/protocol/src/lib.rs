@@ -26,6 +26,7 @@ pub mod capabilities;
 pub mod clipboard;
 pub mod control;
 pub mod display;
+pub mod drop;
 pub mod files;
 pub mod gamepad;
 pub mod header;
@@ -85,6 +86,12 @@ pub use control::{
     NackEvent, control_packet, feedback_packet, nack_packet, nack_payload,
 };
 pub use display::{DisplayCapability, SetDisplay};
+pub use drop::{
+    DROP_EARLY_PREVIEW, DROP_GRID_LEN, DROP_MOTION_LEN, DROP_SHOWS_MOTION, DROP_SHOWS_PREVIEW,
+    DROP_VERSION, DropHello, DropIntro, DropKind, DropMotion, DropNear, MAX_DROP_NAME,
+    MAX_DROP_PREVIEW, decode_drop_preview, decode_drop_show, decode_drop_show_reply,
+    drop_preview_packet, drop_show_packet, drop_show_reply_packet, max_drop_payload,
+};
 pub use files::{
     CancelReason, DEFAULT_CHUNK_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES,
     DEFAULT_MAX_TRANSFER_BYTES, DEFAULT_WINDOW_BYTES, DoneStatus, FileData, FileDone, FileLimits,
@@ -94,10 +101,11 @@ pub use files::{
 pub use header::{
     Frame, HEADER_SIZE, MAGIC, MAX_OYN1_PAYLOAD, PacketHeader, PacketType, TYPE_ACK, TYPE_ADV_KEY,
     TYPE_APPROVAL, TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD,
-    TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA,
-    TYPE_FILE_DONE, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NAME_UPDATE, TYPE_NOTICE, TYPE_PAD_ASSIGN,
-    TYPE_PAD_ATTACH, TYPE_PAD_DETACH, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME,
+    TYPE_CONTROL, TYPE_DROP_HELLO, TYPE_DROP_MOTION, TYPE_DROP_NEAR, TYPE_DROP_PREVIEW,
+    TYPE_DROP_SHOW, TYPE_DROP_SHOW_REPLY, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT,
+    TYPE_FILE_DATA, TYPE_FILE_DONE, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO,
+    TYPE_INPUT_SEQ, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NAME_UPDATE, TYPE_NOTICE,
+    TYPE_PAD_ASSIGN, TYPE_PAD_ATTACH, TYPE_PAD_DETACH, TYPE_PEN, TYPE_PING, TYPE_PONG, TYPE_RESUME,
     TYPE_RESUME_TOKEN, TYPE_RUMBLE, TYPE_TIER_UPGRADE_ACCEPT, TYPE_TIER_UPGRADE_REQUEST,
     TYPE_TIMING, TYPE_TOUCH, TYPE_TRUST, TYPE_VIDEO, decode_frame, decode_frame_exact,
     decode_header, encode_frame, encode_frame_raw, encode_frame_with_header, encode_into, packet,

@@ -14,7 +14,6 @@ internal sealed class OnboardingScript
     [
         "welcome",
         "name",
-        "role",
         "permissions",
         "pair_first",
     ];
@@ -128,10 +127,6 @@ internal sealed class OnboardingState
     [JsonPropertyName("onboarding_version_done")]
     public int OnboardingVersionDone { get; set; }
 
-    /// <summary>"share", "view", or "both".</summary>
-    [JsonPropertyName("role")]
-    public string Role { get; set; } = "both";
-
     [JsonPropertyName("language")]
     public string? Language { get; set; }
 
@@ -159,10 +154,6 @@ internal sealed class OnboardingState
                     loaded._log = log;
                     loaded.HintsSeen ??= new HashSet<string>(StringComparer.Ordinal);
                     loaded.DismissedStaleDevices ??= new Dictionary<string, ulong>(StringComparer.Ordinal);
-                    if (string.IsNullOrWhiteSpace(loaded.Role))
-                    {
-                        loaded.Role = "both";
-                    }
                     return loaded;
                 }
             }

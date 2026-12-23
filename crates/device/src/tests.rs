@@ -1191,3 +1191,41 @@ fn an_unlock_prompt_does_not_hold_the_trust_lock() {
         "the trust store stayed locked while the prompt was open"
     );
 }
+
+/// An iPhone that shares its screen can't ask while another app is in front.
+/// That is not a no, so it can still ask later; a real no is remembered.
+#[test]
+fn only_a_no_stops_introductions() {
+    #[derive(Debug)]
+    struct Unlock(MemoryKeyStore, Mutex<Option<oyna_core::KeyStoreError>>);
+    impl oyna_core::KeyStore for Unlock {
+        fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+            self.0.seal(plaintext)
+        }
+        fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
+            self.0.unseal(sealed)
+        }
+        fn authenticate(&self, _reason: &str) -> Result<(), oyna_core::KeyStoreError> {
+            self.1.lock().unwrap().take().map_or(Ok(()), Err)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(Unlock(MemoryKeyStore::new(), Mutex::new(None)));
+    let store = Arc::clone(&keys) as Arc<dyn oyna_core::KeyStore>;
+    let phone = DeviceRuntime::open(dir.path(), store, "iPhone", Platform::Ios).unwrap();
+    let key_of = |dev: &Dev| <[u8; 32]>::try_from(dev.runtime.identity().public_key()).unwrap();
+    let (mac, pad) = (key_of(&dev("Mac")), key_of(&dev("iPad")));
+    phone
+        .add_local_sibling(mac, "Mac", Platform::MacOs)
+        .unwrap();
+    phone.add_local_sibling(pad, "iPad", Platform::Ios).unwrap();
+
+    let nobody = oyna_core::KeyStoreError::Unavailable("no window".to_owned());
+    *keys.1.lock().unwrap() = Some(nobody);
+    assert!(phone.records_for(&mac).is_err());
+    assert_eq!(phone.records_for(&mac).unwrap().len(), 1);
+
+    *keys.1.lock().unwrap() = Some(oyna_core::KeyStoreError::Denied);
+    assert!(phone.records_for(&pad).is_err());
+    assert_eq!(phone.records_for(&pad).unwrap().len(), 0);
+}

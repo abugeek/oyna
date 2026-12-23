@@ -4,6 +4,8 @@
 pub mod advertiser;
 pub mod broadcast;
 #[cfg(feature = "mdns")]
+pub mod drop;
+#[cfg(feature = "mdns")]
 pub use advertiser::{Advertisement, HostAdvertiser, TXT_VERSION};
 pub use broadcast::{
     BroadcastAdvertisement, BroadcastResponder, OYNA_DISCOVERY_PORT, PROBE_MAGIC,
@@ -238,6 +240,10 @@ pub struct OynaHost {
     /// must never reach a serialized scan, a log or another app's UI.
     #[serde(default)]
     pub device_id: Option<String>,
+    /// From the broadcast fallback: takes Drops, and whether from everyone
+    /// nearby. `None` from Bonjour, where [`drop::scan_drop_targets`] looks.
+    #[serde(default)]
+    pub drop: Option<bool>,
 }
 
 /// Turns anonymous scans into the names this device already knows (plan 14 A).
@@ -418,6 +424,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                         rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
                         state,
                         device_id: None,
+                        drop: None,
                     });
                 }
             }
@@ -539,6 +546,7 @@ fn probe_oyna_ports(
                             rid: None,
                             state: None,
                             device_id: None,
+                            drop: None,
                         });
                     }
                 }
@@ -651,6 +659,7 @@ mod tests {
             rid: Some(oyna_core::rid_hex(&rid)),
             state: Some("ready".to_owned()),
             device_id: None,
+            drop: None,
         };
 
         // A viewer that does not trust the host keeps the neutral label.

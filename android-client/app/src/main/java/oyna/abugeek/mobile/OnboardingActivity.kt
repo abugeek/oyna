@@ -28,14 +28,13 @@ import kotlinx.coroutines.withContext
 import uniffi.oyna_core_ffi.Core
 
 /**
- * Five-step native onboarding flow matching `docs/onboarding/steps.json`:
- * `welcome`, `name`, `role`, `permissions`, `pair_first`.
+ * Four-step native onboarding flow matching `docs/onboarding/steps.json`:
+ * `welcome`, `name`, `permissions`, `pair_first`.
  */
 class OnboardingActivity : ComponentActivity() {
     private enum class Step(val id: String) {
         WELCOME("welcome"),
         NAME("name"),
-        ROLE("role"),
         PERMISSIONS("permissions"),
         PAIR_FIRST("pair_first"),
     }
@@ -45,7 +44,6 @@ class OnboardingActivity : ComponentActivity() {
     private var isReplay = false
     private var core: Core? = null
     private var draftName by mutableStateOf("")
-    private var selectedRole by mutableStateOf(OnboardingPrefs.ROLE_BOTH)
     private var offerStatusText by mutableStateOf<String?>(null)
 
     private var permissionRevision by mutableIntStateOf(0)
@@ -59,9 +57,8 @@ class OnboardingActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         DeviceCore.attach(this)
         isReplay = intent.getBooleanExtra(EXTRA_REPLAY, false)
-        stepIndex = savedInstanceState?.getInt(KEY_STEP)
-            ?: intent.getIntExtra(EXTRA_START_STEP, 0).coerceIn(0, steps.lastIndex)
-        selectedRole = savedInstanceState?.getString(KEY_ROLE) ?: OnboardingPrefs.role(this)
+        stepIndex = (savedInstanceState?.getInt(KEY_STEP) ?: intent.getIntExtra(EXTRA_START_STEP, 0))
+            .coerceIn(0, steps.lastIndex)
         draftName = savedInstanceState?.getString(KEY_NAME) ?: DeviceCore.deviceName(this)
 
         setContent {
@@ -82,7 +79,6 @@ class OnboardingActivity : ComponentActivity() {
                                     Action(R.string.onboarding_continue, true) { stepIndex = Step.NAME.ordinal }
                                 }
                                 Step.NAME -> NameStep()
-                                Step.ROLE -> RoleStep()
                                 Step.PERMISSIONS -> key(permissionRevision) { PermissionsStep() }
                                 Step.PAIR_FIRST -> PairFirst()
                             }
@@ -131,7 +127,6 @@ class OnboardingActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_STEP, stepIndex)
         outState.putString(KEY_NAME, draftName)
-        outState.putString(KEY_ROLE, selectedRole)
     }
 
     @Composable
@@ -158,37 +153,10 @@ class OnboardingActivity : ComponentActivity() {
                     invalid = result.isFailure
                     if (!invalid) {
                         draftName = cleaned
-                        stepIndex = Step.ROLE.ordinal
+                        stepIndex = Step.PERMISSIONS.ordinal
                     }
                 }
             }
-        }
-    }
-
-    @Composable
-    private fun RoleStep() {
-        Heading(getString(R.string.onboarding_role_title))
-        Text(getString(R.string.onboarding_role_body))
-        val options = listOf(
-            Triple(OnboardingPrefs.ROLE_BOTH, R.string.onboarding_role_both_title, R.string.onboarding_role_both_body),
-            Triple(OnboardingPrefs.ROLE_VIEW, R.string.onboarding_role_view_title, R.string.onboarding_role_view_body),
-            Triple(OnboardingPrefs.ROLE_SHARE, R.string.onboarding_role_share_title, R.string.onboarding_role_share_body),
-        )
-        options.forEach { (role, title, body) ->
-            Row(Modifier.fillMaxWidth().clickable {
-                selectedRole = role
-                OnboardingPrefs.setRole(this, role)
-            }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selectedRole == role, null, Modifier.padding(end = 16.dp))
-                Column {
-                    Text(getString(title), style = MaterialTheme.typography.titleMedium)
-                    Text(getString(body))
-                }
-            }
-        }
-        Action(R.string.onboarding_continue, true) {
-            OnboardingPrefs.setRole(this, selectedRole)
-            stepIndex = Step.PERMISSIONS.ordinal
         }
     }
 
@@ -207,7 +175,6 @@ class OnboardingActivity : ComponentActivity() {
     private fun PermissionsStep() {
         Heading(getString(R.string.onboarding_permissions_title))
         Text(getString(R.string.onboarding_permissions_subtitle))
-        val wantsShare = selectedRole == OnboardingPrefs.ROLE_SHARE || selectedRole == OnboardingPrefs.ROLE_BOTH
 
         val notifGranted = OnboardingPrefs.isNotificationsGranted(this)
         Info(
@@ -233,35 +200,33 @@ class OnboardingActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
         }
 
-        if (wantsShare) {
-            val batteryGranted = OnboardingPrefs.isBatteryExemptionGranted(this)
-            Info(
-                title = getString(R.string.onboarding_perm_battery_title),
-                reason = getString(R.string.onboarding_perm_battery_reason),
-                granted = batteryGranted,
-                actionLabel = if (batteryGranted) null else getString(R.string.onboarding_perm_open_settings),
-            ) {
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                }.onFailure { error ->
-                    Log.w(TAG, "battery optimization settings unavailable", error)
-                }
+        val batteryGranted = OnboardingPrefs.isBatteryExemptionGranted(this)
+        Info(
+            title = getString(R.string.onboarding_perm_battery_title),
+            reason = getString(R.string.onboarding_perm_battery_reason),
+            granted = batteryGranted,
+            actionLabel = if (batteryGranted) null else getString(R.string.onboarding_perm_open_settings),
+        ) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure { error ->
+                Log.w(TAG, "battery optimization settings unavailable", error)
             }
+        }
 
-            Info(
-                getString(R.string.onboarding_perm_capture_title),
-                getString(R.string.onboarding_perm_capture_reason),
-            )
+        Info(
+            getString(R.string.onboarding_perm_capture_title),
+            getString(R.string.onboarding_perm_capture_reason),
+        )
 
-            val accessGranted = OnboardingPrefs.isAccessibilityGranted(this)
-            Info(
-                title = getString(R.string.onboarding_perm_accessibility_title),
-                reason = getString(R.string.onboarding_perm_accessibility_reason),
-                granted = accessGranted,
-                actionLabel = if (accessGranted) null else getString(R.string.onboarding_perm_open_settings),
-            ) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+        val accessGranted = OnboardingPrefs.isAccessibilityGranted(this)
+        Info(
+            title = getString(R.string.onboarding_perm_accessibility_title),
+            reason = getString(R.string.onboarding_perm_accessibility_reason),
+            granted = accessGranted,
+            actionLabel = if (accessGranted) null else getString(R.string.onboarding_perm_open_settings),
+        ) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
         Action(R.string.onboarding_continue, true) {
@@ -297,7 +262,8 @@ class OnboardingActivity : ComponentActivity() {
 
     private fun finishOnboarding() {
         OnboardingPrefs.markDone(this)
-        setResult(RESULT_OK)
+        // Opened from recent apps there may be no home screen behind this one.
+        if (isTaskRoot) startActivity(Intent(this, ConnectActivity::class.java))
         finish()
     }
 
@@ -313,9 +279,8 @@ class OnboardingActivity : ComponentActivity() {
         private const val TAG = "OynaOnboarding"
         private const val KEY_STEP = "step"
         private const val KEY_NAME = "name"
-        private const val KEY_ROLE = "role"
         const val EXTRA_REPLAY = "replay"
         const val EXTRA_START_STEP = "startStep"
-        const val STEP_PERMISSIONS = 3
+        const val STEP_PERMISSIONS = 2
     }
 }

@@ -193,7 +193,7 @@
     <string name="device_rename_local_title">Cambiar el nombre de %1$s en este dispositivo</string>
     <string name="device_rename_local_hint">Déjalo en blanco para usar %1$s</string>
     <string name="hint_first_session">Consejo: toca para hacer clic, desliza dos dedos para desplazarte, ⌨ para el teclado, ✕ para terminar.</string>
-    <string name="home_permissions_banner">Algunos permisos de la función que elegiste están desactivados.</string>
+    <string name="home_permissions_banner">Algunos permisos que Oyna necesita están desactivados.</string>
     <string name="home_permissions_review">Revisar</string>
     <string name="home_permissions_dismiss">Descartar</string>
     <string name="settings_get_to_know">Conoce Oyna</string>
@@ -215,14 +215,6 @@
     <string name="onboarding_name_preview_label">Android</string>
     <string name="onboarding_name_hint">Nombre del dispositivo</string>
     <string name="onboarding_name_error">Escribe un nombre de dispositivo válido.</string>
-    <string name="onboarding_role_title">¿Qué harás aquí?</string>
-    <string name="onboarding_role_body">Puedes cambiarlo cuando quieras en Ajustes.</string>
-    <string name="onboarding_role_both_title">Ambos</string>
-    <string name="onboarding_role_both_body">Comparte esta pantalla y ve tus otros dispositivos.</string>
-    <string name="onboarding_role_view_title">Ver otras pantallas</string>
-    <string name="onboarding_role_view_body">Conéctate desde este dispositivo a tus ordenadores o teléfonos.</string>
-    <string name="onboarding_role_share_title">Compartir esta pantalla</string>
-    <string name="onboarding_role_share_body">Deja que tus otros dispositivos vean o controlen esta pantalla.</string>
     <string name="onboarding_connections_title">Tres formas de conectarse</string>
     <string name="onboarding_connections_body">Elige cuánto comparte cada dispositivo.</string>
     <string name="onboarding_conn_once_title">Solo esta vez</string>
@@ -293,4 +285,53 @@
     <string name="session_gesture_guide_watch">Pellizca para cambiar el zoom.\n\nToca la barra superior o la pantalla con tres dedos para mostrar los controles.</string>
     <string name="session_gestures">Gestos</string>
     <string name="session_gesture_guide">Toca para hacer clic. Toca con dos dedos para hacer clic derecho.\n\nDesliza dos dedos para desplazarte. Pellizca para cambiar el zoom.\n\nToca la barra superior o la pantalla con tres dedos para mostrar los controles.</string>
+
+    <!-- Drop -->
+    <string name="drop_let_go">Suelta para enviar</string>
+    <string name="drop_push">Empújala hacia arriba para enviarla</string>
+    <string name="drop_to">Para %1$s</string>
+    <string name="drop_from">De %1$s</string>
+    <string name="drop_send_to">Enviar a %1$s</string>
+    <string name="drop_another">Otro dispositivo</string>
+    <string name="drop_looking">Buscando %1$s…</string>
+    <string name="drop_looking_any">Buscando tus dispositivos…</string>
+    <string name="drop_open_any">Abre Oyna en tu otro dispositivo</string>
+    <string name="drop_bring_close">Acerca tus dispositivos</string>
+    <string name="drop_or_choose">O elige uno abajo.</string>
+    <string name="drop_choose_device">Elige un dispositivo</string>
+    <string name="drop_open_there">Abre Oyna en %1$s</string>
+    <string name="drop_open_there_detail">La foto estará lista en cuanto aparezca.</string>
+    <string name="drop_sending">Enviando…</string>
+    <string name="drop_saved_on">Guardada en %1$s</string>
+    <string name="drop_accept">Aceptar</string>
+    <string name="drop_decline">Rechazar</string>
+    <string name="drop_wants_one">%1$s quiere enviarte un archivo</string>
+    <string name="drop_wants_many">%1$s quiere enviarte %2$d archivos</string>
+    <string name="drop_risky">Podría ejecutar un programa. Acéptalo solo si lo esperas.</string>
+    <string name="drop_not_arrived">No llegó</string>
+    <string name="drop_again">Volviendo a conectar con %1$s…</string>
+    <string name="drop_bad_photo">Esta foto no se puede enviar</string>
+    <string name="drop_said_no">%1$s dijo que no</string>
+    <string name="drop_not_allowed">%1$s no acepta archivos de este dispositivo</string>
+    <string name="drop_busy">%1$s está ocupado con otro archivo</string>
+    <string name="drop_busy_detail">Inténtalo de nuevo en un momento.</string>
+    <string name="drop_too_large">Es demasiado grande para %1$s</string>
+    <string name="drop_no_space">%1$s no tiene espacio</string>
+    <string name="drop_done">Listo</string>
+    <string name="drop_ready">Listo para recibir archivos</string>
+    <string name="drop_receiving">Recepción</string>
+    <string name="drop_receiving_known">Mis dispositivos y guardados</string>
+    <string name="drop_receiving_off">Desactivada</string>
+    <string name="drop_receiving_hint">Los archivos llegan mientras Oyna está abierta. Mis dispositivos envían sin preguntar.</string>
+    <string name="drop_saved_gallery">Guardado en la Galería</string>
+    <string name="drop_saved_downloads">Guardado en Descargas</string>
+
+    <!-- Show my screen here -->
+    <string name="card_show_here">Mostrar mi pantalla aquí</string>
+    <string name="show_asking">Preguntando a %1$s…</string>
+    <string name="show_asking_detail">Acéptalo allí para ver esta pantalla.</string>
+    <string name="show_opening">Tu pantalla se está abriendo en %1$s</string>
+    <string name="show_failed">No se pudo mostrar tu pantalla en %1$s</string>
+    <string name="show_failed_detail">Abre Oyna allí e inténtalo de nuevo.</string>
+    <string name="show_wants">%1$s quiere mostrarte su pantalla</string>
 </resources>

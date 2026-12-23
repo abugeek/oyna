@@ -1,0 +1,37 @@
+[package]
+name = "oyna-phone-host-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shares the screen of an iPhone or iPad from the app"
+
+[lib]
+name = "oyna_phone_host_ffi"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[[bin]]
+name = "phone-host-bindgen"
+path = "src/bin/phone-host-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# The binding generator is only needed on the build machine, not in the app.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+oyna-core = { path = "../core" }
+oyna-device = { path = "../device" }
+oyna-host-engine = { path = "../host" }
+oyna-transport = { path = "../oyna-transport" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uniffi = "0.32"
+
+[dev-dependencies]
+oyna-viewer = { path = "../viewer" }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -170,8 +170,6 @@
  <string name="access_control">Boshqara oladi</string>
  <string name="access_asks">Har safar so‘raydi</string>
  <string name="settings_general">Umumiy</string>
- <string name="settings_role">Bu qurilma vazifasi</string>
- <string name="settings_role_both">Ulashish va ko‘rish</string>
  <string name="settings_in_session">Seans vaqtida</string>
  <string name="settings_picture">Tasvir</string>
  <string name="settings_sound">Ovoz</string>

@@ -660,6 +660,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The stream's shape, or the same one turned: a shared phone turns while it is watched. */
+    private fun shapePicture(wide: Boolean) {
+        val turned = streamWidth != streamHeight && wide != (streamWidth > streamHeight)
+        val width = if (turned) streamHeight else streamWidth
+        val height = if (turned) streamWidth else streamHeight
+        when (val view = surfaceView) {
+            is AspectSurfaceView -> view.setVideoAspect(width, height)
+            is AspectTextureView -> view.setVideoAspect(width, height)
+        }
+        applyViewportTransform()
+    }
+
     private fun applyViewportTransform() {
         if (!::videoContainer.isInitialized || !::surfaceView.isInitialized) return
         val cw = videoContainer.width
@@ -971,6 +983,7 @@ class MainActivity : ComponentActivity() {
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
             onFirstFrame = { runOnUiThread { if (client === stream) revealSession() } },
+            onShape = { wide -> runOnUiThread { if (client === stream) shapePicture(wide) } },
             onWarmUp = { codec, width, height, fps -> recordDecodeWarmUp(codec, width, height, fps) },
         )
         stats.setExtra {
@@ -1058,11 +1071,7 @@ class MainActivity : ComponentActivity() {
                     streamHeight = size.height
                     inputWidth = size.pointWidth
                     inputHeight = size.pointHeight
-                    when (val view = surfaceView) {
-                        is AspectSurfaceView -> view.setVideoAspect(size.width, size.height)
-                        is AspectTextureView -> view.setVideoAspect(size.width, size.height)
-                    }
-                    applyViewportTransform()
+                    shapePicture(size.width > size.height)
                     if (!pointerKnown) {
                         lastPointerX = inputWidth / 2
                         lastPointerY = inputHeight / 2

@@ -82,7 +82,7 @@ final class CardPreviews {
 
     /// Only the person's own, known, nearby devices that are not busy.
     static func isEligible(_ card: DeviceCard) -> Bool {
-        card.isMine && card.isNearby && card.stored != nil && card.phase == .idle
+        card.isMine && card.isNearby && card.stored != nil && card.phase == .idle && !card.isFilesOnly
     }
 
     /// Decodes the keyframe with the same decoder a stream uses. AV1 is skipped

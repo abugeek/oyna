@@ -170,8 +170,6 @@
  <string name="access_control">Can control</string>
  <string name="access_asks">Asks each time</string>
  <string name="settings_general">General</string>
- <string name="settings_role">Use this device to</string>
- <string name="settings_role_both">Share and view</string>
  <string name="settings_in_session">In a session</string>
  <string name="settings_picture">Picture</string>
  <string name="settings_sound">Sound</string>

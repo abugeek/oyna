@@ -230,6 +230,16 @@ impl FileReceiver {
         }
     }
 
+    /// Checks an offer without accepting it, so a person is only asked about
+    /// one that could be saved.
+    ///
+    /// # Errors
+    ///
+    /// The refusal to send back, the same one [`Self::on_packet`] would give.
+    pub fn check_offer(&self, payload: &[u8], sink: &dyn FileSink) -> Result<FileOffer, OutPacket> {
+        self.vet_offer(payload, sink).map(|(offer, _files)| offer)
+    }
+
     /// Stops the transfer without a reply, for session teardown.
     ///
     /// The engine calls this when the connection ends; the sink deletes the
@@ -254,21 +264,32 @@ impl FileReceiver {
         self.open = false;
     }
 
-    fn on_offer(&mut self, payload: &[u8], sink: &mut dyn FileSink) -> Vec<OutPacket> {
+    fn vet_offer(
+        &self,
+        payload: &[u8],
+        sink: &dyn FileSink,
+    ) -> Result<(FileOffer, Vec<PlannedFile>), OutPacket> {
         let Ok(offer) = FileOffer::decode(payload) else {
             // The offer is unreadable, so there is nothing to clean up; answer
             // the id that could be read so the viewer can match the refusal.
             let id = peek_transfer_id(payload).unwrap_or(0);
-            return vec![reply(id, ReplyStatus::Declined, 0)];
+            return Err(reply(id, ReplyStatus::Declined, 0));
+        };
+        if self.is_receiving() {
+            return Err(reply(offer.transfer_id, ReplyStatus::Busy, 0));
+        }
+        match self.plan(&offer, sink) {
+            Ok(files) => Ok((offer, files)),
+            Err(status) => Err(reply(offer.transfer_id, status, 0)),
+        }
+    }
+
+    fn on_offer(&mut self, payload: &[u8], sink: &mut dyn FileSink) -> Vec<OutPacket> {
+        let (offer, files) = match self.vet_offer(payload, sink) {
+            Ok(vetted) => vetted,
+            Err(refusal) => return vec![refusal],
         };
         let id = offer.transfer_id;
-        if self.is_receiving() {
-            return vec![reply(id, ReplyStatus::Busy, 0)];
-        }
-        let files = match self.plan(&offer, sink) {
-            Ok(files) => files,
-            Err(status) => return vec![reply(id, status, 0)],
-        };
 
         self.state = State::Receiving;
         self.transfer_id = id;

@@ -223,13 +223,13 @@ impl MediaSink {
 
     /// Asks for an IDR while a sender-side drop has not been repaired by one.
     ///
-    /// Call after queueing the frame. The queue evicts oldest first, so a
-    /// keyframe repairs every drop counted up to then. Until one is encoded the
+    /// Call after queueing the frame. After a drop the queue refuses everything
+    /// but a keyframe, which repairs every drop counted up to then. Until one is encoded the
     /// drop stays outstanding: one inside the rate limit is retried when the
     /// limit expires, not forgotten. A watch-only viewer cannot ask for a
     /// keyframe itself, so a forgotten drop froze its picture.
     fn note_sender_drops(&self, now_us: u64, keyframe: bool) {
-        const MIN_DROP_KEYFRAME_INTERVAL_US: u64 = 500_000;
+        const MIN_DROP_KEYFRAME_INTERVAL_US: u64 = 250_000;
         let Some(sender) = &self.sender else {
             return;
         };

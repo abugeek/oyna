@@ -22,6 +22,8 @@ use oyna_core as oc;
 
 uniffi::setup_scaffolding!();
 
+#[cfg(unix)]
+pub mod drop;
 pub mod history;
 
 // ---- errors ----
@@ -715,6 +717,7 @@ pub struct Core {
     info: Mutex<DeviceInfo>,
     listener: Mutex<Option<Arc<dyn DeviceEventListener>>>,
     resumption: oc::Resumption,
+    meetings: Mutex<drop::Meetings>,
     data_dir: String,
 }
 
@@ -779,6 +782,7 @@ impl Core {
             info: Mutex::new(info),
             listener: Mutex::new(None),
             resumption: oc::Resumption::new(),
+            meetings: Mutex::default(),
             data_dir,
         }))
     }
@@ -861,7 +865,7 @@ impl Core {
         let key: [u8; oc::ADVERTISING_KEY_LEN] = key
             .try_into()
             .map_err(|_| CoreError::InvalidArgument("an advertising key is 32 bytes".into()))?;
-        lock(&self.trust)?
+        self.lock_trust()?
             .set_advertising_key(&key32(&public_key)?, key)
             .map_err(trust_error)
     }
@@ -887,7 +891,7 @@ impl Core {
                 })
                 .collect(),
         };
-        lock(&self.trust)?
+        self.lock_trust()?
             .set_wake(&key32(&public_key)?, details)
             .map_err(trust_error)
     }
@@ -901,13 +905,15 @@ impl Core {
         let rid: [u8; oc::RID_LEN] = rid
             .try_into()
             .map_err(|_| CoreError::InvalidArgument("a rid is 8 bytes".into()))?;
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .device_for_rid(&rid, SystemTime::now())
             .map(TrustedDevice::from))
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .devices()
             .iter()
             .map(TrustedDevice::from)
@@ -915,7 +921,8 @@ impl Core {
     }
 
     pub fn my_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .my_devices()
             .iter()
             .map(TrustedDevice::from)
@@ -923,7 +930,8 @@ impl Core {
     }
 
     pub fn saved_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .saved_devices()
             .iter()
             .map(TrustedDevice::from)
@@ -931,7 +939,8 @@ impl Core {
     }
 
     pub fn stale_my_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .stale_my_devices(now_secs(), oc::MY_DEVICES_REVIEW_AFTER.as_secs())
             .iter()
             .map(TrustedDevice::from)
@@ -946,17 +955,20 @@ impl Core {
     /// Whether `public_key` is trusted and holds every permission set in
     /// `permissions`.
     pub fn allows(&self, public_key: Vec<u8>, permissions: Permissions) -> Result<bool, CoreError> {
-        Ok(lock(&self.trust)?.allows(&key32(&public_key)?, permissions.into()))
+        Ok(self
+            .lock_trust()?
+            .allows(&key32(&public_key)?, permissions.into()))
     }
 
     pub fn is_revoked(&self, public_key: Vec<u8>) -> Result<bool, CoreError> {
-        Ok(lock(&self.trust)?.is_revoked(&key32(&public_key)?))
+        Ok(self.lock_trust()?.is_revoked(&key32(&public_key)?))
     }
 
     /// The devices trusted "Just this once" right now. They are never in
     /// [`Core::trusted_devices`].
     pub fn once_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .once_devices()
             .iter()
             .map(TrustedDevice::from)
@@ -965,13 +977,14 @@ impl Core {
 
     /// Whether `public_key` is trusted only "Just this once" right now.
     pub fn is_once(&self, public_key: Vec<u8>) -> Result<bool, CoreError> {
-        Ok(lock(&self.trust)?.is_once(&key32(&public_key)?))
+        Ok(self.lock_trust()?.is_once(&key32(&public_key)?))
     }
 
     /// A host's session with a one-time device started. Returns the seconds it
     /// may run, or `None` when the one-time trust has already ended.
     pub fn begin_once(&self, public_key: Vec<u8>) -> Result<Option<u64>, CoreError> {
-        Ok(lock(&self.trust)?
+        Ok(self
+            .lock_trust()?
             .begin_once(&key32(&public_key)?)
             .map(|left| left.as_secs()))
     }
@@ -979,13 +992,13 @@ impl Core {
     /// A host's session with a one-time device ended; it may reconnect for
     /// 30 seconds and is then forgotten.
     pub fn end_once(&self, public_key: Vec<u8>) -> Result<(), CoreError> {
-        lock(&self.trust)?.end_once(&key32(&public_key)?);
+        self.lock_trust()?.end_once(&key32(&public_key)?);
         Ok(())
     }
 
     /// Forgets a one-time device now. Returns whether there was one.
     pub fn forget_once(&self, public_key: Vec<u8>) -> Result<bool, CoreError> {
-        Ok(lock(&self.trust)?.forget_once(&key32(&public_key)?))
+        Ok(self.lock_trust()?.forget_once(&key32(&public_key)?))
     }
 
     // -- pairing --
@@ -1132,16 +1145,16 @@ impl Core {
                 } else {
                     oc::ONCE_LIFETIME
                 };
-                lock(&self.trust)?
+                self.lock_trust()?
                     .add_once(&peer, resolved_platform, now_secs(), window)
                     .map_err(trust_error)?
             }
             oc::PairingTier::Saved => {
-                let keystore = lock(&self.trust)?.keystore();
+                let keystore = self.lock_trust()?.keystore();
                 keystore
                     .authenticate("Save this device")
                     .map_err(|error| trust_error(oc::TrustError::from(error)))?;
-                lock(&self.trust)?
+                self.lock_trust()?
                     .add_paired_without_prompt(
                         &peer,
                         resolved_platform,
@@ -1151,11 +1164,11 @@ impl Core {
                     .map_err(trust_error)?
             }
             oc::PairingTier::Mine => {
-                let keystore = lock(&self.trust)?.keystore();
+                let keystore = self.lock_trust()?.keystore();
                 keystore
                     .authenticate("Add to My Devices")
                     .map_err(|error| trust_error(oc::TrustError::from(error)))?;
-                lock(&self.trust)?
+                self.lock_trust()?
                     .add_paired_without_prompt(
                         &peer,
                         resolved_platform,
@@ -1178,18 +1191,19 @@ impl Core {
         public_key: Vec<u8>,
         permissions: Permissions,
     ) -> Result<(), CoreError> {
-        lock(&self.trust)?
+        self.lock_trust()?
             .set_permissions(&key32(&public_key)?, permissions.into())
             .map_err(trust_error)
     }
 
     pub fn promote_to_mine(&self, public_key: Vec<u8>) -> Result<DeviceEvent, CoreError> {
         let key = key32(&public_key)?;
-        let keystore = lock(&self.trust)?.keystore();
+        let keystore = self.lock_trust()?.keystore();
         keystore
             .authenticate("Add to My Devices")
             .map_err(|error| trust_error(oc::TrustError::from(error)))?;
-        let event = lock(&self.trust)?
+        let event = self
+            .lock_trust()?
             .promote_to_mine_without_prompt(&key)
             .map_err(trust_error)?;
         Ok(self.announce(event))
@@ -1200,7 +1214,7 @@ impl Core {
     /// then connect as usual and allow the device up to 30 s to answer.
     pub fn wake_device(&self, public_key: Vec<u8>) -> Result<u32, CoreError> {
         let key = key32(&public_key)?;
-        let details = lock(&self.trust)?.wake_for(&key).cloned().ok_or_else(|| {
+        let details = self.lock_trust()?.wake_for(&key).cloned().ok_or_else(|| {
             CoreError::InvalidArgument("this device has not said how to wake it".to_owned())
         })?;
         let sent = oc::wake::send_now(&details).map_err(|error| {
@@ -1210,13 +1224,13 @@ impl Core {
     }
 
     pub fn remove_saved_device(&self, public_key: Vec<u8>) -> Result<(), CoreError> {
-        lock(&self.trust)?
+        self.lock_trust()?
             .remove_saved_device(&key32(&public_key)?)
             .map_err(trust_error)
     }
 
     pub fn set_ask_each_time(&self, public_key: Vec<u8>, ask: bool) -> Result<(), CoreError> {
-        lock(&self.trust)?
+        self.lock_trust()?
             .set_ask_each_time(&key32(&public_key)?, ask)
             .map_err(trust_error)
     }
@@ -1226,7 +1240,7 @@ impl Core {
         public_key: Vec<u8>,
         nickname: Option<String>,
     ) -> Result<(), CoreError> {
-        lock(&self.trust)?
+        self.lock_trust()?
             .set_nickname(&key32(&public_key)?, nickname)
             .map_err(trust_error)
     }
@@ -1234,7 +1248,8 @@ impl Core {
     /// Removes a device. Returns the signed record to send to every other
     /// device of the group.
     pub fn revoke(&self, public_key: Vec<u8>) -> Result<Vec<u8>, CoreError> {
-        let record = lock(&self.trust)?
+        let record = self
+            .lock_trust()?
             .revoke(&key32(&public_key)?, &self.identity, now_secs())
             .map_err(trust_error)?;
         self.announce(oc::DeviceEvent::Revoked {
@@ -1245,7 +1260,8 @@ impl Core {
 
     /// The Undo on an "added by" notice.
     pub fn undo_introduction(&self, public_key: Vec<u8>) -> Result<Vec<u8>, CoreError> {
-        let record = lock(&self.trust)?
+        let record = self
+            .lock_trust()?
             .undo_introduction(&key32(&public_key)?, &self.identity, now_secs())
             .map_err(trust_error)?;
         self.announce(oc::DeviceEvent::Revoked {
@@ -1266,7 +1282,7 @@ impl Core {
         // Holding it across the callback deadlocked the host after the first
         // session: every later viewer hung in the handshake (rig, 2026-11-01).
         let (pending, keystore) = {
-            let store = lock(&self.trust)?;
+            let store = self.lock_trust()?;
             (
                 store.has_pending_introductions(&key).map_err(trust_error)?,
                 store.keystore(),
@@ -1281,7 +1297,8 @@ impl Core {
             }
             return Err(CoreError::KeyStore(error.to_string()));
         }
-        let records = lock(&self.trust)?
+        let records = self
+            .lock_trust()?
             .records_for_without_prompt(&key, &self.identity, now_secs())
             .map_err(trust_error)?;
         Ok(records.iter().map(oc::SignedRecord::encode).collect())
@@ -1290,7 +1307,8 @@ impl Core {
     /// Applies a record from a peer. Returns an event when something changed.
     pub fn apply_record(&self, record: Vec<u8>) -> Result<Option<DeviceEvent>, CoreError> {
         let record = oc::SignedRecord::decode(&record).map_err(trust_error)?;
-        let event = lock(&self.trust)?
+        let event = self
+            .lock_trust()?
             .apply_record(&record, now_secs())
             .map_err(trust_error)?;
         Ok(event.map(|e| self.announce(e)))
@@ -1305,7 +1323,8 @@ impl Core {
         requester_name: String,
         requester_platform: Platform,
     ) -> Result<Vec<u8>, CoreError> {
-        let request = lock(&self.trust)?
+        let request = self
+            .lock_trust()?
             .request_approval(
                 key32(&requester_key)?,
                 &requester_name,
@@ -1324,7 +1343,8 @@ impl Core {
         permissions: Permissions,
     ) -> Result<Vec<u8>, CoreError> {
         let request = oc::ApprovalRequest::decode(&request).map_err(trust_error)?;
-        let approval = lock(&self.trust)?
+        let approval = self
+            .lock_trust()?
             .approve(&request, permissions.into(), &self.identity, now_secs())
             .map_err(trust_error)?;
         Ok(approval.encode())
@@ -1338,7 +1358,7 @@ impl Core {
         platform: Platform,
     ) -> Result<DeviceEvent, CoreError> {
         let key = key32(&peer_key)?;
-        let keystore = lock(&self.trust)?.keystore();
+        let keystore = self.lock_trust()?.keystore();
         keystore
             .authenticate("Save this device")
             .map_err(|error| trust_error(oc::TrustError::from(error)))?;
@@ -1348,7 +1368,8 @@ impl Core {
             name,
             platform: platform.into(),
         };
-        let event = lock(&self.trust)?
+        let event = self
+            .lock_trust()?
             .add_paired_without_prompt(&peer, platform.into(), oc::DeviceKind::Saved, now_secs())
             .map_err(trust_error)?;
         Ok(self.announce(event))
@@ -1366,10 +1387,10 @@ impl Core {
         platform: Platform,
     ) -> Result<DeviceEvent, CoreError> {
         let key = key32(&peer_key)?;
-        lock(&self.trust)?
+        self.lock_trust()?
             .authenticate("Trust a device on this Mac")
             .map_err(trust_error)?;
-        let mut trust = lock(&self.trust)?;
+        let mut trust = self.lock_trust()?;
         if trust.is_revoked(&key) {
             return Err(CoreError::Trust("the device was revoked".into()));
         }
@@ -1389,7 +1410,8 @@ impl Core {
     /// Headless host: accepts an approval signed by a device it trusts.
     pub fn apply_approval(&self, approval: Vec<u8>) -> Result<DeviceEvent, CoreError> {
         let approval = oc::Approval::decode(&approval).map_err(trust_error)?;
-        let event = lock(&self.trust)?
+        let event = self
+            .lock_trust()?
             .apply_approval(&approval, now_secs())
             .map_err(trust_error)?;
         Ok(self.announce(event))
@@ -1437,10 +1459,11 @@ impl Core {
         };
         let hello = oc::UpgradeHello::decode(&hello).map_err(trust_error)?;
         let (peer, platform) = hello.verify(sender.into(), &channel).map_err(trust_error)?;
-        lock(&self.trust)?
+        self.lock_trust()?
             .authenticate("Add a device")
             .map_err(trust_error)?;
-        let event = lock(&self.trust)?
+        let event = self
+            .lock_trust()?
             .add_paired_without_prompt(&peer, platform, oc::DeviceKind::Personal, now_secs())
             .map_err(trust_error)?;
         Ok(self.announce(event))
@@ -1636,6 +1659,12 @@ impl std::fmt::Debug for PairingHandle {
     }
 }
 
+impl Core {
+    fn lock_trust(&self) -> Result<MutexGuard<'_, oc::TrustStore>, CoreError> {
+        oc::lock_trust(&self.trust).map_err(trust_error)
+    }
+}
+
 impl std::fmt::Debug for Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Core")
@@ -1646,7 +1675,7 @@ impl std::fmt::Debug for Core {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     struct TestStore(oc::testing::MemoryKeyStore);
@@ -1675,7 +1704,7 @@ mod tests {
         }
     }
 
-    fn device(name: &str) -> (Arc<Core>, tempfile::TempDir) {
+    pub(crate) fn device(name: &str) -> (Arc<Core>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::new(
             Arc::new(TestStore(oc::testing::MemoryKeyStore::new())),

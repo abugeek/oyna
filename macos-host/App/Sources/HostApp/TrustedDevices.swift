@@ -63,10 +63,10 @@ public enum TrustedDeviceStore {
 
     /// Opens a short-lived `CoreDevice` for the store at `directory`.
     ///
-    /// Per call rather than held for the app's lifetime: the running engine has
-    /// its own handle on the same directory, and two long-lived handles on the
-    /// same key files is how stores get corrupted.
-    private static func open(_ directory: URL) throws -> CoreDevice {
+    /// Per call rather than held for the app's lifetime; only Drop keeps one.
+    /// The running engine has its own handle on the same directory, and picks
+    /// up what is saved here before it next trusts anyone.
+    static func open(_ directory: URL) throws -> CoreDevice {
         try FileManager.default.createDirectory(at: directory,
                                                 withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])

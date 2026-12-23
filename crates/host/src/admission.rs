@@ -241,11 +241,16 @@ impl AdmissionPolicy {
 pub async fn authorize_viewer(
     peer: SocketAddr,
     policy: AdmissionPolicy,
+    known: Option<[u8; 32]>,
     prompter: &dyn HostPrompter,
 ) -> Option<ViewerAccess> {
     let mut access = ViewerAccess::new(policy.view_only, Instant::now());
     if policy.require_consent {
-        match prompter.confirm_viewer(peer).await {
+        let answer = match known {
+            Some(key) => prompter.confirm_known(peer, key),
+            None => prompter.confirm_viewer(peer),
+        };
+        match answer.await {
             ViewerDecision::Deny => {
                 tracing::warn!(%peer, "host user refused the viewer");
                 return None;
@@ -410,7 +415,8 @@ where
     } else {
         AdmissionPolicy::from_config(config)
     };
-    let Some(mut access) = authorize_viewer(peer, policy, &*backends.prompter).await else {
+    let known = trust.map(|t| t.peer_key);
+    let Some(mut access) = authorize_viewer(peer, policy, known, &*backends.prompter).await else {
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
     // A control delay is a visitor rule: an unpaired one-off visitor, or a

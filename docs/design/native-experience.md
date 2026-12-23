@@ -102,8 +102,7 @@ bottom bar on phones. Nothing else is top level.
    On phones the first device is large and the rest are rows.
 2. **This device** (This Mac, This PC, This iPad, This iPhone, This phone): the
    share switch, Watching now with Pause and Stop, My Devices, Saved, Recent
-   sessions. iPhone and iPad say that they can't be opened, and leave out the
-   sharing parts.
+   sessions. iPhone and iPad have no Pause, and say that others can only watch.
 3. **Settings**, in the main window on every platform: General, In a session,
    Startup (computers), Privacy, Help, About.
 
@@ -119,14 +118,23 @@ Touch mode or Full screen, Send files, Clipboard, Display, Sound, Picture, Game
 mode, Gestures or Shortcuts, Pause picture.
 
 **Device options** are behind a visible ⋯ on every card, and on right-click or
-touch and hold: Open, Wake, Send files, Rename, Access, Remove.
+touch and hold: Open, Wake, Send files, Show my screen here, Rename, Access,
+Remove. Show my screen here is there only while the device can be asked. On
+iPhone and iPad Apple's own window asks first, each time.
+
+**Swiping a card** is a shortcut to the same list. To the right: Send files, Show
+my screen here. To the left: Rename, Remove, with Remove at the edge. Removing a
+paired device still asks first. One card is open at a time, and a nearby device
+that isn't added has nothing to swipe to. On a Mac it is two fingers sideways
+(macOS 27). Windows doesn't have it yet.
 
 **Outside the app**, the Mac menu bar and the Windows tray show the same list:
 share switch, Watching now, My Devices, Open Oyna, Settings, Quit. Android uses
 its sharing notification with Pause and Stop.
 
 **The welcome tour** has the steps in `docs/onboarding/steps.json`: welcome,
-name, role (not on iPhone and iPad), permissions, first device. "Three ways to
+name, permissions, first device. It does not ask what the device is for: every
+device can both view and share (owner, 2026-12-23). "Three ways to
 connect" moves to Settings → Help → Get to know Oyna.
 
 **Order of two buttons** follows the platform: primary first on Windows, last
@@ -139,7 +147,7 @@ everywhere else.
 | Mac | Settings into the main window; trusted devices and Recent sessions onto This Mac; address button into Add a device | Help someone once. In the code since 2026-12-22 |
 | Windows | Settings up to third place; three buttons into Add a device; filter box removed; tray menu in the shared order; "Disconnect" becomes "End session" | What Oyna stores; Forget everything; Access in device options. Written on 2026-12-22 without a Windows PC: not yet built or run. Live pictures on cards are left out, because the native library has no call for them |
 | iPhone and iPad | Address and scan into Add a device; Game and Hide out of the bar; "Disconnect" becomes "End session" | Help someone once; What Oyna stores; Forget everything; Send files, Rename and Access in device options. In the code since 2026-12-22 |
-| Android | "Your devices" split into My Devices and Saved; scan and address into Add a device; Game, Mouse and Hide out of the bar; quality word next to the dot | What Oyna stores; Use this device to (role) in Settings, which the tour already promises; Send files, Rename and Access in device options. In the code since 2026-12-22, except a live camera inside Add a device (it opens the full-screen scanner), a separate trackpad area under the picture, and Pause picture |
+| Android | "Your devices" split into My Devices and Saved; scan and address into Add a device; Game, Mouse and Hide out of the bar; quality word next to the dot | What Oyna stores; Send files, Rename and Access in device options. In the code since 2026-12-22, except a live camera inside Add a device (it opens the full-screen scanner), a separate trackpad area under the picture, and Pause picture |
 
 ## 5. Flows
 
@@ -304,7 +312,7 @@ possible on that platform.
 
 | Feature | Windows | macOS | iPhone | iPad | Android |
 |---|---|---|---|---|---|
-| Share the screen | ● | ● | ◐ spike, view only | ◐ spike, view only | ● |
+| Share the screen | ● | ● | ● view only | ● view only | ● |
 | Be controlled | ● | ● | — Apple does not allow it | — | ● Accessibility service |
 | Share at the login screen | ● | ● | — | — | — |
 | Starts with the computer | ● | ● | — | — | — |

@@ -3,19 +3,29 @@ package oyna.abugeek.mobile
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -43,22 +53,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -67,9 +84,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-enum class DeviceAction { Open, Wake, SendFiles, Rename, Access, Remove }
+enum class DeviceAction { Open, Wake, SendFiles, ShowHere, Rename, Access, Remove }
 
 data class DevicesUi(
     val cards: List<DeviceCardUi> = emptyList(),
@@ -93,6 +113,12 @@ data class DeviceCardUi(
     val loginWindow: Boolean,
     val canWake: Boolean,
     val removable: Boolean,
+    /** It takes a photo through Drop right now. */
+    val takesFiles: Boolean = false,
+    /** It can be asked to open this phone's screen right now. */
+    val takesScreen: Boolean = false,
+    /** Sending files is all it is here for. */
+    val filesOnly: Boolean = false,
     /** The last still picture of the device's screen, for the person's own devices. */
     val preview: android.graphics.Bitmap? = null,
 )
@@ -112,6 +138,7 @@ fun DevicesScreen(
     val mineTitle = stringResource(R.string.my_devices_title)
     val savedTitle = stringResource(R.string.saved_devices_title)
     val nearbyTitle = stringResource(R.string.devices_nearby)
+    val swiped = remember { mutableStateOf<String?>(null) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 220.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -129,9 +156,9 @@ fun DevicesScreen(
                 EmptyDevices(state.discoveryFailed, onScan, onAddress)
             }
         } else {
-            section(mineTitle, mine, featured, onAction)
-            section(savedTitle, saved, featured, onAction)
-            section(nearbyTitle, nearby, featured, onAction)
+            section(mineTitle, mine, featured, swiped, onAction)
+            section(savedTitle, saved, featured, swiped, onAction)
+            section(nearbyTitle, nearby, featured, swiped, onAction)
         }
     }
 }
@@ -251,6 +278,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
     title: String,
     cards: List<DeviceCardUi>,
     featured: String?,
+    swiped: MutableState<String?>,
     onAction: (String, DeviceAction) -> Unit,
 ) {
     if (cards.isEmpty()) return
@@ -266,35 +294,130 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.section(
     }
     items(cards, key = { it.id }) { card ->
         var expanded by remember { mutableStateOf(false) }
-        DeviceCard(
-            card,
-            featured = card.id == featured,
-            onOpen = { onAction(card.id, DeviceAction.Open) },
-            onMenu = { expanded = true },
+        val sendsFiles = card.takesFiles || (card.paired && card.online && !card.loginWindow)
+        SwipeActions(
+            card.id,
+            swiped,
+            start = listOfNotNull(
+                SwipeAction(R.string.files_send, R.drawable.ic_sym_upload, DeviceAction.SendFiles).takeIf { card.known && sendsFiles },
+                SwipeAction(R.string.card_show_here, R.drawable.ic_sym_desktop_windows, DeviceAction.ShowHere).takeIf { card.known && card.takesScreen },
+            ),
+            end = listOfNotNull(
+                SwipeAction(R.string.card_rename, R.drawable.ic_sym_edit, DeviceAction.Rename).takeIf { card.paired },
+                SwipeAction(R.string.card_remove_device, R.drawable.ic_sym_delete, DeviceAction.Remove).takeIf { card.paired || card.removable },
+            ),
+            onAction = { onAction(card.id, it) },
         ) {
-            // The menu opens from the button, whichever way it was asked for.
-            Box {
-                IconButton({ expanded = true }, Modifier.clearAndSetSemantics {}) {
-                    Icon(painterResource(R.drawable.ic_sym_more_horiz), null)
-                }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    @Composable
-                    fun action(label: Int, action: DeviceAction) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(label)) },
-                            onClick = { expanded = false; onAction(card.id, action) },
-                        )
+            DeviceCard(
+                card,
+                featured = card.id == featured,
+                onOpen = { onAction(card.id, DeviceAction.Open) },
+                onMenu = { expanded = true },
+            ) {
+                // The menu opens from the button, whichever way it was asked for.
+                Box {
+                    IconButton({ expanded = true }, Modifier.clearAndSetSemantics {}) {
+                        Icon(painterResource(R.drawable.ic_sym_more_horiz), null)
                     }
-                    action(R.string.card_open, DeviceAction.Open)
-                    if (card.canWake) action(R.string.card_wake, DeviceAction.Wake)
-                    if (card.paired && card.online && !card.loginWindow) action(R.string.files_send, DeviceAction.SendFiles)
-                    if (card.paired) {
-                        action(R.string.card_rename, DeviceAction.Rename)
-                        action(R.string.card_access, DeviceAction.Access)
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        @Composable
+                        fun action(label: Int, action: DeviceAction) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(label)) },
+                                onClick = { expanded = false; onAction(card.id, action) },
+                            )
+                        }
+                        if (!card.filesOnly) action(R.string.card_open, DeviceAction.Open)
+                        if (card.canWake) action(R.string.card_wake, DeviceAction.Wake)
+                        if (sendsFiles) action(R.string.files_send, DeviceAction.SendFiles)
+                        if (card.takesScreen) action(R.string.card_show_here, DeviceAction.ShowHere)
+                        if (card.paired) {
+                            action(R.string.card_rename, DeviceAction.Rename)
+                            action(R.string.card_access, DeviceAction.Access)
+                        }
+                        if (card.paired) action(R.string.card_remove_device, DeviceAction.Remove)
+                        else if (card.removable) action(R.string.card_remove, DeviceAction.Remove)
                     }
-                    if (card.paired) action(R.string.card_remove_device, DeviceAction.Remove)
-                    else if (card.removable) action(R.string.card_remove, DeviceAction.Remove)
                 }
+            }
+        }
+    }
+}
+
+private class SwipeAction(val label: Int, val icon: Int, val action: DeviceAction)
+
+private enum class Swiped { Start, Closed, End }
+
+private val SWIPE_ACTION_WIDTH = 112.dp
+
+/**
+ * A card that slides sideways to show its common actions: sending to the right,
+ * rename and remove to the left. Everything here is also behind ⋯, so nobody
+ * needs the gesture. One card is open at a time.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SwipeActions(
+    id: String,
+    opened: MutableState<String?>,
+    start: List<SwipeAction>,
+    end: List<SwipeAction>,
+    onAction: (DeviceAction) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val width = with(LocalDensity.current) { SWIPE_ACTION_WIDTH.toPx() }
+    val state = remember { AnchoredDraggableState(Swiped.Closed) }
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = { scope.launch { state.animateTo(Swiped.Closed) } }
+    LaunchedEffect(width, start.size, end.size) {
+        state.updateAnchors(DraggableAnchors {
+            Swiped.Closed at 0f
+            if (start.isNotEmpty()) Swiped.Start at start.size * width
+            if (end.isNotEmpty()) Swiped.End at -end.size * width
+        })
+    }
+    LaunchedEffect(state.settledValue) {
+        if (state.settledValue != Swiped.Closed) opened.value = id else if (opened.value == id) opened.value = null
+    }
+    LaunchedEffect(opened.value) {
+        if (opened.value != id && state.settledValue != Swiped.Closed) state.animateTo(Swiped.Closed)
+    }
+    val offset = if (state.offset.isNaN()) 0f else state.offset
+    Box {
+        // Not there at all while closed, so a keyboard or TalkBack can't land behind the card.
+        if (offset != 0f) {
+            Row(
+                Modifier.matchParentSize(),
+                horizontalArrangement = if (offset > 0) Arrangement.Start else Arrangement.End,
+            ) {
+                (if (offset > 0) start else end).forEach { item ->
+                    val remove = item.action == DeviceAction.Remove
+                    val tint = if (remove) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                    Column(
+                        Modifier.width(SWIPE_ACTION_WIDTH).fillMaxHeight().padding(horizontal = 4.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(if (remove) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer)
+                            .clickable(role = Role.Button) { close(); onAction(item.action) }
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    ) {
+                        Icon(painterResource(item.icon), null, Modifier.size(22.dp), tint = tint)
+                        Text(stringResource(item.label).removeSuffix("…"), color = tint, style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Box(
+            Modifier.offset { IntOffset(offset.roundToInt(), 0) }
+                // Also with nothing to show: a sideways slip must not count as a tap.
+                .anchoredDraggable(state, Orientation.Horizontal),
+        ) {
+            content()
+            // A tap on an open card closes it instead of opening the device.
+            if (state.settledValue != Swiped.Closed) {
+                Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { close() } })
             }
         }
     }

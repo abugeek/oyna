@@ -1003,6 +1003,17 @@ final class ClientSession {
         pairingCode = ""
     }
 
+    /// Opens a screen another device just asked to show here, after a yes. It
+    /// isn't kept: the address is only where that device is right now.
+    func openShown(host: String, port: UInt16, name: String) {
+        newHost()
+        settings.host = host
+        settings.port = Int(port)
+        profileName = name
+        oneTimeVisitID = settings.id
+        connect()
+    }
+
     func forgetHost(_ host: SavedHost) {
         do {
             if settings.id == host.id { disconnect() }

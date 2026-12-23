@@ -124,44 +124,6 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Step 3: role -->
-                <StackPanel x:Name="RolePanel" Spacing="14" Visibility="Collapsed">
-                    <FontIcon Glyph="&#xE7F4;" FontSize="36" HorizontalAlignment="Left"
-                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AccessibilityView="Raw" />
-                    <TextBlock
-                        x:Name="RoleTitleText"
-                        AutomationProperties.HeadingLevel="Level1"
-                        Style="{StaticResource OynaTitleTextBlockStyle}"
-                        TextWrapping="Wrap" />
-                    <TextBlock
-                        x:Name="RoleBodyText"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap" />
-                    <RadioButtons
-                        x:Name="RoleRadioButtons"
-                        SelectionChanged="RoleRadioButtons_SelectionChanged"
-                        AutomationProperties.AutomationId="OnboardingRoleRadioButtons">
-                        <RadioButton Tag="share">
-                            <StackPanel Spacing="2" Margin="4,4">
-                                <TextBlock x:Name="RoleShareTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="RoleShareDesc" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </RadioButton>
-                        <RadioButton Tag="view">
-                            <StackPanel Spacing="2" Margin="4,4">
-                                <TextBlock x:Name="RoleViewTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="RoleViewDesc" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </RadioButton>
-                        <RadioButton Tag="both">
-                            <StackPanel Spacing="2" Margin="4,4">
-                                <TextBlock x:Name="RoleBothTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="RoleBothDesc" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </RadioButton>
-                    </RadioButtons>
-                </StackPanel>
-
                 <!-- Step 4: connections -->
                 <StackPanel x:Name="ConnectionsPanel" Spacing="12" Visibility="Collapsed">
                     <FontIcon Glyph="&#xE8CE;" FontSize="36" HorizontalAlignment="Left"

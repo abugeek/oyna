@@ -143,7 +143,6 @@
 
 "onboarding.step.welcome" = "Welcome to Oyna";
 "onboarding.step.name" = "Name this device";
-"onboarding.step.role" = "What will you do here?";
 "onboarding.step.connections" = "Three ways to connect";
 "onboarding.step.permissions" = "Permissions";
 "onboarding.step.pair_first" = "Pair your first device";
@@ -156,13 +155,6 @@
 "onboarding.name_body" = "Other devices see this name when you connect or pair.";
 "onboarding.name_placeholder" = "Mac name";
 "onboarding.name_preview_platform" = "Mac";
-"onboarding.role_body" = "You can change this anytime in Settings.";
-"onboarding.role_host" = "Share this screen";
-"onboarding.role_host_desc" = "Let your other devices view and control this Mac.";
-"onboarding.role_viewer" = "View other screens";
-"onboarding.role_viewer_desc" = "Open your other computers from this Mac.";
-"onboarding.role_both" = "Both";
-"onboarding.role_both_desc" = "Share this Mac and open your other devices.";
 "onboarding.connections_body" = "Choose how much each device shares when you pair.";
 "onboarding.conn_once_title" = "Just This Once";
 "onboarding.conn_once_desc" = "A quick visit. Nothing is saved.";
@@ -171,7 +163,6 @@
 "onboarding.conn_mine_title" = "My Devices";
 "onboarding.conn_mine_desc" = "Only your own devices. They share clipboard, files and more.";
 "onboarding.permissions_body" = "macOS asks you to allow two things. Oyna uses them only while one of your devices has this Mac open.";
-"onboarding.permissions_viewer_body" = "Allow Local Network access when macOS asks so Oyna can find your nearby devices.";
 "onboarding.permissions_later" = "Missing permissions won't block setup — you can grant them later from the banner on the Devices screen.";
 "onboarding.local_network" = "Local Network";
 "onboarding.local_network_reason" = "Finds and connects to devices on your Wi-Fi.";
@@ -278,7 +269,6 @@
 
 "settings.device_name" = "Device name";
 "settings.device_name_saved" = "Saved";
-"settings.role" = "Use this device to";
 "settings.start_at_login" = "Start Oyna when I sign in";
 "settings.login_window" = "Reachable at the login window";
 "settings.login_window_footer" = "So your devices can reach this Mac after a restart, before anyone signs in.";
@@ -381,5 +371,55 @@
 "settings.sound" = "Play the other device's sound on this Mac";
 "settings.startup" = "Startup";
 "settings.privacy" = "Privacy";
-"settings.role_both" = "Share and view";
 "settings.version" = "Version";
+
+/* Drop */
+"drop.saved_downloads" = "Saved to Downloads";
+"drop.choose_photo" = "Choose a photo for %@";
+"drop.choose" = "Choose";
+"drop.receiving" = "Receiving";
+"drop.receiving_known" = "My Devices and Saved";
+"drop.receiving_off" = "Off";
+"drop.receiving_hint" = "Files go to Downloads. My Devices send without asking.";
+"drop.ready" = "Ready for files";
+
+/* Said by OynaDrop, which the iPhone app shares: the English text is the key. */
+"Let go to send" = "Let go to send";
+"Push it up to send" = "Push it up to send";
+"To %@" = "To %@";
+"From %@" = "From %@";
+"Send to %@" = "Send to %@";
+"Another device" = "Another device";
+"Looking for your devices…" = "Looking for your devices…";
+"Open Oyna on your other device" = "Open Oyna on your other device";
+"Bring your devices close together" = "Bring your devices close together";
+"Or choose one below." = "Or choose one below.";
+"Choose a device" = "Choose a device";
+"Looking for %@…" = "Looking for %@…";
+"Open Oyna on %@" = "Open Oyna on %@";
+"The photo is ready as soon as it's there." = "The photo is ready as soon as it's there.";
+"Sending…" = "Sending…";
+"Saved on %@" = "Saved on %@";
+"Accept" = "Accept";
+"Decline" = "Decline";
+"%@ wants to send you a file" = "%@ wants to send you a file";
+"%1$@ wants to send you %2$lld files" = "%1$@ wants to send you %2$lld files";
+"It could run a program. Accept it only if you expect it." = "It could run a program. Accept it only if you expect it.";
+"It didn't arrive" = "It didn't arrive";
+"Trying to reach %@ again…" = "Trying to reach %@ again…";
+"That photo can't be sent" = "That photo can't be sent";
+"%@ said no" = "%@ said no";
+"%@ doesn't take files from this device" = "%@ doesn't take files from this device";
+"%@ is busy with another file" = "%@ is busy with another file";
+"Try again in a moment." = "Try again in a moment.";
+"That's too large for %@" = "That's too large for %@";
+"%@ is out of space" = "%@ is out of space";
+"Done" = "Done";
+"Cancel" = "Cancel";
+"card.menu_show_here" = "Show My Screen Here";
+"show.asking" = "Asking %@…";
+"show.asking_detail" = "Accept it there to see this screen.";
+"show.failed" = "Couldn't show your screen on %@";
+"show.failed_detail" = "Open Oyna there and try again.";
+"show.said_no" = "%@ said no";
+"%@ wants to show you its screen" = "%@ wants to show you its screen";

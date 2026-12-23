@@ -64,6 +64,16 @@ pub trait HostPrompter: Send + Sync {
     /// Asks whether a viewer that already authenticated may be served.
     fn confirm_viewer(&self, peer: SocketAddr) -> PromptFuture<'_, ViewerDecision>;
 
+    /// The same for a saved device set to "Ask me each time", whose identity
+    /// is proved. The default ignores which device it is.
+    fn confirm_known(
+        &self,
+        peer: SocketAddr,
+        _public_key: [u8; 32],
+    ) -> PromptFuture<'_, ViewerDecision> {
+        self.confirm_viewer(peer)
+    }
+
     /// Asks whether an unknown device may have one-off access.
     fn ask_one_off(&self, peer: SocketAddr) -> PromptFuture<'_, OneOffDecision>;
 

@@ -78,7 +78,7 @@ struct DevicesView: View {
             }
         }
         .sheet(isPresented: $model.adding) {
-            AddDeviceSheet(model: model, host: host, sharesHere: probe.role.needsHostPermissions)
+            AddDeviceSheet(model: model, host: host)
         }
     }
 }
@@ -156,6 +156,23 @@ struct DevicesGrid: View {
     @State private var managingDevice: TrustedDevice?
     @State private var renamingDevice: TrustedDevice?
     @State private var pendingRemove: TrustedDevice?
+    @StateObject private var showing = ScreenShowing()
+    /// The card a dragged photo would go to.
+    @State private var dropTarget: DeviceCard.ID?
+
+    /// The only device ready for files: a photo dropped beside its card is for it
+    /// too. With more of them, it's for the nearest.
+    private var onlyReady: DeviceCard? {
+        let ready = model.cards.filter { MacDrop.device(for: $0) != nil }
+        return ready.count == 1 ? ready[0] : nil
+    }
+
+    private func aim(at card: DeviceCard?) -> Binding<Bool> {
+        Binding(get: { card != nil && dropTarget == card?.id }, set: { over in
+            if over { dropTarget = card.flatMap { MacDrop.device(for: $0) == nil ? nil : $0.id } }
+            else if dropTarget == card?.id { dropTarget = nil }
+        })
+    }
 
     private let columns = [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 18, alignment: .top)]
 
@@ -187,7 +204,22 @@ struct DevicesGrid: View {
                     }
                     .padding(24)
                 }
+                .swipesCards()
             }
+        }
+        .onDrop(of: MacDrop.dragged, isTargeted: aim(at: onlyReady)) { MacDrop.take($0, for: nil) }
+        .alert(LF("show.asking", "Asking %@…", showing.asking ?? ""),
+               isPresented: Binding(get: { showing.asking != nil }, set: { _ in })) {
+            Button(L("devices.cancel", "Cancel"), role: .cancel) { showing.cancel() }
+        } message: {
+            Text(L("show.asking_detail", "Accept it there to see this screen."))
+        }
+        .alert(showing.failure?.title ?? "",
+               isPresented: Binding(get: { showing.failure != nil && showing.asking == nil },
+                                    set: { if !$0 { showing.failure = nil } })) {
+            Button(L("stored.ok", "OK"), role: .cancel) {}
+        } message: {
+            Text(showing.failure?.detail ?? "")
         }
         .sheet(item: $managingDevice) { device in
             DeviceManageSheet(
@@ -230,13 +262,13 @@ struct DevicesGrid: View {
         EmptyDevicesView(
             looking: !model.hasScannedOnce,
             onShowCode: host.isRunning ? onAdd : nil,
-            onShare: probe.role.needsHostPermissions ? { model.place = .thisMac } : nil,
+            onShare: { model.place = .thisMac },
             onAddress: onAdd
         )
     }
 
     private var showsBanners: Bool {
-        (probe.role.needsHostPermissions && host.needsPermissions)
+        host.needsPermissions
             || model.pairingNotice != nil
             || !model.staleMyDevices.isEmpty
             || (!probe.hasSeenHint("first_drop") && !model.cards.filter(\.isKnown).isEmpty)
@@ -244,7 +276,7 @@ struct DevicesGrid: View {
 
     @ViewBuilder
     private var banners: some View {
-        if probe.role.needsHostPermissions && host.needsPermissions {
+        if host.needsPermissions {
             HStack(spacing: 12) {
                 Image(systemName: "hand.raised.fill")
                     .font(.title3)
@@ -320,11 +352,19 @@ struct DevicesGrid: View {
                         // section has one card size and the rows line up.
                         DeviceCardView(card: card, compact: !card.isMine,
                                        preview: model.previewImages[card.id],
-                                       justAdded: model.justAdded == card.id) {
+                                       justAdded: model.justAdded == card.id,
+                                       aimedAt: dropTarget == card.id) {
                             model.activate(card)
                         }
+                        .onDrop(of: MacDrop.dragged, isTargeted: aim(at: card)) { MacDrop.take($0, for: card) }
                         .overlay(alignment: .bottomTrailing) {
                             if card.isKnown { options(for: card) }
+                        }
+                        .swipeActions(edge: .leading) {
+                            if card.isKnown { sendActions(for: card).tint(Color.oynaAccent) }
+                        }
+                        .swipeActions(allowsFullSwipe: false) {
+                            if card.isKnown { removeActions(for: card) }
                         }
                         .contextMenu { menu(for: card) }
                     }
@@ -349,17 +389,19 @@ struct DevicesGrid: View {
         .padding(.bottom, card.isMine ? 16 : 20)
     }
 
-    /// One order everywhere: Open, Wake, Send files, Rename, Access, Remove (§4).
+    /// One order everywhere: Open, Wake, Send files, Show my screen here, Rename, Access, Remove (§4).
     @ViewBuilder
     private func menu(for card: DeviceCard) -> some View {
-        Button(card.isKnown ? L("card.menu_open", "Open") : L("card.menu_add", "Add")) {
-            model.activate(card)
+        if !card.isFilesOnly {
+            Button(card.isKnown ? L("card.menu_open", "Open") : L("card.menu_add", "Add")) {
+                model.activate(card)
+            }
         }
         if card.stored?.canWake == true && !card.isNearby && card.phase != .waking {
             Button(L("card.menu_wake", "Wake")) { model.wake(card) }
         }
         if card.isKnown {
-            Button(L("card.menu_send_files", "Send Files…")) { model.activate(card, sendingFiles: true) }
+            sendActions(for: card)
             Divider()
             if let stored = card.stored {
                 Button(L("devices.rename", "Rename…")) { renamingDevice = stored }
@@ -374,6 +416,44 @@ struct DevicesGrid: View {
             Divider()
             Text("\(card.host):\(card.port) · \(card.role)")
         }
+    }
+
+    /// Also behind a swipe to the right.
+    @ViewBuilder
+    private func sendActions(for card: DeviceCard) -> some View {
+        Button { model.activate(card, sendingFiles: true) } label: {
+            Label(L("card.menu_send_files", "Send Files…"), systemImage: "square.and.arrow.up")
+        }
+        if let device = MacDrop.screen(for: card) {
+            Button { showing.show(host, on: device) } label: {
+                Label(L("card.menu_show_here", "Show My Screen Here"), systemImage: "rectangle.on.rectangle")
+            }
+        }
+    }
+
+    /// Behind a swipe to the left. A paired device is asked about first.
+    @ViewBuilder
+    private func removeActions(for card: DeviceCard) -> some View {
+        Button {
+            if let stored = card.stored { pendingRemove = stored } else { model.forget(card) }
+        } label: {
+            Label(L("card.menu_remove", "Remove…"), systemImage: "trash")
+        }
+        .tint(.red)
+        if let stored = card.stored {
+            Button { renamingDevice = stored } label: {
+                Label(L("devices.rename", "Rename…"), systemImage: "pencil")
+            }
+            .tint(.gray)
+        }
+    }
+}
+
+private extension View {
+    /// Two fingers sideways on a card show its actions. Older macOS has ⋯ and right-click.
+    @ViewBuilder
+    func swipesCards() -> some View {
+        if #available(macOS 27.0, *) { swipeActionsContainer() } else { self }
     }
 }
 
@@ -505,8 +585,11 @@ struct DeviceCardView: View {
     /// The last still picture of this device's screen, for the person's own devices.
     var preview: NSImage? = nil
     let justAdded: Bool
+    /// A photo is held over it.
+    var aimedAt = false
     let onOpen: () -> Void
-    @State private var hovering = false
+    @State private var pointed = false
+    private var hovering: Bool { pointed || aimedAt }
     @State private var bloomScale: CGFloat = 1
     @State private var bloomRing: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -539,7 +622,7 @@ struct DeviceCardView: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            withAnimation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion)) { hovering = inside }
+            withAnimation(OynaMotion.pick(OynaMotion.snap, reduceMotion: reduceMotion)) { pointed = inside }
         }
         // The card is usually already on screen as a nearby card, so the
         // Bloom starts on the change, not only on appear.
@@ -632,8 +715,8 @@ struct EmptyDevicesView: View {
     let looking: Bool
     /// Shows the code a phone scans; nil while this Mac is not shared.
     let onShowCode: (() -> Void)?
-    /// Goes to the sharing switch; nil when this Mac only views other screens.
-    let onShare: (() -> Void)?
+    /// Goes to the sharing switch.
+    let onShare: () -> Void
     let onAddress: () -> Void
 
     var body: some View {
@@ -651,7 +734,7 @@ struct EmptyDevicesView: View {
                     Button(action: onShowCode) {
                         Label(L("devices.show_code", "Show a code"), systemImage: "qrcode")
                     }
-                } else if let onShare {
+                } else {
                     Button(L("devices.share_first", "Share this Mac…"), action: onShare)
                 }
             }
@@ -707,7 +790,8 @@ struct ThisMacView: View {
                 .toggleStyle(.switch)
                 .tint(.oynaAccent)
             }
-            if probe.role.needsHostPermissions && (!host.screenRecordingGranted || !host.accessibilityGranted) {
+            if let center = MacDrop.center { ReceivingRow(center: center) }
+            if !host.screenRecordingGranted || !host.accessibilityGranted {
                 Section(L("this_mac.permissions", "Needed to share")) {
                     if !host.screenRecordingGranted {
                         PermissionRow(title: L("onboarding.screen_recording", "Screen Recording"),
@@ -950,7 +1034,6 @@ struct AddDeviceSheet: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var host: HostModel
     /// False when this Mac only views other screens, so it has no code to show.
-    let sharesHere: Bool
     @State private var step = Step.choose
 
     private var nearby: [DeviceCard] { model.cards.filter { !$0.isKnown && !$0.isLoginWindow } }
@@ -968,7 +1051,7 @@ struct AddDeviceSheet: View {
             switch step {
             case .choose:
                 HStack(alignment: .top, spacing: 26) {
-                    if sharesHere { AddCodeView(host: host) { model.adding = false; model.place = .thisMac } }
+                    AddCodeView(host: host) { model.adding = false; model.place = .thisMac }
                     VStack(alignment: .leading, spacing: 16) {
                         nearbyList(action: L("card.menu_add", "Add")) { model.activate($0) }
                         group(L("add.other_ways", "Other ways")) {
@@ -995,7 +1078,7 @@ struct AddDeviceSheet: View {
             }
         }
         .padding(24)
-        .frame(width: step == .choose && sharesHere ? 640 : 420)
+        .frame(width: step == .choose ? 640 : 420)
     }
 
     private var title: String {

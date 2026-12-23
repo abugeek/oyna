@@ -13,6 +13,7 @@
 		06C514D6D03D23D1A28ED9AD /* TrustedDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */; };
 		0BE0AE39692897C7C20F67F7 /* Strings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06087861A5FE6B0081F5B2CB /* Strings.swift */; };
 		139AF72F284A6A88E5427BA9 /* OynaPrivileged in Resources */ = {isa = PBXBuildFile; fileRef = D5B55ED0D98E9802DF805594 /* OynaPrivileged */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1D12FB57DF77E542DE9036F5 /* OynaDrop in Frameworks */ = {isa = PBXBuildFile; productRef = 59C17245C4594D6CDFDCD238 /* OynaDrop */; };
 		2701137EDA4A99F6A118B08F /* FileBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9952106E691F1E1A77656D1 /* FileBanner.swift */; };
 		28ED1DE3638FDB356ACF252A /* Paths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32FBE31383D6FEA24873FDC4 /* Paths.swift */; };
 		294246AAA264E29567849E3C /* ViewerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F852578741D0827F064A378 /* ViewerWindowController.swift */; };
@@ -40,6 +41,7 @@
 		AB8EC17E6901ADF9FEEAAD4D /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F986706FFC2453FB62DB53F /* Diagnostics.swift */; };
 		AF4E2CAEB3625CAFA79F7142 /* ViewerRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6D89E290A53B3EAA0326E1 /* ViewerRenderer.swift */; };
 		B02DBAAC4B6E5A775536D3F8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8523AC2B41493DB044CE71 /* SettingsView.swift */; };
+		BAFDD038886D4CB88B58FF5D /* MacDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FFC6E0BABC6BCEB0D128B21 /* MacDrop.swift */; };
 		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
 		CFE49F15C3888D3426FD6061 /* OynaRender in Frameworks */ = {isa = PBXBuildFile; productRef = 3B5DC48006DE8D32BEFB4EB5 /* OynaRender */; };
 		D5497A7C1ED04378E5F873DF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B81636793186DE2BC435C9CB /* Assets.xcassets */; };
@@ -89,6 +91,7 @@
 		4688DAF5E206D7E174139543 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		48024B713933045D21F13D9E /* HostEngineProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostEngineProtocol.swift; sourceTree = "<group>"; };
 		4A961B830A0DAC81FA5889DE /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		4FFC6E0BABC6BCEB0D128B21 /* MacDrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDrop.swift; sourceTree = "<group>"; };
 		5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
 		72A645918D076818CB699BB8 /* SessionBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionBanner.swift; sourceTree = "<group>"; };
 		746B7EABD32A636DBCB50FA1 /* AppPrompter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPrompter.swift; sourceTree = "<group>"; };
@@ -122,6 +125,7 @@
 				962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */,
 				689D5881828955B64A0743F1 /* OynaHostFfi in Frameworks */,
 				CFE49F15C3888D3426FD6061 /* OynaRender in Frameworks */,
+				1D12FB57DF77E542DE9036F5 /* OynaDrop in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -161,6 +165,7 @@
 				5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */,
 				92D0EC69AA4493728CDC1011 /* LogFile.swift */,
 				985008D7340EAE30A8D53B5F /* LoginItem.swift */,
+				4FFC6E0BABC6BCEB0D128B21 /* MacDrop.swift */,
 				7F2D206E9995F434741784A6 /* MenuContent.swift */,
 				1E7F1824191C7B731C91E54A /* OnboardingView.swift */,
 				F7EE0FFB49DC3DC395A71A67 /* PairingWindow.swift */,
@@ -291,6 +296,7 @@
 				75B7F3499A3CF3A495D56DCC /* OynaHostKit */,
 				D9DE52ABF45B22BD10EDADB0 /* OynaHostFfi */,
 				3B5DC48006DE8D32BEFB4EB5 /* OynaRender */,
+				59C17245C4594D6CDFDCD238 /* OynaDrop */,
 			);
 			productName = OynaHostApp;
 			productReference = 8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */;
@@ -398,6 +404,7 @@
 				7890E361A0CB404D56CB0AF9 /* HostEngineProtocol.swift in Sources */,
 				9AB57F0B9FFCB57D08F8F656 /* LogFile.swift in Sources */,
 				D8F0FEBBBE3C4246AB73C8E4 /* LoginItem.swift in Sources */,
+				BAFDD038886D4CB88B58FF5D /* MacDrop.swift in Sources */,
 				CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */,
 				7131B5A3519378CB8664719B /* OnboardingView.swift in Sources */,
 				A728434C5BA3BD5DFA9E0E23 /* PairingWindow.swift in Sources */,
@@ -715,6 +722,10 @@
 		3B5DC48006DE8D32BEFB4EB5 /* OynaRender */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OynaRender;
+		};
+		59C17245C4594D6CDFDCD238 /* OynaDrop */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OynaDrop;
 		};
 		75B7F3499A3CF3A495D56DCC /* OynaHostKit */ = {
 			isa = XCSwiftPackageProductDependency;

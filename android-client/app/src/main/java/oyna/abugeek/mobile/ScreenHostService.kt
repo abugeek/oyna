@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
@@ -100,6 +101,12 @@ class ScreenHostService : Service() {
     private var streamStartUs = 0L
     private var codecConfig: ByteArray? = null
     private val clientLock = Any()
+    /**
+     * Held while the encoder is replaced, and while a viewer claims the slot and
+     * settles its codec: two at once left one viewer told HEVC and sent H.264.
+     * Always taken before [clientLock].
+     */
+    private val encoderLock = Any()
     private var client: ClientSession? = null
 
     /**
@@ -382,10 +389,12 @@ class ScreenHostService : Service() {
     private fun reconfigureEncoder(
         newWidth: Int,
         newHeight: Int,
-        newMime: String,
+        mime: String?,
         newBitrate: Int,
         closeViewer: Boolean,
-    ): Boolean {
+    ): Boolean = synchronized(encoderLock) {
+        // Null keeps the codec, whichever it is by the time it is this call's turn.
+        val newMime = mime ?: activeCodecMime
         val alignedW = (newWidth and 15.inv()).coerceAtLeast(320)
         val alignedH = (newHeight and 15.inv()).coerceAtLeast(240)
         val previousDrain = drainThread
@@ -406,7 +415,7 @@ class ScreenHostService : Service() {
             createEncoder(alignedW, alignedH, newMime, newBitrate)
         } catch (error: Exception) {
             Log.e(TAG, "could not re-create encoder (${alignedW}x$alignedH $newMime)", error)
-            return false
+            return@synchronized false
         }
         synchronized(clientLock) {
             width = alignedW
@@ -418,7 +427,7 @@ class ScreenHostService : Service() {
         display?.resize(alignedW, alignedH, densityDpi)
         display?.surface = surface
         drainThread = thread(name = "oyna-encode-drain") { drainEncoder(codec) }
-        return true
+        true
     }
 
     private fun acquireWifiLock() {
@@ -485,17 +494,29 @@ class ScreenHostService : Service() {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId != Display.DEFAULT_DISPLAY || !running.get()) return
-            val (newWidth, newHeight) = captureSize()
-            if (newWidth == baseWidth && newHeight == baseHeight) return
-            Log.i(TAG, "display rotated: ${baseWidth}x$baseHeight -> ${newWidth}x$newHeight")
-            baseWidth = newWidth
-            baseHeight = newHeight
-            val mime = activeCodecMime
-            encoderExecutor.execute {
-                if (running.get()) {
-                    reconfigureEncoder(newWidth, newHeight, mime, BITRATE, closeViewer = true)
-                }
+            if (displayId == Display.DEFAULT_DISPLAY) followTurn()
+        }
+    }
+
+    /**
+     * Android can report the display before this app's own measurements have
+     * turned; then nothing looks different yet, and this is the call that sees it.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        followTurn()
+    }
+
+    private fun followTurn() {
+        if (!running.get()) return
+        val (newWidth, newHeight) = captureSize()
+        if (newWidth == baseWidth && newHeight == baseHeight) return
+        Log.i(TAG, "display rotated: ${baseWidth}x$baseHeight -> ${newWidth}x$newHeight")
+        baseWidth = newWidth
+        baseHeight = newHeight
+        encoderExecutor.execute {
+            if (running.get()) {
+                reconfigureEncoder(newWidth, newHeight, null, BITRATE, closeViewer = true)
             }
         }
     }
@@ -778,31 +799,33 @@ class ScreenHostService : Service() {
             }
             val wantsHevc = hevcSupported && (request.codecMask and MASK_HEVC) != 0
             val desiredMime = if (wantsHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
-            var needReconfigure = false
-            synchronized(clientLock) {
-                // A viewer reconnecting from the same address replaces its stale session.
-                if (!claimSlot(session, address, takeOver = true)) {
-                    session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
-                    socket.close()
-                    return
+            synchronized(encoderLock) {
+                var needReconfigure = false
+                synchronized(clientLock) {
+                    // A viewer reconnecting from the same address replaces its stale session.
+                    if (!claimSlot(session, address, takeOver = true, preconnect = request.wantsPreconnect)) {
+                        session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
+                        socket.close()
+                        return
+                    }
+                    session.bitrateCap = request.bitrateKbps.coerceIn(1_000, MAX_BITRATE_KBPS) * 1000
+                    // Start conservatively on mobile Wi-Fi so the initial keyframe + FEC burst does
+                    // not saturate 2.4 GHz; ABR ramps up to session.bitrateCap when the link is clean.
+                    session.currentBitrate = minOf(session.bitrateCap, 8_000_000)
+                    session.resolutionPercent = 100
+                    session.preconnectPaused = request.wantsPreconnect
+                    if (session.preconnectPaused) {
+                        runCatching { socket.soTimeout = 3_500 }
+                    }
+                    needReconfigure = desiredMime != activeCodecMime || width != baseWidth || height != baseHeight
+                    if (!needReconfigure) {
+                        encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, session.currentBitrate) })
+                    }
                 }
-                session.bitrateCap = request.bitrateKbps.coerceIn(1_000, MAX_BITRATE_KBPS) * 1000
-                // Start conservatively on mobile Wi-Fi so the initial keyframe + FEC burst does
-                // not saturate 2.4 GHz; ABR ramps up to session.bitrateCap when the link is clean.
-                session.currentBitrate = minOf(session.bitrateCap, 8_000_000)
-                session.resolutionPercent = 100
-                session.preconnectPaused = request.wantsPreconnect
-                if (session.preconnectPaused) {
-                    runCatching { socket.soTimeout = 3_500 }
+                // Reconfigure outside `clientLock` so the outgoing drain thread can exit cleanly.
+                if (needReconfigure) {
+                    reconfigureEncoder(baseWidth, baseHeight, desiredMime, session.currentBitrate, closeViewer = false)
                 }
-                needReconfigure = desiredMime != activeCodecMime || width != baseWidth || height != baseHeight
-                if (!needReconfigure) {
-                    encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, session.currentBitrate) })
-                }
-            }
-            // Reconfigure outside `clientLock` so the outgoing drain thread can exit cleanly.
-            if (needReconfigure) {
-                reconfigureEncoder(baseWidth, baseHeight, desiredMime, session.currentBitrate, closeViewer = false)
             }
             synchronized(clientLock) {
                 if (client !== session) {
@@ -958,7 +981,7 @@ class ScreenHostService : Service() {
      * Takes the single viewer slot. A live session from another address keeps it.
      * With [takeOver], a stale session from the same address is closed and replaced.
      */
-    private fun claimSlot(session: ClientSession, address: String, takeOver: Boolean): Boolean = synchronized(clientLock) {
+    private fun claimSlot(session: ClientSession, address: String, takeOver: Boolean, preconnect: Boolean = false): Boolean = synchronized(clientLock) {
         session.address = address
         val existing = client
         if (existing == null || existing.socket.isClosed) {
@@ -966,6 +989,8 @@ class ScreenHostService : Service() {
             return true
         }
         if (existing.address != address) return false
+        // A card's still picture never ends the session someone is watching.
+        if (preconnect && !existing.preconnectPaused) return false
         if (takeOver) {
             Log.i(TAG, "$address reconnected; replacing its previous session")
             runCatching { existing.socket.close() }
@@ -1315,16 +1340,19 @@ class ScreenHostService : Service() {
             nowNs - session.lastResolutionChangeAtNs >= 5_000_000_000L &&
             reconfiguring.compareAndSet(false, true)
         ) {
-            val targetW = ((baseWidth * resPct) / 100).coerceAtLeast(320) and 15.inv()
-            val targetH = ((baseHeight * resPct) / 100).coerceAtLeast(240) and 15.inv()
-            if (targetW != width || targetH != height) {
+            fun target() = Pair(
+                ((baseWidth * resPct) / 100).coerceAtLeast(320) and 15.inv(),
+                ((baseHeight * resPct) / 100).coerceAtLeast(240) and 15.inv(),
+            )
+            if (target() != Pair(width, height)) {
                 session.resolutionPercent = resPct
                 session.lastResolutionChangeAtNs = nowNs
-                val mime = activeCodecMime
                 val bitrate = session.currentBitrate
                 encoderExecutor.execute {
                     try {
-                        if (running.get() && reconfigureEncoder(targetW, targetH, mime, bitrate, closeViewer = false)) {
+                        // Measured now: the phone can have turned since.
+                        val (targetW, targetH) = target()
+                        if (running.get() && reconfigureEncoder(targetW, targetH, null, bitrate, closeViewer = false)) {
                             requestKeyframe()
                             Log.i(TAG, "ABR resolution: ${targetW}x$targetH ($resPct%)")
                         }
@@ -1343,12 +1371,21 @@ class ScreenHostService : Service() {
         val info = MediaCodec.BufferInfo()
         var outputs = 0
         var keyframes = 0
+        var bytesOut = 0L
         var lastLog = SystemClock.elapsedRealtime()
         try {
             while (running.get() && codec === encoder) {
                 if (SystemClock.elapsedRealtime() - lastLog >= 10_000) {
-                    Log.i(TAG, "encoder output: $outputs frames, $keyframes keyframes, viewer=${client != null}")
-                    lastLog = SystemClock.elapsedRealtime()
+                    val now = SystemClock.elapsedRealtime()
+                    // frames, packets, bytes, dropped frames, dropped packets, resent, send errors
+                    val sent = synchronized(clientLock) { client?.sender?.stats() }
+                    Log.i(
+                        TAG,
+                        "encoder output: $outputs frames, $keyframes keyframes, ${bytesOut * 8 / (now - lastLog)} kbps, " +
+                            "viewer=${client != null}, dropped=${sent?.get(3)}, resent=${sent?.get(5)}",
+                    )
+                    lastLog = now
+                    bytesOut = 0
                 }
                 val index = try {
                     codec.dequeueOutputBuffer(info, 25_000)
@@ -1369,6 +1406,7 @@ class ScreenHostService : Service() {
                         } else {
                             val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                             outputs++
+                            bytesOut += bytes.size
                             if (keyframe) keyframes++
                             val sendHostUs = SystemClock.elapsedRealtimeNanos() / 1000
                             val nowMonoUs = System.nanoTime() / 1000
@@ -1446,14 +1484,13 @@ class ScreenHostService : Service() {
     private fun sendVideo(session: ClientSession, frame: Frame) {
         val sender = session.sender
         if (sender != null) {
-            // The sender's queue is short on purpose. Only wait briefly for
-            // keyframes so a full queue does not stall drainEncoder inside clientLock.
-            val maxAttempts = if (frame.keyframe) 6 else 1
-            var attempts = 0
-            while (true) {
-                val result = sender.sendFrame(frame.data, frame.ptsUs, frame.keyframe)
-                if (result != 1 || attempts++ >= maxAttempts) break
-                Thread.sleep(5)
+            // The network is behind, and nothing can be decoded before a new
+            // keyframe. The viewer's own request may be stuck on the same link.
+            val refused = sender.sendFrame(frame.data, frame.ptsUs, frame.keyframe) == 1
+            val now = SystemClock.elapsedRealtime()
+            if (refused && now - session.lastCatchUpAtMs >= CATCH_UP_INTERVAL_MS) {
+                session.lastCatchUpAtMs = now
+                requestKeyframe()
             }
             return
         }
@@ -1555,6 +1592,7 @@ class ScreenHostService : Service() {
         @Volatile var thumbnailPending = false
         var lastThumbnailAtMs = 0L
         var lastResolutionChangeAtNs = 0L
+        var lastCatchUpAtMs = 0L
         var lastTimingUs = 0L
         var audioRedundancy = 1
         var calmAudioReports = 0
@@ -1741,6 +1779,7 @@ class ScreenHostService : Service() {
         private const val DATA_SHARDS = 10
         private const val PARITY_SHARDS = 2
         private const val QUEUE_FRAMES = 16
+        private const val CATCH_UP_INTERVAL_MS = 250L
         private const val MAX_BITRATE_KBPS = 8_000
     }
 }

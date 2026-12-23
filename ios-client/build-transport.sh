@@ -66,3 +66,25 @@ cp "$VIEWERGEN/oyna_viewer_ffi.swift" apple-client-core/Sources/OynaStreamCore/G
 cp "$VIEWERGEN/oyna_viewer_ffiFFI.h" apple-client-core/Sources/CViewerFfi/include/
 cp "$VIEWERGEN/oyna_viewer_ffiFFI.modulemap" \
   apple-client-core/Sources/CViewerFfi/include/module.modulemap
+
+# Sharing this screen: the host engine. Its bindings are the app's own, as the
+# Mac shares through another crate.
+cargo build -p oyna-phone-host-ffi --release --target aarch64-apple-ios \
+  --target aarch64-apple-ios-sim --target x86_64-apple-ios
+PHONE=ios-client/.build/phone-host
+mkdir -p "$PHONE/iphoneos" "$PHONE/iphonesimulator" "$PHONE/include" ios-client/Sources/Share/Generated
+cp target/aarch64-apple-ios/release/liboyna_phone_host_ffi.a "$PHONE/iphoneos/"
+rm -f "$PHONE/iphonesimulator/liboyna_phone_host_ffi.a"
+lipo -create target/aarch64-apple-ios-sim/release/liboyna_phone_host_ffi.a \
+  target/x86_64-apple-ios/release/liboyna_phone_host_ffi.a \
+  -output "$PHONE/iphonesimulator/liboyna_phone_host_ffi.a"
+
+cargo build -p oyna-phone-host-ffi --release
+PHONEGEN=target/uniffi-swift/phone-host-ffi
+mkdir -p "$PHONEGEN"
+cargo run -q -p oyna-phone-host-ffi --features bindgen --bin phone-host-bindgen -- \
+  generate --library target/release/liboyna_phone_host_ffi.dylib \
+  --language swift --out-dir "$PHONEGEN" --no-format
+cp "$PHONEGEN/oyna_phone_host_ffi.swift" ios-client/Sources/Share/Generated/
+cp "$PHONEGEN/oyna_phone_host_ffiFFI.h" "$PHONE/include/"
+cp "$PHONEGEN/oyna_phone_host_ffiFFI.modulemap" "$PHONE/include/module.modulemap"

@@ -25,7 +25,7 @@ const fn is_frame_newer(a: u32, b: u32) -> bool {
     delta != 0 && delta < u32::MAX / 2
 }
 
-const fn is_frame_older(a: u32, b: u32) -> bool {
+pub(crate) const fn is_frame_older(a: u32, b: u32) -> bool {
     is_frame_newer(b, a)
 }
 /// Audio datagrams waiting for [`Receiver::take_audio`]. One second of 20 ms

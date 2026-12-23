@@ -26,7 +26,7 @@ use std::path::Path;
 
 #[cfg(target_os = "macos")]
 use rustix::fs::XattrFlags;
-use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 
 use super::names;
 use super::names::partial_name;
@@ -196,14 +196,28 @@ impl UnixFileSink {
     fn link_final(&mut self, partial: &Partial) -> Result<String, SinkError> {
         use super::names::unique_candidates;
         for candidate in unique_candidates(&partial.name).take(MAX_NAME_ATTEMPTS as usize) {
-            match rustix::fs::linkat(
+            let linked = rustix::fs::linkat(
                 &self.directory,
                 partial.staging.as_str(),
                 &self.directory,
                 candidate.as_str(),
                 AtFlags::empty(),
-            ) {
+            );
+            let named = match linked {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => linked,
+                // Android apps may not hard-link, and exFAT cannot. A rename
+                // that refuses to replace gives the same guarantee.
+                Err(_) => rustix::fs::renameat_with(
+                    &self.directory,
+                    partial.staging.as_str(),
+                    &self.directory,
+                    candidate.as_str(),
+                    RenameFlags::NOREPLACE,
+                ),
+            };
+            match named {
                 Ok(()) => {
+                    // Already gone when it was renamed.
                     let _ = rustix::fs::unlinkat(
                         &self.directory,
                         partial.staging.as_str(),

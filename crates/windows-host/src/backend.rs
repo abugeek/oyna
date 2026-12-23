@@ -292,6 +292,8 @@ impl Advertiser for WindowsAdvertiser {
             rid: info.rid.as_ref(),
             role: "host",
             state: "ready",
+            // On when the Windows app takes Drops (task 29, step 6).
+            drop: None,
         })?;
         if let Ok(mut registered) = self.registered.lock() {
             *registered = Some(advertiser);

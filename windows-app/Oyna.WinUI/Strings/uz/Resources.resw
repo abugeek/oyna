@@ -150,9 +150,6 @@
   <data name="settings.name_saved" xml:space="preserve">
     <value>Saqlandi. Ulangan qurilmalar yangi nomni ko'radi.</value>
   </data>
-  <data name="settings.role" xml:space="preserve">
-    <value>Ushbu kompyuter vazifasi</value>
-  </data>
   <data name="settings.language" xml:space="preserve">
     <value>Til</value>
   </data>
@@ -185,30 +182,6 @@
   </data>
   <data name="onboarding.step.name.preview" xml:space="preserve">
     <value>Boshqa qurilmalarda shunday ko'rinadi</value>
-  </data>
-  <data name="onboarding.step.role.title" xml:space="preserve">
-    <value>Bu yerda nima qilasiz?</value>
-  </data>
-  <data name="onboarding.step.role.body" xml:space="preserve">
-    <value>Buni keyinroq Sozlamalarda o'zgartirishingiz mumkin.</value>
-  </data>
-  <data name="onboarding.step.role.share" xml:space="preserve">
-    <value>Ushbu ekranni ulashish</value>
-  </data>
-  <data name="onboarding.step.role.share_desc" xml:space="preserve">
-    <value>Boshqa qurilmalaringizga ushbu kompyuterni ko'rish yoki boshqarish imkonini bering.</value>
-  </data>
-  <data name="onboarding.step.role.view" xml:space="preserve">
-    <value>Boshqa ekranlarni ko'rish</value>
-  </data>
-  <data name="onboarding.step.role.view_desc" xml:space="preserve">
-    <value>Ushbu kompyuterdan boshqa qurilmalaringizni oching va boshqaring.</value>
-  </data>
-  <data name="onboarding.step.role.both" xml:space="preserve">
-    <value>Ikkalasi ham</value>
-  </data>
-  <data name="onboarding.step.role.both_desc" xml:space="preserve">
-    <value>Ushbu kompyuterni ulashing va boshqa qurilmalarni oching.</value>
   </data>
   <data name="onboarding.step.connections.title" xml:space="preserve">
     <value>Ulanishning uch usuli</value>

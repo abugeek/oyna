@@ -6,7 +6,6 @@
 
 "onboarding.step.welcome" = "Добро пожаловать в Oyna";
 "onboarding.step.name" = "Назовите это устройство";
-"onboarding.step.role" = "Что вы будете здесь делать?";
 "onboarding.step.connections" = "Три способа подключения";
 "onboarding.step.permissions" = "Разрешения";
 "onboarding.step.pair_first" = "Подключите первое устройство";
@@ -19,13 +18,6 @@
 "onboarding.name_body" = "Другие устройства видят это имя при подключении и создании пары.";
 "onboarding.name_placeholder" = "Имя Mac";
 "onboarding.name_preview_platform" = "Mac";
-"onboarding.role_body" = "Это можно изменить в любой момент в Настройках.";
-"onboarding.role_host" = "Делиться этим экраном";
-"onboarding.role_host_desc" = "Позвольте другим вашим устройствам видеть этот Mac и управлять им.";
-"onboarding.role_viewer" = "Смотреть другие экраны";
-"onboarding.role_viewer_desc" = "Открывайте другие ваши компьютеры с этого Mac.";
-"onboarding.role_both" = "Оба варианта";
-"onboarding.role_both_desc" = "Делитесь этим Mac и открывайте другие свои устройства.";
 "onboarding.connections_body" = "Выберите, чем делится устройство при сопряжении.";
 "onboarding.conn_once_title" = "Только в этот раз";
 "onboarding.conn_once_desc" = "Разовый доступ. Ничего не сохраняется.";
@@ -34,7 +26,6 @@
 "onboarding.conn_mine_title" = "Мои устройства";
 "onboarding.conn_mine_desc" = "Только ваши собственные устройства. Они делятся буфером, файлами и другим.";
 "onboarding.permissions_body" = "macOS попросит разрешить два пункта. Oyna использует их только пока одно из ваших устройств открыло этот Mac.";
-"onboarding.permissions_viewer_body" = "Разрешите доступ к локальной сети при запросе macOS, чтобы Oyna находила устройства поблизости.";
 "onboarding.permissions_later" = "Отсутствующие разрешения не мешают завершить настройку — их можно выдать позже через баннер на экране «Устройства».";
 "onboarding.local_network" = "Локальная сеть";
 "onboarding.local_network_reason" = "Находит устройства в вашей сети Wi-Fi и подключается к ним.";
@@ -107,7 +98,6 @@
 
 "settings.device_name" = "Имя устройства";
 "settings.device_name_saved" = "Сохранено";
-"settings.role" = "Для чего это устройство";
 "settings.stored_data" = "Что хранит Oyna";
 "settings.help" = "Справка";
 "settings.replay_onboarding" = "Показать приветственный тур снова";
@@ -344,5 +334,55 @@
 "settings.sound" = "Воспроизводить звук другого устройства на этом Mac";
 "settings.startup" = "Запуск";
 "settings.privacy" = "Приватность";
-"settings.role_both" = "Показывать и смотреть";
 "settings.version" = "Версия";
+
+/* Drop */
+"drop.saved_downloads" = "Сохранено в Загрузки";
+"drop.choose_photo" = "Выберите фото для %@";
+"drop.choose" = "Выбрать";
+"drop.receiving" = "Приём файлов";
+"drop.receiving_known" = "Мои устройства и сохранённые";
+"drop.receiving_off" = "Выкл.";
+"drop.receiving_hint" = "Файлы попадают в Загрузки. Мои устройства отправляют без вопросов.";
+"drop.ready" = "Готово принимать файлы";
+
+/* Said by OynaDrop, which the iPhone app shares: the English text is the key. */
+"Let go to send" = "Отпустите, чтобы отправить";
+"Push it up to send" = "Толкните вверх, чтобы отправить";
+"To %@" = "Кому: %@";
+"From %@" = "От: %@";
+"Send to %@" = "Отправить на %@";
+"Another device" = "Другое устройство";
+"Looking for your devices…" = "Ищем ваши устройства…";
+"Open Oyna on your other device" = "Откройте Oyna на другом устройстве";
+"Bring your devices close together" = "Поднесите устройства друг к другу";
+"Or choose one below." = "Или выберите устройство ниже.";
+"Choose a device" = "Выберите устройство";
+"Looking for %@…" = "Ищем %@…";
+"Open Oyna on %@" = "Откройте Oyna на %@";
+"The photo is ready as soon as it's there." = "Фото будет готово, как только устройство появится.";
+"Sending…" = "Отправка…";
+"Saved on %@" = "Сохранено на %@";
+"Accept" = "Принять";
+"Decline" = "Отклонить";
+"%@ wants to send you a file" = "%@ хочет отправить вам файл";
+"%1$@ wants to send you %2$lld files" = "%1$@ хочет отправить вам файлы (%2$lld)";
+"It could run a program. Accept it only if you expect it." = "Файл может запустить программу. Примите его, только если ждёте.";
+"It didn't arrive" = "Не дошло";
+"Trying to reach %@ again…" = "Снова подключаемся к %@…";
+"That photo can't be sent" = "Это фото нельзя отправить";
+"%@ said no" = "%@: отказ";
+"%@ doesn't take files from this device" = "%@ не принимает файлы с этого устройства";
+"%@ is busy with another file" = "%@ занят другим файлом";
+"Try again in a moment." = "Попробуйте чуть позже.";
+"That's too large for %@" = "Слишком большой файл для %@";
+"%@ is out of space" = "На %@ нет места";
+"Done" = "Готово";
+"Cancel" = "Отмена";
+"card.menu_show_here" = "Показать мой экран здесь";
+"show.asking" = "Ждём ответа от %@…";
+"show.asking_detail" = "Примите запрос там, чтобы увидеть этот экран.";
+"show.failed" = "Не удалось показать ваш экран на %@";
+"show.failed_detail" = "Откройте там Oyna и попробуйте ещё раз.";
+"show.said_no" = "%@: отказ";
+"%@ wants to show you its screen" = "%@ хочет показать вам свой экран";

@@ -110,6 +110,8 @@ strings in each app's normal localisation files, keyed by step id.
    files across all your devices." Continue.
 2. **Name this device** — prefilled guess (3.2), text field, small preview of
    how it appears on another device (name + platform icon + emblem). Required.
+   > Step 3 and its Settings row were removed on 2026-12-23 at the owner's
+   > request: every device can both view and share, so there is nothing to choose.
 3. **What will you do here?** — "Share this screen", "View other screens",
    "Both". Sets which services start (host engine, discovery, permissions
    asked in step 5). Changeable in Settings. iOS/iPadOS skip it: viewing only.
@@ -117,7 +119,7 @@ strings in each app's normal localisation files, keyed by step id.
    - Just This Once — "A quick visit. Nothing is saved."
    - Saved — "A device you use often, like a work PC or a friend's laptop."
    - My Devices — "Only your own devices. They share clipboard, files and more."
-5. **Permissions** — only those needed for the chosen role, each with a
+5. **Permissions** — only those the platform needs, each with a
    one-line reason and a button that opens the right system page; status ticks
    live. Per platform:
    - Windows: firewall/private network prompt; (host) none extra.

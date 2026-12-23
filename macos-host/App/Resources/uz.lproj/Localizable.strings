@@ -6,7 +6,6 @@
 
 "onboarding.step.welcome" = "Oynaga xush kelibsiz";
 "onboarding.step.name" = "Ushbu qurilmaga nom bering";
-"onboarding.step.role" = "Bu yerda nima qilasiz?";
 "onboarding.step.connections" = "Ulanishning uch usuli";
 "onboarding.step.permissions" = "Ruxsatlar";
 "onboarding.step.pair_first" = "Birinchi qurilmani ulang";
@@ -19,13 +18,6 @@
 "onboarding.name_body" = "Ulanganda yoki juftlashganda boshqa qurilmalar shu nomni ko'radi.";
 "onboarding.name_placeholder" = "Mac nomi";
 "onboarding.name_preview_platform" = "Mac";
-"onboarding.role_body" = "Buni istalgan vaqtda Sozlamalarda o'zgartirishingiz mumkin.";
-"onboarding.role_host" = "Bu ekranni ulashish";
-"onboarding.role_host_desc" = "Boshqa qurilmalaringiz ushbu Mac'ni ko'rishi va boshqarishiga ruxsat bering.";
-"onboarding.role_viewer" = "Boshqa ekranlarni ko'rish";
-"onboarding.role_viewer_desc" = "Ushbu Mac'dan boshqa kompyuterlaringizni oching.";
-"onboarding.role_both" = "Ikkalasi ham";
-"onboarding.role_both_desc" = "Bu Mac'ni ulashing va boshqa qurilmalaringizni oching.";
 "onboarding.connections_body" = "Juftlashganda har bir qurilma nimalarni ulashishini tanlang.";
 "onboarding.conn_once_title" = "Faqat shu safar";
 "onboarding.conn_once_desc" = "Qisqa tashrif. Hech narsa saqlanmaydi.";
@@ -34,7 +26,6 @@
 "onboarding.conn_mine_title" = "Mening qurilmalarim";
 "onboarding.conn_mine_desc" = "Faqat o'zingizning qurilmalaringiz. Ular bufer, fayllar va boshqalarni ulashadi.";
 "onboarding.permissions_body" = "macOS ikki narsaga ruxsat so'raydi. Oyna ulardan faqat qurilmalaringizdan biri bu Mac'ni ochganda foydalanadi.";
-"onboarding.permissions_viewer_body" = "Oyna yaqin atrofdagi qurilmalarni topishi uchun macOS so'raganda Mahalliy tarmoqqa ruxsat bering.";
 "onboarding.permissions_later" = "Yetishmayotgan ruxsatlar sozlashni to'xtatmaydi — ularni keyinroq Qurilmalar ekranidagi banner orqali berishingiz mumkin.";
 "onboarding.local_network" = "Mahalliy tarmoq";
 "onboarding.local_network_reason" = "Wi-Fi tarmog'ingizdagi qurilmalarni topadi va ulanadi.";
@@ -107,7 +98,6 @@
 
 "settings.device_name" = "Qurilma nomi";
 "settings.device_name_saved" = "Saqlandi";
-"settings.role" = "Bu qurilma vazifasi";
 "settings.stored_data" = "Oyna nimalarni saqlaydi";
 "settings.help" = "Yordam";
 "settings.replay_onboarding" = "Tanishtiruvni qayta ko'rsatish";
@@ -344,5 +334,55 @@
 "settings.sound" = "Boshqa qurilma ovozini shu Mac’da eshittirish";
 "settings.startup" = "Ishga tushish";
 "settings.privacy" = "Maxfiylik";
-"settings.role_both" = "Ulashish va ko‘rish";
 "settings.version" = "Versiya";
+
+/* Drop */
+"drop.saved_downloads" = "Yuklanmalarga saqlandi";
+"drop.choose_photo" = "%@ uchun surat tanlang";
+"drop.choose" = "Tanlash";
+"drop.receiving" = "Qabul qilish";
+"drop.receiving_known" = "Mening qurilmalarim va saqlanganlar";
+"drop.receiving_off" = "Oʻchiq";
+"drop.receiving_hint" = "Fayllar Yuklanmalarga tushadi. Mening qurilmalarim soʻramasdan yuboradi.";
+"drop.ready" = "Fayl qabul qilishga tayyor";
+
+/* Said by OynaDrop, which the iPhone app shares: the English text is the key. */
+"Let go to send" = "Yuborish uchun qoʻyib yuboring";
+"Push it up to send" = "Yuborish uchun tepaga suring";
+"To %@" = "Qabul qiluvchi: %@";
+"From %@" = "Yuboruvchi: %@";
+"Send to %@" = "%@ qurilmasiga yuborish";
+"Another device" = "Boshqa qurilma";
+"Looking for your devices…" = "Qurilmalaringiz qidirilmoqda…";
+"Open Oyna on your other device" = "Boshqa qurilmangizda Oynani oching";
+"Bring your devices close together" = "Qurilmalaringizni bir-biriga yaqinlashtiring";
+"Or choose one below." = "Yoki quyidan birini tanlang.";
+"Choose a device" = "Qurilmani tanlang";
+"Looking for %@…" = "%@ qidirilmoqda…";
+"Open Oyna on %@" = "%@ qurilmasida Oynani oching";
+"The photo is ready as soon as it's there." = "Qurilma topilishi bilan surat tayyor boʻladi.";
+"Sending…" = "Yuborilmoqda…";
+"Saved on %@" = "%@ qurilmasida saqlandi";
+"Accept" = "Qabul qilish";
+"Decline" = "Rad etish";
+"%@ wants to send you a file" = "%@ sizga fayl yubormoqchi";
+"%1$@ wants to send you %2$lld files" = "%1$@ sizga %2$lld ta fayl yubormoqchi";
+"It could run a program. Accept it only if you expect it." = "U dastur ishga tushirishi mumkin. Faqat kutgan boʻlsangiz qabul qiling.";
+"It didn't arrive" = "Yetib bormadi";
+"Trying to reach %@ again…" = "%@ bilan qayta ulanilmoqda…";
+"That photo can't be sent" = "Bu suratni yuborib boʻlmaydi";
+"%@ said no" = "%@ rad etdi";
+"%@ doesn't take files from this device" = "%@ bu qurilmadan fayl qabul qilmaydi";
+"%@ is busy with another file" = "%@ boshqa fayl bilan band";
+"Try again in a moment." = "Birozdan keyin qayta urinib koʻring.";
+"That's too large for %@" = "Bu %@ uchun juda katta";
+"%@ is out of space" = "%@ qurilmasida joy qolmagan";
+"Done" = "Tayyor";
+"Cancel" = "Bekor qilish";
+"card.menu_show_here" = "Ekranimni shu yerda koʻrsatish";
+"show.asking" = "%@ javobi kutilmoqda…";
+"show.asking_detail" = "Bu ekranni koʻrish uchun oʻsha yerda qabul qiling.";
+"show.failed" = "Ekraningizni %@ qurilmasida koʻrsatib boʻlmadi";
+"show.failed_detail" = "U yerda Oynani ochib, qayta urinib koʻring.";
+"show.said_no" = "%@ rad etdi";
+"%@ wants to show you its screen" = "%@ sizga ekranini koʻrsatmoqchi";

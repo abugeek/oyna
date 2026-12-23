@@ -76,6 +76,18 @@ Device trust in `crates/core` uses three tiers negotiated in pairing v3 (`Confir
 - **My Devices (`DeviceKind::Personal`):** The owner's device group (`Permissions::ALL_PERSONAL`, `ask_each_time = false`). Only `Personal` devices may sign and receive introductions/revocations or sign headless approvals; `MY_DEVICES_SOFT_CAP = 8` warns against unintended group growth, and `MY_DEVICES_REVIEW_AFTER` (90 days) prompts review of stale devices.
 - **Personal continuity gating:** Ambient/personal continuity features (`UniversalClipboard`, `SharedPointer`, `Handoff`, `Webcam`, `Notifications`, `Find`) are gated on `DeviceKind::Personal` (`TrustedDevice::is_mine()`) in the single core policy table `crates/core/src/features.rs` (`access(...)`), rather than on `Permissions` bits or `FeatureSwitches`. Flipping a per-device switch on a `Saved` device can never widen it into personal features.
 
+### Drop (`crates/drop`)
+
+Files sent outside a session arrive on their own TLS server names, always over mutual TLS 1.3. A Drop connection carries no screen, sound or input, and takes no viewer slot.
+
+- **Off until switched on.** `DropService` starts as `Receiving::Off`. `oyna-drop` accepts only keys in the trust list; `oyna-drop-nearby` accepts any key, but only during the ten minutes of `Everyone`.
+- **Who is asked.** Only My Devices save without a question. Saved devices and strangers always wait for an answer. A revoked device is refused under both names.
+- **Strangers** may send no picture before the person accepts, and five declined offers block their key until the window is opened again. A new key resets that count, so the time limit and the connection cap are what bound a determined sender.
+- **Hostile input.** Lengths are checked before allocation, only the Drop and file message types are read, and connections, transfers, motion and previews are capped (`crates/drop/src/receive.rs`).
+- **"Show my screen here" (`dropShow`).** A trusted device may ask this one to open its screen. The question needs the same permission as a Drop, and even My Devices wait for a yes, so no screen appears by itself. The message holds only a port; the address is the connection's own, so it can't point this device elsewhere. The viewing session is a normal `oyna-device` one with all its checks, and it grants the sender nothing on this device.
+- **What the network sees.** `_oyna-drop._tcp` carries a rotating id. The device name is added only while it is open to everyone.
+- **What Bluetooth carries.** One service UUID: a fixed Oyna prefix and eight bytes that only holders of the advertising key can recognise, new every 15 minutes (`beacon_for_key`). Anyone near can tell that an Oyna device is there, not whose. It is a hint and proves nothing: someone who repeats it can at most make a different one of the person's own devices look nearest. The name is on the screen, the person still has to send, and the connection still checks the key.
+
 ---
 
 ## 5. What View-Only Guarantees

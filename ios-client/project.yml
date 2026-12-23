@@ -12,9 +12,9 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
     SWIFT_APPROACHABLE_CONCURRENCY: NO
-    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Transport
-    LIBRARY_SEARCH_PATHS: $(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME)
-    OTHER_LDFLAGS: $(inherited) -loyna_transport
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Transport $(SRCROOT)/.build/phone-host/include
+    LIBRARY_SEARCH_PATHS: $(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME) $(SRCROOT)/.build/phone-host/$(PLATFORM_NAME)
+    OTHER_LDFLAGS: $(inherited) -loyna_transport -loyna_phone_host_ffi
     DEVELOPMENT_TEAM: JVSN9NMGVQ
     CODE_SIGN_STYLE: Automatic
     GENERATE_INFOPLIST_FILE: YES
@@ -32,7 +32,13 @@ targets:
     info:
       path: Info.plist
       properties:
-        NSBonjourServices: [_oyna._tcp]
+        NSBonjourServices: [_oyna._tcp, _oyna-drop._tcp]
+        # The screen stays shared while another app is in front.
+        UIBackgroundModes: [screen-capture]
+        NSScreenCaptureUsageDescription: Show this screen on your other devices.
+        # Received files that aren't photos are in the Oyna folder in Files.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         # Plan 08-M4. `INFOPLIST_KEY_` only covers keys Xcode knows, and this
         # one is not among them, so it has to be written into the plist.
         # Without it a phone caps the display link at 60 Hz whatever range it
@@ -42,6 +48,12 @@ targets:
         NSUserActivityTypes: [oyna.abugeek.open-device]
         # The open session on the Lock Screen and in the Dynamic Island.
         NSSupportsLiveActivities: true
+        # A photo shared to Oyna opens the Drop screen, for the nearest device.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Photo
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.image]
         # oyna://open?device=<id> from the Home Screen widget; oyna://p#… pairing.
         CFBundleURLTypes:
           - CFBundleURLName: oyna.abugeek.ios
@@ -53,6 +65,8 @@ targets:
       # Plan 09-M3: decode to the decoder's own surface and draw it with Metal.
       - package: OynaStreamCore
         product: OynaRender
+      - package: OynaStreamCore
+        product: OynaDrop
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.ios
@@ -60,6 +74,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Oyna
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Oyna host to stream its display and send touch and keyboard input.
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Save photos your other devices send you.
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Tell which of your devices is nearest when you send a photo.
         INFOPLIST_KEY_NSCameraUsageDescription: Scan the code another Oyna device shows to add it.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

@@ -4,17 +4,6 @@ import Foundation
 import ScreenCaptureKit
 import SwiftUI
 
-/// Which role this Mac plays in Oyna (task 28 onboarding step `role`).
-public enum OynaRole: String, CaseIterable, Codable, Sendable {
-    case host
-    case viewer
-    case both
-
-    public var needsHostPermissions: Bool {
-        self != .viewer
-    }
-}
-
 /// Reads the two grants the host needs. Both probes are preflight calls: they
 /// never prompt. Onboarding refreshes them on return from System Settings.
 public struct PermissionState: Equatable {
@@ -29,7 +18,7 @@ public struct PermissionState: Equatable {
     }
 }
 
-/// Tracks the grants, chosen role, onboarding version, first-use hints, and
+/// Tracks the grants, onboarding version, first-use hints, and
 /// What's New state (task 28).
 @MainActor
 public final class PermissionProbe: ObservableObject {
@@ -50,15 +39,11 @@ public final class PermissionProbe: ObservableObject {
     @Published public var onboardingVersionDone: Int {
         didSet { defaults.set(onboardingVersionDone, forKey: Self.onboardingVersionKey) }
     }
-    @Published public var role: OynaRole {
-        didSet { defaults.set(role.rawValue, forKey: Self.roleKey) }
-    }
     @Published public private(set) var hintsSeen: Set<String>
     @Published public private(set) var lastWhatsNewShown: String?
 
     private static let onboardedKey = "oyna.abugeek.macos.onboarded"
     private static let onboardingVersionKey = "oyna.abugeek.macos.onboardingVersionDone"
-    private static let roleKey = "oyna.abugeek.macos.role"
     private static let hintsSeenKey = "oyna.abugeek.macos.hintsSeen"
     private static let whatsNewShownKey = "oyna.abugeek.macos.lastWhatsNewShown"
 
@@ -69,19 +54,9 @@ public final class PermissionProbe: ObservableObject {
         self.hasOnboarded = defaults.bool(forKey: Self.onboardedKey)
             || defaults.bool(forKey: "dev.oyna.hostapp.onboarded")
         self.onboardingVersionDone = defaults.integer(forKey: Self.onboardingVersionKey)
-        if let rawRole = defaults.string(forKey: Self.roleKey),
-           let parsed = OynaRole(rawValue: rawRole) {
-            self.role = parsed
-        } else {
-            self.role = .both
-        }
         let savedHints = defaults.stringArray(forKey: Self.hintsSeenKey) ?? []
         self.hintsSeen = Set(savedHints)
         self.lastWhatsNewShown = defaults.string(forKey: Self.whatsNewShownKey)
-    }
-
-    public var isReadyForRole: Bool {
-        !role.needsHostPermissions || state.isReady
     }
 
     public func hasSeenHint(_ id: String) -> Bool {

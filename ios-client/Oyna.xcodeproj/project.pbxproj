@@ -33,9 +33,12 @@
 		52DA957426ABDE327A8DF1B7 /* StreamSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28DE69C87B341B25080C8E17 /* StreamSettingsView.swift */; };
 		587E65D6440A3F7217CC84CA /* HostDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B455CC34F4A7AA0DAB665350 /* HostDiscovery.swift */; };
 		59BE6DD111A36D199BEDB561 /* ThumbnailFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B1019AC92278A6150870D5 /* ThumbnailFetcher.swift */; };
+		5BDA9424420A53D56458E598 /* SharedScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 704BF6AE0B7F3A3B961699A0 /* SharedScreen.swift */; };
+		5DBA09E384981040883571B3 /* ScreenShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E0CCB77248E10D7BA3F3386 /* ScreenShare.swift */; };
 		611FB1E5FF817BF9E2AA2C56 /* OpenDeviceIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A01EC9F603601EBC33F3AA /* OpenDeviceIntent.swift */; };
 		652B8C8BD80834059E1187BD /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA83B3FB9C598B803E4C4624 /* OnboardingView.swift */; };
 		6AE107F4377656A93F0AA44B /* ClientRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B82A8887D0B64436F3EB61 /* ClientRootView.swift */; };
+		6C4BA1D5F4D6F92A9AC949C3 /* OynaDrop in Frameworks */ = {isa = PBXBuildFile; productRef = 5658984394B1D3AE58EA45F4 /* OynaDrop */; };
 		70D3E03DABC8169018863D5F /* StreamStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A843FE295E95F5DAADCDFD5E /* StreamStatsView.swift */; };
 		71E5238CCD8457FA789C5326 /* SessionActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0350AE6AC6F55B867377DAD8 /* SessionActivityController.swift */; };
 		7F244C6BEAE44084A48500B9 /* Onest-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0D0993C1CC4BB12402475465 /* Onest-SemiBold.ttf */; };
@@ -50,6 +53,7 @@
 		9AE2120E71C52E0315EF8D90 /* DevicesHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694CF1F95994F285FBED9C61 /* DevicesHome.swift */; };
 		9C24EBC87329A5B1355716D3 /* OpusDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349BD899934EC17E4B7683D8 /* OpusDecoder.swift */; };
 		A14051CAB912AC93B15375DB /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1702DA0C4D1453EFB4B2852D /* DebugLog.swift */; };
+		A25A5E3819366541344CB871 /* PictureEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A434BA5B7EE6EAFE3A25DF76 /* PictureEncoder.swift */; };
 		A7EA112DBC4368994E7BE29C /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1EA5190090919DC0E67C1A /* SessionActivity.swift */; };
 		AA1493D889EDA2C9ED9D3AB9 /* OYN2Receiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13917313DAB69B28BDFE9D29 /* OYN2Receiver.swift */; };
 		AC307191645DA89CC6F1A6FB /* OynaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D53D35BFE6B8096DCABB8445 /* OynaApp.swift */; };
@@ -57,6 +61,7 @@
 		B11653C31991E6AB46B1646A /* StreamEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06F9DB1D709050B543E0DC6 /* StreamEngine.swift */; };
 		B64ACC739115A9EA90973297 /* VideoPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC953701C5DCD5B15EA91D83 /* VideoPresenter.swift */; };
 		B8985B4ED7EDD210B0854039 /* StreamPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D080FC7C09B193952745A49 /* StreamPolicy.swift */; };
+		BAEDD5FA89D3EFA98178CB61 /* PhoneDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C79272D01B14E08F707C04E /* PhoneDrop.swift */; };
 		BC44CC9FBB1F3567E4E31D07 /* VideoLayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DED707DAAF57A5372F35A353 /* VideoLayerView.swift */; };
 		C92B137F4A92A79C6F3E3D12 /* OynaRender in Frameworks */ = {isa = PBXBuildFile; productRef = E9B16DFB8F72F5C8654E1AA0 /* OynaRender */; };
 		C9662A2209C3790511ABEC05 /* AudioSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06ADB7EDD7752D3D49C0FE6C /* AudioSessionController.swift */; };
@@ -73,6 +78,7 @@
 		EFD37CAC79E9979C0EF730E3 /* ClientError.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE89517290BF637F48FED8C6 /* ClientError.swift */; };
 		F0E5FAEE39DC71196706C016 /* FileTransferRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F8C777D570BB8E9545FEB4D /* FileTransferRow.swift */; };
 		F21CBA3A23B118BE31BEE05E /* OynaWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29B03B22365536E7ADB2265 /* OynaWidgets.swift */; };
+		F90ABE2223C8894B3AA67677 /* oyna_phone_host_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EE4F006256451433E905781 /* oyna_phone_host_ffi.swift */; };
 		FFB5ACCABD24BDC9911F8E20 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C4DF6FB24DBC3F0BFD3EDB /* PlaybackClock.swift */; };
 /* End PBXBuildFile section */
 
@@ -128,6 +134,7 @@
 		349BD899934EC17E4B7683D8 /* OpusDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpusDecoder.swift; sourceTree = "<group>"; };
 		34C4DF6FB24DBC3F0BFD3EDB /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
 		36A01EC9F603601EBC33F3AA /* OpenDeviceIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenDeviceIntent.swift; sourceTree = "<group>"; };
+		3E0CCB77248E10D7BA3F3386 /* ScreenShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenShare.swift; sourceTree = "<group>"; };
 		3F74519E5129961C809A52F3 /* OnboardingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStore.swift; sourceTree = "<group>"; };
 		4D541F53D219AA39566B1606 /* VideoDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoDecoder.swift; sourceTree = "<group>"; };
 		4DF79D630195F27DD06F6C75 /* DeviceAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAccess.swift; sourceTree = "<group>"; };
@@ -138,11 +145,14 @@
 		607B4001339B9252F3DA7D54 /* DecodedFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodedFrame.swift; sourceTree = "<group>"; };
 		6824A5F9B4C690703249EC52 /* OynaWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = OynaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		694CF1F95994F285FBED9C61 /* DevicesHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesHome.swift; sourceTree = "<group>"; };
+		6C79272D01B14E08F707C04E /* PhoneDrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDrop.swift; sourceTree = "<group>"; };
 		6D080FC7C09B193952745A49 /* StreamPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPolicy.swift; sourceTree = "<group>"; };
 		6F8C777D570BB8E9545FEB4D /* FileTransferRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferRow.swift; sourceTree = "<group>"; };
+		704BF6AE0B7F3A3B961699A0 /* SharedScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedScreen.swift; sourceTree = "<group>"; };
 		79BA3D44040AFDED0FF98F40 /* Oyna.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Oyna.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D1EA5190090919DC0E67C1A /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
 		7D359BD69A6F4856FB995248 /* UDPTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UDPTransport.swift; sourceTree = "<group>"; };
+		7EE4F006256451433E905781 /* oyna_phone_host_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = oyna_phone_host_ffi.swift; sourceTree = "<group>"; };
 		80031FD367070F9F645FB819 /* StreamMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamMetrics.swift; sourceTree = "<group>"; };
 		8152F5861307FFD93F9EADF0 /* StoredData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredData.swift; sourceTree = "<group>"; };
 		8204BA6793C6067AED2D6336 /* VideoSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoSurface.swift; sourceTree = "<group>"; };
@@ -154,6 +164,7 @@
 		96431511D98304FCAA8A69D9 /* TouchPadLayoutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchPadLayoutStore.swift; sourceTree = "<group>"; };
 		9DC620093051859088AE75BC /* HostLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostLibrary.swift; sourceTree = "<group>"; };
 		A06F9DB1D709050B543E0DC6 /* StreamEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamEngine.swift; sourceTree = "<group>"; };
+		A434BA5B7EE6EAFE3A25DF76 /* PictureEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureEncoder.swift; sourceTree = "<group>"; };
 		A843FE295E95F5DAADCDFD5E /* StreamStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamStatsView.swift; sourceTree = "<group>"; };
 		ADFE3EB4718ECABD3A8B1F77 /* RemoteKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteKeyboardView.swift; sourceTree = "<group>"; };
 		B29B03B22365536E7ADB2265 /* OynaWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OynaWidgets.swift; sourceTree = "<group>"; };
@@ -187,6 +198,7 @@
 			files = (
 				413790A130978FED167CF692 /* OynaStreamCore in Frameworks */,
 				C92B137F4A92A79C6F3E3D12 /* OynaRender in Frameworks */,
+				6C4BA1D5F4D6F92A9AC949C3 /* OynaDrop in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -255,6 +267,17 @@
 			path = Audio;
 			sourceTree = "<group>";
 		};
+		34DC09D65A49637BCF5DEB7B /* Share */ = {
+			isa = PBXGroup;
+			children = (
+				A434BA5B7EE6EAFE3A25DF76 /* PictureEncoder.swift */,
+				3E0CCB77248E10D7BA3F3386 /* ScreenShare.swift */,
+				704BF6AE0B7F3A3B961699A0 /* SharedScreen.swift */,
+				F621F31E813E446FFBA354FD /* Generated */,
+			);
+			path = Share;
+			sourceTree = "<group>";
+		};
 		36EF570D2EF8A794F191363A /* Connection */ = {
 			isa = PBXGroup;
 			children = (
@@ -304,6 +327,7 @@
 				3EBD167D98430D1EB9391B25 /* Metrics */,
 				115B420E4FA9509B7DF79F83 /* Resources */,
 				329DBC00C1C49ABFEBFE578A /* Security */,
+				34DC09D65A49637BCF5DEB7B /* Share */,
 				13DB18746C34CF7193DCE4E9 /* Transport */,
 				CE55D1454A7F8840432D588D /* Video */,
 			);
@@ -333,6 +357,7 @@
 				36A01EC9F603601EBC33F3AA /* OpenDeviceIntent.swift */,
 				D53D35BFE6B8096DCABB8445 /* OynaApp.swift */,
 				55AE9344C7E590214244E8F7 /* OynaBrand.swift */,
+				6C79272D01B14E08F707C04E /* PhoneDrop.swift */,
 				07B5EC1B60D68B84051FE0E8 /* ScanSheet.swift */,
 				0350AE6AC6F55B867377DAD8 /* SessionActivityController.swift */,
 				10C9546BAF36B4217BEAEB9E /* SessionView.swift */,
@@ -402,6 +427,14 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
+		F621F31E813E446FFBA354FD /* Generated */ = {
+			isa = PBXGroup;
+			children = (
+				7EE4F006256451433E905781 /* oyna_phone_host_ffi.swift */,
+			);
+			path = Generated;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -441,6 +474,7 @@
 			packageProductDependencies = (
 				406E45FB3DA8BE79EE2BB24A /* OynaStreamCore */,
 				E9B16DFB8F72F5C8654E1AA0 /* OynaRender */,
+				5658984394B1D3AE58EA45F4 /* OynaDrop */,
 			);
 			productName = Oyna;
 			productReference = 79BA3D44040AFDED0FF98F40 /* Oyna.app */;
@@ -580,17 +614,21 @@
 				AC307191645DA89CC6F1A6FB /* OynaApp.swift in Sources */,
 				96D17C408C2E45C6B499C98A /* OynaBrand.swift in Sources */,
 				011A11248F82A52C61C706F7 /* PairingStore.swift in Sources */,
+				BAEDD5FA89D3EFA98178CB61 /* PhoneDrop.swift in Sources */,
 				271B846C599FA46DE89FC828 /* PhoneFileTransfer.swift in Sources */,
+				A25A5E3819366541344CB871 /* PictureEncoder.swift in Sources */,
 				FFB5ACCABD24BDC9911F8E20 /* PlaybackClock.swift in Sources */,
 				0A704DBA9A211618460CA464 /* RemoteInteraction.swift in Sources */,
 				1AD568FC12DC73EDFD976E6E /* RemoteKeyboardView.swift in Sources */,
 				939EE433CD94D5F18838D047 /* RemoteVideoView.swift in Sources */,
 				AF0EA2438605F832A8C08229 /* SavedHost.swift in Sources */,
 				E1E55382476C5831D9548BAE /* ScanSheet.swift in Sources */,
+				5DBA09E384981040883571B3 /* ScreenShare.swift in Sources */,
 				A7EA112DBC4368994E7BE29C /* SessionActivity.swift in Sources */,
 				71E5238CCD8457FA789C5326 /* SessionActivityController.swift in Sources */,
 				E78B915A99B030F64D85E6FA /* SessionView.swift in Sources */,
 				17FC2C501106A6FDEE779453 /* SharedDevices.swift in Sources */,
+				5BDA9424420A53D56458E598 /* SharedScreen.swift in Sources */,
 				149685018E31CA5BD9478378 /* StoredData.swift in Sources */,
 				443C38170CA9933CFCCDA231 /* StreamCallbacks.swift in Sources */,
 				B11653C31991E6AB46B1646A /* StreamEngine.swift in Sources */,
@@ -607,6 +645,7 @@
 				B64ACC739115A9EA90973297 /* VideoPresenter.swift in Sources */,
 				8E6EC802E84C41CEF424AC92 /* VideoSurface.swift in Sources */,
 				991E26422BC3BC549A4AC937 /* ViewerControls.swift in Sources */,
+				F90ABE2223C8894B3AA67677 /* oyna_phone_host_ffi.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -690,17 +729,17 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME)";
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME) $(SRCROOT)/.build/phone-host/$(PLATFORM_NAME)";
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				OTHER_LDFLAGS = "$(inherited) -loyna_transport";
+				OTHER_LDFLAGS = "$(inherited) -loyna_transport -loyna_phone_host_ffi";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_APPROACHABLE_CONCURRENCY = NO;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Transport";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Transport $(SRCROOT)/.build/phone-host/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
@@ -716,8 +755,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Oyna;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Tell which of your devices is nearest when you send a photo.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scan the code another Oyna device shows to add it.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Oyna host to stream its display and send touch and keyboard input.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save photos your other devices send you.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -788,18 +829,18 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME)";
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/.build/transport/$(PLATFORM_NAME) $(SRCROOT)/.build/core/$(PLATFORM_NAME) $(SRCROOT)/.build/viewer/$(PLATFORM_NAME) $(SRCROOT)/.build/phone-host/$(PLATFORM_NAME)";
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				OTHER_LDFLAGS = "$(inherited) -loyna_transport";
+				OTHER_LDFLAGS = "$(inherited) -loyna_transport -loyna_phone_host_ffi";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_APPROACHABLE_CONCURRENCY = NO;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Transport";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Transport $(SRCROOT)/.build/phone-host/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
@@ -831,8 +872,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Oyna;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Tell which of your devices is nearest when you send a photo.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scan the code another Oyna device shows to add it.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Oyna host to stream its display and send touch and keyboard input.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save photos your other devices send you.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -955,6 +998,10 @@
 		406E45FB3DA8BE79EE2BB24A /* OynaStreamCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OynaStreamCore;
+		};
+		5658984394B1D3AE58EA45F4 /* OynaDrop */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OynaDrop;
 		};
 		E9B16DFB8F72F5C8654E1AA0 /* OynaRender */ = {
 			isa = XCSwiftPackageProductDependency;

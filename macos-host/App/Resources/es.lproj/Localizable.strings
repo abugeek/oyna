@@ -109,7 +109,6 @@
 "errors.could_not_remove" = "No se pudo quitar %@: %@";
 "onboarding.step.welcome" = "Te damos la bienvenida a Oyna";
 "onboarding.step.name" = "Pon nombre a este dispositivo";
-"onboarding.step.role" = "¿Qué harás aquí?";
 "onboarding.step.connections" = "Tres formas de conectar";
 "onboarding.step.permissions" = "Permisos";
 "onboarding.step.pair_first" = "Empareja tu primer dispositivo";
@@ -121,13 +120,6 @@
 "onboarding.name_body" = "Otros dispositivos ven este nombre cuando te conectas o emparejas.";
 "onboarding.name_placeholder" = "Nombre del Mac";
 "onboarding.name_preview_platform" = "Mac";
-"onboarding.role_body" = "Puedes cambiarlo cuando quieras en Configuración.";
-"onboarding.role_host" = "Compartir esta pantalla";
-"onboarding.role_host_desc" = "Deja que tus otros dispositivos vean y controlen este Mac.";
-"onboarding.role_viewer" = "Ver otras pantallas";
-"onboarding.role_viewer_desc" = "Abre tus otros ordenadores desde este Mac.";
-"onboarding.role_both" = "Ambas";
-"onboarding.role_both_desc" = "Comparte este Mac y abre tus otros dispositivos.";
 "onboarding.connections_body" = "Elige cuánto comparte cada dispositivo al emparejarlo.";
 "onboarding.conn_once_title" = "Solo esta vez";
 "onboarding.conn_once_desc" = "Una visita rápida. No se guarda nada.";
@@ -136,7 +128,6 @@
 "onboarding.conn_mine_title" = "Mis dispositivos";
 "onboarding.conn_mine_desc" = "Solo tus propios dispositivos. Comparten portapapeles, archivos y más.";
 "onboarding.permissions_body" = "macOS te pide permitir dos cosas. Oyna solo las usa mientras uno de tus dispositivos tiene este Mac abierto.";
-"onboarding.permissions_viewer_body" = "Permite el acceso a la red local cuando macOS lo pida para que Oyna encuentre tus dispositivos cercanos.";
 "onboarding.permissions_later" = "Los permisos que falten no bloquean la configuración: puedes darlos después desde el aviso de la pantalla Dispositivos.";
 "onboarding.local_network" = "Red local";
 "onboarding.local_network_reason" = "Encuentra y conecta dispositivos en tu Wi-Fi.";
@@ -231,7 +222,6 @@
 "address.open" = "Abrir";
 "settings.device_name" = "Nombre del dispositivo";
 "settings.device_name_saved" = "Guardado";
-"settings.role" = "Usar este dispositivo para";
 "settings.start_at_login" = "Abrir Oyna al iniciar sesión";
 "settings.login_window" = "Accesible en la ventana de inicio de sesión";
 "settings.login_window_footer" = "Para que tus dispositivos puedan acceder a este Mac tras un reinicio, antes de que alguien inicie sesión.";
@@ -348,5 +338,55 @@
 "settings.sound" = "Reproducir en este Mac el sonido del otro dispositivo";
 "settings.startup" = "Inicio";
 "settings.privacy" = "Privacidad";
-"settings.role_both" = "Compartir y ver";
 "settings.version" = "Versión";
+
+/* Drop */
+"drop.saved_downloads" = "Guardado en Descargas";
+"drop.choose_photo" = "Elige una foto para %@";
+"drop.choose" = "Elegir";
+"drop.receiving" = "Recepción";
+"drop.receiving_known" = "Mis dispositivos y guardados";
+"drop.receiving_off" = "Desactivada";
+"drop.receiving_hint" = "Los archivos van a Descargas. Mis dispositivos envían sin preguntar.";
+"drop.ready" = "Listo para recibir archivos";
+
+/* Said by OynaDrop, which the iPhone app shares: the English text is the key. */
+"Let go to send" = "Suelta para enviar";
+"Push it up to send" = "Empújala hacia arriba para enviarla";
+"To %@" = "Para %@";
+"From %@" = "De %@";
+"Send to %@" = "Enviar a %@";
+"Another device" = "Otro dispositivo";
+"Looking for your devices…" = "Buscando tus dispositivos…";
+"Open Oyna on your other device" = "Abre Oyna en tu otro dispositivo";
+"Bring your devices close together" = "Acerca tus dispositivos";
+"Or choose one below." = "O elige uno abajo.";
+"Choose a device" = "Elige un dispositivo";
+"Looking for %@…" = "Buscando %@…";
+"Open Oyna on %@" = "Abre Oyna en %@";
+"The photo is ready as soon as it's there." = "La foto estará lista en cuanto aparezca.";
+"Sending…" = "Enviando…";
+"Saved on %@" = "Guardada en %@";
+"Accept" = "Aceptar";
+"Decline" = "Rechazar";
+"%@ wants to send you a file" = "%@ quiere enviarte un archivo";
+"%1$@ wants to send you %2$lld files" = "%1$@ quiere enviarte %2$lld archivos";
+"It could run a program. Accept it only if you expect it." = "Podría ejecutar un programa. Acéptalo solo si lo esperas.";
+"It didn't arrive" = "No llegó";
+"Trying to reach %@ again…" = "Volviendo a conectar con %@…";
+"That photo can't be sent" = "Esta foto no se puede enviar";
+"%@ said no" = "%@ dijo que no";
+"%@ doesn't take files from this device" = "%@ no acepta archivos de este dispositivo";
+"%@ is busy with another file" = "%@ está ocupado con otro archivo";
+"Try again in a moment." = "Inténtalo de nuevo en un momento.";
+"That's too large for %@" = "Es demasiado grande para %@";
+"%@ is out of space" = "%@ no tiene espacio";
+"Done" = "Listo";
+"Cancel" = "Cancelar";
+"card.menu_show_here" = "Mostrar mi pantalla aquí";
+"show.asking" = "Preguntando a %@…";
+"show.asking_detail" = "Acéptalo allí para ver esta pantalla.";
+"show.failed" = "No se pudo mostrar tu pantalla en %@";
+"show.failed_detail" = "Abre Oyna allí e inténtalo de nuevo.";
+"show.said_no" = "%@ dijo que no";
+"%@ wants to show you its screen" = "%@ quiere mostrarte su pantalla";

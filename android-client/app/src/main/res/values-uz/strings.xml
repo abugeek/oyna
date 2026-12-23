@@ -164,7 +164,7 @@
     <string name="device_rename_local_title">%1$s nomini shu qurilmada o‘zgartirish</string>
     <string name="device_rename_local_hint">%1$s nomini ishlatish uchun bo‘sh qoldiring</string>
     <string name="hint_first_session">Maslahat: bosish uchun teging, aylantirish uchun ikki barmoq bilan suring, klaviatura uchun ⌨, tugatish uchun ✕.</string>
-    <string name="home_permissions_banner">Tanlangan rol uchun ayrim ruxsatlar o‘chiq.</string>
+    <string name="home_permissions_banner">Oyna uchun kerakli ayrim ruxsatlar o‘chiq.</string>
     <string name="home_permissions_review">Ko‘rib chiqish</string>
     <string name="home_permissions_dismiss">Yopish</string>
     <string name="settings_get_to_know">Oyna bilan tanishish</string>
@@ -186,14 +186,6 @@
     <string name="onboarding_name_preview_label">Android</string>
     <string name="onboarding_name_hint">Qurilma nomi</string>
     <string name="onboarding_name_error">To‘g‘ri qurilma nomini kiriting.</string>
-    <string name="onboarding_role_title">Bu yerda nima qilasiz?</string>
-    <string name="onboarding_role_body">Buni istalgan vaqtda Sozlamalarda o‘zgartirishingiz mumkin.</string>
-    <string name="onboarding_role_both_title">Ikkalasi ham</string>
-    <string name="onboarding_role_both_body">Ushbu ekranni ulashing va boshqa qurilmalaringizni ko‘ring.</string>
-    <string name="onboarding_role_view_title">Boshqa ekranlarni ko‘rish</string>
-    <string name="onboarding_role_view_body">Ushbu qurilmadan kompyuter yoki telefonlaringizga ulaning.</string>
-    <string name="onboarding_role_share_title">Ushbu ekranni ulashish</string>
-    <string name="onboarding_role_share_body">Boshqa qurilmalaringizga bu ekranni ko‘rish yoki boshqarish imkonini bering.</string>
     <string name="onboarding_connections_title">Ulanishning uch usuli</string>
     <string name="onboarding_connections_body">Har bir qurilma qancha ma’lumot ulashishini tanlang.</string>
     <string name="onboarding_conn_once_title">Faqat shu safar</string>
@@ -292,4 +284,53 @@
     <string name="forget_everything">Hammasini unutish…</string>
     <string name="forget_everything_done">Hammasi unutildi</string>
     <string name="forget_everything_cancelled">Hech narsa o‘chirilmadi</string>
+
+    <!-- Drop -->
+    <string name="drop_let_go">Yuborish uchun qoʻyib yuboring</string>
+    <string name="drop_push">Yuborish uchun tepaga suring</string>
+    <string name="drop_to">Qabul qiluvchi: %1$s</string>
+    <string name="drop_from">Yuboruvchi: %1$s</string>
+    <string name="drop_send_to">%1$s qurilmasiga yuborish</string>
+    <string name="drop_another">Boshqa qurilma</string>
+    <string name="drop_looking">%1$s qidirilmoqda…</string>
+    <string name="drop_looking_any">Qurilmalaringiz qidirilmoqda…</string>
+    <string name="drop_open_any">Boshqa qurilmangizda Oynani oching</string>
+    <string name="drop_bring_close">Qurilmalaringizni bir-biriga yaqinlashtiring</string>
+    <string name="drop_or_choose">Yoki quyidan birini tanlang.</string>
+    <string name="drop_choose_device">Qurilmani tanlang</string>
+    <string name="drop_open_there">%1$s qurilmasida Oynani oching</string>
+    <string name="drop_open_there_detail">Qurilma topilishi bilan surat tayyor boʻladi.</string>
+    <string name="drop_sending">Yuborilmoqda…</string>
+    <string name="drop_saved_on">%1$s qurilmasida saqlandi</string>
+    <string name="drop_accept">Qabul qilish</string>
+    <string name="drop_decline">Rad etish</string>
+    <string name="drop_wants_one">%1$s sizga fayl yubormoqchi</string>
+    <string name="drop_wants_many">%1$s sizga %2$d ta fayl yubormoqchi</string>
+    <string name="drop_risky">U dastur ishga tushirishi mumkin. Faqat kutgan boʻlsangiz qabul qiling.</string>
+    <string name="drop_not_arrived">Yetib bormadi</string>
+    <string name="drop_again">%1$s bilan qayta ulanilmoqda…</string>
+    <string name="drop_bad_photo">Bu suratni yuborib boʻlmaydi</string>
+    <string name="drop_said_no">%1$s rad etdi</string>
+    <string name="drop_not_allowed">%1$s bu qurilmadan fayl qabul qilmaydi</string>
+    <string name="drop_busy">%1$s boshqa fayl bilan band</string>
+    <string name="drop_busy_detail">Birozdan keyin qayta urinib koʻring.</string>
+    <string name="drop_too_large">Bu %1$s uchun juda katta</string>
+    <string name="drop_no_space">%1$s qurilmasida joy qolmagan</string>
+    <string name="drop_done">Tayyor</string>
+    <string name="drop_ready">Fayl qabul qilishga tayyor</string>
+    <string name="drop_receiving">Qabul qilish</string>
+    <string name="drop_receiving_known">Mening qurilmalarim va saqlanganlar</string>
+    <string name="drop_receiving_off">Oʻchiq</string>
+    <string name="drop_receiving_hint">Fayllar Oyna ochiq turganda keladi. Mening qurilmalarim soʻramasdan yuboradi.</string>
+    <string name="drop_saved_gallery">Galereyaga saqlandi</string>
+    <string name="drop_saved_downloads">Yuklanmalarga saqlandi</string>
+
+    <!-- Show my screen here -->
+    <string name="card_show_here">Ekranimni shu yerda koʻrsatish</string>
+    <string name="show_asking">%1$s javobi kutilmoqda…</string>
+    <string name="show_asking_detail">Bu ekranni koʻrish uchun oʻsha yerda qabul qiling.</string>
+    <string name="show_opening">Ekraningiz %1$s qurilmasida ochilmoqda</string>
+    <string name="show_failed">Ekraningizni %1$s qurilmasida koʻrsatib boʻlmadi</string>
+    <string name="show_failed_detail">U yerda Oynani ochib, qayta urinib koʻring.</string>
+    <string name="show_wants">%1$s sizga ekranini koʻrsatmoqchi</string>
 </resources>

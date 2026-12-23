@@ -59,6 +59,83 @@ final class StreamingUITests: XCTestCase {
         captureScreen("Gestures")
     }
 
+    /// Needs a paired device in the list, so it is for a real iPhone.
+    func testSwipingACardShowsItsActions() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        let card = app.buttons["connectButton"].firstMatch
+        guard card.waitForExistence(timeout: 6) else { throw XCTSkip("No saved device") }
+        card.swipeLeft()
+        captureScreen("Swiped left")
+        let remove = app.buttons["Remove"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(app.buttons["Rename"].firstMatch.exists)
+        remove.tap()
+        // It asks first, and the card stays.
+        let question = app.alerts.firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 3), app.debugDescription)
+        captureScreen("Asks first")
+        question.buttons["Cancel"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        card.swipeRight(velocity: .slow)
+        captureScreen("Swiped right")
+        // Out of reach it has nothing to send to.
+        if card.label.contains("Ready") || app.staticTexts["Ready"].firstMatch.exists {
+            XCTAssertTrue(app.buttons["Send files"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        }
+    }
+
+    /// Only on a real, unlocked iPhone: the Simulator can't share its screen.
+    /// Someone watching meanwhile sees whether the picture turns and keeps
+    /// moving behind another app. `oyna-debug.log` says what iOS handed over.
+    func testSharedScreenTurnsBehindAnotherApp() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("The Simulator has no screen to share")
+        #else
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--diagnostics", "-AppleLanguages", "(en)"]
+        app.launch()
+        let share = app.switches["shareScreen"].firstMatch
+        // The first tap can come while the page is still opening.
+        for _ in 0..<4 where !share.exists {
+            app.buttons["This iPhone"].firstMatch.tap()
+            if share.waitForExistence(timeout: 1.5) { break }
+        }
+        XCTAssertTrue(share.exists, app.debugDescription)
+        share.switches.firstMatch.tap()
+        // Apple's window belongs to the system, not to Oyna.
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let button = system.buttons["Share Entire Screen"].firstMatch
+        if !button.waitForExistence(timeout: 8) { captureScreen("No window") }
+        XCTAssertTrue(button.exists, system.debugDescription + app.debugDescription)
+        captureScreen("Apple's window")
+        button.tap()
+        XCTAssertTrue(app.staticTexts["Watching now"].waitForExistence(timeout: 10), system.debugDescription)
+
+        func turn(_ place: String) {
+            for way in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portrait] {
+                XCUIDevice.shared.orientation = way
+                Thread.sleep(forTimeInterval: 2)
+                captureScreen("\(place) \(way.rawValue)")
+            }
+        }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        turn("Oyna")
+        app.staticTexts["Watching now"].tap()
+        // Opened from the Mac if it can: XCTest waits a minute for Calculator to
+        // be idle, and the phone locks meanwhile.
+        let other = XCUIApplication(bundleIdentifier: "com.apple.calculator")
+        if !other.wait(for: .runningForeground, timeout: 8) { other.activate() }
+        turn("Calculator")
+        app.activate()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "sharing ended behind the other app")
+        app.buttons["Stop"].tap()
+        #endif
+    }
+
     private func openAdd(_ app: XCUIApplication, _ way: String) {
         let add = app.buttons["Add a device"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)

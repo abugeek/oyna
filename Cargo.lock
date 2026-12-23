@@ -1216,9 +1216,12 @@ name = "oyna-core-ffi"
 version = "1.0.0"
 dependencies = [
  "oyna-core",
+ "oyna-drop",
  "oyna-pairing",
+ "oyna-protocol",
  "tempfile",
  "thiserror 1.0.69",
+ "tokio",
  "tracing",
  "uniffi",
 ]
@@ -1240,6 +1243,22 @@ dependencies = [
  "tracing",
  "windows",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "oyna-drop"
+version = "1.0.0"
+dependencies = [
+ "bytes",
+ "oyna-core",
+ "oyna-protocol",
+ "rand",
+ "rustls",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -1276,11 +1295,13 @@ dependencies = [
  "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",
+ "oyna-drop",
  "oyna-pairing",
  "oyna-protocol",
  "oyna-transport",
  "rand",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -1375,6 +1396,23 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "oyna-phone-host-ffi"
+version = "1.0.0"
+dependencies = [
+ "oyna-core",
+ "oyna-device",
+ "oyna-host-engine",
+ "oyna-transport",
+ "oyna-viewer",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uniffi",
 ]
 
 [[package]]

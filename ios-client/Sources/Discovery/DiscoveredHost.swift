@@ -55,6 +55,8 @@ struct DiscoveredHost: Identifiable, Equatable, Sendable {
     /// the list.
     private nonisolated(unsafe) static let device: CoreDevice? = try? CoreDevice()
 
+    static var ownRid: Data? { device?.advertisingCode(platformWord: "iPhone")?.rid }
+
     static func resolve(_ advertisement: HostAdvertisement) -> (name: String?, key: Data?, kind: DeviceKind?) {
         guard let rid = advertisement.rid,
               let device,

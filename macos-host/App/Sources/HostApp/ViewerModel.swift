@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import OynaHostFfi
 import OynaHostKit
 import OynaStreamCore
@@ -38,6 +39,8 @@ struct DeviceCard: Identifiable, Hashable {
     var isMine: Bool { tier == .mine }
     var isSaved: Bool { tier == .saved }
     var isLoginWindow: Bool { role == "loginwindow" }
+    /// It takes files but can't be opened, such as an iPhone.
+    var isFilesOnly: Bool { role == "files" }
 
     var displayName: String {
         stored?.displayName ?? name
@@ -57,6 +60,7 @@ struct DeviceCard: Identifiable, Hashable {
         case .failed(let message): return message
         case .unreachable, .idle: break
         }
+        if isFilesOnly { return L("drop.ready", "Ready for files") }
         let state: String
         if direct && !isNearby {
             state = L("card.direct", "Saved address")
@@ -151,6 +155,7 @@ final class ViewerModel: ObservableObject {
     /// The text both sides last agreed on, so a clipboard sync never echoes.
     private var lastClipboardText: String?
     private var lastFound: [DiscoveredHost] = []
+    private var dropDevices: AnyCancellable?
     /// Offered to the person's other Apple devices while a session is open.
     private var handoff: NSUserActivity?
     /// Live pictures for the person's own devices (wire command 30).
@@ -194,7 +199,17 @@ final class ViewerModel: ObservableObject {
             log("viewer: could not load stored devices: \(error)")
         }
         fillRememberedIDs()
+        MacDrop.center?.refresh()
         merge(lastFound)
+    }
+
+    /// Shows devices as they get ready for files, or stop.
+    func followDrop() {
+        MacDrop.center?.openScreen = { [weak self] host, port, peer in self?.openShown(host: host, port: port, peer: peer) }
+        dropDevices = MacDrop.center?.$ready.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in
+            guard let self else { return }
+            merge(lastFound)
+        }
     }
 
     func promoteToMine(_ device: TrustedDevice) {
@@ -513,6 +528,11 @@ final class ViewerModel: ObservableObject {
             }
             next.append(card)
         }
+        // My Devices that only take files, such as an iPhone.
+        for ready in MacDrop.center?.nearby ?? [] where !next.contains(where: { $0.stored?.publicKey == ready.key || $0.name == ready.name }) {
+            guard let stored = myDevices.first(where: { $0.publicKey == ready.key }) else { continue }
+            next.append(DeviceCard(name: ready.name, host: "", port: 0, role: "files", tier: .mine, stored: stored, isNearby: true))
+        }
         // A typed endpoint has no discovery record while it is compared or open.
         for card in cards where card.direct && (card.id == pairingCardID || card.id == openCardID) && !next.contains(where: { $0.id == card.id }) {
             next.append(card)
@@ -616,6 +636,11 @@ final class ViewerModel: ObservableObject {
 
     /// Click on a card: open a known device, or add a nearby one first.
     func activate(_ card: DeviceCard, sendingFiles: Bool = false) {
+        if card.isFilesOnly || (sendingFiles && card.phase != .open), let device = MacDrop.device(for: card) {
+            MacDrop.pickPhoto(for: device)
+            return
+        }
+        if card.isFilesOnly { return }
         filesFor = sendingFiles ? card.id : nil
         switch card.phase {
         case .pairing, .connecting, .waking: return
@@ -824,6 +849,7 @@ final class ViewerModel: ObservableObject {
                     self.markUsed(id)
                     self.offerHandoff(for: id)
                     controller.bind(session: session)
+                    controller.renderer.askForKeyframes { [weak session] in session?.requestKeyframe() }
                     if self.filesFor == id {
                         self.filesFor = nil
                         self.chooseAndSendFiles()
@@ -894,6 +920,30 @@ final class ViewerModel: ObservableObject {
         status = name.isEmpty
             ? L("handoff.not_paired", "That device isn't paired with this Mac yet. Add it here first.")
             : LF("handoff.not_paired_named", "%@ isn't paired with this Mac yet. Add it here first.", name)
+    }
+
+    /// Rig diagnostic: `OYNA_OPEN_DEVICE=<part of a name>` opens that paired
+    /// device once it is seen, so a session can be watched without a person.
+    func openForRig() {
+        guard let wanted = ProcessInfo.processInfo.environment["OYNA_OPEN_DEVICE"], !wanted.isEmpty else { return }
+        Task { @MainActor in
+            for _ in 0..<120 {
+                if let card = cards.first(where: { $0.stored != nil && $0.isNearby && !$0.isFilesOnly && $0.displayName.localizedCaseInsensitiveContains(wanted) }) {
+                    return activate(card)
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// Opens a screen another device just asked to show here, after a yes.
+    func openShown(host: String, port: UInt16, peer: DropPeer) {
+        let stored = (myDevices + savedDevices).first { $0.publicKey == peer.publicKey }
+        var card = cards.first { $0.stored?.publicKey == peer.publicKey }
+            ?? DeviceCard(name: peer.name, host: host, port: port, role: "host", tier: stored?.tier, stored: stored, isNearby: true)
+        card.host = host
+        card.port = port
+        connect(card)
     }
 
     /// Developer path (N6): an address that discovery cannot see.

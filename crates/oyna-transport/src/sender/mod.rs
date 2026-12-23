@@ -517,8 +517,9 @@ impl ThreadedSender {
     /// # Errors
     ///
     /// Returns [`SenderError::Closed`] after shutdown or
-    /// [`SenderError::EmptyFrame`] for an empty access unit. A full queue
-    /// evicts an older frame instead of blocking the encoder.
+    /// [`SenderError::EmptyFrame`] for an empty access unit, and
+    /// [`SenderError::QueueFull`] while the network is behind: the frame is
+    /// dropped, and so is every other one until the encoder makes a keyframe.
     pub fn send_frame(&self, data: &[u8], pts_us: u32, keyframe: bool) -> Result<u32, SenderError> {
         self.send_frame_tagged(data, pts_us, keyframe, None)
     }

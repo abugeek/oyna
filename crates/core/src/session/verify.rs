@@ -18,7 +18,7 @@ use rustls::{
 
 use super::der::ed25519_public_key;
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
-use crate::trust::TrustStore;
+use crate::trust::{TrustStore, lock_trust};
 
 /// Decides whether a peer's identity key may open a session.
 pub trait PeerPolicy: Send + Sync + fmt::Debug {
@@ -28,8 +28,7 @@ pub trait PeerPolicy: Send + Sync + fmt::Debug {
 /// A shared trust store, as the apps hold it. A poisoned lock trusts no one.
 impl PeerPolicy for Mutex<TrustStore> {
     fn is_trusted(&self, public_key: &[u8; PUBLIC_KEY_LEN]) -> bool {
-        self.lock()
-            .is_ok_and(|store| store.is_trusted_peer(public_key))
+        lock_trust(self).is_ok_and(|store| store.is_trusted_peer(public_key))
     }
 }
 

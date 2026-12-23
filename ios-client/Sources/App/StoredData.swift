@@ -13,8 +13,10 @@ enum StoredData {
     }
 
     private static var identity: URL { CoreDevice.defaultDirectory() }
+    static let shareLog = URL.documentsDirectory.appending(path: "screen-share.log")
     private static var logs: [URL] {
         ["oyna-debug.log", "stream-metrics.json", "stream-error.txt"].map { URL.documentsDirectory.appending(path: $0) }
+            + [shareLog]
     }
     private static let domain = Bundle.main.bundleIdentifier ?? "oyna.abugeek.ios"
 
@@ -58,6 +60,7 @@ enum StoredData {
     /// Erases all of it. The keys go first: if a later step fails, this device
     /// is already unknown to the others and only leftovers remain.
     @MainActor static func erase() throws {
+        ScreenShare.shared.stop()
         for service in ["oyna.abugeek.device", "oyna.abugeek.mobile.pairing"] {
             let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                                         kSecAttrService as String: service] as CFDictionary)

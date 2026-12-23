@@ -167,7 +167,7 @@
     <string name="device_rename_local_title">Переименовать %1$s на этом устройстве</string>
     <string name="device_rename_local_hint">Оставьте пустым, чтобы использовать %1$s</string>
     <string name="hint_first_session">Подсказка: касайтесь для клика, прокручивайте двумя пальцами, ⌨ — клавиатура, ✕ — выход.</string>
-    <string name="home_permissions_banner">Некоторые разрешения для выбранной роли отключены.</string>
+    <string name="home_permissions_banner">Некоторые нужные Oyna разрешения отключены.</string>
     <string name="home_permissions_review">Проверить</string>
     <string name="home_permissions_dismiss">Скрыть</string>
     <string name="settings_get_to_know">Познакомиться с Oyna</string>
@@ -189,14 +189,6 @@
     <string name="onboarding_name_preview_label">Android</string>
     <string name="onboarding_name_hint">Имя устройства</string>
     <string name="onboarding_name_error">Введите корректное имя устройства.</string>
-    <string name="onboarding_role_title">Как вы будете использовать приложение?</string>
-    <string name="onboarding_role_body">Это можно изменить в любой момент в Настройках.</string>
-    <string name="onboarding_role_both_title">И то, и другое</string>
-    <string name="onboarding_role_both_body">Показывать этот экран и подключаться к другим устройствам.</string>
-    <string name="onboarding_role_view_title">Смотреть другие экраны</string>
-    <string name="onboarding_role_view_body">Подключаться с этого устройства к вашим компьютерам или телефонам.</string>
-    <string name="onboarding_role_share_title">Показывать этот экран</string>
-    <string name="onboarding_role_share_body">Разрешить другим вашим устройствам видеть или управлять этим экраном.</string>
     <string name="onboarding_connections_title">Три способа подключения</string>
     <string name="onboarding_connections_body">Выбирайте, чем именно делится каждое устройство.</string>
     <string name="onboarding_conn_once_title">Только в этот раз</string>
@@ -296,4 +288,53 @@
     <string name="session_gesture_guide_watch">Сведите или разведите два пальца для изменения масштаба.\n\nКоснитесь полоски вверху или экрана тремя пальцами для показа панели.</string>
     <string name="session_gestures">Жесты</string>
     <string name="session_gesture_guide">Касание — щелчок. Касание двумя пальцами — правый щелчок.\n\nПрокручивайте двумя пальцами. Сведите или разведите их для изменения масштаба.\n\nКоснитесь полоски вверху или экрана тремя пальцами для показа панели.</string>
+
+    <!-- Drop -->
+    <string name="drop_let_go">Отпустите, чтобы отправить</string>
+    <string name="drop_push">Толкните вверх, чтобы отправить</string>
+    <string name="drop_to">Кому: %1$s</string>
+    <string name="drop_from">От: %1$s</string>
+    <string name="drop_send_to">Отправить на %1$s</string>
+    <string name="drop_another">Другое устройство</string>
+    <string name="drop_looking">Ищем %1$s…</string>
+    <string name="drop_looking_any">Ищем ваши устройства…</string>
+    <string name="drop_open_any">Откройте Oyna на другом устройстве</string>
+    <string name="drop_bring_close">Поднесите устройства друг к другу</string>
+    <string name="drop_or_choose">Или выберите устройство ниже.</string>
+    <string name="drop_choose_device">Выберите устройство</string>
+    <string name="drop_open_there">Откройте Oyna на %1$s</string>
+    <string name="drop_open_there_detail">Фото будет готово, как только устройство появится.</string>
+    <string name="drop_sending">Отправка…</string>
+    <string name="drop_saved_on">Сохранено на %1$s</string>
+    <string name="drop_accept">Принять</string>
+    <string name="drop_decline">Отклонить</string>
+    <string name="drop_wants_one">%1$s хочет отправить вам файл</string>
+    <string name="drop_wants_many">%1$s хочет отправить вам файлы (%2$d)</string>
+    <string name="drop_risky">Файл может запустить программу. Примите его, только если ждёте.</string>
+    <string name="drop_not_arrived">Не дошло</string>
+    <string name="drop_again">Снова подключаемся к %1$s…</string>
+    <string name="drop_bad_photo">Это фото нельзя отправить</string>
+    <string name="drop_said_no">%1$s: отказ</string>
+    <string name="drop_not_allowed">%1$s не принимает файлы с этого устройства</string>
+    <string name="drop_busy">%1$s занят другим файлом</string>
+    <string name="drop_busy_detail">Попробуйте чуть позже.</string>
+    <string name="drop_too_large">Слишком большой файл для %1$s</string>
+    <string name="drop_no_space">На %1$s нет места</string>
+    <string name="drop_done">Готово</string>
+    <string name="drop_ready">Готово принимать файлы</string>
+    <string name="drop_receiving">Приём файлов</string>
+    <string name="drop_receiving_known">Мои устройства и сохранённые</string>
+    <string name="drop_receiving_off">Выкл.</string>
+    <string name="drop_receiving_hint">Файлы приходят, пока Oyna открыта. Мои устройства отправляют без вопросов.</string>
+    <string name="drop_saved_gallery">Сохранено в Галерею</string>
+    <string name="drop_saved_downloads">Сохранено в Загрузки</string>
+
+    <!-- Show my screen here -->
+    <string name="card_show_here">Показать мой экран здесь</string>
+    <string name="show_asking">Ждём ответа от %1$s…</string>
+    <string name="show_asking_detail">Примите запрос там, чтобы увидеть этот экран.</string>
+    <string name="show_opening">Ваш экран открывается на %1$s</string>
+    <string name="show_failed">Не удалось показать ваш экран на %1$s</string>
+    <string name="show_failed_detail">Откройте там Oyna и попробуйте ещё раз.</string>
+    <string name="show_wants">%1$s хочет показать вам свой экран</string>
 </resources>

@@ -94,6 +94,12 @@ de-duplication. Non-zero values and wraparound are valid.
 | 39 | `padDetach` | viewer → host | section 3.18 |
 | 40 | `padAssign` | host → viewer | section 3.18 |
 | 41 | `rumble` | host → viewer | section 3.18 |
+| 45 | `dropHello` | either, on a Drop connection | section 3.19 |
+| 46 | `dropNear` | Drop sender → receiver | section 3.19 |
+| 47 | `dropMotion` | Drop sender → receiver | section 3.19 |
+| 48 | `dropPreview` | Drop sender → receiver | section 3.19 |
+| 49 | `dropShow` | Drop sender → receiver | section 3.19 |
+| 50 | `dropShowReply` | Drop receiver → sender | section 3.19 |
 | other | unknown | — | section 2.3 |
 
 Types 17–19 carry signed trust records and approvals (plan 03); 20–25 are the
@@ -120,6 +126,10 @@ Types 38–41 are the Phase 3 pad lifecycle and rumble (section 3.18). A host
 advertises them by adding a `gamepad` object to its capabilities document
 (section 3.11); a viewer that does not see that object MUST NOT send 38 or 39
 and MUST ignore 40 and 41.
+
+Types 45–50 exist only on a Drop connection (TLS server names `oyna-drop` and
+`oyna-drop-nearby`). There, only 20–25 and 45–50 are allowed and any other type
+closes the connection. In a session they are unknown types.
 
 ### 2.3 Unknown types and forward compatibility
 
@@ -694,3 +704,54 @@ The same pad state also travels as UDP input kind 5 (`udpInput` version 2):
 `buttons` is XInput's `wButtons` in the low 16 bits, plus bit 16 Guide, 17 Share
 and 18–21 paddles; any other bit is malformed. Triggers are 16-bit and scaled to
 8-bit for an Xbox 360 pad; sticks use XInput's signed range with Y up.
+
+### 3.19 `dropHello`, `dropNear`, `dropMotion`, `dropPreview`, `dropShow`, `dropShowReply` (types 45–50)
+
+Task 29. Each side sends one `dropHello` first. The file messages of section
+3.16 then run unchanged, with the Drop sender in the viewer's role.
+
+| Type | Name | Payload |
+| --- | --- | --- |
+| 45 | `dropHello` | `version u8, shows u8, tag u8`, then `key[32]` (tag 1) or `name_len u8, name[name_len]` (tag 2). At most 128 bytes |
+| 46 | `dropNear` | `0`, or `1, kind u8, count u16` with an optional `grid[768]` |
+| 47 | `dropMotion` | `through u16, offset i16, speed i32` (exactly 8 bytes) |
+| 48 | `dropPreview` | one JPEG, at most 65,536 bytes |
+| 49 | `dropShow` | `port u16`, not 0 (exactly 2 bytes) |
+| 50 | `dropShowReply` | `status u8`, a `fileReply` status |
+
+`shows`: bit 0 draws motion, bit 1 draws a preview, bit 2 (receiver only) takes a
+preview before its answer; other bits are ignored. Tag 1
+is the advertising key of section 2.2 type 29 and is the only tag on `oyna-drop`.
+Tag 2 is the device's name, 1–64 bytes of UTF-8 without control characters, and
+is the only tag on `oyna-drop-nearby`. The wrong tag closes the connection.
+
+`kind`: `0` files, `1` photos, `2` videos; anything else reads as files. `count`
+is 1–256. `grid` is 16×16 RGB, row by row, and closes the connection on
+`oyna-drop-nearby`.
+
+`through` is how much of the photo has passed the edge, `0..=65535`; `offset` is
+the sideways distance in 1/32767 of a phone's width (68 mm); `speed` is in thousandths
+of a photo's height a second. These are only for drawing. A receiver passes on at
+most 120 a second and drops the rest.
+
+`dropPreview` is allowed once. Before `fileReply(accepted)` it is allowed only
+when the receiver holds the sender as one of My Devices; otherwise it closes the
+connection.
+
+`dropShow` asks the receiver to open the sender's own screen, which the sender
+already serves on `port`. It is allowed only on `oyna-drop`, once, before any
+file offer, and nothing may follow it. The receiver always asks its person and
+answers with `dropShowReply`; an unknown status is a no. After a yes the receiver
+opens an ordinary session to the address this connection came from. That address
+is never in the message.
+
+A device that takes Drops may also broadcast one Bluetooth LE service UUID, so
+that the sender can preselect the nearest one. Its 16 bytes, in the order the
+UUID is written:
+
+- `6f796e61-d70b-4ea2`: the fixed prefix;
+- the first 8 bytes of `HMAC-SHA256(advertising key, "oyna drop beacon" || slot)`,
+  where `slot` is the Unix time divided by 900, as a big-endian `u64`.
+
+A listener accepts the slots just before and after its own. The beacon proves
+nothing and nothing connects over Bluetooth.

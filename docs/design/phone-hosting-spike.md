@@ -107,6 +107,25 @@ stats line on 5906. Started from the system picker, it ran on a real device:
   the app needs its own visible button; the extension needs `CFBundleVersion`
   or installation fails.
 
+### iOS as built (2026-12-23)
+
+iOS 27 brings ScreenCaptureKit to the iPhone and marks the broadcast extension
+"No longer supported". Oyna needs iOS 27 anyway, so sharing runs inside the app:
+Apple's picker, an `SCStream`, the `screen-capture` background mode, one
+VideoToolbox encoder per viewer (`ios-client/Sources/Share`), and the same host
+engine as the Mac (`crates/phone-host-ffi`). View only, no sound, three viewers
+at most. The Simulator has no ScreenCaptureKit, so this part is tried on a phone.
+If iOS turns out to suspend the app while it captures, the extension above is
+the way back.
+
+Tried on an iPhone 15 Pro Max on 2026-12-24: sharing kept running behind
+Calculator for about three minutes, the longest run so far. When the phone turns,
+iOS keeps sending upright 1290x2796 pictures with the screen lying sideways in
+them. The direction (`SCStreamFrameInfo.videoOrientation`) is an attachment on
+the sample buffer itself, read with `CMGetAttachment`; it is not in the
+attachments array where the other frame information is. `PictureTurner` turns
+the picture from it.
+
 ## Recommendation
 
 1. Finish the Android host: verify touch input and audio on a device, then add

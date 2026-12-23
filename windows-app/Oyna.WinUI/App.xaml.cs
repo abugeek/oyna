@@ -187,16 +187,16 @@ public partial class App : Application
                     _onboardingWindow = new OnboardingWindow(
                         Onboarding,
                         isReplay: false,
-                        onCompleted: (role, startDiscovery) =>
+                        onCompleted: startDiscovery =>
                         {
-                            OpenMainWindow(role, startDiscovery);
+                            OpenMainWindow(startDiscovery);
                             _onboardingWindow = null;
                         });
                     _onboardingWindow.Activate();
                 }
                 else
                 {
-                    OpenMainWindow(Onboarding.Role, startDiscovery: false);
+                    OpenMainWindow(startDiscovery: false);
                 }
             }
 
@@ -216,10 +216,10 @@ public partial class App : Application
         }
     }
 
-    private void OpenMainWindow(string role, bool startDiscovery)
+    private void OpenMainWindow(bool startDiscovery)
     {
         _window = new MainWindow();
-        _window.ApplyOnboardingResult(role, startDiscovery);
+        _window.ApplyOnboardingResult(startDiscovery);
         if (string.IsNullOrWhiteSpace(InstanceId) && Autostart.IsEnabled())
         {
             _window.StartSharingOnLaunch();
