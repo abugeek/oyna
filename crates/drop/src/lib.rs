@@ -172,8 +172,7 @@ impl DropDevice {
                 }
                 trust
                     .device(&key)
-                    .map(|device| device.display_name().to_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|device| device.display_name().to_owned())
             }
             DropIntro::Nearby(name) if nearby => name,
             _ => return Err(DropError::Violation("a hello for the other kind of Drop")),
