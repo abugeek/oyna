@@ -461,7 +461,11 @@ private extension View {
     /// Two fingers sideways on a card show its actions. Older macOS has ⋯ and right-click.
     @ViewBuilder
     func swipesCards() -> some View {
+        #if compiler(>=6.4) // Xcode 27; GitHub's Macs still build with Xcode 26.
         if #available(macOS 27.0, *) { swipeActionsContainer() } else { self }
+        #else
+        self
+        #endif
     }
 }
 
